@@ -24,6 +24,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Menu, MenuItem } from "../ui/components/menu";
 import { isNotch } from "../ui/smooth-wheel";
+import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import { Panel } from "../ui/layout/panel";
 import { PublishedDate } from "../videos/published-date";
 import { playableVideo, Videos } from "../videos/video-actions";
@@ -182,8 +183,9 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     else location.hash = channel ? channelHref(channel.id, "shorts") : "#home";
   }
 
+  const changeFullscreen = createFullscreenToggle();
   function toggleFullscreen() {
-    void (document.fullscreenElement ? document.exitFullscreen() : screen?.requestFullscreen());
+    if (screen) void changeFullscreen(screen);
   }
 
   const keys: Record<string, () => void> = {

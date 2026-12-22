@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, flush, onSettled } from "solid-js";
+import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import type { PictureSize } from "./engine";
 import styles from "./watch-layout.module.css";
 
@@ -16,6 +17,7 @@ export function createWatchFrame(options: {
   chat: () => boolean;
 }) {
   const [fullscreen, setFullscreen] = createSignal(false);
+  const toggleFullscreen = createFullscreenToggle();
   let layout: HTMLElement | undefined;
   let main: HTMLElement | undefined;
   /** Where the page was scrolled to, which its fullscreen layout forgets. */
@@ -57,12 +59,12 @@ export function createWatchFrame(options: {
     /** Opens the panel for something the person asked to see in it. */
     reveal: () => setPanelOpen(true),
     toggleFullscreen() {
-      if (document.fullscreenElement) return void document.exitFullscreen();
       if (!layout) return;
-      scrolled = [layout, main].flatMap((element) =>
-        element ? [{ element, top: element.scrollTop }] : [],
-      );
-      void layout.requestFullscreen();
+      if (!document.fullscreenElement)
+        scrolled = [layout, main].flatMap((element) =>
+          element ? [{ element, top: element.scrollTop }] : [],
+        );
+      void toggleFullscreen(layout);
     },
     attach: (element: HTMLElement) => {
       layout = element;

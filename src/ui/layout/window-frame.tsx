@@ -11,6 +11,8 @@ export interface FrameSource {
   /** Moves the window until the pointer's button goes up. */
   drag(): Promise<unknown>;
   maximized(): Promise<boolean>;
+  /** Fades the window's monitor to black, and back once the window has its next size. */
+  coverScreen(): Promise<unknown>;
 }
 
 /** Without a source the page has no window of its own, as in a browser. */

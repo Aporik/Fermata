@@ -488,6 +488,11 @@ export const commands = {
 	/**  Moves the window with the pointer until its button goes up. */
 	dragWindow: () => __TAURI_INVOKE<null>("drag_window"),
 	windowMaximized: () => __TAURI_INVOKE<boolean>("window_maximized"),
+	/**
+	 *  Returns once the monitor is black. The cover then leaves by itself after the window changed.
+	 *  Without Windows' animation effects it returns at once.
+	 */
+	coverScreen: () => __TAURI_INVOKE<null>("cover_screen"),
 	subscribeQuitRequests: (onRequest: Channel<RunningWorkDto>) => __TAURI_INVOKE<null>("subscribe_quit_requests", { onRequest }),
 	/**  Quits after the person agreed to stop what runs. */
 	quitApp: () => __TAURI_INVOKE<null>("quit_app"),

@@ -9,6 +9,7 @@ import { ModePopover } from "./translation/mode-popover";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
+import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import { formatClock } from "../ui/format";
 import { Deck, pictureAt, type Piece } from "./deck";
 import { activityPath } from "./activity";
@@ -567,9 +568,10 @@ export function Player(props: {
     else if (taken === "done") show("capture");
   }
 
+  const changeFullscreen = createFullscreenToggle();
   function toggleFullscreen() {
     if (props.onFullscreen) return props.onFullscreen();
-    void (document.fullscreenElement ? document.exitFullscreen() : player?.requestFullscreen());
+    if (player) void changeFullscreen(player);
   }
 
   // Keys count by their place, so they also work while the keyboard writes Korean.
