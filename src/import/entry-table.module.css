@@ -287,13 +287,6 @@
   overflow-wrap: anywhere;
   font-size: var(--text-meta);
 }
-.failure summary {
-  cursor: pointer;
-}
-.failure p {
-  user-select: text;
-  margin-top: 6px;
-}
 .dock {
   position: absolute;
   bottom: 22px;

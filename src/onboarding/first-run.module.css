@@ -15,13 +15,6 @@
   user-select: text;
 }
 
-.detail {
-  margin-top: 4px;
-  font-size: var(--text-meta);
-  color: var(--fg-3);
-  user-select: text;
-}
-
 .banner {
   width: 100%;
   text-align: start;

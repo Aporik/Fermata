@@ -187,7 +187,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
         updated: 0,
         skipped: 0,
         indexStale: false,
-        feedError: partial ? "HTTP 503" : null,
+        feedError: partial ? "RSS request failed: http status: 503" : null,
       });
     if (partial) {
       progress(0);

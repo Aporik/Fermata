@@ -43,7 +43,7 @@ import { RecordsScreen } from "../organize/records-screen";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { toastError } from "../ui/components/error-text";
+import { ErrorText, toastError } from "../ui/components/error-text";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
 import { createHidden } from "../videos/hidden";
@@ -546,7 +546,7 @@ export function ChannelsApp(props: {
                     title="채널을 불러오지 못했어요"
                     action={<Button onClick={retry}>다시 시도</Button>}
                   >
-                    {String(error())}
+                    <ErrorText error={error()} />
                   </Alert>
                 )}
               >

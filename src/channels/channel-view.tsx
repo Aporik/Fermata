@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, Show, useContext } from "solid-js";
 import type { ChannelDetail, ChannelId, ConditionDto, Tab } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
@@ -146,21 +147,22 @@ export function ChannelView(props: {
       <Show when={props.scan?.feedError}>
         {(message) => (
           <Alert tone="warning" title="RSS 피드를 읽지 못했어요">
-            {message()} {active() ? "채널 탭에서 계속 수집하고 있어요." : ""}
+            {active() ? "채널 탭에서 계속 수집하고 있어요. " : ""}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>
       <Show when={props.scan?.error}>
         {(message) => (
           <Alert tone="danger" title="채널을 갱신하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>
       <Show when={problem()}>
         {(message) => (
           <Alert tone="danger" title="요청을 처리하지 못했어요">
-            {message()}
+            <ErrorText error={message()} />
           </Alert>
         )}
       </Show>

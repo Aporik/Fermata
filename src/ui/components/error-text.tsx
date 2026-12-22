@@ -8,7 +8,11 @@ import styles from "./error-text.module.css";
 const COPIED_MS = 1400;
 
 /** What `error` means, with what it said behind a button that copies it. */
-export function ErrorText(props: { error: unknown }) {
+export function ErrorText(props: {
+  error: unknown;
+  /** What it means, where the screen knows better than the error says. */
+  text?: string;
+}) {
   const said = () => errorText(props.error);
   const [copied, setCopied] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -26,7 +30,7 @@ export function ErrorText(props: { error: unknown }) {
   }
   return (
     <>
-      {said().text}
+      {props.text ?? said().text}
       <span class={styles.copy}>
         <IconButton
           icon={copied() ? "check" : "copy"}

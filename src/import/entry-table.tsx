@@ -3,6 +3,7 @@ import attachment from "remixicon/icons/Editor/attachment-2.svg?raw";
 import lock from "remixicon/icons/System/lock-line.svg?raw";
 import type { ImportStatus } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import { StatusChip } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
@@ -12,12 +13,10 @@ import styles from "./entry-table.module.css";
 
 export function Failure(props: { status: Extract<ImportStatus, { state: "failed" }> }) {
   return (
-    <details class={styles.failure}>
-      <summary>
-        <StatusChip status="failed" /> {failures[props.status.reason]}
-      </summary>
-      <p>{props.status.detail}</p>
-    </details>
+    <div class={styles.failure}>
+      <StatusChip status="failed" />{" "}
+      <ErrorText error={props.status.detail} text={failures[props.status.reason]} />
+    </div>
   );
 }
 
