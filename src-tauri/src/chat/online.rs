@@ -371,7 +371,10 @@ pub(crate) mod tests {
         let index = open_replay(&library, item);
         let chat = super::super::known(&library, item, index).unwrap();
         assert!(!chat.is_saved());
-        assert_eq!((chat.position(0), chat.read(1..9).unwrap().len()), (Some(1), 1));
+        assert_eq!(
+            (chat.position(0), chat.read(1..9).unwrap().len()),
+            (Some(1), 1)
+        );
 
         let other = fermata_core::archive::Item::new("Other", None).id();
         // A page that already left closes nothing of the next one.
