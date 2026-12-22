@@ -226,7 +226,9 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
           handle: "@" + handle,
           subscribers,
           avatarDataUrl: artwork(index),
-          alreadyRegistered: registered ? { id: registered.id, name: registered.name } : null,
+          owner: registered
+            ? { id: registered.id, name: registered.name, registered: registered.subscribed }
+            : null,
         };
       };
       const key = input
@@ -243,7 +245,13 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       ];
     },
     register: async (name, source) => {
-      if (source && owner(source)) throw new Error("이미 연결된 소스예요.");
+      const kept = source && owner(source);
+      if (kept?.subscribed) throw new Error("이미 연결된 소스예요.");
+      if (kept) {
+        Object.assign(kept, { name, subscribed: true });
+        scan(kept, true);
+        return summary(kept);
+      }
       const channel: ChannelDetail = {
         id: "new-" + channels.length,
         name,
@@ -255,6 +263,9 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       channels.push(channel);
       if (source) scan(channel, true);
       return summary(channel);
+    },
+    remove: async (id) => {
+      find(id).subscribed = false;
     },
     rename: async (id, name) => {
       const channel = find(id);

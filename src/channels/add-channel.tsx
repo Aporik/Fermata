@@ -41,7 +41,8 @@ export function createAddChannel(options: {
 
   function pick(result: ChannelLookupDto | undefined) {
     setFound(result);
-    setName(result?.name ?? "");
+    // One that is kept goes on under the name that the person knows it by.
+    setName(result?.owner?.name ?? result?.name ?? "");
     setProblem(undefined);
   }
 

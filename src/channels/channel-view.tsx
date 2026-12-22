@@ -9,6 +9,7 @@ import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
+import { confirm } from "../ui/components/dialog";
 import { ChannelPlaylists } from "./channel-playlists";
 import { PostsTab } from "../posts/posts-tab";
 import { LineTabs } from "../ui/components/line-tabs";
@@ -64,6 +65,24 @@ export function ChannelView(props: {
     void task.catch((error) => setProblem(String(error)));
   }
   const refresh = () => run(props.source.refresh(props.channel.id, false));
+  async function register() {
+    const { id, name, sources } = props.channel;
+    // The channel of an uploader goes by its ID until it is registered.
+    const found = name === sources[0].id ? await props.source.find(name) : [];
+    await props.source.register(found[0]?.name ?? name, sources[0]);
+    visit(id);
+  }
+  async function remove() {
+    const { id, name } = props.channel;
+    const agreed = await confirm({
+      title: `${name} 채널을 등록 해제할까요?`,
+      description: "새 영상을 더 찾지 않고, 이 채널의 자동 다운로드 규칙과 그 대기열을 지워요.",
+      detail: "저장한 파일과 기록은 그대로 남아요.",
+      confirmLabel: "등록 해제",
+      danger: true,
+    });
+    if (agreed) run(props.source.remove(id).then(() => visit(id)));
+  }
   return (
     <div class={styles.view}>
       <ChannelHeader
@@ -91,13 +110,18 @@ export function ChannelView(props: {
                 </ul>
               </Popover>
               <span>·</span>
-              <span>{props.channel.subscribed ? "구독 중" : "미구독"}</span>
+              <span>{props.channel.subscribed ? "구독 중" : "미등록"}</span>
             </Show>
           </>
         }
         actions={
           <>
             <Show when={linked()}>
+              <Show when={!props.channel.subscribed}>
+                <Button variant="primary" icon="add" onClick={() => run(register())}>
+                  채널 등록
+                </Button>
+              </Show>
               <Button
                 icon="refresh"
                 disabled={active()}
@@ -134,6 +158,11 @@ export function ChannelView(props: {
               >
                 {props.automation ? "자동 갱신 끄기" : "자동 갱신 켜기"}
               </MenuItem>
+              <Show when={linked() && props.channel.subscribed}>
+                <MenuItem icon="close" onSelect={() => void remove()}>
+                  채널 등록 해제
+                </MenuItem>
+              </Show>
             </Menu>
           </>
         }

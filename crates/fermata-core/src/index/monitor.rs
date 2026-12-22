@@ -85,6 +85,39 @@ impl Workspace {
         Ok(())
     }
 
+    /// Forgets what the scans and polls of `source` reached, and watches it from `at`.
+    pub(crate) fn restart_source(&mut self, source: &SourceId, at: Timestamp) -> Result<()> {
+        let key = [provider_key(source.provider), &source.id];
+        for table in ["scanned_sources", "watched_sources"] {
+            self.db.execute(
+                &format!("DELETE FROM {table} WHERE provider = ?1 AND source_id = ?2"),
+                key,
+            )?;
+        }
+        self.watch_source(source, at)
+    }
+
+    /// Ends the subscription of `channel`, whose sources are `sources`, with its rules, its
+    /// batches, and what waits for them.
+    pub(crate) fn unfollow(&mut self, channel: ChannelId, sources: &[SourceId]) -> Result<()> {
+        self.unsubscribe(channel)?;
+        let channel = channel.to_string();
+        for table in ["rules", "batches"] {
+            self.db.execute(
+                &format!("DELETE FROM {table} WHERE channel = ?1"),
+                [&channel],
+            )?;
+        }
+        self.db.execute(
+            "UPDATE discoveries SET pending = 0 WHERE channel = ?1",
+            [&channel],
+        )?;
+        for source in sources {
+            self.clear_posts_one_time(source)?;
+        }
+        Ok(())
+    }
+
     /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
     /// state follows the last listing that shows one. An item that becomes new while automation
     /// is on waits for [`crate::rules::apply`].

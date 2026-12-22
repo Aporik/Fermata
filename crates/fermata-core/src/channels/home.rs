@@ -78,9 +78,21 @@ impl From<Broadcast> for Airing {
 
 /// Items that the last tab listing showing them showed as live or upcoming.
 pub fn airings(workspace: &Workspace) -> index::Result<HashMap<ItemId, Airing>> {
-    Ok((workspace.discoveries()?.into_iter())
+    Ok(aired(&followed(workspace)?))
+}
+
+fn aired(discoveries: &[Discovery]) -> HashMap<ItemId, Airing> {
+    (discoveries.iter())
         .filter_map(|discovery| Some((discovery.item, discovery.broadcast?.into())))
-        .collect())
+        .collect()
+}
+
+/// The discoveries of subscribed channels. Nothing keeps up those of a removed one.
+fn followed(workspace: &Workspace) -> index::Result<Vec<Discovery>> {
+    let subscribed = workspace.subscribed_channels()?;
+    let mut discoveries = workspace.discoveries()?;
+    discoveries.retain(|discovery| subscribed.contains(&discovery.channel));
+    Ok(discoveries)
 }
 
 pub fn home(archive: &Archive, workspace: &Workspace) -> Result<Home, ChannelError> {
@@ -132,14 +144,12 @@ struct Lists<'a> {
 
 impl<'a> Lists<'a> {
     fn read(archive: &'a Archive, workspace: &Workspace) -> index::Result<Self> {
-        let discoveries = workspace.discoveries()?;
+        let discoveries = followed(workspace)?;
         Ok(Self {
             archive,
             facts: workspace.item_facts()?,
             infos: workspace.info_tabs()?,
-            airings: (discoveries.iter())
-                .filter_map(|discovery| Some((discovery.item, discovery.broadcast?.into())))
-                .collect(),
+            airings: aired(&discoveries),
             discoveries,
             listed: HashMap::new(),
         })
@@ -288,6 +298,9 @@ mod tests {
                 vec![SourceId::youtube("UC0123456789abcdefghij_-")],
             );
             let _saved = archive.create_channel(&channel, &mut workspace).unwrap();
+            workspace
+                .subscribe(channel.id(), at("10T00:00:00"))
+                .unwrap();
             Self {
                 archive,
                 workspace,

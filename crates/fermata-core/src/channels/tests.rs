@@ -1,3 +1,5 @@
+mod removal;
+
 use super::*;
 use crate::archive::{Tab, TimeUnit};
 use crate::youtube::catalog::{Request, Scan, Transport, TransportError};

@@ -938,6 +938,7 @@ fn only_what_is_listed_as_live_is_on_air() {
         .channel_by_source(&SourceId::youtube("UC0123456789abcdefghij_-"))
         .unwrap();
     let at = Timestamp::UNIX_EPOCH;
+    fixture.workspace.subscribe(owner, at).unwrap();
     for (video, broadcast) in [
         ("aaaaaaaaaaa", Some(Broadcast::Live)),
         ("bbbbbbbbbbb", Some(Broadcast::Upcoming { scheduled: None })),

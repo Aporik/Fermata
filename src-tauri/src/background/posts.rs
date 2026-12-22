@@ -78,14 +78,16 @@ impl Runner {
         signed_in: &SignedIn,
     ) -> Work {
         let now = Timestamp::now();
+        let pending = match lock(&library.workspace).pending_posts_one_time() {
+            Ok(pending) => pending,
+            Err(error) => {
+                eprintln!("posts_batch: {error}");
+                return Work::Wait(Some(now + RETRY));
+            }
+        };
+        // Removing its channel ends a batch.
+        (self.one_time).take_if(|active| !pending.contains(&active.source));
         if self.one_time.is_none() {
-            let pending = match lock(&library.workspace).pending_posts_one_time() {
-                Ok(pending) => pending,
-                Err(error) => {
-                    eprintln!("posts_batch: {error}");
-                    return Work::Wait(Some(now + RETRY));
-                }
-            };
             for source in pending {
                 let owner = lock(&library.archive).catalog().channel_by_source(&source);
                 if let Some(owner) = owner {

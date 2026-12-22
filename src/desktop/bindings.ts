@@ -371,6 +371,8 @@ export const commands = {
 	provider: Provider,
 	id: string,
 } | null) => __TAURI_INVOKE<ChannelSummary>("register_channel", { name, source }),
+	/**  Stops collecting a channel, and keeps everything that Fermata has of it. */
+	removeChannel: (id: ChannelId) => __TAURI_INVOKE<null>("remove_channel", { id }),
 	renameChannel: (id: ChannelId, name: string) => __TAURI_INVOKE<ChannelSummary>("rename_channel", { id, name }),
 	linkChannelSource: (id: ChannelId, source: SourceId) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
 	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
@@ -822,7 +824,7 @@ export type ChannelLookupDto = {
 	/**  Rounded, as YouTube shows it. */
 	subscribers: number | null,
 	avatarDataUrl: string | null,
-	alreadyRegistered: ExistingOwnerDto | null,
+	owner: OwnerDto | null,
 };
 
 export type ChannelName = {
@@ -1179,11 +1181,6 @@ export type EntryId = number;
 export type EntryStatus = {
 	entry: EntryId,
 	status: ImportStatus,
-};
-
-export type ExistingOwnerDto = {
-	id: ChannelId,
-	name: string,
 };
 
 export type ExportMode = 
@@ -1657,6 +1654,15 @@ export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download
 export type Overview = {
 	sentences: string[],
 	topics: Topic[],
+};
+
+/**  The channel that a found one already belongs to. */
+export type OwnerDto = {
+	id: ChannelId,
+	/**  `null` when Fermata made the channel for an uploader and knows only its ID. */
+	name: string | null,
+	/**  One that is not can be registered again. */
+	registered: boolean,
 };
 
 export type PartDto = "video" | "audio" | "captions";

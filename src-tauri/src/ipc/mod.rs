@@ -119,6 +119,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             channels::posts::open_link,
             channels::find_youtube_channels,
             channels::register_channel,
+            channels::remove_channel,
             channels::rename_channel,
             channels::link_channel_source,
             channels::refresh_channel,

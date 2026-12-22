@@ -19,7 +19,9 @@ use specta::Type;
 use tauri::{State, ipc::Channel as Events};
 
 use crate::background::Background;
+use crate::live::{self, Recorder};
 use crate::media::{Library, Opened, lock};
+use crate::youtube::download::Downloads;
 pub use refresh::ChannelRuntime;
 use refresh::RefreshStatusDto;
 pub(crate) use refresh::{ScanEventDto, list_members};
@@ -33,14 +35,18 @@ pub struct ChannelLookupDto {
     /// Rounded, as YouTube shows it.
     subscribers: Option<u32>,
     avatar_data_url: Option<String>,
-    already_registered: Option<ExistingOwnerDto>,
+    owner: Option<OwnerDto>,
 }
 
+/// The channel that a found one already belongs to.
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct ExistingOwnerDto {
+pub struct OwnerDto {
     id: ChannelId,
-    name: String,
+    /// `null` when Fermata made the channel for an uploader and knows only its ID.
+    name: Option<String>,
+    /// One that is not can be registered again.
+    registered: bool,
 }
 
 fn count(n: usize) -> u32 {
@@ -142,7 +148,7 @@ pub async fn find_youtube_channels(
             .into_iter()
             .zip(avatars)
             .map(|(channel, avatar_data_url)| ChannelLookupDto {
-                already_registered: owner(&archive, &workspace, &channel.source),
+                owner: owner(&archive, &workspace, &channel.source),
                 name: channel.name,
                 source: channel.source,
                 handle: channel.handle,
@@ -173,21 +179,15 @@ fn avatars(found: &[ResolvedChannel]) -> Vec<Option<String>> {
     })
 }
 
-/// The channel that `source` already belongs to. One that only a playlist added can still be
-/// registered.
-fn owner(archive: &Archive, workspace: &Workspace, source: &SourceId) -> Option<ExistingOwnerDto> {
+fn owner(archive: &Archive, workspace: &Workspace, source: &SourceId) -> Option<OwnerDto> {
     let catalog = archive.catalog();
     let id = catalog.channel_by_source(source)?;
-    if channels::unnamed_uploader(archive, source, id)
-        && !workspace.is_subscribed(id).unwrap_or(true)
-    {
-        return None;
-    }
-    let name = catalog
-        .channels
-        .get(&id)
-        .map_or_else(|| id.to_string(), |entry| entry.record.name.clone());
-    Some(ExistingOwnerDto { id, name })
+    let name = &catalog.channels.get(&id)?.record.name;
+    Some(OwnerDto {
+        id,
+        name: (*name != source.id).then(|| name.clone()),
+        registered: workspace.is_subscribed(id).unwrap_or(true),
+    })
 }
 
 fn change(
@@ -219,11 +219,46 @@ pub async fn register_channel(
             });
         };
         let summary = change(&library, |a, w| {
-            channels::register_youtube_channel(a, w, source.clone(), &name, channels::now())
+            channels::register_youtube_channel(a, w, source, &name, channels::now())
         })?;
-        runtime.spawn_channel_scan(library, summary.id, vec![source], true);
+        runtime.spawn_first_scan(library, summary.id, summary.sources.clone());
         background.wake();
         Ok(summary)
+    })
+    .await
+    .map_err(error)?
+}
+
+/// Stops collecting a channel, and keeps everything that Fermata has of it.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_channel(
+    id: ChannelId,
+    opened: State<'_, Opened>,
+    runtime: State<'_, Arc<ChannelRuntime>>,
+    background: State<'_, Arc<Background>>,
+    downloads: State<'_, Arc<Downloads>>,
+    recorder: State<'_, Arc<Recorder>>,
+) -> Result<(), String> {
+    let library = opened.inner().clone()?;
+    let (runtime, background) = (runtime.inner().clone(), background.inner().clone());
+    let (downloads, recorder) = (downloads.inner().clone(), recorder.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let cancelled = {
+            let archive = lock(&library.archive);
+            let mut workspace = lock(&library.workspace);
+            let removed = channels::remove_channel(&archive, &mut workspace, id).map_err(error)?;
+            for item in removed.recordings {
+                live::cancel(&workspace, &recorder, item).map_err(error)?;
+            }
+            removed.cancelled
+        };
+        runtime.stop(id);
+        background.wake();
+        for job in cancelled {
+            downloads.ended(&library, job);
+        }
+        Ok(())
     })
     .await
     .map_err(error)?
@@ -264,7 +299,17 @@ pub async fn link_channel_source(
             channels::link_youtube_source(a, w, id, source.clone(), channels::now())?;
             Ok(id)
         })?;
-        runtime.spawn_channel_scan(library, id, vec![source], true);
+        // A removed channel comes back with its earlier sources, which start over too.
+        let unscanned = {
+            let workspace = lock(&library.workspace);
+            (summary.sources.iter())
+                .filter(|known| {
+                    **known == source || !workspace.is_source_scanned(known).unwrap_or(true)
+                })
+                .cloned()
+                .collect()
+        };
+        runtime.spawn_first_scan(library, id, unscanned);
         background.wake();
         Ok(summary)
     })

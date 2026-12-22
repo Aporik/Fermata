@@ -96,6 +96,9 @@ const channels: ChannelsSource = {
   },
   find: commands.findYoutubeChannels,
   register: commands.registerChannel,
+  remove: async (id) => {
+    await commands.removeChannel(id);
+  },
   rename: commands.renameChannel,
   linkSource: commands.linkChannelSource,
   refresh: async (id, full) => {
