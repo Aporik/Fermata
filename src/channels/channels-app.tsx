@@ -43,11 +43,10 @@ import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText, toastError } from "../ui/components/error-text";
 import { Page, Panel } from "../ui/layout/panel";
-import { NavItem, NavNotice, NavSection, Shell } from "../ui/layout/shell";
+import { NavItem, NavNotice, NavSection, NavSkeleton, Shell } from "../ui/layout/shell";
 import { createDeletion } from "../videos/deletion";
 import { createHidden } from "../videos/hidden";
 import { Videos, type VideoActions } from "../videos/video-actions";
-import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
@@ -62,9 +61,9 @@ import { PlaylistScreen } from "../playlists/playlist-screen";
 import { PlaylistsScreen } from "../playlists/playlists-screen";
 import { ShortsScreen } from "../shorts/shorts-screen";
 import { SongScreen } from "../songs/song-screen";
-import { ChannelsList } from "./channels-list";
+import { ChannelsList, ChannelsSkeleton } from "./channels-list";
 import { ChannelAvatars } from "./channel-avatar";
-import { ChannelView } from "./channel-view";
+import { ChannelSkeleton, ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
 import { routeFromHash, type Route } from "./route";
 import { createScans } from "./scans";
@@ -387,7 +386,7 @@ export function ChannelsApp(props: {
         lists={
           <NavSection label="채널" href="#channels">
             <Errored fallback={() => null}>
-              <Loading fallback={null}>
+              <Loading fallback={<NavSkeleton label="채널 불러오는 중" />}>
                 <For
                   each={allChannels() ? list() : list().slice(0, NAV_CHANNELS)}
                   keyed={(channel) => channel.id}
@@ -529,7 +528,22 @@ export function ChannelsApp(props: {
                   </Alert>
                 )}
               >
-                <Loading on={current()} fallback={<VideoGridSkeleton label="채널 불러오는 중" />}>
+                <Loading
+                  on={current()}
+                  fallback={
+                    <Show when={current()} keyed fallback={<ChannelsSkeleton onAdd={add} />}>
+                      {(id) => (
+                        <Loading fallback={<ChannelSkeleton id={id} tab={channelTab()} />}>
+                          <ChannelSkeleton
+                            id={id}
+                            tab={channelTab()}
+                            known={list().find((channel) => channel.id === id)}
+                          />
+                        </Loading>
+                      )}
+                    </Show>
+                  }
+                >
                   <Show
                     when={current()}
                     keyed

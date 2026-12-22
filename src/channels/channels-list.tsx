@@ -1,8 +1,11 @@
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, Repeat, Show } from "solid-js";
 import type { ChannelSummary } from "../desktop/bindings";
+import { AvatarPlace } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { ChannelAvatar } from "./channel-avatar";
 import type { Scan } from "./source";
@@ -20,21 +23,20 @@ export function ChannelsList(props: {
   const registered = createMemo(() => props.channels.filter(isRegistered));
   /** Kept for their files alone, such as the uploader of a video saved by its address. */
   const kept = createMemo(() => props.channels.filter((channel) => !isRegistered(channel)));
-  const add = (size?: "sm") => (
-    <Button variant="primary" size={size} icon="add" onClick={() => props.onAdd()}>
-      채널 추가
-    </Button>
-  );
   return (
     <Show
       when={props.channels.length}
       fallback={
-        <Empty title="등록한 채널이 없어요" icon="people" action={add()}>
+        <Empty
+          title="등록한 채널이 없어요"
+          icon="people"
+          action={<AddButton onAdd={props.onAdd} />}
+        >
           YouTube 채널이나 로컬 채널을 추가해 보세요.
         </Empty>
       }
     >
-      <PageTitle action={add("sm")}>채널</PageTitle>
+      <PageTitle action={<AddButton size="sm" onAdd={props.onAdd} />}>채널</PageTitle>
       <Section
         title="등록 채널"
         channels={registered()}
@@ -48,6 +50,14 @@ export function ChannelsList(props: {
         automation={props.automation}
       />
     </Show>
+  );
+}
+
+function AddButton(props: { size?: "sm"; onAdd: () => void }) {
+  return (
+    <Button variant="primary" size={props.size} icon="add" onClick={() => props.onAdd()}>
+      채널 추가
+    </Button>
   );
 }
 
@@ -88,5 +98,34 @@ function Section(props: {
         </ul>
       </section>
     </Show>
+  );
+}
+
+/** Holds the place of a `ChannelsList` while it is read. */
+export function ChannelsSkeleton(props: { onAdd: () => void }) {
+  return (
+    <>
+      <PageTitle action={<AddButton size="sm" onAdd={props.onAdd} />}>채널</PageTitle>
+      <section class={styles.section}>
+        <SectionHead>등록 채널</SectionHead>
+        <div class={[styles.grid, skeleton.place]} role="status" aria-label="채널 불러오는 중">
+          <Repeat count={6}>
+            {() => (
+              <div class={styles.card} aria-hidden="true">
+                <AvatarPlace size="lg" />
+                <div class={styles.text}>
+                  <h2>
+                    <Bar width="60%" />
+                  </h2>
+                  <p>
+                    <Bar width="80%" />
+                  </p>
+                </div>
+              </div>
+            )}
+          </Repeat>
+        </div>
+      </section>
+    </>
   );
 }

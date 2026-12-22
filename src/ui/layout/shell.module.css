@@ -135,6 +135,11 @@
   }
 }
 
+.places {
+  display: grid;
+  gap: 2px;
+}
+
 .lead {
   display: grid;
   place-items: center;
@@ -168,6 +173,7 @@
 }
 
 .live {
+  composes: breathe from "../components/skeleton.module.css";
   flex: none;
   width: 7px;
   height: 7px;

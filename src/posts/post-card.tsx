@@ -1,14 +1,17 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, flush, For, Match, Show, Switch } from "solid-js";
+import { createMemo, createSignal, flush, For, Match, Repeat, Show, Switch } from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
 import { fail } from "../organize/organizer";
 import { libraryPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
+import { AvatarPlace } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { Menu, MenuGroup, MenuItem, MenuRadio } from "../ui/components/menu";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { Tooltip } from "../ui/components/tooltip";
 import { formatVotes } from "../ui/format";
 import type { PostsSource } from "./source";
@@ -366,20 +369,24 @@ function PostImage(props: { file: string | null; files: Files }) {
 /** Holds the places of posts while a first load runs. */
 export function PostsSkeleton(props: { label: string }) {
   return (
-    <ul class={styles.posts} role="status" aria-label={props.label}>
-      <For each={Array.from({ length: 3 })}>
+    <div class={[styles.posts, skeleton.place]} role="status" aria-label={props.label}>
+      <Repeat count={3}>
         {() => (
-          <li class={[styles.post, styles.skeleton]}>
-            <span class={styles.skeletonAvatar} />
-            <div class={styles.skeletonLines}>
-              <span />
-              <span />
-              <span />
+          <div class={styles.post} aria-hidden="true">
+            <AvatarPlace size="md" />
+            <div class={styles.body}>
+              <div class={styles.head}>
+                <Bar width="30%" />
+              </div>
+              <div class={styles.text}>
+                <Bar width="90%" />
+                <Bar width="55%" />
+              </div>
             </div>
-          </li>
+          </div>
         )}
-      </For>
-    </ul>
+      </Repeat>
+    </div>
   );
 }
 

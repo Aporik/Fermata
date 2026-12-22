@@ -3,15 +3,16 @@ import type { ChannelId, ChannelStats } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { SingingTiles } from "../songs/facts";
 import { playSong } from "../songs/play";
-import { ArtistRanks, SongRankRow, SongRanks } from "../songs/ranks";
+import { ArtistRanks, RanksSkeleton, SongRankRow, SongRanks } from "../songs/ranks";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
+import { Bar } from "../ui/components/skeleton";
+import skeleton from "../ui/components/skeleton.module.css";
 import { createKept } from "../ui/layout/kept-scroll";
-import { ResultRowsSkeleton } from "../ui/layout/result-row";
 import styles from "./channel-stats.module.css";
 
 type List = "songs" | "artists";
@@ -35,10 +36,29 @@ export function ChannelStatsTab(props: { channel: ChannelId; library: LibrarySou
         </Alert>
       )}
     >
-      <Loading on={props.channel} fallback={<ResultRowsSkeleton label="통계 불러오는 중" />}>
+      <Loading on={props.channel} fallback={<StatsSkeleton />}>
         <Show when={stats()}>{(found) => <Stats stats={found()} library={props.library} />}</Show>
       </Loading>
     </Errored>
+  );
+}
+
+/** Either list of songs can come first, so its title waits with it. */
+export function StatsSkeleton() {
+  return (
+    <div class={styles.stats} role="status" aria-label="통계 불러오는 중">
+      <SingingTiles />
+      <section>
+        <div class={skeleton.place}>
+          <SectionHead>
+            <Bar width="96px" />
+          </SectionHead>
+        </div>
+        <div class={styles.trending}>
+          <RanksSkeleton />
+        </div>
+      </section>
+    </div>
   );
 }
 

@@ -42,7 +42,7 @@ export function ChannelPlaylists(props: {
         </Alert>
       )}
     >
-      <Loading fallback={<VideoGridSkeleton label="재생목록 불러오는 중" />}>
+      <Loading fallback={<VideoGridSkeleton label="재생목록 불러오는 중" stack />}>
         <Show
           when={listed().length > 0}
           fallback={
