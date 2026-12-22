@@ -59,6 +59,10 @@
   letter-spacing: -0.01em;
 }
 
+.account {
+  margin-top: 16px;
+}
+
 .foot {
   display: flex;
   align-items: center;

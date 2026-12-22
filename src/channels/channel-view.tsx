@@ -16,6 +16,7 @@ import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
+import { SettingsContext, toControl } from "../settings/target";
 import { confirm } from "../ui/components/dialog";
 import { ChannelPlaylists } from "./channel-playlists";
 import { PostsSkeleton } from "../posts/post-card";
@@ -55,6 +56,7 @@ export function ChannelView(props: {
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
   const avatars = useContext(ChannelAvatars);
+  const settings = useContext(SettingsContext);
   /** What a new condition starts from when the download dialog opens. */
   const [preset, setPreset] = createSignal<ConditionDto>();
   /** Counts closed download dialogs, which may have started saving posts. */
@@ -162,10 +164,10 @@ export function ChannelView(props: {
               </MenuItem>
               <MenuSeparator />
               <MenuItem
-                icon={props.automation ? "pause" : "play"}
-                onSelect={() => props.onAutomation()}
+                icon="settings"
+                onSelect={() => settings.open(toControl("setting-automation"))}
               >
-                {props.automation ? "자동 갱신 끄기" : "자동 갱신 켜기"}
+                자동 갱신 설정
               </MenuItem>
               <Show when={linked() && props.channel.subscribed}>
                 <MenuItem icon="close" onSelect={() => void remove()}>

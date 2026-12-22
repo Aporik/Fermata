@@ -65,7 +65,9 @@ export function createDeletion(options: {
 
   return {
     ask,
-    /** The items of the last deletion or undo, a new set with each. */
+    /** Tells that the media of `items` moved outside `ask`, as when Settings restores one. */
+    report,
+    /** The items whose media last went to the trash or came back, a new set with each change. */
     changed,
   };
 }

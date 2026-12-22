@@ -53,6 +53,8 @@ pub struct LanguageModel {
     #[specta(type = u32)]
     memory: u64,
     recommended: bool,
+    /// Its file is here, so choosing it downloads nothing.
+    installed: bool,
     /// The GPU's own memory it needs and this PC lacks, in bytes. Null where it runs.
     #[specta(type = Option<u32>)]
     lacks: Option<u64>,
@@ -77,6 +79,7 @@ fn models(choice: &ModelChoice) -> LanguageModels {
                 size: entry.pin.size,
                 memory: entry.memory,
                 recommended: entry == overview.recommended,
+                installed: overview.installed.contains(&entry),
                 lacks: entry.lacks(overview.pc),
             })
             .collect(),

@@ -11,7 +11,7 @@ A person picks a folder or files, reviews what Fermata found, and saves it into 
 
 ## How to get to it (user POV)
 
-- Choose `설정` in the sidebar, then `가져오기` beside `파일 가져오기`.
+- Choose `설정` in the sidebar, then `일반`, then `가져오기` beside `파일 가져오기`.
 - On the import screen, choose `폴더 선택` or `파일 선택`.
 
 ## Driving it with app.mjs
@@ -20,7 +20,7 @@ Preconditions:
 
 - The Archive is empty. `app files $RUN .mkv` prints `no files`.
 
-- **Open.** `app ui $RUN click "getByRole('link', { name: '설정' })"`, then `app ui $RUN click "getByRole('button', { name: '가져오기', exact: true })"`. `app see $RUN "동영상과 오디오 가져오기"` finds the heading.
+- **Open.** `app ui $RUN click "getByRole('button', { name: '설정' })"`, which opens `다운로드 엔진` because an offline run has no yt-dlp. `app ui $RUN click "getByRole('tab', { name: '일반' })"`, then `app ui $RUN click "getByRole('button', { name: '가져오기', exact: true })"`. `app see $RUN "동영상과 오디오 가져오기"` finds the heading.
 - **Pick the folder.** `app pick $RUN`, then `app ui $RUN click "getByRole('button', { name: '폴더 선택' })"`. `app see $RUN "새로 저장 2 · 기존 연결 0 · 건너뜀 0"` finds the count.
 - **Prove the review.** `app prove $RUN import-review`. Both videos stand under `검증 채널` with 3 related files each.
 - **Save.** `app ui $RUN click "getByRole('button', { name: '2개 가져오기' })"`. `app see $RUN "저장 완료 2"` finds the result.

@@ -1,0 +1,81 @@
+.group {
+  display: grid;
+  /* A long name ends in an ellipsis instead of widening its row. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+
+  & + & {
+    margin-top: 28px;
+  }
+}
+
+.title {
+  font-size: var(--text-section);
+  font-weight: 600;
+}
+
+.box {
+  /* Clips the hover fills without holding what sticks inside. */
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 58px;
+  padding: 9px 16px;
+
+  & + & {
+    border-top: 1px solid var(--border);
+  }
+
+  &[data-press] {
+    flex-wrap: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--hover);
+    }
+  }
+}
+
+.words {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 200px;
+  gap: 1px;
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-weight: 500;
+}
+
+.note {
+  max-width: 64ch;
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.below {
+  flex-basis: 100%;
+}

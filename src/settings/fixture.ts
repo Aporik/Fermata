@@ -3,16 +3,47 @@ import type { YtDlpSource } from "./source";
 
 const nightly = "2026.12.14.235905";
 
-/** Pretends to update the bundled yt-dlp to a nightly, with an earlier one to roll back to. */
-export function ytDlpFixture(): YtDlpSource {
-  let emit: (status: YtDlpStatus) => void = () => {};
-  let status: YtDlpStatus = {
+const failed: YtDlpStatus["lastCheck"] = {
+  at: new Date().toISOString(),
+  outcome: { kind: "failed", failure: "network", detail: "dns error" },
+};
+
+/** How the preview's yt-dlp starts. */
+const starts = {
+  updated: {
     channel: "nightly",
     current: { version: nightly, downloaded: true },
     previous: "2026.12.12",
     checking: false,
     lastCheck: { at: new Date().toISOString(), outcome: { kind: "upToDate" } },
-  };
+  },
+  failed: {
+    channel: "nightly",
+    current: { version: nightly, downloaded: true },
+    previous: null,
+    checking: false,
+    lastCheck: failed,
+  },
+  missing: {
+    channel: "nightly",
+    current: null,
+    previous: null,
+    checking: false,
+    lastCheck: failed,
+  },
+  bundled: {
+    channel: "bundled",
+    current: { version: "2026.10.22", downloaded: false },
+    previous: null,
+    checking: false,
+    lastCheck: null,
+  },
+} satisfies Record<string, YtDlpStatus>;
+
+/** Pretends to update the bundled yt-dlp to a nightly, with an earlier one to roll back to. */
+export function ytDlpFixture(start: keyof typeof starts = "updated"): YtDlpSource {
+  let emit: (status: YtDlpStatus) => void = () => {};
+  let status: YtDlpStatus = starts[start];
   const update = (next: Partial<YtDlpStatus>) => {
     status = { ...status, ...next };
     emit(status);
@@ -24,6 +55,15 @@ export function ytDlpFixture(): YtDlpSource {
     check: async () => {
       update({ checking: true });
       await wait();
+      if (!status.current)
+        return update({
+          checking: false,
+          current: { version: nightly, downloaded: true },
+          lastCheck: {
+            at: new Date().toISOString(),
+            outcome: { kind: "updated", tag: nightly },
+          },
+        });
       return update({
         checking: false,
         lastCheck: {

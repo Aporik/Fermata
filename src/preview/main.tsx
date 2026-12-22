@@ -43,6 +43,8 @@ const search = new URLSearchParams(location.search);
 const variant = search.get("variant") ?? "channels";
 const delay = Number(search.get("delay"));
 const theme = search.get("theme");
+/** What is wrong or set in the app, such as `?state=expired,tool-missing`. */
+const states = new Set(search.get("state")?.split(","));
 if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
 
 let maximized = false;
@@ -68,14 +70,56 @@ mount(() => (
 function Preview() {
   if (variant === "components") return <Gallery />;
   const found = channelFixtures[variant]?.();
+  if (states.has("automation")) void found?.channels.setAutomation(true);
   const fixture = found && slow(found, delay);
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   // Such as `?variant=downloads&scene=failure#downloads`.
   const work = variant === "downloads" ? workFixture(search.get("scene")) : undefined;
-  const downloads = slow(work?.downloads ?? downloadsFixture(), delay);
-  const ytDlpSource = slow(ytDlpFixture(), delay);
-  const account = slow(accountFixture(), delay);
-  const live = slow(work?.live ?? liveFixture(), delay);
+  const downloads = slow(
+    work?.downloads ??
+      downloadsFixture({
+        blocked: states.has("blocked"),
+        modelsFail: states.has("models-fail"),
+        gpuLost: states.has("gpu-lost"),
+      }),
+    delay,
+  );
+  const ytDlpSource = slow(
+    ytDlpFixture(
+      states.has("tool-missing")
+        ? "missing"
+        : states.has("tool-failed")
+          ? "failed"
+          : states.has("tool-bundled")
+            ? "bundled"
+            : "updated",
+    ),
+    delay,
+  );
+  const account = slow(
+    accountFixture(
+      states.has("expired")
+        ? { status: "expired", source: "profile" }
+        : states.has("signed-in")
+          ? { status: "signedIn", source: "profile" }
+          : undefined,
+      states.has("account-fails"),
+    ),
+    delay,
+  );
+  const live = slow(
+    work?.live ??
+      liveFixture(
+        states.has("trash-none")
+          ? "none"
+          : states.has("trash-many")
+            ? "many"
+            : states.has("trash-fails")
+              ? "fails"
+              : "some",
+      ),
+    delay,
+  );
   const library = slow({ ...libraryFixtures.library(), ...work?.library }, delay);
   const organize = slow(
     work?.organize ??

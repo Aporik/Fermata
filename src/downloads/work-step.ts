@@ -1,4 +1,3 @@
-import type { SettingsSection } from "../channels/route";
 import type {
   ApiProblem,
   DetectionFailure,
@@ -12,6 +11,7 @@ import type {
   VersionId,
 } from "../desktop/bindings";
 import { bytes } from "../import/format";
+import type { ControlId } from "../settings/target";
 import { describeRecording, recordingDetail, recordingStatus } from "../live/describe";
 import type { IconName } from "../ui/components/icon";
 import type { Status } from "../ui/components/status";
@@ -65,14 +65,17 @@ interface Meter {
   pace?: { part: string; done: number; total: number };
 }
 
+/** The control in Settings that solves a problem. */
+export type Fix = Extract<ControlId, "setting-sign-in" | "setting-summary-model" | "setting-tool">;
+
 type State =
   /** Still in the queue, and goes on by itself once the person fixed it. */
-  | { phase: "problem"; state: "blocked"; reason: string; fix: SettingsSection; stop: Stop }
+  | { phase: "problem"; state: "blocked"; reason: string; fix: Fix; stop: Stop }
   | {
       phase: "problem";
       state: "failed";
       reason: string;
-      fix?: SettingsSection;
+      fix?: Fix;
       /** Missing where another attempt cannot help. */
       again?: Again;
     }
@@ -112,10 +115,10 @@ const hopeless = new Set<FailureReason>([
 ]);
 
 /** Where the settings fix a failed save. */
-const fixes: Partial<Record<FailureReason, SettingsSection>> = {
-  signInRequired: "account",
-  expired: "account",
-  outdated: "yt-dlp",
+const fixes: Partial<Record<FailureReason, Fix>> = {
+  signInRequired: "setting-sign-in",
+  expired: "setting-sign-in",
+  outdated: "setting-tool",
 };
 
 /** API problems that pass on their own, so nothing in the settings fixes them. */
@@ -187,7 +190,7 @@ const cancelledStep = (kind: Kind, again: Again, at?: number): WorkStep => ({
 
 const failedStep = (
   kind: Kind,
-  why: { reason: string; detail?: string; fix?: SettingsSection; again?: Again },
+  why: { reason: string; detail?: string; fix?: Fix; again?: Again },
 ): WorkStep => ({
   kind,
   status: "failed",
@@ -334,7 +337,7 @@ export function downloadStep(
         phase: "problem",
         state: "blocked",
         reason: blockedCause(status.reason),
-        fix: "account",
+        fix: "setting-sign-in",
         stop: cancel,
       };
     case "downloading":
@@ -485,7 +488,7 @@ export function summaryStep({ item, regenerate, stage }: SummaryJob): WorkStep {
       const { failure, problem } = stage;
       return failedStep(kind, {
         reason: problem ? apiProblems[problem] : analysisFailures[failure],
-        fix: problem && !passing.has(problem) ? "summary" : undefined,
+        fix: problem && !passing.has(problem) ? "setting-summary-model" : undefined,
         again,
       });
     }

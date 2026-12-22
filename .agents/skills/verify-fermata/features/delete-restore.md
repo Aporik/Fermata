@@ -24,7 +24,7 @@ Preconditions:
 - **Delete.** `app ui $RUN click "getByRole('alertdialog').getByRole('button', { name: '삭제' })"`. `app see $RUN "1개를 삭제했어요."` finds the notice, and `app files $RUN .mkv` lists one file under `trash` and one under `channels`.
 - **Undo.** `app ui $RUN click "getByRole('button', { name: '되돌리기' })"`. `app gone $RUN "되돌리기"` passes once the notice closes, and `app files $RUN .mkv` lists 2 files under `channels`.
 - **Delete again.** `app ui $RUN click "getByRole('toolbar', { name: '영상 도구' }).getByRole('button', { name: '영상 메뉴' })"`, `app ui $RUN click "getByRole('menuitem', { name: '삭제', exact: true })"`, then `app ui $RUN click "getByRole('alertdialog').getByRole('button', { name: '삭제' })"`. `app see $RUN "1개를 삭제했어요."` finds the notice.
-- **Restore.** `app ui $RUN click "getByRole('link', { name: '설정' })"`. `app see $RUN "직접 삭제했어요"` finds the trash entry. `app prove $RUN delete-trash`, then `app ui $RUN click "getByRole('button', { name: '복원' })"`. `app see $RUN "휴지통이 비어 있어요"` finds the empty trash.
+- **Restore.** `app ui $RUN press Control+Comma`, then `app ui $RUN click "getByRole('tab', { name: '휴지통' })"`. `app see $RUN "직접 삭제했어요"` finds the trash entry. `app prove $RUN delete-trash`, then `app ui $RUN click "getByRole('button', { name: '복원' })"`. `app see $RUN "휴지통이 비어 있어요"` finds the empty trash.
 - **Check the files.** `app files $RUN .mkv` lists 2 files under `channels`, with the same sizes as before.
 
 ## Gotchas

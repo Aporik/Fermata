@@ -3,8 +3,11 @@ import skeleton from "./skeleton.module.css";
 import styles from "./switch.module.css";
 
 interface State {
+  id?: string;
   /** Read aloud. Leave it out inside a `label`. */
   label?: string;
+  /** The ID of what explains it. */
+  describedBy?: string;
   checked: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;
@@ -19,15 +22,12 @@ export function Switch(props: State & { label: string }) {
   );
 }
 
-/** Holds the place of a `Switch` whose state is still being read, so it shows neither on nor off. */
-export function SwitchPlace(props: { label: string }) {
+/** Holds the place of a switch whose state is still being read, so it shows neither on nor off. */
+export function SwitchPlace() {
   return (
-    <label class={styles.label}>
-      {props.label}
-      <span class={skeleton.place} role="status" aria-label="설정 불러오는 중">
-        <span class={[styles.switch, styles.place]} />
-      </span>
-    </label>
+    <span class={skeleton.place} role="status" aria-label="설정 불러오는 중">
+      <span class={[styles.switch, styles.place]} />
+    </span>
   );
 }
 
@@ -36,7 +36,9 @@ export function SwitchControl(props: State) {
   return (
     <BaseSwitch
       class={styles.switch}
+      id={props.id}
       aria-label={props.label}
+      aria-describedby={props.describedBy}
       checked={props.checked}
       disabled={props.disabled}
       onCheckedChange={(checked) => props.onChange(checked)}

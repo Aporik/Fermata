@@ -11,6 +11,7 @@ import {
   Show,
   useContext,
 } from "solid-js";
+import { createAccount } from "../account/account";
 import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { DownloadsScreen } from "../downloads/downloads-screen";
@@ -33,8 +34,10 @@ import { createLive } from "../live/live";
 import type { LiveSource } from "../live/source";
 import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
-import { SettingsScreen } from "../settings/settings-screen";
+import { createProblems, problemBadge, problemWords } from "../settings/problems";
+import { SETTINGS_ENTRY, SettingsWindow } from "../settings/settings-window";
 import type { YtDlpSource } from "../settings/source";
+import { createSettings, type Settings, SettingsContext } from "../settings/target";
 import { createYtDlp } from "../settings/yt-dlp";
 import { CollectionScreen } from "../organize/collection-screen";
 import { NewCollectionDialog } from "../organize/new-collection";
@@ -248,12 +251,11 @@ export function ChannelsApp(props: {
     browse: (video) => props.channels.player.online.browse(video),
   };
   const ytDlp = createYtDlp({ source: () => props.ytDlpSource });
+  const account = createAccount(() => props.account);
+  const problems = createProblems({ account, downloads, ytDlp });
+  const settings = createSettings();
   const organizer = createOrganizer({ source: () => props.organize });
   const translation = createTranslation({ source: () => props.translation });
-  const settingsSection = createMemo(() => {
-    const page = route();
-    return page.kind === "settings" ? page.section : undefined;
-  });
   const shownCollection = createMemo(() => {
     const page = route();
     return page.kind === "collection" ? page.id : undefined;
@@ -298,6 +300,8 @@ export function ChannelsApp(props: {
     }
     function navigate() {
       const next = routeFromHash(location.hash, props.initialChannel);
+      // A playlist that moves on by itself has already changed what plays.
+      if (next.kind !== "play" || next.item !== watching()?.item) settings.close();
       arriveAt(next);
       setRoute(next);
       setRegistering(false);
@@ -324,14 +328,28 @@ export function ChannelsApp(props: {
   });
   const add = () => setRegistering(true);
   const relocate = () => void connection.relocate().catch(fail);
-  const toggleAutomation = () => {
-    void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail);
-  };
+  let savingAutomation = false;
+  /** Shows the change at once. One more waits until it is saved, so a failure returns to what is. */
+  async function saveAutomation(on: boolean) {
+    if (savingAutomation) return;
+    savingAutomation = true;
+    setAutomation(on);
+    try {
+      setAutomation(await props.channels.setAutomation(on));
+    } catch (error) {
+      setAutomation(!on);
+      fail(error);
+    } finally {
+      savingAutomation = false;
+    }
+  }
+  const toggleAutomation = () => void saveAutomation(!automation());
   return (
     <ItemActions
       source={props.downloads}
       organizer={organizer}
       translation={translation}
+      settings={settings}
       videos={videos}
       avatars={avatars}
     >
@@ -359,10 +377,16 @@ export function ChannelsApp(props: {
               </NavNotice>
             </Show>
             <NavItem
+              id={SETTINGS_ENTRY}
               label="설정"
               icon="settings"
-              href="#settings"
-              current={route().kind === "settings" || route().kind === "import"}
+              keys="Ctrl ,"
+              problem={problemBadge(problems())}
+              aria-haspopup="dialog"
+              onClick={() => {
+                const first = problems()[0];
+                settings.open(first && problemWords[first.kind].target);
+              }}
             />
           </>
         }
@@ -444,8 +468,7 @@ export function ChannelsApp(props: {
               channels={list()}
               downloads={downloads}
               live={live}
-              account={props.account}
-              ytDlp={ytDlp}
+              problems={problems()}
               automation={automationRead()}
               onAutomation={toggleAutomation}
               onAdd={add}
@@ -514,18 +537,6 @@ export function ChannelsApp(props: {
           <DownloadsScreen
             work={work}
             thumbnailUrl={(video) => props.library.thumbnailUrl(video)}
-          />
-        </Show>
-        <Show when={route().kind === "settings"}>
-          <SettingsScreen
-            section={settingsSection()}
-            downloads={props.downloads}
-            account={props.account}
-            importing={importActive()}
-            ytDlp={ytDlp}
-            trash={props.live}
-            onTrashChanged={mediaMoved}
-            openLogs={props.openLogs}
           />
         </Show>
         <Show when={route().kind === "channels" || route().kind === "channel"}>
@@ -621,6 +632,23 @@ export function ChannelsApp(props: {
         />
       </Show>
       <NewCollectionDialog organizer={organizer} />
+      <SettingsWindow
+        settings={settings}
+        problems={problems()}
+        account={account}
+        ytDlp={ytDlp}
+        downloads={props.downloads}
+        live={props.live}
+        onTrashChanged={deletion.report}
+        automation={automationRead()}
+        onAutomation={(on) => void saveAutomation(on)}
+        importing={importActive()}
+        onImport={() => {
+          settings.close();
+          location.hash = "import";
+        }}
+        openLogs={props.openLogs}
+      />
     </ItemActions>
   );
 }
@@ -629,6 +657,7 @@ function ItemActions(props: {
   source: DownloadsSource;
   organizer: Organizer;
   translation: Translation;
+  settings: Settings;
   videos: VideoActions;
   avatars: () => ReadonlyMap<ChannelId, string>;
   children: JSX.Element;
@@ -639,9 +668,11 @@ function ItemActions(props: {
       <Singing value={setRequest}>
         <Transcripts value={props.source}>
           <TranslationContext value={props.translation}>
-            <Videos value={props.videos}>
-              <ChannelAvatars value={props.avatars}>{props.children}</ChannelAvatars>
-            </Videos>
+            <SettingsContext value={props.settings}>
+              <Videos value={props.videos}>
+                <ChannelAvatars value={props.avatars}>{props.children}</ChannelAvatars>
+              </Videos>
+            </SettingsContext>
           </TranslationContext>
         </Transcripts>
         <Show when={request()} keyed>

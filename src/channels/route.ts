@@ -20,13 +20,6 @@ export const channelTabs = [
 
 export type ChannelTab = (typeof channelTabs)[number]["value"];
 
-/** The sections of the settings that another screen can lead to. */
-const settingsSections = ["account", "summary", "yt-dlp"] as const;
-
-export type SettingsSection = (typeof settingsSections)[number];
-
-export const settingsHref = (section: SettingsSection) => `#settings/${section}`;
-
 export function channelHref(id: ChannelId, tab: ChannelTab): string {
   return tab === "videos" ? `#channel/${id}` : `#channel/${id}/${tab}`;
 }
@@ -48,11 +41,6 @@ export type Route =
   | { kind: "playlists" }
   | { kind: "playlist"; id: PlaylistId }
   | { kind: "downloads" }
-  | {
-      kind: "settings";
-      /** Opens there instead of at the top. */
-      section?: SettingsSection;
-    }
   | {
       kind: "play";
       item: ItemId;
@@ -87,9 +75,6 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   const playlist = hash.match(/^#playlist\/([\w-]+)$/)?.[1];
   if (playlist) return { kind: "playlist", id: playlist };
   if (hash === "#downloads") return { kind: "downloads" };
-  if (hash === "#settings") return { kind: "settings" };
-  const section = settingsSections.find((section) => hash === settingsHref(section));
-  if (section) return { kind: "settings", section };
   if (hash === "#multiview") return { kind: "multiview" };
   if (hash === "#listen") return { kind: "listen" };
   const short = hash.match(/^#short\/([\w-]+)$/)?.[1];

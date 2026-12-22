@@ -37,6 +37,7 @@ import { NameForm } from "../ui/components/name-form";
 import { Progress } from "../ui/components/progress";
 import { GlassTabs, Segmented } from "../ui/components/segmented";
 import { Select } from "../ui/components/select";
+import { SettingBox, SettingRow, SwitchRow } from "../ui/components/setting-row";
 import { Slider } from "../ui/components/slider";
 import { SuggestField } from "../ui/components/suggest-field";
 import { StatusChip, statuses, type Status } from "../ui/components/status";
@@ -348,6 +349,20 @@ export function Gallery() {
             {(tab) => <TabsPanel value={tab.value}>{tab.label} 내용</TabsPanel>}
           </For>
         </Tabs>
+      </Group>
+
+      <Group title="설정 행">
+        <SettingBox>
+          <SwitchRow
+            name="자동 보존"
+            note="새 영상을 저장해요."
+            checked={automatic()}
+            onChange={setAutomatic}
+          />
+          <SettingRow name="보관함" note="E:\보관함">
+            <Button size="sm">바꾸기</Button>
+          </SettingRow>
+        </SettingBox>
       </Group>
 
       <Group title="입력">

@@ -139,7 +139,7 @@ test("problems that the settings fix lead there, and passing ones do not", () =>
   });
   assert.deepEqual(
     entries.map(({ lead }) => lead.fix),
-    ["account", "yt-dlp", undefined, "summary", undefined],
+    ["setting-sign-in", "setting-tool", undefined, "setting-summary-model", undefined],
   );
 });
 

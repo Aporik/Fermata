@@ -86,21 +86,32 @@ function recordings(): RecordingDto[] {
 }
 
 /** Pretends to record and promote. Restoring moves only the record. */
-export function liveFixture(): LiveSource {
-  const list = discarded();
+export function liveFixture(trash: "some" | "none" | "many" | "fails" = "some"): LiveSource {
+  const list = trash === "none" ? [] : discarded();
+  if (trash === "many")
+    for (let n = 1; n <= 12; n++)
+      list.push({
+        item: `many-${n}`,
+        title: `${n}번째로 지운 방송 다시보기, 제목이 길어 한 줄에 다 들어가지 않는 영상`,
+        trash: [trashed(`many-${n}-own`, "requested", (n % 6) * day)],
+      });
+  let reads = 0;
   const sizes: Record<string, number> = { "5-rec": 2_140_000_000, "6-rec": 1_830_000_000 };
-  let orphan: TrashEntryDto | undefined = {
-    path: "trash/7f2c9a.mkv",
-    size: 120_000_000,
-    item: null,
-    title: null,
-    version: null,
-  };
+  let orphan: TrashEntryDto | undefined =
+    trash === "none"
+      ? undefined
+      : {
+          path: "trash/7f2c9a.mkv",
+          size: 120_000_000,
+          item: null,
+          title: null,
+          version: null,
+        };
   function entries(): TrashEntryDto[] {
     const discarded = list.flatMap((owner) =>
       owner.trash.map((version) => ({
         path: `trash/${version.version}.mkv`,
-        size: sizes[version.version] ?? null,
+        size: sizes[version.version] ?? 640_000_000,
         item: owner.item,
         title: owner.title,
         version,
@@ -124,6 +135,7 @@ export function liveFixture(): LiveSource {
     },
     timelines: async () => timelines(),
     trash: async () => {
+      if (trash === "fails" && reads++ % 2 === 0) throw new Error("Fixture failure (os error 5)");
       const all = entries();
       return { size: all.reduce((sum, entry) => sum + (entry.size ?? 0), 0), entries: all };
     },

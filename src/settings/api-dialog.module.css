@@ -1,0 +1,10 @@
+.form {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+/* Keeps apart from the actions that end the dialog. */
+.aside {
+  margin-inline-end: auto;
+}

@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, Errored, For, Loading, onSettled, Show } from "solid-js";
-import { AccountControls, createAccount } from "../account/account-controls";
+import { createSignal, For, onSettled, Show } from "solid-js";
+import { createAccount } from "../account/account";
+import { AccountControls } from "../account/account-controls";
 import type { AccountSource } from "../account/source";
 import { ChooseCollecting, createAddChannel, FindChannel } from "../channels/add-channel";
 import { createScans } from "../channels/scans";
@@ -85,28 +86,18 @@ function Foot(props: { onBack?: () => void; children: JSX.Element }) {
 
 function AccountStep(props: { source: AccountSource; onNext: () => void }) {
   const account = createAccount(() => props.source);
-  const Later = () => (
-    <Button variant="outline" onClick={() => props.onNext()}>
-      나중에
-    </Button>
-  );
   return (
     <>
       <div>
         <h1 class={styles.title}>YouTube 로그인</h1>
-        <AccountControls state={account} />
+        <div class={styles.account}>
+          <AccountControls account={account} />
+        </div>
       </div>
       <Foot>
-        {/* A status that cannot be read never keeps the person here. */}
-        <Errored fallback={<Later />}>
-          <Loading fallback={<Later />}>
-            <Show when={account.signedIn()} fallback={<Later />}>
-              <Button variant="primary" onClick={() => props.onNext()}>
-                다음
-              </Button>
-            </Show>
-          </Loading>
-        </Errored>
+        <Button variant={account.signedIn() ? "primary" : "outline"} onClick={() => props.onNext()}>
+          {account.signedIn() ? "다음" : "나중에"}
+        </Button>
       </Foot>
     </>
   );

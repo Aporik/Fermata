@@ -1,7 +1,7 @@
 import { For, Show, useContext } from "solid-js";
-import { settingsHref, type SettingsSection } from "../channels/route";
 import { libraryHref } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
+import { SettingsContext, toControl } from "../settings/target";
 import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
@@ -13,7 +13,7 @@ import { formatClock } from "../ui/format";
 import type { Target, Work } from "./create-work";
 import { Singing } from "./singing";
 import { endOf, type Entry } from "./work";
-import { kinds, type Kind, type WorkStep } from "./work-step";
+import { type Fix, kinds, type Kind, type WorkStep } from "./work-step";
 import styles from "./work-row.module.css";
 
 const retries: Record<Kind, string> = {
@@ -24,10 +24,10 @@ const retries: Record<Kind, string> = {
   summary: "다시 시도",
 };
 
-const places: Record<SettingsSection, string> = {
-  account: "로그인",
-  summary: "API 설정",
-  "yt-dlp": "yt-dlp 확인",
+const places: Record<Fix, string> = {
+  "setting-sign-in": "로그인",
+  "setting-summary-model": "API 설정",
+  "setting-tool": "yt-dlp 확인",
 };
 
 const go = (href: string) => {
@@ -124,6 +124,7 @@ export function SignInRow(props: {
   open: boolean;
   onToggle: () => void;
 }) {
+  const settings = useContext(SettingsContext);
   /** Why they wait, where that is the same for all. */
   const label = () => {
     const labels = new Set(props.entries.map(({ lead }) => lead.label));
@@ -159,7 +160,11 @@ export function SignInRow(props: {
           <StatusChip status="signInNeeded" label={label()} />
         </div>
         <div class={styles.actions}>
-          <Button size="sm" variant="primary" onClick={() => go(settingsHref("account"))}>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => settings.open(toControl("setting-sign-in"))}
+          >
             로그인
           </Button>
         </div>
@@ -349,6 +354,7 @@ const fixBeside = (problem: Problem) =>
   problem.state === "failed" && problem.again ? problem.fix : undefined;
 
 function Reason(props: { problem: Problem }) {
+  const settings = useContext(SettingsContext);
   return (
     <Show
       when={fixBeside(props.problem)}
@@ -359,10 +365,10 @@ function Reason(props: { problem: Problem }) {
       }
     >
       {(fix) => (
-        <a class={styles.fix} href={settingsHref(fix())}>
+        <button type="button" class={styles.fix} onClick={() => settings.open(toControl(fix()))}>
           {props.problem.reason}
           <Icon name="chevronRight" size={14} />
-        </a>
+        </button>
       )}
     </Show>
   );
@@ -380,6 +386,7 @@ function StepActions(props: {
   grouped?: boolean;
 }) {
   const sings = useContext(Singing);
+  const settings = useContext(SettingsContext);
   const step = () => props.target.step;
   const named = (label: string) => `${props.title} ${kinds[step().kind].label} ${label}`;
   const main = (): { label: string; run: () => void; primary?: boolean } | undefined => {
@@ -387,7 +394,11 @@ function StepActions(props: {
     if (now.phase === "problem" && now.state === "blocked")
       return props.grouped
         ? undefined
-        : { label: places[now.fix], run: () => go(settingsHref(now.fix)), primary: true };
+        : {
+            label: places[now.fix],
+            run: () => settings.open(toControl(now.fix)),
+            primary: true,
+          };
     if ((now.phase === "problem" || now.phase === "done") && "again" in now && now.again)
       return { label: retries[now.kind], run: () => props.work.again([props.target]) };
     const result = now.phase === "done" ? now.result : undefined;
