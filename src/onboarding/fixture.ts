@@ -103,5 +103,13 @@ export const onboardingFixtures: Record<string, () => ArchiveSource> = {
     }),
   "first-run-conflicts": () => fixture(conflicted),
   "first-run-leftovers": () => fixture({ ...opened, staging: { kind: "read", leftovers } }),
+  "first-run-staging": () =>
+    fixture({
+      ...opened,
+      staging: {
+        kind: "unreadable",
+        detail: "D:\\Fermata Archive\\staging: Access is denied. (os error 5)",
+      },
+    }),
   "archive-disconnected": () => fixture({ ...opened, connected: false, away: "noDrive" }),
 };

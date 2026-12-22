@@ -28,3 +28,21 @@ export function formatClock(totalSeconds: number) {
     ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
     : `${minutes}:${seconds}`;
 }
+
+const compact = new Intl.NumberFormat("ko-KR", { notation: "compact", maximumFractionDigits: 1 });
+
+/** A rounded count, such as `1.2천`. */
+export function formatCount(count: number) {
+  return compact.format(count);
+}
+
+const units = { "": 1, K: 1e3, M: 1e6, B: 1e9 };
+
+/** The total of a poll in Korean, from YouTube's text such as `1.2K votes`. Other text stays as is. */
+export function formatVotes(total: string) {
+  const found = /^(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)([KMB]?) votes?$/.exec(total.trim());
+  if (!found) return total;
+  const [, number, unit] = found;
+  const count = Number(number!.replaceAll(",", "")) * units[unit as keyof typeof units];
+  return `${formatCount(count)}표`;
+}

@@ -2,10 +2,27 @@
   margin-top: 24px;
 }
 
+/* One row per switch, with the switch at its end. */
 .switches {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+
+  > * {
+    min-height: 52px;
+    padding: 10px 16px;
+    border-radius: 0;
+  }
+
+  > * + * {
+    border-top: 1px solid var(--border);
+  }
+
+  > label {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
 }
 
 .note {
