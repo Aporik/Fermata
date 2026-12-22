@@ -422,11 +422,15 @@ function Library(props: {
       </SectionHead>
       <Show when={props.library.channels.length}>
         <details class={styles.library}>
-          <summary>아카이브의 채널 {props.library.channels.length}개</summary>
+          <summary>
+            <Icon name="chevronRight" size={14} />
+            아카이브의 채널 {props.library.channels.length}개
+          </summary>
           <For each={props.library.channels} keyed={(channel) => channel.id}>
             {(channel) => (
               <details class={styles.card} open={props.library.channels.length === 1}>
                 <summary>
+                  <Icon name="chevronRight" size={14} />
                   {channel().name} · {channel().items.length}개
                 </summary>
                 <ul>

@@ -58,9 +58,11 @@ export function ListenScreen(props: { source: PlayerSource }) {
       <Show
         when={queue()}
         fallback={
-          <Empty icon="music" title="재생할 노래가 없어요">
-            영상의 노래나 찾은 노래에서 노래 모드를 시작해요.
-          </Empty>
+          <div class={styles.empty}>
+            <Empty icon="music" title="재생할 노래가 없어요">
+              영상의 노래나 찾은 노래에서 노래 모드를 시작해요.
+            </Empty>
+          </div>
         }
       >
         {(state) => <Listening state={state()} source={props.source} />}
