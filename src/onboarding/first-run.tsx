@@ -26,6 +26,7 @@ import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
+import { ErrorText } from "../ui/components/error-text";
 import { Icon, type IconName } from "../ui/components/icon";
 import { detailOf, reasonOf, reasons } from "./cause";
 import { ArchiveConnected } from "./connection";
@@ -176,7 +177,7 @@ export function FirstRun(props: {
                 </Button>
               }
             >
-              {String(error())}
+              <ErrorText error={error()} />
             </Alert>
           </div>
         </Window>
@@ -249,7 +250,7 @@ export function FirstRun(props: {
                   {(message) => (
                     <div class={styles.banner}>
                       <Alert tone="danger" title="요청을 처리하지 못했어요">
-                        {message()}
+                        <ErrorText error={message()} />
                       </Alert>
                     </div>
                   )}
@@ -376,7 +377,7 @@ export function FirstRun(props: {
                   {(message) => (
                     <div class={styles.banner}>
                       <Alert tone="danger" title="요청을 처리하지 못했어요">
-                        {message()}
+                        <ErrorText error={message()} />
                       </Alert>
                     </div>
                   )}

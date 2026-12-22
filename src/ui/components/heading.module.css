@@ -12,6 +12,15 @@
   }
 }
 
+/* An error or a loading list right under the title. */
+.page + :is([role="alert"], [role="status"]) {
+  margin-top: 20px;
+}
+
+.section + [role="alert"] {
+  margin-top: 10px;
+}
+
 .parent {
   display: flex;
   align-items: center;

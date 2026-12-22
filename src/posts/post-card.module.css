@@ -85,8 +85,12 @@
   align-items: start;
   border-radius: var(--radius-panel);
 
+  /* The least holds the place of the controls on a picture that is still loading. */
   .image {
+    min-width: 96px;
+    min-height: 96px;
     max-height: 600px;
+    object-fit: contain;
   }
 
   .placeholder {
