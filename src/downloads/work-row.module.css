@@ -1,0 +1,260 @@
+.row {
+  /* Grows with the list, so a state never stands far from its title. */
+  --state: clamp(200px, 40cqi - 96px, 420px);
+
+  margin-inline: -8px;
+  scroll-margin-block: 16px;
+  border-radius: var(--radius-panel);
+
+  &:is(:hover, [data-open]) {
+    background: var(--hover);
+  }
+
+  /* The faint text falls under the contrast it needs on this background. */
+  &[data-open] {
+    --fg-3: var(--fg-2);
+  }
+}
+
+/* Every size of row ends in the same two columns, so states and buttons line up down the page. */
+.line,
+.step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) var(--state) 116px;
+  align-items: center;
+  gap: 16px;
+  padding: 8px;
+}
+
+.line[data-compact] {
+  padding-block: 6px;
+}
+
+.picture {
+  width: 96px;
+
+  [data-compact] > & {
+    width: 57px;
+  }
+}
+
+.tile {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+  color: var(--fg-2);
+  background: var(--active);
+}
+
+.text {
+  min-width: 0;
+
+  > h3 {
+    display: flex;
+  }
+}
+
+.title {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 22px;
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+
+.channel {
+  overflow: hidden;
+  min-width: 3em;
+  text-overflow: ellipsis;
+}
+
+.kind {
+  flex: none;
+
+  &::before {
+    content: "·";
+    margin-inline: 5px;
+  }
+}
+
+.toggle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 22px;
+  margin-inline-start: 8px;
+  padding-inline: 8px 4px;
+  border-radius: var(--radius-full);
+  color: var(--fg-2);
+  background: var(--active);
+  transition: background-color var(--dur-fast);
+
+  &:hover {
+    background: var(--press);
+  }
+
+  > [data-icon] {
+    margin-inline-start: -4px;
+    color: var(--fg-3);
+    transition: rotate var(--dur-fast) var(--ease-out);
+  }
+
+  &[aria-expanded="true"] > [data-icon] {
+    rotate: 180deg;
+  }
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tone-fg);
+
+  > [data-icon] {
+    color: var(--tone);
+  }
+
+  &[data-lead] {
+    font-weight: 600;
+  }
+}
+
+.state {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.beside {
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+
+.facts,
+.reason {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+/* Two short lines read better than a last word on its own. */
+.reason {
+  text-wrap: balance;
+}
+
+.facts {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  height: 1lh;
+  white-space: nowrap;
+
+  > :first-child {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+}
+
+.of {
+  overflow: hidden;
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+
+.fix {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--link);
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    color: var(--fg);
+  }
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 4px;
+}
+
+/* Clearing one finished row is rare, so its button waits for the row. */
+.row:not(:hover, :focus-within) .rare {
+  opacity: 0;
+}
+
+.steps {
+  padding-bottom: 6px;
+  transition: opacity var(--dur-fast) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.step {
+  grid-template-columns: minmax(0, 1fr) var(--state) 116px;
+  min-height: 44px;
+  padding-block: 4px;
+  padding-inline-start: 120px;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  font-size: var(--text-control);
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+@container (width < 860px) {
+  .line {
+    grid-template-columns: auto minmax(0, 1fr) var(--state) 108px;
+    gap: 12px;
+  }
+
+  .step {
+    grid-template-columns: minmax(0, 1fr) var(--state) 108px;
+    gap: 12px;
+    padding-inline-start: 116px;
+  }
+
+  /* Five steps do not fit beside their names. */
+  .toggle {
+    gap: 6px;
+  }
+
+  .chip:not([data-lead]) {
+    gap: 0;
+    font-size: 0;
+  }
+}

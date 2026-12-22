@@ -209,7 +209,7 @@ impl Downloads {
 
     /// Tells the windows that the waiting save of `item` is gone.
     pub(crate) fn dropped(&self, item: ItemId) {
-        self.emit(item, false, DownloadStatusDto::Cancelled);
+        self.emit(item, false, DownloadStatusDto::Dropped);
     }
 
     fn promotion_state(&self, library: &Library, item: ItemId) -> PromotionStateDto {
@@ -306,13 +306,9 @@ impl Downloads {
                             let slot = &mut received.borrow_mut()[*part as usize];
                             *slot = (*slot).max(*got);
                         }
-                        // The final state is reported once the queue has recorded it.
-                        if matches!(
-                            status,
-                            Status::Done { .. } | Status::Cancelled | Status::Failed(_)
-                        ) {
+                        let Some(shown) = DownloadStatusDto::running(status) else {
                             return;
-                        }
+                        };
                         downloads.writing.store(
                             media
                                 && matches!(
@@ -331,14 +327,14 @@ impl Downloads {
                             if let Some((_, PromotionStateDto::Saving { status: last, .. })) =
                                 &mut slot.promotion
                             {
-                                *last = status.into();
+                                *last = shown;
                             }
                             drop(slot);
                             downloads.promotion_changed(&running, item);
                             return;
                         }
                         if visible {
-                            downloads.report(item, false, status.into());
+                            downloads.report(item, false, shown);
                         }
                     },
                 );
@@ -529,10 +525,11 @@ impl Downloads {
                             });
                         }
                         Status::Chat(ChatStep::Page { summary, .. }) => last = *summary,
-                        Status::Done { .. } | Status::Cancelled | Status::Failed(_) => return,
                         _ => {}
                     }
-                    downloads.report(item, true, status.into());
+                    if let Some(shown) = DownloadStatusDto::running(status) {
+                        downloads.report(item, true, shown);
+                    }
                 },
             );
             let outcome = match &status {
@@ -631,7 +628,8 @@ impl Downloads {
                     self.recorder.finish(record.item);
                     drop(workspace);
                     if record.state == JobState::Waiting {
-                        self.emit(record.item, false, DownloadStatusDto::Cancelled);
+                        let quality = Some(record.quality.into());
+                        self.emit(record.item, false, DownloadStatusDto::Cancelled { quality });
                     }
                     return;
                 }
@@ -639,7 +637,7 @@ impl Downloads {
                 // Its promotion took the save over, and shows the item from now on.
                 Ok(None) => {
                     drop(workspace);
-                    self.emit(job.item, chat, DownloadStatusDto::Cancelled);
+                    self.emit(job.item, chat, DownloadStatusDto::Dropped);
                     return;
                 }
                 Err(error) => {
@@ -660,7 +658,7 @@ impl Downloads {
         }
         let status = if held || gone && job.state.is_open() {
             // The recording shows the item from now on, or nothing does while it is hidden.
-            Some(DownloadStatusDto::Cancelled)
+            Some(DownloadStatusDto::Dropped)
         } else {
             job_status(&job, &self.retry_times())
         };
@@ -763,7 +761,7 @@ fn outdated(status: &Status) -> bool {
 /// every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 /// attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
 /// states on the live subscribers, and one whose recording ended is left to its promotion, with
-/// its states on the promotion subscribers. Either then ends the states here with `cancelled`.
+/// its states on the promotion subscribers. Either then ends the states here with `dropped`.
 #[tauri::command]
 #[specta::specta]
 pub async fn save_item(
@@ -788,7 +786,7 @@ pub async fn save_item(
         match saving {
             Saving::Queued(job) if job.purpose == Purpose::Record => {
                 live::asked(&recorder, &job);
-                downloads.emit(item, false, DownloadStatusDto::Cancelled);
+                downloads.emit(item, false, DownloadStatusDto::Dropped);
                 background.wake();
             }
             Saving::Queued(job) => downloads.asked(&library, &background, job),
@@ -797,7 +795,7 @@ pub async fn save_item(
                     diagnostics::queued(&job);
                 }
                 downloads.promotion_changed(&library, item);
-                downloads.emit(item, false, DownloadStatusDto::Cancelled);
+                downloads.emit(item, false, DownloadStatusDto::Dropped);
                 background.wake();
             }
         }
@@ -852,8 +850,9 @@ pub async fn cancel_save(
     tauri::async_runtime::spawn_blocking(move || {
         let cancelled = downloads.cancel(&library, item, Purpose::Media)?;
         // Not through `ended`, which would take the cancel noted for a running save.
-        if cancelled {
-            downloads.emit(item, false, DownloadStatusDto::Cancelled);
+        if let Some(job) = cancelled {
+            let quality = Some(job.quality.into());
+            downloads.emit(item, false, DownloadStatusDto::Cancelled { quality });
         }
         Ok(())
     })
@@ -873,8 +872,8 @@ pub async fn cancel_chat(
     let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if downloads.cancel(&library, item, Purpose::Chat)? {
-            downloads.emit(item, true, DownloadStatusDto::Cancelled);
+        if downloads.cancel(&library, item, Purpose::Chat)?.is_some() {
+            downloads.emit(item, true, DownloadStatusDto::Cancelled { quality: None });
         }
         Ok(())
     })
@@ -893,10 +892,15 @@ impl Downloads {
         background.wake();
     }
 
-    /// Cancels the open job of `item` for `purpose`, and returns whether it was waiting and is
-    /// now cancelled. A running one stops, and reports its cancel once it ends. Cancelling a media
+    /// Cancels the open job of `item` for `purpose`, and returns it when it was waiting and is now
+    /// cancelled. A running one stops, and reports its cancel once it ends. Cancelling a media
     /// save also ends the item's recording, which may be queued apart from it.
-    fn cancel(&self, library: &Library, item: ItemId, purpose: Purpose) -> Result<bool, String> {
+    fn cancel(
+        &self,
+        library: &Library,
+        item: ItemId,
+        purpose: Purpose,
+    ) -> Result<Option<Job>, String> {
         let chat = purpose == Purpose::Chat;
         // One lock, so a running save cannot end and be reported before its cancel is noted, and
         // neither the save nor the recording can hand the item to the other in between.
@@ -909,22 +913,24 @@ impl Downloads {
         Ok(match job {
             // The media save became this recording, which was told to end above. One that has
             // begun reports its end on the live subscribers.
-            Some(job) if job.purpose == Purpose::Record => job.state == JobState::Waiting,
+            Some(job) if job.purpose == Purpose::Record => {
+                (job.state == JobState::Waiting).then_some(job)
+            }
             Some(job) if job.state == JobState::Running => {
                 let mut slot = lock(&self.slot);
                 slot.cancelled.insert((item, chat));
                 if let Some(running) = slot.running(item, chat) {
                     running.cancel.cancel();
                 }
-                false
+                None
             }
             Some(job) if job.state == JobState::Cancelled => {
                 if chat {
                     library.downloader.discard_chat(item);
                 }
-                true
+                Some(job)
             }
-            _ => false,
+            _ => None,
         })
     }
 }

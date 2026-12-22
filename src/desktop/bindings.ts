@@ -200,6 +200,8 @@ export const commands = {
 	summarize: (item: ItemId, regenerate: boolean) => __TAURI_INVOKE<null>("summarize", { item, regenerate }),
 	summaryJobs: () => __TAURI_INVOKE<SummaryJob[]>("summary_jobs"),
 	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
+	/**  Clears the ended runs of `items` from Downloads. Their summaries stay. */
+	dismissSummaries: (items: ItemId[]) => __TAURI_INVOKE<null>("dismiss_summaries", { items }),
 	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
 	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
 	languageModels: (purpose: ModelPurpose) => __TAURI_INVOKE<LanguageModels>("language_models", { purpose }),
@@ -262,6 +264,8 @@ export const commands = {
 	/**  Waiting and running runs in the order they run, then the last ended ones. */
 	transcriptJobs: () => __TAURI_INVOKE<TranscriptJob[]>("transcript_jobs"),
 	cancelTranscript: (item: ItemId) => __TAURI_INVOKE<null>("cancel_transcript", { item }),
+	/**  Clears the ended runs of `items` from Downloads. Their transcripts stay. */
+	dismissTranscripts: (items: ItemId[]) => __TAURI_INVOKE<null>("dismiss_transcripts", { items }),
 	automaticTranscription: () => __TAURI_INVOKE<boolean>("automatic_transcription"),
 	setAutomaticTranscription: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_transcription", { on }),
 	/**
@@ -281,6 +285,8 @@ export const commands = {
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJobs>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
+	/**  Clears the ended analyses of `items` from Downloads. Their results stay. */
+	dismissSinging: (items: ItemId[]) => __TAURI_INVOKE<null>("dismiss_singing", { items }),
 	/**  Results remain readable offline, even if no runtime or media is installed. */
 	singingInputs: (item: ItemId) => __TAURI_INVOKE<SingingInput[]>("singing_inputs", { item }),
 	automaticDetection: () => __TAURI_INVOKE<boolean>("automatic_detection"),
@@ -408,7 +414,7 @@ export const commands = {
 	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 	 *  attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
 	 *  states on the live subscribers, and one whose recording ended is left to its promotion, with
-	 *  its states on the promotion subscribers. Either then ends the states here with `cancelled`.
+	 *  its states on the promotion subscribers. Either then ends the states here with `dropped`.
 	 */
 	saveItem: (item: ItemId, quality: QualityDto) => __TAURI_INVOKE<null>("save_item", { item, quality }),
 	/**
@@ -1139,6 +1145,9 @@ export type DeletionDto = {
 	problem: string | null,
 };
 
+/**  Why an analysis failed. */
+export type DetectionFailure = "package" | "missing_media" | "io" | "tool" | "download" | "decode" | "model" | "storage";
+
 export type DownloadEventDto = {
 	item: ItemId,
 	/**  The state is of the item's chat replay job, not of its save. */
@@ -1154,7 +1163,16 @@ export type DownloadStatusDto =
 /**  Failed and waiting to retry. Only future retries have a time (RFC 3339). */
 { state: "retrying"; reason: FailureReason; detail: string; at: string | null } | { state: "preparing" } | { state: "downloading"; part: PartDto; received: number; size: number | null } | { state: "processing" } | { state: "publishing" } | 
 /**  A chat replay reached `reached` seconds of the item's `length`. */
-{ state: "chat"; reached: number; length: number | null } | { state: "done" } | { state: "cancelled" } | { state: "failed"; reason: FailureReason; detail: string };
+{ state: "chat"; reached: number; length: number | null } | { state: "done" } | { state: "cancelled"; 
+/**  The quality to save it again with. Null for a chat replay. */
+quality: QualityDto | null } | 
+/**
+ *  The save left the queue without an end of its own. A recording or a promotion took its item
+ *  over, or the item is hidden.
+ */
+{ state: "dropped" } | { state: "failed"; reason: FailureReason; detail: string; 
+/**  The quality to save it again with. Null for a chat replay. */
+quality: QualityDto | null };
 
 /**  What an item was called and described as until `until`. */
 export type EarlierDetails = {
@@ -2161,7 +2179,6 @@ export type SingingInput = {
 export type SingingJob = {
 	item: ItemId,
 	version: VersionId | null,
-	title: string,
 	duration: number | null,
 	stage: SingingStage,
 };
@@ -2172,7 +2189,7 @@ export type SingingJobs = {
 	prefetch: number | null,
 };
 
-export type SingingStage = { state: "queued" } | { state: "model"; percent: number | null } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed" } | { state: "cancelled" };
+export type SingingStage = { state: "queued" } | { state: "model"; percent: number | null } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed"; failure: DetectionFailure } | { state: "cancelled" };
 
 export type Song = {
 	title: string,
@@ -2302,7 +2319,6 @@ export type Start =
 
 export type SummaryJob = {
 	item: ItemId,
-	title: string,
 	regenerate: boolean,
 	stage: SummaryStage,
 };
@@ -2314,7 +2330,7 @@ export type SummarySentence = {
 	seek: CitationSeek | null,
 };
 
-export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed"; 
+export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed"; failure: DetectionFailure; 
 /**  What the person can fix when a service was the cause. */
 problem: ApiProblem | null } | { state: "cancelled" };
 
@@ -2435,7 +2451,6 @@ export type TranscriptHit = {
 
 export type TranscriptJob = {
 	item: ItemId,
-	title: string,
 	stage: TranscriptStage,
 };
 
@@ -2494,7 +2509,7 @@ export type TranscriptStage = { state: "queued" } |
 /**  Waits for the speech model, which downloads unless it waits to retry. */
 { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | 
 /**  `total` counts the seconds to transcribe, without skipped singing. */
-{ state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed" } | { state: "cancelled" };
+{ state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed"; failure: DetectionFailure } | { state: "cancelled" };
 
 /**  What a text edit changes. */
 export type TranscriptTarget = 

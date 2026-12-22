@@ -62,7 +62,6 @@ pub struct SingingJobs {
 pub struct SingingJob {
     item: ItemId,
     version: Option<VersionId>,
-    title: String,
     duration: Option<u32>,
     stage: SingingStage,
 }
@@ -76,12 +75,15 @@ enum SingingStage {
     Fetching { fraction: Option<f64> },
     Running { seconds: f64 },
     Done { songs: u32 },
-    Failed,
+    Failed { failure: Failure },
     Cancelled,
 }
 impl SingingStage {
     fn ended(&self) -> bool {
-        matches!(self, Self::Done { .. } | Self::Failed | Self::Cancelled)
+        matches!(
+            self,
+            Self::Done { .. } | Self::Failed { .. } | Self::Cancelled
+        )
     }
 }
 
@@ -186,15 +188,10 @@ impl Detection {
         input: AudioInput,
         manual: bool,
     ) -> Result<(), String> {
-        let (title, duration) = {
+        let duration = {
             let archive = lock(&library.archive);
-            let record = &archive
-                .catalog()
-                .items
-                .get(&item)
-                .ok_or("missing item")?
-                .record;
-            (record.title.clone(), record.duration)
+            let entry = archive.catalog().items.get(&item).ok_or("missing item")?;
+            entry.record.duration
         };
         let mut jobs = lock(&self.jobs);
         if jobs
@@ -234,7 +231,6 @@ impl Detection {
             status: SingingJob {
                 item,
                 version,
-                title,
                 duration,
                 stage: SingingStage::Queued,
             },
@@ -556,7 +552,10 @@ impl Worker {
                     },
                     DetectionOutcome::Done,
                 ),
-                Err(failure) => (SingingStage::Failed, DetectionOutcome::Failed { failure }),
+                Err(failure) => (
+                    SingingStage::Failed { failure },
+                    DetectionOutcome::Failed { failure },
+                ),
             }
         };
         crate::diagnostics::emit(Event::Detection(diagnostics::Detection {

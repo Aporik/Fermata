@@ -57,7 +57,6 @@ pub async fn transcribe(
 #[derive(Serialize, Type)]
 pub struct TranscriptJob {
     item: ItemId,
-    title: String,
     stage: TranscriptStage,
 }
 
@@ -74,9 +73,8 @@ pub async fn transcript_jobs(
         let jobs = lock(&library.transcription);
         let pending = (lock(&library.workspace).pending_transcripts()).map_err(error)?;
         let row = |item, stage: &TranscriptStage| {
-            let title = archive.catalog().items.get(&item)?.record.title.clone();
             let stage = stage.clone();
-            Some(TranscriptJob { item, title, stage })
+            (archive.catalog().items.contains_key(&item)).then_some(TranscriptJob { item, stage })
         };
         let mut rows: Vec<_> = (pending.iter())
             .filter_map(|r| row(r.item, jobs.stage(r.item).unwrap_or(&waiting)))
@@ -98,6 +96,20 @@ pub async fn cancel_transcript(item: ItemId, opened: State<'_, Opened>) -> Resul
         let mut jobs = lock(&library.transcription);
         jobs.cancel(&mut lock(&library.workspace), item)
             .map_err(error)
+    })
+    .await
+}
+
+/// Clears the ended runs of `items` from Downloads. Their transcripts stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_transcripts(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    blocking(opened, move |library| {
+        lock(&library.transcription).dismiss(&items);
+        Ok(())
     })
     .await
 }

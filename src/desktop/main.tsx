@@ -298,6 +298,9 @@ const downloads: DownloadsSource = {
   cancelSinging: async (item) => {
     await commands.cancelSinging(item);
   },
+  dismissSinging: async (items) => {
+    await commands.dismissSinging(items);
+  },
   automaticDetection: commands.automaticDetection,
   setAutomaticDetection: async (on) => {
     await commands.setAutomaticDetection(on);
@@ -310,6 +313,9 @@ const downloads: DownloadsSource = {
   cancelTranscript: async (item) => {
     await commands.cancelTranscript(item);
   },
+  dismissTranscripts: async (items) => {
+    await commands.dismissTranscripts(items);
+  },
   automaticTranscription: commands.automaticTranscription,
   setAutomaticTranscription: async (on) => {
     await commands.setAutomaticTranscription(on);
@@ -320,6 +326,9 @@ const downloads: DownloadsSource = {
   summaryJobs: commands.summaryJobs,
   cancelSummary: async (item) => {
     await commands.cancelSummary(item);
+  },
+  dismissSummaries: async (items) => {
+    await commands.dismissSummaries(items);
   },
   automaticSummary: commands.automaticSummary,
   setAutomaticSummary: async (on) => {

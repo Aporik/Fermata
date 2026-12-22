@@ -19,6 +19,8 @@ export interface DownloadsSource {
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
   singingJobs(): Promise<SingingJobs>;
   cancelSinging(item: ItemId): Promise<void>;
+  /** Clears the ended analyses of `items` from the jobs. Their results stay. */
+  dismissSinging(items: ItemId[]): Promise<void>;
   automaticDetection(): Promise<boolean>;
   setAutomaticDetection(on: boolean): Promise<void>;
   /** Whether a run succeeded, so the menu offers `다시 생성`. */
@@ -26,11 +28,15 @@ export interface DownloadsSource {
   transcribe(item: ItemId): Promise<void>;
   transcriptJobs(): Promise<TranscriptJob[]>;
   cancelTranscript(item: ItemId): Promise<void>;
+  /** Clears the ended runs of `items` from the jobs. Their transcripts stay. */
+  dismissTranscripts(items: ItemId[]): Promise<void>;
   automaticTranscription(): Promise<boolean>;
   setAutomaticTranscription(on: boolean): Promise<void>;
   summarize(item: ItemId, regenerate: boolean): Promise<void>;
   summaryJobs(): Promise<SummaryJob[]>;
   cancelSummary(item: ItemId): Promise<void>;
+  /** Clears the ended runs of `items` from the jobs. Their summaries stay. */
+  dismissSummaries(items: ItemId[]): Promise<void>;
   automaticSummary(): Promise<boolean>;
   setAutomaticSummary(on: boolean): Promise<void>;
   languageModels(purpose: ModelPurpose): Promise<LanguageModels>;

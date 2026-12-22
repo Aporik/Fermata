@@ -2,7 +2,7 @@ import type { DownloadStatusDto, ItemId, RecordingStateDto } from "../desktop/bi
 import { describeRecording, isOpen, recordingDetail, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
 import type { Status } from "../ui/components/status";
-import { describe, describePromotion, received, type OpenPromotion } from "./describe";
+import { describe, describePromotion, type OpenPromotion } from "./describe";
 import type { Downloads } from "./downloads";
 
 /** What saving an item does now, as its card, Watch and Downloads all show it. */
@@ -10,72 +10,82 @@ export type Step = {
   from: "recording" | "promotion" | "save";
   status: Status;
   label: string;
-  /** The percentage received. `null` while the total is unknown. */
-  value: number | null;
   /** More about the state, for a tooltip. */
   detail?: string;
-  /** What stopping it is called. A promotion and a failed save offer none. */
+  /** What stopping an open recording is called. */
   cancel?: { label: string; disabled: boolean };
 };
+
+/** What each part of saving an item says about it. */
+export interface SaveStates {
+  recording?: RecordingStateDto;
+  promotion?: OpenPromotion;
+  save?: DownloadStatusDto;
+}
+
+/** The part that speaks for the item. */
+export type Speaker =
+  | { from: "recording"; state: RecordingStateDto }
+  | { from: "promotion"; state: OpenPromotion }
+  | { from: "save"; state: DownloadStatusDto };
 
 /**
  * One save can go through a recording, the promotion after it and a download of its own, and two
  * of their states can overlap. An open recording comes first, and a promotion that only waits
  * gives way to a save that runs.
  */
-export function stepOf(states: {
-  recording?: RecordingStateDto;
-  promotion?: OpenPromotion;
-  save?: DownloadStatusDto;
-}): Step | undefined {
-  const { recording, promotion, save } = states;
-  if (recording && isOpen(recording)) return recordingStep(recording);
+export function speakerOf({ recording, promotion, save }: SaveStates): Speaker | undefined {
+  if (recording && isOpen(recording)) return { from: "recording", state: recording };
   if (promotion && !(promotion.state === "waiting" && save && isWorking(save)))
-    return {
-      from: "promotion",
-      status: promotion.state === "waiting" ? "queued" : "downloading",
-      ...describePromotion(promotion),
-    };
-  if (save) return saveStep(save);
-  return recording && recordingStep(recording);
+    return { from: "promotion", state: promotion };
+  if (save) return { from: "save", state: save };
+  return recording && { from: "recording", state: recording };
 }
 
-export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
-  return stepOf({
+export function stepOf(states: SaveStates): Step | undefined {
+  const speaker = speakerOf(states);
+  switch (speaker?.from) {
+    case undefined:
+      return undefined;
+    case "recording":
+      return recordingStep(speaker.state);
+    case "promotion":
+      return {
+        from: "promotion",
+        status: speaker.state.state === "waiting" ? "queued" : "downloading",
+        label: describePromotion(speaker.state),
+      };
+    case "save":
+      return saveStep(speaker.state);
+    default: {
+      const _exhaustive: never = speaker;
+      return _exhaustive;
+    }
+  }
+}
+
+/** What each part of saving `item` says now. */
+export function saveStates(downloads: Downloads, live: Live, item: ItemId): SaveStates {
+  return {
     recording: live.recording(item),
     promotion: downloads.promotion(item),
     save: downloads.status(item),
-  });
+  };
 }
 
-/**
- * How many items `다운로드` works on, and how many of its jobs need a look. Recordings have their own
- * mark, a promotion that waits has nothing to do yet, and a video without a chat replay lacks none.
- */
-export function workCounts(downloads: Downloads, live: Live) {
-  const active = new Set<ItemId>();
-  const problems = new Set<ItemId>();
-  const count = (item: ItemId, job: DownloadStatusDto) => {
-    if (job.state === "blocked") problems.add(item);
-    else if (job.state !== "failed") active.add(item);
-    else if (job.reason !== "noChatReplay" && job.reason !== "chatOff") problems.add(item);
-  };
-  for (const item of downloads.items()) {
-    const step = itemStep(downloads, live, item);
-    const save = downloads.status(item);
-    if (step?.from === "save" && save) count(item, save);
-    else if (step?.from === "promotion" && step.status === "downloading") active.add(item);
-  }
-  for (const item of downloads.chatItems()) {
-    const chat = downloads.chat(item);
-    if (chat) count(item, chat);
-  }
-  return { active: active.size, problems: problems.size };
+export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
+  return stepOf(saveStates(downloads, live, item));
 }
 
 function isWorking({ state }: DownloadStatusDto) {
   return state !== "queued" && state !== "retrying" && state !== "blocked" && state !== "failed";
 }
+
+/** Ending a recording keeps what it received. One that received nothing is cancelled. */
+export const stopRecording = ({ state }: RecordingStateDto) => ({
+  label: state === "waiting" ? "녹화 취소" : "녹화 끝내기",
+  disabled: state === "finalizing",
+});
 
 function recordingStep(recording: RecordingStateDto): Step | undefined {
   const status = recordingStatus(recording);
@@ -84,28 +94,14 @@ function recordingStep(recording: RecordingStateDto): Step | undefined {
     from: "recording",
     status,
     label: describeRecording(recording),
-    value: null,
     detail: recordingDetail(recording),
-    // Ending a recording keeps what it received. One that received nothing is cancelled.
-    cancel: isOpen(recording)
-      ? {
-          label: recording.state === "waiting" ? "녹화 취소" : "녹화 끝내기",
-          disabled: recording.state === "finalizing",
-        }
-      : undefined,
+    cancel: isOpen(recording) ? stopRecording(recording) : undefined,
   };
 }
 
 function saveStep(save: DownloadStatusDto): Step {
   const label = describe(save);
   if (save.state === "failed")
-    return { from: "save", status: "failed", label, value: null, detail: save.detail };
-  return {
-    from: "save",
-    status: isWorking(save) ? "downloading" : "queued",
-    label,
-    value: received(save),
-    // Publishing moves files into the Archive and cannot stop halfway.
-    cancel: { label: "취소", disabled: save.state === "publishing" },
-  };
+    return { from: "save", status: "failed", label, detail: save.detail };
+  return { from: "save", status: isWorking(save) ? "downloading" : "queued", label };
 }

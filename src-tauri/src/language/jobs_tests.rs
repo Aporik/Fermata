@@ -518,6 +518,7 @@ fn a_failed_run_through_an_api_says_what_to_fix_and_uses_nothing_else() {
         assert_eq!(
             f.stage(),
             SummaryStage::Failed {
+                failure: Failure::Model,
                 problem: Some(problem)
             }
         );
@@ -579,7 +580,13 @@ fn an_answer_about_an_older_transcript_is_not_saved() {
         edited.store(true, Relaxed);
     });
     // Nothing about the service needs fixing.
-    assert_eq!(f.stage(), SummaryStage::Failed { problem: None });
+    assert_eq!(
+        f.stage(),
+        SummaryStage::Failed {
+            failure: Failure::Storage,
+            problem: None
+        }
+    );
     let saved = lock(&f.library.archive)
         .read_summary(f.item, &f.sound)
         .unwrap();

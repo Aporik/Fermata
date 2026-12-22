@@ -276,7 +276,6 @@ fn manual_detection_goes_first_then_oldest() {
         status: SingingJob {
             item: ids[video],
             version: None,
-            title: video.into(),
             duration: None,
             stage: SingingStage::Queued,
         },
@@ -446,7 +445,6 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
         status: SingingJob {
             item: id,
             version: Some(replay),
-            title: item.title.clone(),
             duration: None,
             stage: SingingStage::Queued,
         },

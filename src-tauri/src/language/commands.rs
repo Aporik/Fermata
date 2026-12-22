@@ -278,7 +278,6 @@ pub(super) fn enqueue(library: &Library, item: ItemId, regenerate: bool) -> Resu
 #[derive(Serialize, Type)]
 pub struct SummaryJob {
     item: ItemId,
-    title: String,
     regenerate: bool,
     stage: SummaryStage,
 }
@@ -315,7 +314,6 @@ pub async fn summary_jobs(
             });
             Some(SummaryJob {
                 item,
-                title: entry.record.title.clone(),
                 regenerate: request.regenerate,
                 stage,
             })
@@ -341,6 +339,20 @@ pub async fn cancel_summary(item: ItemId, opened: State<'_, Opened>) -> Result<(
         let mut jobs = lock(&library.summaries);
         jobs.cancel(&mut lock(&library.workspace), item)
             .map_err(error)
+    })
+    .await
+}
+
+/// Clears the ended runs of `items` from Downloads. Their summaries stay.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_summaries(
+    items: Vec<ItemId>,
+    opened: State<'_, Opened>,
+) -> Result<(), String> {
+    blocking(opened, move |library| {
+        lock(&library.summaries).dismiss(&items);
+        Ok(())
     })
     .await
 }

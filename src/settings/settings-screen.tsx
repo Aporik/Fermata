@@ -1,11 +1,12 @@
 import { AccountControls, createAccount } from "../account/account-controls";
 import type { AccountSource } from "../account/source";
+import type { SettingsSection } from "../channels/route";
 import type { DownloadsSource } from "../downloads/source";
 import { DetectionSwitch } from "../downloads/singing";
 import { GenerationSwitch } from "../downloads/transcripts";
 import { autoplay, setAutoplay } from "../player/playlist/autoplay";
 import { glows, setGlows } from "../player/glow";
-import { Match, Show, Switch as Cases, createSignal } from "solid-js";
+import { Match, Show, Switch as Cases, createEffect, createSignal } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpCheck } from "../desktop/bindings";
 import type { LiveSource } from "../live/source";
 import { Alert } from "../ui/components/alert";
@@ -17,6 +18,7 @@ import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
+import { claimScroll } from "../ui/layout/kept-scroll";
 import { Page, Panel } from "../ui/layout/panel";
 import { ModelsSection } from "./models";
 import { TrashSection } from "./trash-section";
@@ -56,7 +58,11 @@ function outcome(check: YtDlpCheck) {
   }
 }
 
+const sectionId = (section: SettingsSection) => "settings-" + section;
+
 export function SettingsScreen(props: {
+  /** Opens there instead of at the top. */
+  section: SettingsSection | undefined;
   downloads: DownloadsSource;
   account: AccountSource;
   /** An import runs or waits for a decision. */
@@ -74,6 +80,16 @@ export function SettingsScreen(props: {
     setLogProblem(undefined);
     props.openLogs().catch((error: unknown) => setLogProblem(String(error)));
   }
+  createEffect(
+    () => props.section,
+    (section) => {
+      if (!section) return;
+      claimScroll();
+      const place = document.getElementById(sectionId(section));
+      place?.focus({ preventScroll: true });
+      place?.scrollIntoView({ block: "start" });
+    },
+  );
   return (
     <Panel>
       <Page>
@@ -100,7 +116,7 @@ export function SettingsScreen(props: {
           </div>
           <p class={styles.note}>자동 갱신이 켜져 있으면 저장이 끝난 방송에 적용돼요.</p>
         </section>
-        <section class={styles.section}>
+        <section id={sectionId("account")} class={styles.section} tabindex={-1}>
           <SectionHead>YouTube 계정</SectionHead>
           <AccountControls state={account} />
         </section>
@@ -115,9 +131,11 @@ export function SettingsScreen(props: {
             파일 가져오기
           </SectionHead>
         </section>
-        <ModelsSection purpose="summary" title="요약 모델" source={props.downloads} />
+        <div id={sectionId("summary")} class={styles.place} tabindex={-1}>
+          <ModelsSection purpose="summary" title="요약 모델" source={props.downloads} />
+        </div>
         <ModelsSection purpose="translation" title="번역 모델" source={props.downloads} />
-        <section class={styles.section}>
+        <section id={sectionId("yt-dlp")} class={styles.section} tabindex={-1}>
           <SectionHead
             note="다운로드 엔진"
             action={
