@@ -173,6 +173,7 @@ fn retrying_attach_preserves_unlisted_files() {
         Verdict::Attach { item: id }
     );
     fixture.run(&Batch::new(plan).unwrap());
+    let dir = fixture.item_dir(id);
     assert_eq!(fs::read(dir.join("info.json")).unwrap(), b"old");
     assert_eq!(fs::read(dir.join("INFO-2.JSON")).unwrap(), b"older");
     assert_eq!(

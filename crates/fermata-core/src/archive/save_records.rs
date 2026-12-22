@@ -152,10 +152,10 @@ impl Archive {
         {
             return Err(Error::PlaylistConflict(id));
         }
-        let folder = current.map_or_else(
-            || format!("playlists/{}", named_folder(&record.name, id)),
-            |e| e.folder.clone(),
-        );
+        let folder = match current {
+            Some(entry) => entry.folder.clone(),
+            None => self.owner_folder::<Playlist>("playlists", &record.name, id)?,
+        };
         let dir = self.root.join(&folder);
         record.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(Playlist::FILE),

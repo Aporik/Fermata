@@ -78,14 +78,14 @@ pub enum Provider {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Marker {
-    format: Format,
+    format: u64,
     pub(super) id: ArchiveId,
 }
 
 impl Marker {
     pub(super) fn new() -> Self {
         Self {
-            format: Format,
+            format: Self::FORMAT,
             id: ArchiveId::generate(),
         }
     }
@@ -288,6 +288,13 @@ impl Item {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Names the listed version's file as `saved` does.
+    pub(super) fn set_file(&mut self, saved: &Version) {
+        if let Some(version) = self.versions.iter_mut().find(|v| v.id == saved.id) {
+            version.file.clone_from(&saved.file);
         }
     }
 
@@ -627,6 +634,8 @@ impl Download {
 #[serde(deny_unknown_fields)]
 pub struct Version {
     pub id: VersionId,
+    /// Set once, at its save. A version in the trash keeps it for a restore.
+    file: String,
     pub kind: MediaKind,
     pub origin: Origin,
     /// Where this version's time falls on its item's clock, as [`Item::clock_map`] reads it.
@@ -658,10 +667,46 @@ pub enum DefectKind {
 }
 
 impl Version {
-    /// Media path relative to the item folder.
-    pub fn file_name(&self) -> String {
-        format!("{}.{}", self.id, self.kind.extension())
+    pub(super) fn new(kind: MediaKind, origin: Origin) -> Self {
+        let id = VersionId::generate();
+        Self {
+            id,
+            file: id_name(id, kind),
+            kind,
+            origin,
+            map: Vec::new(),
+            defect: None,
+        }
     }
+
+    /// Media path relative to the item folder.
+    pub fn file_name(&self) -> &str {
+        &self.file
+    }
+
+    pub(super) fn set_file(&mut self, file: String) {
+        self.file = file;
+    }
+
+    /// Name in `staging/` and `trash/`, which hold files of every item.
+    pub fn id_name(&self) -> String {
+        id_name(self.id, self.kind)
+    }
+
+    /// Whether `file` is a plain name with the kind's extension.
+    fn names_media(&self) -> bool {
+        self.file
+            .strip_suffix(self.kind.extension())
+            .and_then(|name| name.strip_suffix('.'))
+            .is_some_and(|stem| {
+                let forbidden = |c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c);
+                !stem.is_empty() && !stem.contains(forbidden)
+            })
+    }
+}
+
+fn id_name(id: VersionId, kind: MediaKind) -> String {
+    format!("{id}.{}", kind.extension())
 }
 
 /// How a version was made.
@@ -870,6 +915,9 @@ impl FolderRecord for Item {
 
 impl Record for Marker {
     type Id = ArchiveId;
+    /// Format 1 named every folder and media file by an ID.
+    const FORMAT: u64 = 2;
+    const MIN_FORMAT: u64 = 2;
 
     fn id(&self) -> ArchiveId {
         self.id
@@ -958,10 +1006,13 @@ impl Record for Item {
             None => self.representative.is_none() && self.versions.is_empty(),
         };
         let mut known = BTreeSet::new();
+        let mut files = BTreeSet::new();
         let consistent = (self.versions.iter())
             .chain(self.trash.iter().map(|trashed| &trashed.version))
             .all(|version| {
                 known.insert(version.id)
+                    && version.names_media()
+                    && files.insert(super::names::folded(&version.file))
                     && Span::is_valid_map(&version.map)
                     && match version.defect {
                         None => true,
@@ -1022,11 +1073,6 @@ pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
     let record: R = serde_json::from_value(value)?;
     record.validate()?;
     Ok(record)
-}
-
-/// Rewrites an item record that an older version of Fermata serialized, as [`parse`] reads it.
-pub(crate) fn upgrade_item(json: &str) -> Result<String, RecordError> {
-    Ok(serde_json::to_string(&parse::<Item>(json.as_bytes())?)?)
 }
 
 pub(super) fn serialize<R: Record>(record: &R) -> Vec<u8> {

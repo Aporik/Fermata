@@ -288,7 +288,7 @@ fn a_new_clip_names_a_listed_version_and_an_old_one_outlives_its_version() {
         |item| assert!(item.set_representative(first.version().id)),
     ));
     indexed(fixture.archive.delete_trash(
-        &[format!("trash/{}", second.version().file_name())],
+        &[format!("trash/{}", second.version().id_name())],
         &mut fixture.workspace,
     ));
     fixture.edit_user(id, minutes(1), |work| {

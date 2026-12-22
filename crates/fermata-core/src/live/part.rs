@@ -179,12 +179,12 @@ pub(super) fn size(folder: &Path, number: u32) -> u64 {
         .map_or(0, |metadata| metadata.len())
 }
 
-/// Deletes a part's files. The record goes last, so an interruption leaves the part listed.
-pub(super) fn remove(folder: &Path, part: &Part) -> io::Result<()> {
-    if let Some(media) = &part.media {
-        remove_file(media)?;
+/// Deletes part `number`'s files. The record goes last, so an interruption leaves the part listed.
+pub(super) fn remove(folder: &Path, number: u32) -> io::Result<()> {
+    if let Some(media) = media(folder, number) {
+        remove_file(&media)?;
     }
-    remove_file(&record_path(folder, part.number))?;
+    remove_file(&record_path(folder, number))?;
     // The folder goes once it is empty, and stays when anything else is in it.
     let _ = fs::remove_dir(folder);
     Ok(())
@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(parts[1].record, record);
         assert_eq!(parts[1].record.broadcast_at(), Some(6.0));
         assert_eq!(began(folder.path()), Timestamp::from_second(0).ok());
-        remove(folder.path(), &parts[1]).unwrap();
+        remove(folder.path(), parts[1].number).unwrap();
         assert_eq!(list(folder.path()).unwrap().len(), 1);
     }
 }

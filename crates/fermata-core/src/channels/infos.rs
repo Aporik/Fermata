@@ -10,8 +10,8 @@ use super::Listed;
 use crate::archive::{Archive, AttachmentKind, ChannelId, Tab};
 use crate::index::{self, Info, Workspace};
 
-/// Reads the newest `info.json` of each broadcast, whose category suggests a tag, and of each item
-/// whose record does not tell its tab, once a file, and keeps what it tells in the Workspace. The
+/// Reads the newest `info.json` of each item that can be a broadcast, whose category suggests a tag
+/// and whose tab the file helps to tell, once a file, and keeps what it tells in the Workspace. The
 /// files of other items, often several MB, are left alone. Holds neither lock while it reads a
 /// file. A file that cannot be read now waits for the next call. Returns the channels whose items
 /// it read.
@@ -31,8 +31,11 @@ pub fn read_infos(
             .filter_map(|(&id, entry)| {
                 let info = (entry.record.attachments().iter().rev())
                     .find(|attachment| attachment.kind == AttachmentKind::Info)?;
-                let recorded = listed.get(&entry.owner)?.recorded(&entry.record, None);
-                let wanted = matches!(recorded, None | Some(Tab::Live));
+                let upload = matches!(
+                    listed.get(&entry.owner)?.tab(&entry.record),
+                    Some(Tab::Videos | Tab::Shorts)
+                );
+                let wanted = entry.record.live.is_some() || !upload;
                 (wanted && read.get(&id) != Some(&info.file)).then(|| {
                     let path = archive.root().join(&entry.folder).join(&info.file);
                     (entry.owner, id, info.file.clone(), path)
@@ -54,38 +57,19 @@ pub fn read_infos(
     Ok(changed)
 }
 
-/// Damaged JSON tells nothing. Files of older yt-dlp versions have no `media_type`.
+/// Damaged JSON tells nothing.
 fn parse(info: &[u8]) -> Info {
     #[derive(Deserialize)]
     struct Json {
         categories: Option<Vec<String>>,
-        live_status: Option<String>,
-        media_type: Option<String>,
-        webpage_url: Option<String>,
-        original_url: Option<String>,
         availability: Option<String>,
     }
     let Ok(json) = serde_json::from_slice::<Json>(info) else {
         return Info::default();
     };
-    let live = matches!(
-        json.live_status.as_deref(),
-        Some("is_live" | "was_live" | "post_live")
-    );
-    let short = [&json.webpage_url, &json.original_url]
-        .into_iter()
-        .flatten()
-        .any(|url| url.contains("youtube.com/shorts/"));
     Info {
         gaming: (json.categories.iter().flatten()).any(|category| category == "Gaming"),
-        tab: match json.media_type.as_deref() {
-            _ if live => Some(Tab::Live),
-            Some("livestream") => Some(Tab::Live),
-            Some("short") => Some(Tab::Shorts),
-            _ if short => Some(Tab::Shorts),
-            Some("video") => Some(Tab::Videos),
-            _ => None,
-        },
+        tab: Tab::said(info),
         members: json.availability.as_deref() == Some("subscriber_only"),
     }
 }
@@ -98,33 +82,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
     use crate::archive::{Attachment, Channel, Item};
-
-    #[test]
-    fn info_tells_a_broadcast_and_a_short() {
-        for (info, tab) in [
-            (
-                r#"{"live_status":"was_live","media_type":"video"}"#,
-                Some(Tab::Live),
-            ),
-            (
-                r#"{"live_status":"not_live","media_type":"livestream"}"#,
-                Some(Tab::Live),
-            ),
-            (r#"{"media_type":"short"}"#, Some(Tab::Shorts)),
-            (
-                r#"{"webpage_url":"https://www.youtube.com/shorts/aaaaaaaaaaa"}"#,
-                Some(Tab::Shorts),
-            ),
-            (r#"{"media_type":"video"}"#, Some(Tab::Videos)),
-            (
-                r#"{"webpage_url":"https://www.youtube.com/watch?v=aaaaaaaaaaa"}"#,
-                None,
-            ),
-            ("not json", None),
-        ] {
-            assert_eq!(parse(info.as_bytes()).tab, tab, "{info}");
-        }
-    }
 
     #[test]
     fn info_tells_a_video_for_members() {

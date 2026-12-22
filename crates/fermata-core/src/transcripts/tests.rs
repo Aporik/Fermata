@@ -19,11 +19,11 @@ fn redownloaded() -> (Item, VersionId) {
         "title": "Upload",
         "versions": [
             {
-                "id": first, "kind": "video", "origin": "download",
+                "id": first, "file": format!("{first}.mkv"), "kind": "video", "origin": "download",
                 "map": [{ "at": 0.0, "broadcast": 0.0, "length": 600.0 }],
             },
             {
-                "id": later, "kind": "video", "origin": "download",
+                "id": later, "file": format!("{later}.mkv"), "kind": "video", "origin": "download",
                 "map": [{ "at": 0.0, "broadcast": 5.0, "length": 100.0 }],
             },
         ],
@@ -105,7 +105,7 @@ fn captions_count_the_items_clock_where_nothing_was_downloaded() {
         "format": 1,
         "id": new_id::<ItemId>(),
         "title": "Imported",
-        "versions": [{ "id": imported, "kind": "video", "origin": "import" }],
+        "versions": [{ "id": imported, "file": format!("{imported}.mkv"), "kind": "video", "origin": "import" }],
         "representative": imported,
     }))
     .unwrap();

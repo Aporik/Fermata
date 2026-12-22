@@ -5,7 +5,7 @@
 //! none of them. [`Archive::leftovers`] reports them, and [`Archive::clear_leftovers`] deletes
 //! them when the person asks.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs::{self, DirEntry, FileType};
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -118,26 +118,30 @@ pub(super) fn size(path: &Path, file_type: FileType) -> io::Result<u64> {
     Ok(total)
 }
 
-/// Names in `staging/` that running saves and imports hold, shared with their staged handles.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Holds(Arc<Mutex<HashSet<String>>>);
+/// What running work holds, and how many hold it: names in `staging/`, shared with their staged
+/// handles, or IDs of items whose folder must not move.
+#[derive(Debug, Default)]
+pub(super) struct Holds(Arc<Mutex<HashMap<String, usize>>>);
 
 impl Holds {
-    /// Keeps `names` out of the leftovers until the returned value is dropped.
-    pub(super) fn hold(&self, names: Vec<String>) -> Hold {
-        self.lock().extend(names.iter().cloned());
+    /// Holds `held` until the returned value is dropped.
+    pub(super) fn hold(&self, held: Vec<String>) -> Hold {
+        let mut counts = self.lock();
+        for key in &held {
+            *counts.entry(key.clone()).or_default() += 1;
+        }
         Hold {
-            holds: self.clone(),
-            names,
+            holds: Self(Arc::clone(&self.0)),
+            held,
         }
     }
 
-    fn contains(&self, name: &str) -> bool {
-        self.lock().contains(name)
+    pub(super) fn contains(&self, key: &str) -> bool {
+        self.lock().contains_key(key)
     }
 
-    /// The set stays whole after a panic, because each change is one insert or remove.
-    fn lock(&self) -> MutexGuard<'_, HashSet<String>> {
+    /// The counts stay whole after a panic, because each change is one insert or remove.
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, usize>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -145,14 +149,19 @@ impl Holds {
 #[derive(Debug)]
 pub(super) struct Hold {
     holds: Holds,
-    names: Vec<String>,
+    held: Vec<String>,
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        let mut held = self.holds.lock();
-        for name in &self.names {
-            held.remove(name);
+        let mut counts = self.holds.lock();
+        for key in &self.held {
+            if let Some(count) = counts.get_mut(key) {
+                *count -= 1;
+                if *count == 0 {
+                    counts.remove(key);
+                }
+            }
         }
     }
 }

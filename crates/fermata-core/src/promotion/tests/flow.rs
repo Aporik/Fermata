@@ -320,18 +320,13 @@ impl Fixture {
         let record = self.record();
         let kept: Vec<_> = (record.versions().iter())
             .filter(|version| !version.map.is_empty())
-            .map(|version| {
-                (
-                    decode(&self.path(&version.file_name())),
-                    version.map.clone(),
-                )
-            })
+            .map(|version| (decode(&self.path(version.file_name())), version.map.clone()))
             .collect();
         let tracks: Vec<Track> = kept.iter().map(|(track, _)| track.clone()).collect();
         let maps: Vec<&[Span]> = kept.iter().map(|(_, map)| map.as_slice()).collect();
         let reference = Reference::new(&tracks, &maps, 1e6).unwrap();
         for trashed in record.trash() {
-            let track = decode(&self.path(&trashed.version.file_name()));
+            let track = decode(&self.path(&trashed.version.id_name()));
             let mut missing = 0;
             for span in &trashed.version.map {
                 let first = frames(span.at) as usize;
@@ -468,13 +463,8 @@ fn a_muted_vod_stays_with_an_excerpt_of_the_partial_recording() {
     // The VOD runs on across the mute, so only the recording's sound is kept there.
     assert_eq!(excerpt.kind, MediaKind::Audio);
     assert_eq!(excerpt.defect, Some(DefectKind::Silence));
-    assert!(
-        fixture
-            .path(&excerpt.file_name())
-            .ends_with(format!("{}.mka", excerpt.id))
-    );
     assert_eq!(
-        comparator().height(&fixture.path(&excerpt.file_name())),
+        comparator().height(&fixture.path(excerpt.file_name())),
         Ok(None)
     );
     let start = excerpt.map[0].broadcast;
@@ -488,14 +478,14 @@ fn a_muted_vod_stays_with_an_excerpt_of_the_partial_recording() {
     assert!(start >= 140.0 && end <= 190.0, "{start}..{end}");
     // The excerpt's sound is where its map says.
     let recording = &record.trash()[0].version;
-    let recording_path = fixture.path(&recording.file_name());
+    let recording_path = fixture.path(&recording.id_name());
     let parts = [Part {
         path: &recording_path,
         map: &recording.map,
     }];
     let aligned = comparator().compare(
         &parts,
-        &fixture.path(&excerpt.file_name()),
+        &fixture.path(excerpt.file_name()),
         &Cancel::default(),
     );
     let offset = |map: &[Span]| map[0].broadcast - map[0].at;
@@ -684,7 +674,7 @@ fn an_interrupted_discard_finishes_its_plan() {
         archive
             .root()
             .join("trash")
-            .join(recording.file_name())
+            .join(recording.id_name())
             .is_file()
     );
     drop(archive);

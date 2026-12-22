@@ -798,6 +798,7 @@ export type ChannelItemView = {
 	durationSeconds: number | null,
 	source: SourceId | null,
 	hasMedia: boolean,
+	/**  The representative version's file is missing. */
 	missingMedia: boolean,
 	hasThumbnail: boolean,
 	/**  The stream's state as the last tab listing showed it. */
@@ -2636,13 +2637,17 @@ export type UserWorkDto = {
 /**  Whether a batch imports an entry. It imports `Ready` and `Attach` entries only. */
 export type Verdict = { kind: "ready" } | 
 /**
- *  The YouTube ID belongs to an item known only by its metadata. The media becomes its
- *  first version, and the item stays in its channel.
+ *  The media goes to an item that exists, which stays in its channel. It becomes the first
+ *  version of an item known only by its metadata. On an item that misses a file, it is put
+ *  back as the version that it is, or becomes a new one when the record cannot tell.
  */
 { kind: "attach"; item: ItemId } | 
-/**  The YouTube ID belongs to an item that already has media. */
+/**  The YouTube ID belongs to an item that already has its media. */
 { kind: "duplicate"; item: ItemId } | 
-/**  An earlier entry of this plan has the same YouTube ID and is imported instead. */
+/**
+ *  An earlier entry of this plan has the same YouTube ID, or is the same missing file, and is
+ *  imported instead.
+ */
 { kind: "duplicateInBatch"; first: EntryId } | 
 /**  An item records a source file with the same name, size, and SHA-256. */
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };

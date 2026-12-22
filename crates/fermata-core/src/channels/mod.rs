@@ -21,6 +21,7 @@ use crate::archive::{
     Published, SourceId, Tab,
 };
 use crate::index::{self, ItemFacts, Workspace};
+use crate::library::MediaState;
 use crate::tags::Tags;
 use jiff::Timestamp;
 use std::collections::BTreeMap;
@@ -120,6 +121,7 @@ pub struct ChannelItemView {
     pub duration_seconds: Option<u32>,
     pub source: Option<SourceId>,
     pub has_media: bool,
+    /// The representative version's file is missing.
     pub missing_media: bool,
     pub has_thumbnail: bool,
     /// The stream's state as the last tab listing showed it.
@@ -357,7 +359,7 @@ pub fn item_view(
         duration_seconds: item.duration,
         source: item.source().cloned(),
         has_media: !item.versions().is_empty(),
-        missing_media: !entry.missing.is_empty(),
+        missing_media: MediaState::of(entry) == MediaState::FileMissing,
         has_thumbnail: local_thumbnail_file(item).is_some() || !item.thumbnails.is_empty(),
         airing,
         tab,
@@ -367,16 +369,11 @@ pub fn item_view(
     }
 }
 
-/// Fermata recorded the item, or it holds chat.
-fn holds_broadcast(item: &Item) -> bool {
+/// Whether one item of `channel` can have a chat replay: Fermata recorded it, it holds chat, or a
+/// Live tab lists it.
+pub fn is_broadcast(channel: &Channel, item: &Item) -> bool {
     item.live.is_some()
         || (item.attachments().iter()).any(|attachment| attachment.kind == AttachmentKind::LiveChat)
-}
-
-/// Whether one item of `channel` is or was a live broadcast, as [`Listed::kind`] says for a whole
-/// channel, but without what listings showed airing and what the info of the item says.
-pub fn is_broadcast(channel: &Channel, item: &Item) -> bool {
-    holds_broadcast(item)
         || item.source().is_some_and(|video| {
             (channel.orders().iter())
                 .filter(|order| order.tab == Tab::Live)

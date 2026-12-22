@@ -2,7 +2,7 @@ use super::{Cancel, ImportError, Importer, Probe, Sidecar, same, sidecar};
 use crate::archive::{AttachmentKind, StagedAttachment};
 use std::{fs, io, path::Path};
 
-pub(super) fn copy_sidecar(source: &Path, target: &Path, cancel: &Cancel) -> io::Result<()> {
+pub(super) fn copy_file(source: &Path, target: &Path, cancel: &Cancel) -> io::Result<()> {
     use io::Read;
     let mut source = fs::File::open(source)?;
     let mut target = fs::File::create(target)?;

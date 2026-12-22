@@ -157,7 +157,7 @@ pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option
     if !matches!(record.clock_map(representative), Clock::Mapped(_)) {
         return None;
     }
-    let listed: Vec<Version> = if record.live.is_some() {
+    let mut listed: Vec<Version> = if record.live.is_some() {
         record.versions().to_vec()
     } else {
         (record.versions().iter())
@@ -168,6 +168,15 @@ pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option
             })
             .collect()
     };
+    // An import can stand in for a missing file, which would play first.
+    let is_missing =
+        |version: &Version| matches!(folder.join(version.file_name()).try_exists(), Ok(false));
+    if !is_missing(representative) {
+        listed.retain(|version| !is_missing(version));
+        if listed.is_empty() {
+            return None;
+        }
+    }
     // A Workspace that cannot be read plays as one without comparisons.
     let progress = lock(&library.workspace)
         .promotion(record.id())

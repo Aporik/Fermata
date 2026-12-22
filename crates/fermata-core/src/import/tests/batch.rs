@@ -79,7 +79,15 @@ fn a_metadata_only_item_receives_the_media_and_keeps_its_identity() {
         &format!("Done({id:?})")
     );
     assert_eq!(fixture.item_count(), 1);
-    assert_eq!(fixture.item_dir(id), dir);
+    let dir = fixture.item_dir(id);
+    let shelf = dir.parent().unwrap();
+    assert!(
+        shelf.ends_with("videos")
+            && !shelf
+                .with_file_name("catalog")
+                .join(id.to_string())
+                .exists()
+    );
     let (item, file) = fixture.item(id);
     assert_eq!(item.title, format!("{stem} from info"));
     assert_eq!(item.description.as_deref(), Some("Line one\nLine two"));

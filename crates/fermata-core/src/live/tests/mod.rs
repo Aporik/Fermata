@@ -259,10 +259,12 @@ impl Running {
         capture: Box<dyn Capture>,
         config: Config,
     ) -> Self {
+        let (folder, pin) = lock(&fixture.shared.archive).pin_folder(item).unwrap();
         let target = Target {
             item,
             video: "local".into(),
-            folder: fixture.folder(item),
+            folder: folder.join(part::FOLDER),
+            pin,
             signed_in: false,
             airing: page.airing(),
         };
@@ -448,7 +450,8 @@ fn yt_dlp_writes_each_part_into_the_item_folder() {
         item,
         Arc::clone(&page),
         Box::new(capture),
-        config(),
+        // On a busy PC, yt-dlp alone takes longer to start than the limits of the other tests.
+        Config::default(),
     );
     running.wait_for_part(1);
     stream.wait_more(5.0);
@@ -877,4 +880,60 @@ fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
         assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
         assert!(media::duration(&file) > 2.0);
     }
+}
+
+#[test]
+fn every_part_is_saved_after_the_first_moves_the_item_folder() {
+    let fixture = Fixture::new();
+    let item = fixture.item("a1B2c3D4e5F");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    for number in ["001", "002"] {
+        let made = std::process::Command::new(ffmpeg())
+            .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=d=2:s=160x90", "-f", "mpegts"])
+            .arg(folder.join(format!("{number}.ts")))
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    assert_eq!(saved(&fixture.finalize(item)), 2);
+    assert!(!folder.exists() && !fixture.folder(item).exists());
+    let archive = lock(&fixture.shared.archive);
+    let entry = &archive.catalog().items[&item];
+    assert!(entry.folder.ends_with("/lives/undated Live [a1B2c3D4e5F]"));
+    let names: Vec<_> = (entry.record.versions().iter())
+        .map(|version| version.file_name())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "undated Live (recording) [a1B2c3D4e5F].mkv",
+            "undated Live (recording 2) [a1B2c3D4e5F].mkv",
+        ]
+    );
+    assert_eq!(entry.missing, []);
+}
+
+#[test]
+fn media_saved_during_a_recording_leaves_its_folder_in_place() {
+    let fixture = Fixture::new();
+    let item = fixture.item("imported");
+    let folder = fixture.folder(item);
+    let stream = fixture.stream("imported", 60, None);
+    let page = Arc::new(Page::new(&stream, true));
+    let running = Running::start(&fixture, item, &stream, page);
+    running.wait_for_part(1);
+    {
+        let mut archive = lock(&fixture.shared.archive);
+        let staged = (archive.stage_media(MediaKind::Video, Origin::Import)).unwrap();
+        std::fs::write(staged.path(), "import").unwrap();
+        let mut workspace = lock(&fixture.shared.workspace);
+        let _ = (archive.update_item(item, Some(&staged), &[], &mut workspace, |_| {})).unwrap();
+    }
+    stream.wait_more(2.0);
+    running.control.finish();
+    let _ = running.join();
+    assert_eq!(fixture.folder(item), folder);
+    assert_eq!(saved(&fixture.finalize(item)), 1);
 }

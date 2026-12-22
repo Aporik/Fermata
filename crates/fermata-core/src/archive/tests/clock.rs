@@ -320,7 +320,7 @@ fn maps_on_an_item_that_never_was_live_need_its_newer_format() {
     let record = |format: u32| {
         format!(
             r#"{{"format":{format},"id":"{id}","title":"Saved","versions":[{{"id":"{version}",
-            "kind":"video","origin":"download","map":[{{"at":0,"broadcast":0,"length":5}}]}}],
+            "file":"a.mkv","kind":"video","origin":"download","map":[{{"at":0,"broadcast":0,"length":5}}]}}],
             "representative":"{version}"}}"#
         )
     };

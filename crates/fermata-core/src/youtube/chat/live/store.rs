@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use super::lock;
 use crate::archive::{
-    self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Gap, ItemId,
+    self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Gap, ItemId, Pin,
 };
 use crate::import::sidecar::Names;
 use crate::index::Workspace;
@@ -77,6 +77,8 @@ pub(super) struct ArchiveSink {
     listing: Option<Attachment>,
     gaps: Vec<Gap>,
     _claim: Claim,
+    /// Keeps `path` there while lines arrive.
+    _pin: Pin,
 }
 
 impl ArchiveSink {
@@ -84,9 +86,9 @@ impl ArchiveSink {
 
     pub(super) fn open(store: Arc<dyn Store>, item: ItemId) -> Result<Self, StartError> {
         let claim = Claim::take(item).ok_or(StartError::Busy)?;
-        let (path, file, listed, gaps) = {
+        let (path, file, listed, gaps, pin) = {
             let archive = lock(store.archive());
-            let folder = archive.item_folder(item)?;
+            let (folder, pin) = archive.pin_folder(item)?;
             let record = &archive.catalog().items[&item].record;
             let listed = record.attachments().iter().find_map(|attachment| {
                 let chat = attachment.chat.as_ref()?;
@@ -110,7 +112,7 @@ impl ArchiveSink {
                     (file, false, Vec::new())
                 }
             };
-            (folder.join(&file), file, listed, gaps)
+            (folder.join(&file), file, listed, gaps, pin)
         };
         Ok(Self {
             store,
@@ -121,6 +123,7 @@ impl ArchiveSink {
             listing: None,
             gaps,
             _claim: claim,
+            _pin: pin,
         })
     }
 

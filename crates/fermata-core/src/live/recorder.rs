@@ -22,15 +22,17 @@ use super::assume;
 use super::capture::Capture;
 use super::part::{self, Line, Record};
 use super::probe::{Airing, Probe, Probed, Replay, Status};
-use crate::archive::ItemId;
+use crate::archive::{ItemId, Pin};
 
 /// The stream to record.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Target {
     pub item: ItemId,
     pub video: String,
     /// The item's `recording/` folder.
     pub folder: PathBuf,
+    /// Keeps [`Self::folder`] there while parts arrive. Dropped before finalizing.
+    pub pin: Pin,
     /// Whether probes sign in, as for a members-only stream.
     pub signed_in: bool,
     /// What the probe that started the recording said.
@@ -502,14 +504,8 @@ fn run_part(
                   observe: &mut dyn FnMut(Event<'_>)| {
         let bytes = part::size(folder, number);
         if bytes == 0 {
-            let empty = part::Part {
-                number,
-                record: record.clone(),
-                media: part::media(folder, number),
-                size: 0,
-            };
             // One left behind is used again by the next part, or removed by finalizing.
-            let _ = part::remove(folder, &empty);
+            let _ = part::remove(folder, number);
         } else {
             let _ = part::write(folder, number, &record);
         }

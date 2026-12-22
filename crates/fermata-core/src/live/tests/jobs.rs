@@ -271,7 +271,9 @@ fn a_part_that_a_crash_left_empty_does_not_make_the_item_provisional() {
     assert_eq!(part::list(&folder).unwrap().len(), 1);
     assert_eq!(fixture.finalize(item), []);
     let archive = lock(&fixture.shared.archive);
-    assert_eq!(archive.catalog().items[&item].record.live, None);
+    let entry = &archive.catalog().items[&item];
+    assert_eq!(entry.record.live, None);
+    assert!(entry.folder.ends_with(&format!("/catalog/{item}")));
 }
 
 impl Fixture {

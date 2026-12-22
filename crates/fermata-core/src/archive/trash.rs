@@ -13,7 +13,9 @@ use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::record::{DiscardError, FolderRecord, Item, ItemId, Reason, Record, Trashed, VersionId};
+use super::record::{
+    DiscardError, FolderRecord, Item, ItemId, Reason, Record, Trashed, Version, VersionId,
+};
 use super::scan::Catalog;
 use super::staging::size;
 use super::{Archive, At, Error, Result, Saved, Step, ensure_dir, publish};
@@ -21,8 +23,8 @@ use crate::index::Workspace;
 
 pub(super) const TRASH: &str = "trash";
 
-/// Paths to delete, and the trashed version of an item that they hold, if an item names them.
-type Doomed = (Option<(ItemId, VersionId)>, Vec<String>);
+/// A path to delete, and the trashed version of an item that it holds, if an item names it.
+type Doomed = (Option<(ItemId, VersionId)>, String);
 
 /// How long a discarded version stays restorable.
 pub const TRASH_KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
@@ -60,6 +62,19 @@ impl Catalog {
     }
 }
 
+/// Whether `version`, which `item` lists as trashed, still lies in the item folder, as after an
+/// interrupted discard. A person can give another file its readable name, so a file there counts
+/// only while `trash/` has none and no listed version misses its own. A discard or a deletion
+/// would otherwise take that file.
+pub(super) fn left_behind(root: &Path, folder: &str, item: &Item, version: &Version) -> bool {
+    let has = |version: &Version| {
+        let path = root.join(folder).join(version.file_name());
+        path.try_exists().unwrap_or(false)
+    };
+    let trashed = root.join(TRASH).join(version.id_name()).try_exists();
+    has(version) && matches!(trashed, Ok(false)) && item.versions().iter().all(has)
+}
+
 /// Reads names and sizes only. A trashed version whose file is gone is left out.
 pub(super) fn list(root: &Path, catalog: &Catalog) -> io::Result<Vec<TrashEntry>> {
     let dir = root.join(TRASH);
@@ -78,11 +93,15 @@ pub(super) fn list(root: &Path, catalog: &Catalog) -> io::Result<Vec<TrashEntry>
     let mut listed = Vec::new();
     for (id, item) in &catalog.items {
         for trashed in item.record.trash() {
-            let name = trashed.version.file_name();
+            let name = trashed.version.id_name();
+            let file = trashed.version.file_name();
             let (path, size) = match found.remove(&name) {
                 Some(size) => (format!("{TRASH}/{name}"), size),
-                None => match fs::symlink_metadata(root.join(&item.folder).join(&name)) {
-                    Ok(metadata) => (format!("{}/{name}", item.folder), metadata.len()),
+                None if !left_behind(root, &item.folder, &item.record, &trashed.version) => {
+                    continue;
+                }
+                None => match fs::symlink_metadata(root.join(&item.folder).join(file)) {
+                    Ok(metadata) => (format!("{}/{file}", item.folder), metadata.len()),
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
                     Err(error) => return Err(error),
                 },
@@ -143,7 +162,13 @@ impl Archive {
         self.publish_record(&dir, &record, Some(previous))?;
         let names: Vec<_> = (record.trash().iter())
             .filter(|trashed| versions.contains(&trashed.version.id))
-            .map(|trashed| trashed.version.file_name())
+            .filter(|trashed| left_behind(&self.root, &folder, &record, &trashed.version))
+            .map(|trashed| {
+                (
+                    trashed.version.file_name().to_owned(),
+                    trashed.version.id_name(),
+                )
+            })
             .collect();
         // The catalog follows the saved record even when a move below fails.
         let saved = self.saved_item(owner, folder, record, workspace);
@@ -151,7 +176,7 @@ impl Archive {
         let moved = ensure_dir(&trash).and_then(|()| {
             names
                 .iter()
-                .try_for_each(|name| self.move_file(&dir.join(name), &trash.join(name)))
+                .try_for_each(|(file, name)| self.move_file(&dir.join(file), &trash.join(name)))
         });
         self.relist_trash();
         moved.map(|()| saved)
@@ -176,14 +201,18 @@ impl Archive {
             }
             return Err(Error::NotInTrash(version));
         };
-        let name = trashed.version.file_name();
+        let (name, file) = (
+            trashed.version.id_name(),
+            trashed.version.file_name().to_owned(),
+        );
+        let left = left_behind(&self.root, &folder, &record, &trashed.version);
         // Nothing moves for a record that could not be read back.
         record.restore(version);
         record.validate().map_err(|source| Error::InvalidRecord {
             path: dir.join(Item::FILE),
             source,
         })?;
-        let (source, target) = (self.root.join(TRASH).join(&name), dir.join(&name));
+        let (source, target) = (self.root.join(TRASH).join(&name), dir.join(&file));
         match (
             source.try_exists().at(&source)?,
             target.try_exists().at(&target)?,
@@ -192,7 +221,8 @@ impl Archive {
             (false, false) => return Err(Error::NotInTrash(version)),
             (true, false) => self.move_file(&source, &target)?,
             // Moved before an interruption.
-            (false, true) => {}
+            (false, true) if left => {}
+            (false, true) => return Err(Error::NotInTrash(version)),
         }
         self.publish_record(&dir, &record, Some(previous))?;
         let saved = self.saved_item(owner, folder, record, workspace);
@@ -217,12 +247,13 @@ impl Archive {
         let mut chosen = Vec::new();
         for (id, entry) in &self.catalog.items {
             for trashed in entry.record.trash().iter().filter(|t| expired(t)) {
-                let name = trashed.version.file_name();
-                let paths = vec![
-                    format!("{TRASH}/{name}"),
-                    format!("{}/{name}", entry.folder),
-                ];
-                chosen.push((Some((*id, trashed.version.id)), paths));
+                let version = &trashed.version;
+                let path = if left_behind(&self.root, &entry.folder, &entry.record, version) {
+                    format!("{}/{}", entry.folder, version.file_name())
+                } else {
+                    format!("{TRASH}/{}", version.id_name())
+                };
+                chosen.push((Some((*id, version.id)), path));
             }
         }
         self.delete_chosen(chosen, &expired, workspace)
@@ -237,13 +268,13 @@ impl Archive {
             .map(|entry| {
                 let origin = entry.origin.as_ref();
                 let named = origin.map(|o| (o.item, o.trashed.version.id));
-                (named, vec![entry.path.clone()])
+                (named, entry.path.clone())
             })
             .collect();
         self.delete_chosen(chosen, &|_| true, workspace)
     }
 
-    /// Deletes each entry's paths, then forgets the version it names. Skips a version that the
+    /// Deletes each entry's path, then forgets the version it names. Skips a version that the
     /// item on disk no longer lists under `trash` with `still`, so a catalog behind the record
     /// never deletes a listed version's file. Lists the trash again even after an error.
     fn delete_chosen(
@@ -254,7 +285,7 @@ impl Archive {
     ) -> Result<Saved> {
         let mut saved = Saved::Indexed;
         let delete = |archive: &mut Self| {
-            for (named, paths) in chosen {
+            for (named, path) in chosen {
                 if let Some((item, version)) = named {
                     let (.., record) = archive.read_item(item)?;
                     let trashed = record.trash().iter().find(|t| t.version.id == version);
@@ -262,9 +293,7 @@ impl Archive {
                         continue;
                     }
                 }
-                for path in &paths {
-                    archive.delete(path)?;
-                }
+                archive.delete(&path)?;
                 if let Some((item, version)) = named {
                     saved = archive.forget(item, version, workspace)?;
                 }

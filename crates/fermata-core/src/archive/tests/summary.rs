@@ -681,7 +681,7 @@ fn live_promotion_uses_kept_sound_and_never_guesses_missing_ranges() {
     old.prompt += 1;
     assert!(show.save(&old, Save::Regenerate).is_err());
     assert_eq!(show.read().record, record);
-    fs::remove_file(show.path(&excerpt.version().file_name())).unwrap();
+    fs::remove_file(show.path(excerpt.version().file_name())).unwrap();
     assert!(show.read().seeks[0].is_none());
 }
 
@@ -937,7 +937,7 @@ fn rows_off_cuts_and_excerpt_edges_play_on_a_version_that_holds_them() {
     muted.set_map(vec![map(0.0, 13.5, 1.0)]);
     muted.set_defect(DefectKind::Silence);
     show.add(&muted);
-    let muted = muted.version().file_name();
+    let muted = muted.version().file_name().to_owned();
     let (vod, excerpt) = (vod.version().id, excerpt.version().id);
     show.settle_on(vod);
     let snapshot = show.snapshot();

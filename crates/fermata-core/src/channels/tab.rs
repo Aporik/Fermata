@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::{Airing, holds_broadcast};
+use super::Airing;
 use crate::archive::{Archive, Channel, Item, ItemEntry, Tab};
 use crate::index::{self, Workspace};
 
@@ -26,17 +26,11 @@ impl<'a> Listed<'a> {
     /// The tab that `item` belongs to. `info` is what [`Workspace::info_tabs`] holds of it. An item
     /// that nothing tells counts as an upload.
     pub fn kind(&self, item: &Item, airing: Option<Airing>, info: Option<Tab>) -> Tab {
-        (self.recorded(item, airing))
-            .or(info)
-            .or_else(|| item.started().map(|_| Tab::Live))
-            .unwrap_or(Tab::Videos)
+        Tab::of(item, self.tab(item), airing.is_some(), info)
     }
 
-    /// The tab that a listing, a recording, or chat tells.
-    pub(super) fn recorded(&self, item: &Item, airing: Option<Airing>) -> Option<Tab> {
-        if airing.is_some() || holds_broadcast(item) {
-            return Some(Tab::Live);
-        }
+    /// The tab that lists the item.
+    pub(super) fn tab(&self, item: &Item) -> Option<Tab> {
         (item.source()).and_then(|video| self.0.get(video.id.as_str()).copied())
     }
 }
@@ -97,7 +91,9 @@ mod tests {
         assert_eq!(listed.kind(&started("listed"), None, info), Tab::Videos);
         assert_eq!(listed.kind(&started("other"), None, info), Tab::Shorts);
         assert_eq!(listed.kind(&started("other"), None, None), Tab::Live);
+        // Only a Premiere airs while a Videos tab lists it.
         let airing = Some(Airing::Live);
-        assert_eq!(listed.kind(&started("listed"), airing, None), Tab::Live);
+        assert_eq!(listed.kind(&started("listed"), airing, None), Tab::Videos);
+        assert_eq!(listed.kind(&started("other"), airing, info), Tab::Live);
     }
 }

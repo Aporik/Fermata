@@ -863,6 +863,9 @@ fn a_broadcast_save_ends_with_its_media_and_leaves_chat_to_its_own_job() {
     assert!(fake.sent().is_empty(), "the save fetches no chat");
     let item = fixture.record();
     assert_eq!(item.versions().len(), 1);
+    // Its info.json says it was live, and nothing recorded it.
+    let shelf = fixture.item_dir().parent().unwrap().to_owned();
+    assert!(shelf.ends_with("lives"), "{shelf:?}");
     // info.json's `release_timestamp` gives the broadcast's actual start.
     assert_eq!(item.started(), Timestamp::from_second(1_700_000_600).ok());
     // yt-dlp's Top chat is never asked for.

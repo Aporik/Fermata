@@ -1,4 +1,5 @@
 mod batch;
+mod missing;
 mod plan;
 mod sidecars;
 mod single;
