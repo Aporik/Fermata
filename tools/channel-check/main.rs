@@ -15,7 +15,9 @@ use fermata_core::MediaKind;
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, Channel, Download, Item, Origin, Published, SourceId, Tab,
 };
-use fermata_core::channels::{channel_detail, list_channels, url_cache_key};
+use fermata_core::channels::{
+    HomeList, channel_detail, home, home_list, list_channels, url_cache_key,
+};
 use fermata_core::index::Workspace;
 use jiff::{SignedDuration, Timestamp};
 
@@ -102,7 +104,7 @@ fn seed(root: &str, workspaces: &str, images: &str, count: usize) -> Result {
             formats: "137+251".into(),
             size: 8,
             sha256: "0".repeat(64),
-            at: newest,
+            at: newest - SignedDuration::from_hours(5 * i64::try_from(index)?),
         };
         let _saved = archive.add_download(
             item.id(),
@@ -135,6 +137,14 @@ fn time(root: &str, workspaces: &str) -> Result {
         list_channels(&archive, &workspace)?;
     }
     println!("list channels: {:?}", started.elapsed() / ROUNDS as u32);
+    let started = Instant::now();
+    for _ in 0..ROUNDS {
+        home(&archive, &workspace)?;
+    }
+    println!("home: {:?}", started.elapsed() / ROUNDS as u32);
+    let started = Instant::now();
+    let saved = home_list(&archive, &workspace, HomeList::Saved)?;
+    println!("{} saved items: {:?}", saved.len(), started.elapsed());
     for id in channels {
         let started = Instant::now();
         for _ in 0..ROUNDS {

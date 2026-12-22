@@ -27,6 +27,12 @@ export function ItemCard(props: {
   onWatch?: () => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
+  /** Takes the place of the item's own state. */
+  status?: Status;
+  /** Takes the place of the length. */
+  badge?: string;
+  /** Shows the date with its time, or leaves out the date and whether the item is saved. */
+  date?: "timed" | "hidden";
   /** A short card leaves out the date and the length, and opens the Shorts feed. */
   shape?: "card" | "short";
   /** Set while the list selects. */
@@ -37,6 +43,7 @@ export function ItemCard(props: {
   const chat = () => props.downloads.chat(props.item.id);
   const recording = () => props.live.recording(props.item.id);
   const status = (): Status | undefined => {
+    if (props.status) return props.status;
     const current = step();
     if (current) return current.status;
     if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
@@ -59,7 +66,7 @@ export function ItemCard(props: {
       shape={props.shape}
       selection={props.selection}
       upright={props.item.tab === "shorts"}
-      badge={props.item.tab === "shorts" ? undefined : duration()}
+      badge={props.badge ?? (props.item.tab === "shorts" ? undefined : duration())}
       watched={watchedPart(props.item)}
       status={status()}
       href={href()}
@@ -75,9 +82,13 @@ export function ItemCard(props: {
                 </a>
               )}
             </Show>
-            <PublishedDate published={props.item.published} />
+            <Show when={props.date !== "hidden"}>
+              <PublishedDate published={props.item.published} timed={props.date === "timed"} />
+            </Show>
             <MembersMark members={props.item.members} />
-            <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
+            <Show when={props.date !== "hidden"}>
+              <SavedMark saved={props.item.hasMedia && !props.item.missingMedia} />
+            </Show>
           </>
         )
       }

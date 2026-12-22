@@ -21,8 +21,8 @@ function followLink(event: MouseEvent & { currentTarget: HTMLElement }) {
 }
 
 /** A date in short. The tooltip has the time, or how the date was estimated. */
-export function PublishedDate(props: { published: Published | null }) {
-  const date = createMemo(() => formatPublished(props.published));
+export function PublishedDate(props: { published: Published | null; timed?: boolean }) {
+  const date = createMemo(() => formatPublished(props.published, props.timed));
   return (
     // The tooltip opens beside its trigger, where the separators between a card's details would
     // draw over it.

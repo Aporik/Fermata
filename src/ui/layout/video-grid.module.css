@@ -48,30 +48,6 @@
   }
 }
 
-@container (width < 600px) {
-  .grid[data-one-row] > :nth-child(n + 3) {
-    display: none;
-  }
-}
-
-@container (600px <= width < 884px) {
-  .grid[data-one-row] > :nth-child(n + 4) {
-    display: none;
-  }
-}
-
-@container (884px <= width < 1124px) {
-  .grid[data-one-row] > :nth-child(n + 5) {
-    display: none;
-  }
-}
-
-@container (width >= 1124px) {
-  .grid[data-one-row] > :nth-child(n + 6) {
-    display: none;
-  }
-}
-
 /* The browser keeps the place by a card in view. By a space, whose length changes, it would jump. */
 .space:not([hidden]) {
   grid-column: 1 / -1;

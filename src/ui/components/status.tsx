@@ -13,7 +13,7 @@ export const statuses = {
   importing: { tone: "progress", icon: "loading", label: "가져오는 중" },
   live: { label: "라이브", icon: "record", tone: "live" },
   recording: { label: "녹화 중", icon: "record", tone: "live" },
-  recordWaiting: { label: "녹화 대기", icon: "waiting", tone: "info" },
+  recordWaiting: { label: "녹화 예약됨", icon: "waiting", tone: "info" },
   finalizing: { label: "녹화 정리 중", icon: "loading", tone: "progress" },
   missed: { label: "녹화 못 함", icon: "warning", tone: "warning" },
   scheduled: { label: "예정", icon: "calendar", tone: "info" },

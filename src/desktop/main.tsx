@@ -75,10 +75,25 @@ function shared<T>(subscribe: (channel: Channel<T>) => Promise<null>) {
 
 const chatPictures = shared(commands.subscribeChatPictures);
 
+let saving: Promise<unknown> = Promise.resolve();
+/** Leaving Watch for Home saves where the video was left, which Home has to show. */
+async function positionSaved() {
+  // The screen that opens reads before the one that closes saves.
+  await Promise.resolve();
+  await saving.catch(() => undefined);
+}
+
 const channels: ChannelsSource = {
   list: commands.listChannels,
   get: commands.getChannel,
-  feed: commands.listFeed,
+  home: async () => {
+    await positionSaved();
+    return commands.home();
+  },
+  homeList: async (list) => {
+    await positionSaved();
+    return commands.homeList(list);
+  },
   find: commands.findYoutubeChannels,
   register: commands.registerChannel,
   rename: commands.renameChannel,
@@ -147,7 +162,8 @@ const channels: ChannelsSource = {
       await commands.openLink({ kind: "site", url });
     },
     savePosition: async (item, seconds) => {
-      await commands.savePosition(item, seconds);
+      saving = commands.savePosition(item, seconds);
+      await saving;
     },
     gain: commands.versionGain,
     saveScreenshot: async ({ item, version, seconds }, png) =>

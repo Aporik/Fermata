@@ -6,7 +6,7 @@ use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::channels;
+use crate::channels::{self, HomeList};
 use crate::discovery::Class;
 use crate::youtube::account::{Answer, Innertube};
 use crate::youtube::catalog::{NotFound, Request, Throttled, TransportError};
@@ -738,7 +738,12 @@ fn the_feed_lists_new_items_newest_first_across_their_dates() {
     harness.youtube.videos.push(("older", "3 years ago"));
     harness.run(start() + hours(26));
 
-    let feed = channels::feed(&lock(&harness.archive), &lock(&harness.workspace)).unwrap();
+    let feed = channels::home_list(
+        &lock(&harness.archive),
+        &lock(&harness.workspace),
+        HomeList::New,
+    )
+    .unwrap();
     let rows: Vec<_> = feed
         .iter()
         .map(|row| (row.item.title.as_str(), row.item.airing))
@@ -807,9 +812,11 @@ fn a_stream_goes_by_its_schedule_then_its_start_over_its_feed_time() {
     let dated = |harness: &Harness| {
         let archive = lock(&harness.archive);
         let workspace = lock(&harness.workspace);
-        let feed: Vec<_> = (channels::feed(&archive, &workspace).unwrap().into_iter())
-            .map(|row| (row.item.title, row.item.published))
-            .collect();
+        let feed: Vec<_> = (channels::home_list(&archive, &workspace, HomeList::New)
+            .unwrap()
+            .into_iter())
+        .map(|row| (row.item.title, row.item.published))
+        .collect();
         let channel = archive
             .catalog()
             .channel_by_source(&SourceId::youtube("UCfakefakefakefakefake00"));

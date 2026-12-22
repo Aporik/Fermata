@@ -1,4 +1,4 @@
-mod feed;
+mod home;
 mod image;
 mod infos;
 pub mod lookup;
@@ -7,7 +7,7 @@ mod tab;
 mod tests;
 pub mod url;
 
-pub use feed::{Airing, FeedItem, airings, feed};
+pub use home::{Airing, Home, HomeItem, HomeList, airings, home, home_list};
 pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
 pub use infos::read_infos;
 pub use lookup::{
