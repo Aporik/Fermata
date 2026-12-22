@@ -2,7 +2,7 @@
 
 Draft. Ship setlists first, then find singing by sound and play performances across broadcasts. The [feature map](roadmap.md) holds the decisions. Check the release once in [R6 acceptance](#r6-acceptance). Keep every check that protects Archive data and ship each Workspace schema change with its migration.
 
-Follow the [watch panel](../src/preview/drafts/setlist-tab.tsx), [editor](../src/preview/drafts/setlist-editor.tsx), [sources](../src/preview/drafts/setlist-sources.tsx) and [design rules](design.md). Read the corresponding setlist and song cards before each phase. Use synthetic comments, audio and catalog fixtures. Keep public checks anonymous and report only aggregates.
+Follow the [design rules](design.md). Read the corresponding setlist and song cards before each phase. Use synthetic comments, audio and catalog fixtures. Keep public checks anonymous and report only aggregates.
 
 ## Archive records
 

@@ -27,7 +27,7 @@ description = "Delete merged branches and clean worktrees with their builds, dev
 run = "node tools/dev/run.mjs clean"
 
 [tasks."dev:ui"]
-description = "Preview the screen drafts and components without Cargo"
+description = "Preview the app on fixtures and its components without Cargo"
 run = "node tools/dev/run.mjs dev:ui"
 
 [tasks.dev]
