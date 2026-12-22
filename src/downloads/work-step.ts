@@ -246,12 +246,11 @@ export function saveStep(states: SaveStates, published: Published | null): WorkS
   }
 }
 
-/** The start still to come. A look at the stream after it means that the broadcast was moved. */
-function startOf(published: Published | null, next: string | null) {
-  if (published?.precision !== "exact") return undefined;
-  const at = Date.parse(published.at);
-  return at > Date.now() && (next === null || Date.parse(next) <= at) ? published.at : undefined;
-}
+/** The start still to come. */
+const startOf = (published: Published | null) =>
+  published?.precision === "exact" && Date.parse(published.at) > Date.now()
+    ? published.at
+    : undefined;
 
 function recordingStep(
   recording: RecordingStateDto,
@@ -261,7 +260,7 @@ function recordingStep(
   if (!status) return undefined;
   switch (recording.state) {
     case "waiting": {
-      const start = startOf(published, recording.next);
+      const start = startOf(published);
       return {
         kind: "save",
         status,

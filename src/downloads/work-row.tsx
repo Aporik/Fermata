@@ -317,7 +317,8 @@ function StepState(props: {
       case "running":
         return now.state === "recording" ? recorded(now) : undefined;
       case "done":
-        return last() ? now.reason : undefined;
+        // A closed row stays quiet about what is over.
+        return props.row ? undefined : now.reason;
       default:
         return now.reason;
     }

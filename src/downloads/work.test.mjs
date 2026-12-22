@@ -267,21 +267,22 @@ test("a recording on its own opens for its gaps", () => {
   assert.deepEqual(gapped.lead.gaps, ["0:12–1:02:33"]);
 });
 
-test("a scheduled recording says when it starts, unless the start passed or moved", () => {
+test("a scheduled recording says when it starts, until the start passed", () => {
   const minutes = (count) => new Date(Date.now() + count * 60_000).toISOString();
   const waits = (next) => ({ recording: { state: "waiting", next, said: null } });
   const entries = group({
     saves: {
       a: waits(minutes(58)),
       b: waits(null),
-      c: waits(minutes(118)),
+      // Looks come every 30 seconds by then, so the next one can come after the start.
+      c: waits(minutes(1.2)),
       d: waits(minutes(1)),
       e: waits(null),
     },
     published: {
       a: { precision: "exact", at: minutes(60) },
       b: { precision: "exact", at: minutes(1) },
-      c: { precision: "exact", at: minutes(60) },
+      c: { precision: "exact", at: minutes(1) },
       d: { precision: "exact", at: minutes(-5) },
       e: { precision: "day", on: "2099-01-01" },
     },
@@ -289,7 +290,7 @@ test("a scheduled recording says when it starts, unless the start passed or move
   const says = Object.fromEntries(entries.map(({ video, lead }) => [video.id, lead.reason]));
   assert.match(says.a, /시작 예정$/);
   assert.match(says.b, /시작 예정$/);
-  assert.match(says.c, /다시 확인$/);
+  assert.match(says.c, /시작 예정$/);
   assert.match(says.d, /다시 확인$/);
   assert.equal(says.e, "라이브 시작을 기다려요");
 });

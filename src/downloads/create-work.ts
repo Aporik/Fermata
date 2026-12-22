@@ -125,6 +125,20 @@ export function createWork(options: {
     () =>
       analyses() !== undefined && downloads.listed() !== "reading" && live.listed() !== "reading",
   );
+  /**
+   * When Fermata looks at each scheduled stream next. A look can move the start that the video
+   * holds, and it changes when the next one is due. Keeps a time through the look itself.
+   */
+  const looks = createMemo<ReadonlyMap<ItemId, string>>(
+    () =>
+      new Map(
+        live.open().flatMap((item) => {
+          const state = live.recording(item);
+          return state?.state === "waiting" && state.next ? [[item, state.next]] : [];
+        }),
+      ),
+    { equals: (before, now) => [...now].every(([item, next]) => before.get(item) === next) },
+  );
   let asked = 0;
   let known: ReadonlyMap<ItemId, LibraryItem> | undefined;
   async function readVideos(ids: ItemId[]) {
@@ -142,13 +156,14 @@ export function createWork(options: {
   createEffect(
     () => ({
       ids: listed() ? items() : undefined,
-      // Where a video plays only matters while its row shows.
+      // Where a video plays and when it starts only matter while its row shows.
       changes: options.shown() ? options.changes() : undefined,
+      looks: options.shown() ? looks() : undefined,
     }),
-    ({ ids: joined, changes }, before) => {
+    ({ ids: joined, changes, looks }, before) => {
       if (joined === undefined) return;
       const ids = joined ? joined.split(" ") : [];
-      const same = changes === undefined || changes === before?.changes;
+      const same = changes === undefined || (changes === before?.changes && looks === before.looks);
       // The read goes through the whole library, so work that ends asks for none.
       if (!same || !known || ids.some((id) => !known?.has(id))) void readVideos(ids);
     },

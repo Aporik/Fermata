@@ -251,8 +251,11 @@
   }
 }
 
-/* A title and a state no longer fit side by side, so the state goes under the title. */
-@container (width < 660px) {
+/*
+ * A title and a state no longer fit side by side, so the state goes under the title. Just above
+ * this, `노래 구간 분석 · 10:43:58 / 11:54:32` fills its column.
+ */
+@container (width < 680px) {
   .state {
     --percent: inline;
   }
@@ -318,5 +321,16 @@
 
   .step {
     padding-inline-start: 8px;
+  }
+}
+
+/* Nor does a count beside a picture, or an amount beside its step. */
+@container (width < 280px) {
+  .line:not(:has(> [data-plain])) > .text {
+    grid-column: 1 / -1;
+  }
+
+  .name {
+    flex-wrap: wrap;
   }
 }
