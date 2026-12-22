@@ -2,9 +2,13 @@ import { createSignal, flush, For, Show } from "solid-js";
 import { formatClock, parseClock } from "../format";
 import { IconButton } from "./button";
 import type { IconName } from "./icon";
+import { motion } from "../motion";
 import styles from "./time-field.module.css";
 
-/** A time in seconds that turns into a text field in place. It drops a time it cannot read. */
+/**
+ * A time in seconds that turns into a text field in place. Enter on a time it cannot read shakes
+ * the field and keeps it open. Leaving the field drops such a time.
+ */
 export function TimeField(props: {
   label: string;
   value: number;
@@ -85,7 +89,9 @@ export function TimeField(props: {
             if (event.key !== "Enter") return;
             // The key would press the button that takes the focus.
             event.preventDefault();
-            closeAndReturn(read(draft()));
+            const seconds = read(draft());
+            if (seconds === undefined) shake(event.currentTarget);
+            else closeAndReturn(seconds);
           }}
         />
         <Show when={props.presets}>
@@ -110,4 +116,9 @@ export function TimeField(props: {
       </span>
     </Show>
   );
+}
+
+function shake(field: HTMLElement) {
+  const timing = motion(280, "ease-out");
+  if (timing) field.animate({ translate: ["0", "-4px", "4px", "-3px", "2px", "0"] }, timing);
 }
