@@ -5,6 +5,7 @@ import { PlaylistCard } from "../playlists/playlists-screen";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ErrorText } from "../ui/components/error-text";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 
 /** The followed playlists that a channel published. */
@@ -37,7 +38,7 @@ export function ChannelPlaylists(props: {
           title="재생목록을 불러오지 못했어요"
           action={<Button onClick={retry}>다시 시도</Button>}
         >
-          {String(error())}
+          <ErrorText error={error()} />
         </Alert>
       )}
     >

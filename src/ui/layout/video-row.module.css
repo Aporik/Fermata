@@ -120,12 +120,19 @@
 
 .meta {
   display: flex;
-  flex-wrap: wrap;
 
   > span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
+  /* The channel gives way before the facts after it. */
+  > span:first-child {
+    flex-shrink: 1000;
+    min-width: 1em;
+  }
+
   align-items: center;
   gap: 5px;
   margin-top: 2px;

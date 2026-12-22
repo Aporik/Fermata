@@ -6,6 +6,7 @@ import { NewCollectionButton } from "../organize/new-collection";
 import type { Organizer } from "../organize/organizer";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
+import { ErrorText } from "../ui/components/error-text";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
 import { Page, Panel } from "../ui/layout/panel";
@@ -40,7 +41,7 @@ function Followed(props: { library: LibrarySource }) {
             title="재생목록을 불러오지 못했어요"
             action={<Button onClick={retry}>다시 시도</Button>}
           >
-            {String(error())}
+            <ErrorText error={error()} />
           </Alert>
         </section>
       )}
