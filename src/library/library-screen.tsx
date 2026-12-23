@@ -33,7 +33,7 @@ import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
-import { formatClock } from "../ui/format";
+import { formatClock, formatVotes } from "../ui/format";
 import { ControlBarSkeleton, ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
@@ -655,18 +655,23 @@ function PostRow(props: { post: LibraryPost; query: string }) {
         </Show>
         <Show when={props.post.poll}>
           {(poll) => (
-            <ul class={styles.poll}>
-              <For each={poll().choices} keyed={false}>
-                {(choice) => (
-                  <li style={{ "--part": pollShare(choice().percentage) }}>
-                    <span>
-                      <Marked text={choice().text} needle={props.query} />
-                    </span>
-                    <Show when={choice().percentage}>{(share) => <span>{share()}</span>}</Show>
-                  </li>
-                )}
-              </For>
-            </ul>
+            <>
+              <ul class={styles.poll}>
+                <For each={poll().choices} keyed={false}>
+                  {(choice) => (
+                    <li style={{ "--part": pollShare(choice().percentage) }}>
+                      <span>
+                        <Marked text={choice().text} needle={props.query} />
+                      </span>
+                      <Show when={choice().percentage}>{(share) => <span>{share()}</span>}</Show>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <Show when={poll().total}>
+                {(total) => <p class={styles.pollTotal}>{formatVotes(total())}</p>}
+              </Show>
+            </>
           )}
         </Show>
         <Show when={props.post.repost}>
