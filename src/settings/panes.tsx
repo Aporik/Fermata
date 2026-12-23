@@ -41,7 +41,7 @@ export function GeneralPane(props: { state: SettingsState }) {
           <SwitchRow name="채널·검색 목록 자동 재생" checked={autoplay()} onChange={setAutoplay} />
           <SwitchRow
             name="조명 효과"
-            hint="플레이어 둘레에 영상 색이 번져요."
+            hint="영상 주변에 색이 번져요."
             checked={glows()}
             onChange={setGlows}
           />
