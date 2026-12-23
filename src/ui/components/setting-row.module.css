@@ -29,10 +29,6 @@
   min-height: 58px;
   padding: 9px var(--space-16);
 
-  & + & {
-    border-top: 1px solid var(--border);
-  }
-
   &[data-press] {
     flex-wrap: nowrap;
     cursor: pointer;

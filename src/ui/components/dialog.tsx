@@ -33,7 +33,7 @@ function Alone() {
   return null;
 }
 
-/** For another step, change `title`, `actions` and the children, as `ApiDialog` does. */
+/** For another step, change `title`, `actions` and the children. */
 export function Dialog(props: {
   /** Leave it out when `open` controls the dialog, such as for one that a menu opens. */
   trigger?: ComponentProps<typeof DialogTrigger>["render"];

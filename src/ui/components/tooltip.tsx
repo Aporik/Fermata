@@ -15,15 +15,22 @@ type TooltipProps = ComponentProps<typeof TooltipTrigger> & {
   keys?: string;
   side?: "top" | "right";
   disabled?: boolean;
+  /** A press shows it too, for a button that only tells something. */
+  toggleable?: boolean;
 };
 
 const DELAY_MS = 350;
 
 /** Takes the trigger's own props, so it also wraps a trigger of a menu or a popover. */
 export function Tooltip(props: TooltipProps) {
-  const trigger = omit(props, "label", "keys", "side", "disabled");
+  const trigger = omit(props, "label", "keys", "side", "disabled", "toggleable");
   return (
-    <TooltipRoot delay={DELAY_MS} disabled={props.disabled} onOpenChange={yieldToPopup}>
+    <TooltipRoot
+      delay={DELAY_MS}
+      disabled={props.disabled}
+      toggleable={props.toggleable}
+      onOpenChange={yieldToPopup}
+    >
       <TooltipTrigger {...trigger} />
       <TooltipContent class={styles.tooltip} side={props.side ?? "top"} sideOffset={6}>
         <span class={styles.body}>

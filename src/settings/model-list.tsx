@@ -1,6 +1,6 @@
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, For, onFlush, Repeat, Show } from "solid-js";
+import { createEffect, createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
 import type { LanguageModel, LanguageModels } from "../desktop/bindings";
 import { modelNeeds } from "../downloads/describe";
 import { ModelProgress } from "../downloads/transcripts";
@@ -11,10 +11,9 @@ import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Read } from "../ui/components/read";
-import { ApiDialog } from "./api-dialog";
 import { API, chosenOf, type Models } from "./models";
 import styles from "./model-list.module.css";
-import type { ControlId } from "./target";
+import { type ControlId, SettingsContext } from "./target";
 
 /**
  * One purpose's models as radios. A change can fetch gigabytes and the arrow keys move a radio, so
@@ -49,9 +48,9 @@ export function ModelList(props: {
 }
 
 function Choices(props: { models: Models; found: LanguageModels; label: string; id: ControlId }) {
+  const settings = useContext(SettingsContext);
   /** The choice that waits for `바꾸기`. */
   const [asked, setAsked] = createSignal<string>();
-  const [connecting, setConnecting] = createSignal(false);
   const chosen = () => chosenOf(props.found);
   const marked = () => asked() ?? chosen();
   const change = () => {
@@ -75,11 +74,23 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     setAsked(undefined);
     onFlush(() => land()?.focus());
   }
+  /** Coming back finds the list as it was, or with the new connection chosen. */
+  function connect() {
+    const opener = document.activeElement;
+    const pane = opener?.closest("[role='tabpanel']");
+    const top = pane?.scrollTop;
+    settings.connectApi({
+      models: props.models,
+      saved: props.found.api,
+      onLeave(changed) {
+        pane?.scrollTo({ top });
+        if (changed) void props.models.reading.reload().then(answer);
+        else if (opener instanceof HTMLElement) opener.focus();
+      },
+    });
+  }
   async function agree(id: string) {
-    if (id === API && !props.found.api?.model) {
-      setConnecting(true);
-      return;
-    }
+    if (id === API && !props.found.api?.model) return connect();
     await props.models.choose(id);
     answer();
   }
@@ -133,12 +144,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
             }
           />
           <Show when={props.found.api}>
-            <IconButton
-              size="sm"
-              icon="edit"
-              label="API 연결 수정"
-              onClick={() => setConnecting(true)}
-            />
+            <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
           </Show>
         </div>
       </RadioGroup>
@@ -157,18 +163,6 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
             </Button>
           </div>
         )}
-      </Show>
-      <Show when={connecting()}>
-        <ApiDialog
-          purpose={props.models.purpose}
-          source={props.models.source()}
-          saved={props.found.api}
-          onClose={() => setConnecting(false)}
-          onSaved={() => {
-            setConnecting(false);
-            void props.models.reading.reload().then(answer);
-          }}
-        />
       </Show>
     </SettingBox>
   );

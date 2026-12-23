@@ -70,7 +70,6 @@ export function createTrash(options: {
 
 /** Such as `3개 · 4.1 GB`. */
 export function describeTrash({ size, entries }: TrashDto) {
-  if (!entries.length) return "비어 있음";
   return `${entries.length}개` + (size === null ? "" : ` · ${bytes(size)}`);
 }
 
