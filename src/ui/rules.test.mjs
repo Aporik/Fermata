@@ -33,15 +33,15 @@ function parts(value, open) {
 }
 
 const NEUTRAL =
-  /^(0|none|[\d.]+px solid (var\(--border\)|transparent)|var\(--border\)|transparent)$/;
+  /^(0(px)?|none|[\d.]+px solid (var\(--border\)|transparent)|var\(--border\)|transparent)$/;
 
 check(
   "no edge at the start of a box is colored",
   "Mark a state with a fill, or with an icon and a label in its tone.",
   ({ property, value }) =>
-    (/^border-(left|inline-start)(-color)?$/.test(property) && !NEUTRAL.test(value)) ||
+    (/^border-(left|inline(-start)?)(-color)?$/.test(property) && !NEUTRAL.test(value)) ||
     (property === "box-shadow" &&
-      /inset [\d.]+px 0(px)? 0(px)?( 0(px)?)? (?!var\(--border\))/.test(value)),
+      /inset [\d.]+px 0(px)?( 0(px)?){0,2} (?!0|var\(--border\))/.test(value)),
 );
 
 check(
@@ -93,7 +93,8 @@ check(
         property.startsWith("--shadow-") &&
         /#|okl|hsl|rgb\((?!0 0 0 |255 255 255 )|var\(--(?!border\))/.test(value)
       );
-    if (property === "text-shadow" || /drop-shadow\(/.test(value)) return true;
+    if ((property === "text-shadow" && value !== "none") || /drop-shadow\(/.test(value))
+      return true;
     // A ring has no blur.
     return (
       property === "box-shadow" &&

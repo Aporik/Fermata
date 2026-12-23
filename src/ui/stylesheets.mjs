@@ -14,7 +14,9 @@ export function* declarations(file) {
   const around = [];
   let start = 0;
   for (const { 0: mark, index } of css.matchAll(/[{};]/g)) {
-    const text = css.slice(start, index).trim().replace(/\s+/g, " ");
+    const raw = css.slice(start, index);
+    const text = raw.trim().replace(/\s+/g, " ");
+    const at = start + raw.search(/\S|$/);
     start = index + 1;
     if (mark === "{") {
       around.push(text);
@@ -23,7 +25,7 @@ export function* declarations(file) {
     const [, property, value] = text.match(/^([\w-]+)\s*:\s*(.+)$/) ?? [];
     if (property)
       yield {
-        where: `${file}:${css.slice(0, index).split("\n").length}`,
+        where: `${file}:${css.slice(0, at).split("\n").length}`,
         selector: around.join(" "),
         property,
         value,

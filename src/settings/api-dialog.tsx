@@ -110,10 +110,11 @@ export function ApiDialog(props: {
       open
       title={forgetting() ? "API 연결을 지울까요?" : "API 연결"}
       description={forgetting() ? "저장된 주소와 API 키를 지워요." : sent[props.purpose]}
-      onOpenChange={(open) => {
+      onOpenChange={(open, reason) => {
         if (open) return;
-        if (forgetting()) askToForget(false);
-        else props.onClose();
+        if (!forgetting()) props.onClose();
+        // The second press of a double click lands beside the question, which is smaller.
+        else if (reason !== "outside-press") askToForget(false);
       }}
       actions={
         <Show
