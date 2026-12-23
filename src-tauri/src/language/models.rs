@@ -307,13 +307,23 @@ impl Models {
             _hold: Some(hold),
         }))
     }
+
+    /// Ends the worker and waits for it, so nothing keeps the folder open or writes to it.
+    fn stop(&self) -> thread::Result<()> {
+        {
+            let mut state = lock(&self.shared.state);
+            state.stop = true;
+            self.shared.notify(&mut state);
+        }
+        let worker = lock(&self.worker).take();
+        worker.map_or(Ok(()), thread::JoinHandle::join)
+    }
 }
 
 impl Drop for Models {
+    /// Quitting the app exits the process without this, so it never waits for a slow read.
     fn drop(&mut self) {
-        let mut state = lock(&self.shared.state);
-        state.stop = true;
-        self.shared.notify(&mut state);
+        let _ = self.stop();
     }
 }
 

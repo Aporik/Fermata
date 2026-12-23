@@ -43,6 +43,11 @@ impl Fixture {
         self.runtime.limits.request = request;
     }
 
+    /// Answers the first line of the `line-held` scenario, which waits for this.
+    pub(super) fn release(&self) {
+        fs::write(self.folder.path().join("release"), []).unwrap();
+    }
+
     pub(super) fn events(&self) -> String {
         fs::read_to_string(self.folder.path().join("events")).unwrap_or_default()
     }
