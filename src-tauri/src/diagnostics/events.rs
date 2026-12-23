@@ -55,6 +55,32 @@ pub fn listed(
     polled(&ran, error, monitor::Mode::Foreground, start);
 }
 
+/// Logs a feed that a scan from the window failed to read and went on without, as the monitor
+/// logs a failed poll of that feed.
+pub fn skipped_feed(
+    channel: ChannelId,
+    source: &SourceId,
+    feed: Feed,
+    start: Timestamp,
+    took: Duration,
+    error: &Error,
+) {
+    let ran = Ran {
+        channel,
+        task: Task::Poll {
+            source: source.clone(),
+            poll: monitor::Poll::Feed(feed),
+        },
+        due: start,
+        took,
+        requests: 1,
+        backoff_until: None,
+        page: None,
+        found: Vec::new(),
+    };
+    polled(&ran, Some(error), monitor::Mode::Foreground, start);
+}
+
 pub(super) fn poll_events(
     ran: &Ran,
     error: Option<&Error>,

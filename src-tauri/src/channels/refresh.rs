@@ -452,11 +452,15 @@ impl Worker {
                 .discovery_requests
                 .fetch_add(1, Ordering::Relaxed);
             let extra = step.is_extra();
+            let (start, started) = (channels::now(), Instant::now());
             let fetched = match step.fetch(transport) {
                 // The tabs are read, so a limit on what only adds to them loses nothing.
                 Err(error) if extra && error.is_throttled() => return Ok(()),
                 fetched => fetched.map_err(error)?,
             };
+            if let Some((feed, error)) = fetched.skipped_feed() {
+                diagnostics::skipped_feed(self.id, source, feed, start, started.elapsed(), error);
+            }
             let (page, next) = fetched
                 .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
                 .map_err(error)?;
@@ -888,5 +892,83 @@ mod tests {
             })
             .count();
         assert_eq!(listings, 4, "{logged:?}");
+    }
+
+    #[test]
+    fn a_scan_logs_each_feed_it_skips_once_and_no_other_feed() {
+        type Answer = fn() -> Result<String, TransportError>;
+        struct Feeds {
+            uploads: Answer,
+            members: Answer,
+        }
+        impl Transport for Feeds {
+            fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+                match request {
+                    Request::Rss {
+                        feed: Feed::Uploads,
+                        ..
+                    } => (self.uploads)(),
+                    Request::Rss {
+                        feed: Feed::Members,
+                        ..
+                    } => (self.members)(),
+                    _ => OnFeed(|_: &str| {}).send(request),
+                }
+            }
+        }
+        let read: Answer = || {
+            Ok(
+                include_str!("../../../crates/fermata-core/src/youtube/catalog/fixtures/feed.xml")
+                    .into(),
+            )
+        };
+        let unavailable: Answer = || Err(ureq::Error::StatusCode(503).into());
+        let offline: Answer = || Err("offline".into());
+        let unreadable: Answer = || Ok("not a feed".into());
+        let missing: Answer = || Err(catalog::NotFound.into());
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let runtime = Arc::new(ChannelRuntime::default());
+        let logged = |refresh, uploads, members| {
+            crate::diagnostics::capture(|| {
+                let worker = runtime
+                    .reserve(summary.id, summary.sources.clone(), refresh)
+                    .unwrap();
+                worker.run(&library, &mut Feeds { uploads, members });
+            })
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Poll(poll) if poll.source != Source::MembersScan => {
+                    assert_eq!(
+                        (poll.channel, &poll.youtube, poll.requests),
+                        (summary.id, &summary.sources[0].id, 1)
+                    );
+                    Some((poll.source, poll.outcome, poll.status))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let uploads = (Source::Rss, PollOutcome::Network, Some(503));
+        let members = (Source::RssMembers, PollOutcome::Network, Some(503));
+        for refresh in [Refresh::Full, Refresh::Manual] {
+            assert_eq!(
+                logged(refresh, unavailable, unavailable),
+                [uploads, members]
+            );
+            assert_eq!(logged(refresh, unavailable, read), [uploads]);
+            assert_eq!(logged(refresh, read, unavailable), [members]);
+            assert_eq!(logged(refresh, read, read), []);
+            // A channel without a membership program has no members feed to skip.
+            assert_eq!(logged(refresh, read, missing), []);
+        }
+        assert_eq!(
+            logged(Refresh::Manual, offline, unreadable),
+            [
+                (Source::Rss, PollOutcome::Network, None),
+                (Source::RssMembers, PollOutcome::Parse, None),
+            ]
+        );
     }
 }

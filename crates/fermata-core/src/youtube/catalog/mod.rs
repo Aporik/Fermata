@@ -331,7 +331,7 @@ pub struct PreparedStep {
 pub struct FetchedStep {
     prepared: PreparedStep,
     listing: Listing,
-    skipped_error: Option<String>,
+    skipped_error: Option<Error>,
     absent: bool,
 }
 
@@ -364,7 +364,7 @@ impl PreparedStep {
                     && !error.is_throttled() =>
             {
                 let absent = error.is_missing_members_feed();
-                let skipped_error = (!absent).then(|| error.to_string());
+                let skipped_error = (!absent).then_some(error);
                 (Listing::default(), skipped_error, absent)
             }
             Err(error) => return Err(error),
@@ -483,6 +483,14 @@ impl Scan {
 }
 
 impl FetchedStep {
+    /// The feed that failed, when the scan goes on without it, and why.
+    pub fn skipped_feed(&self) -> Option<(Feed, &Error)> {
+        match (&self.prepared.state, &self.skipped_error) {
+            (State::Rss(feed), Some(error)) => Some((*feed, error)),
+            _ => None,
+        }
+    }
+
     pub fn commit(
         self,
         archive: &mut Archive,
@@ -499,6 +507,7 @@ impl FetchedStep {
             skipped_error,
             absent,
         } = self;
+        let skipped_error = skipped_error.map(|error| error.to_string());
         if matches!(state, State::Rss(Feed::Members) | State::Members(_)) {
             for seen in &mut listing.observations {
                 seen.marks.members = Some(true);
