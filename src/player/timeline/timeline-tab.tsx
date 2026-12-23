@@ -418,13 +418,6 @@ export function TimelineTab(props: {
     });
   }
 
-  const evidenceShown = () => {
-    const shownEvidence = evidence();
-    if (!shownEvidence) return undefined;
-    const entry = entries().find((found) => found.key === shownEvidence.entry);
-    return { ...shownEvidence, heading: entry?.kind === "talk" ? entry.segment.heading : null };
-  };
-
   return (
     <SidePanelTab
       value="timeline"
@@ -435,7 +428,7 @@ export function TimelineTab(props: {
       }}
     >
       <Show
-        when={evidenceShown()}
+        when={evidence()}
         fallback={
           <>
             <div class={styles.filter}>
@@ -643,7 +636,6 @@ export function TimelineTab(props: {
         {(shownEvidence) => (
           <Evidence
             sentence={shownEvidence().sentence}
-            heading={shownEvidence().heading ?? ""}
             stale={props.talk.view()?.stale ?? false}
             onPlay={() => props.onCitation(shownEvidence().sentence)}
             onClose={() => {

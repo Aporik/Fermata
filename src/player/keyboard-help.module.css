@@ -1,5 +1,12 @@
+/* Two columns, so that every shortcut shows in the smallest window. */
+.groups {
+  columns: 2;
+  column-gap: var(--space-32);
+}
+
 .group {
-  margin-top: var(--space-14);
+  padding-top: var(--space-14);
+  break-inside: avoid;
 
   > h3 {
     font-size: var(--text-xs);

@@ -2,7 +2,6 @@ import { Textarea } from "@ui-sdk/solid/textarea";
 import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import { IconButton } from "../../ui/components/button";
 import { SearchField } from "../../ui/components/field";
-import { Icon } from "../../ui/components/icon";
 import { PlayingBars } from "../../ui/components/playing-bars";
 import { formatClock } from "../../ui/format";
 import { parts, type Range } from "./find";
@@ -55,14 +54,7 @@ export function Line(props: {
   );
 }
 
-function SkippedText() {
-  return (
-    <span class={styles.skipped}>
-      <Icon name="music" size={14} />
-      노래
-    </span>
-  );
-}
+const SkippedText = () => <span class={styles.text}>노래</span>;
 
 export function TimedText(props: {
   start: number | null;

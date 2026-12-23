@@ -2,7 +2,6 @@ import { Button } from "@ui-sdk/solid/button";
 import { For, Show } from "solid-js";
 import type { SummarySentence } from "../../desktop/bindings";
 import { IconButton } from "../../ui/components/button";
-import { Icon } from "../../ui/components/icon";
 import { PlayingBars } from "../../ui/components/playing-bars";
 import { formatClock } from "../../ui/format";
 import { marks, matches, parts, type Range } from "../transcripts/find";
@@ -80,13 +79,10 @@ export function TalkLine(props: {
             when={heading()}
             fallback={
               <span class={styles.preview}>
-                <Show when={props.entry.kind === "quiet"} fallback={preview()}>
-                  <Icon name="talk" size={14} />
-                </Show>
-                {/* Transcription skipped every row here as music. */}
-                <Show when={!preview() && rows().length > 0}>
-                  <Icon name="music" size={14} />
-                </Show>
+                {/* Without text, transcription skipped every row here as music. */}
+                {props.entry.kind === "quiet"
+                  ? "잡담"
+                  : (preview() ?? (rows().length > 0 && "노래"))}
               </span>
             }
           >
@@ -103,7 +99,7 @@ export function TalkLine(props: {
         <Show when={rows().length > 0}>
           <IconButton
             icon="chevronRight"
-            label={props.expanded ? "원문 접기" : "원문 펼치기"}
+            label={props.expanded ? "스크립트 접기" : "스크립트 펼치기"}
             size="sm"
             aria-expanded={props.expanded ? "true" : "false"}
             onClick={() => props.onExpand(!props.expanded)}
@@ -130,7 +126,7 @@ export function TalkLine(props: {
         </p>
       </Show>
       <Show when={props.expanded && rows().length > 0}>
-        <ol class={styles.rows} aria-label="원문">
+        <ol class={styles.rows} aria-label="스크립트">
           <For each={rows()} keyed={(row) => row.key}>
             {(row) => (
               <Show

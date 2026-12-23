@@ -1,8 +1,10 @@
 import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 import type { Song } from "../../desktop/bindings";
+import { Icon } from "../../ui/components/icon";
 import { ContextMenu } from "../../ui/components/menu";
 import { PlayingBars } from "../../ui/components/playing-bars";
+import { Tooltip } from "../../ui/components/tooltip";
 import styles from "./moment.module.css";
 
 /** A line of a setlist that moves the player to its time, when it has one there. */
@@ -65,5 +67,20 @@ export function Songs(props: { songs: Pick<Song, "title" | "artist">[] }) {
         )}
       </For>
     </span>
+  );
+}
+
+/** Says that a line names no song Fermata knows. */
+export function UnlinkedMark() {
+  const label = "곡 정보와 연결되지 않음";
+  return (
+    <Tooltip
+      label={label}
+      render={(trigger) => (
+        <span {...trigger} role="img" aria-label={label}>
+          <Icon name="unlink" size={14} />
+        </span>
+      )}
+    />
   );
 }

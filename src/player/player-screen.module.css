@@ -84,12 +84,8 @@
 }
 
 .quality {
-  padding-inline: var(--space-6);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  line-height: 19px;
+  font-weight: 400;
   color: var(--fg-2);
-  background: var(--active);
 }
 
 .text {

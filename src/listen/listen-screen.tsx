@@ -277,27 +277,28 @@ function Song(props: {
           <Show when={artist()}>{(name) => <p class={styles.artist}>{name()}</p>}</Show>
         </div>
         <div class={watch.row}>
-          <Show when={props.found.playable.channel} fallback={<span class={watch.channel} />}>
-            {(channel) => (
-              <a class={watch.channel} href={`#channel/${channel().id}`}>
-                <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
-                <span>{channel().name}</span>
-              </a>
-            )}
-          </Show>
-          <div class={watch.tools} role="toolbar" aria-label="노래 도구">
-            <Show when={props.found.playback.on === "item" && props.found.row}>
+          <div class={watch.people}>
+            <Show when={props.found.playable.channel}>
+              {(channel) => (
+                <a class={watch.channel} href={`#channel/${channel().id}`}>
+                  <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
+                  <span>{channel().name}</span>
+                </a>
+              )}
+            </Show>
+          </div>
+          <Show when={props.found.playback.on === "item" && props.found.row}>
+            <div class={watch.tools}>
               <IconButton
                 icon="download"
                 label="이 곡 추출"
                 shape="tool"
                 onClick={props.onExtract}
               />
-            </Show>
-          </div>
+            </div>
+          </Show>
         </div>
         <div class={styles.stream}>
-          <Icon name="film" size={16} />
           <span class={styles.streamTitle}>{props.found.playable.title}</span>
           <Button size="sm" onClick={props.onOriginal}>
             원본 방송으로 보기
@@ -313,7 +314,6 @@ function QueueList(props: { state: Queue }) {
   return (
     <section class={styles.queue} aria-label="노래 목록">
       <header class={styles.header}>
-        <Icon name="music" />
         <h2>노래 모드</h2>
         <span class={styles.count}>
           {props.state.at + 1} / {count()}

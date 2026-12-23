@@ -99,7 +99,7 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
             disabled={empty()}
             onClick={() => multiview.clear()}
           >
-            <Label>초기화</Label>
+            <Label>모두 빼기</Label>
           </Button>
           <span class={styles.end}>
             <Button
@@ -127,16 +127,14 @@ export function MultiviewScreen(props: { source: PlayerSource; library: LibraryS
               disabled={empty() && !full()}
               onClick={toggleFull}
             >
-              <Label>{full() ? "전체 화면 종료" : "전체 화면"}</Label>
+              <Label>{full() ? "전체 화면 나가기" : "전체 화면"}</Label>
             </Button>
           </span>
         </div>
         <div class={styles.stage} data-stage data-dragging={multiview.dragged() ? "" : undefined}>
           <Show when={empty()}>
             <div class={styles.empty}>
-              <Empty icon="multiview" title="넣은 영상이 없어요">
-                위에서 영상을 추가하거나 영상 메뉴에서 넣을 수 있어요.
-              </Empty>
+              <Empty icon="multiview" title="추가한 영상이 없어요" />
             </div>
           </Show>
           <For each={settled()} keyed={(entry) => entry.id}>
@@ -379,7 +377,8 @@ function LayoutPicker() {
   const [open, setOpen] = createSignal(false);
   return (
     <Popover
-      title="레이아웃 변경"
+      title="레이아웃"
+      titleLook="hidden"
       open={open()}
       onOpenChange={setOpen}
       trigger={(trigger) => (

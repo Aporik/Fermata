@@ -8,14 +8,14 @@ import { Popover } from "../../ui/components/popover";
 import { Segmented } from "../../ui/components/segmented";
 import { TimeField } from "../../ui/components/time-field";
 import { focusNext } from "./focus-next";
-import { Songs } from "./moment";
+import { Songs, UnlinkedMark } from "./moment";
 import { sameSong, sent, unlinked, type Playback, type Row, type Setlists } from "./setlists";
 import type { SongLink } from "./source";
 import styles from "./setlist-editor.module.css";
 
 const kinds = [
   { value: "song", label: "곡" },
-  { value: "other", label: "비곡" },
+  { value: "other", label: "곡 아님" },
 ] as const;
 
 type Kind = (typeof kinds)[number]["value"];
@@ -84,8 +84,8 @@ export function SongEditLine(props: {
             fallback={
               <>
                 <Show when={unlinked(props.row)}>
-                  <span class={styles.unlinked} role="img" aria-label="곡 정보와 연결되지 않음">
-                    <Icon name="unlink" size={14} />
+                  <span class={styles.unlinked}>
+                    <UnlinkedMark />
                   </span>
                 </Show>
                 <IconButton
@@ -97,7 +97,7 @@ export function SongEditLine(props: {
                 />
                 <IconButton
                   icon="edit"
-                  label="곡 정보 교정"
+                  label="곡 정보 수정"
                   size="sm"
                   data-correct=""
                   aria-expanded={props.correcting ? "true" : "false"}
@@ -199,7 +199,6 @@ function Correction(props: {
             <For each={links()} keyed={songKey}>
               {(linked) => (
                 <li class={styles.linked}>
-                  <Icon name="music" />
                   <Songs songs={[linked()]} />
                   <IconButton
                     icon="close"
@@ -234,7 +233,7 @@ function Correction(props: {
                   showPane();
                 }}
               >
-                새로 추가
+                새 곡 추가
               </Button>
             </span>
           }
@@ -245,6 +244,7 @@ function Correction(props: {
               artist={props.row.songs[0]?.artist ?? ""}
               kind="song"
               submitLabel="추가하고 연결"
+              nested
               onCancel={() => setNaming(false)}
               onSubmit={async (title, artist) => {
                 const created = await createSong(props.setlists, title, artist);
@@ -374,6 +374,8 @@ function NewLine(props: {
   artist?: string;
   kind: Kind;
   submitLabel: string;
+  /** Stands in a form that has the primary button. */
+  nested?: boolean;
   onCancel: () => void;
   onSubmit: (title: string, artist: string) => void | Promise<void>;
 }) {
@@ -413,7 +415,12 @@ function NewLine(props: {
         <Button variant="ghost" size="sm" onClick={() => props.onCancel()}>
           취소
         </Button>
-        <Button type="submit" variant="primary" size="sm" disabled={!ready()}>
+        <Button
+          type="submit"
+          variant={props.nested ? "secondary" : "primary"}
+          size="sm"
+          disabled={!ready()}
+        >
           {props.submitLabel}
         </Button>
       </div>
@@ -493,7 +500,7 @@ export function SongAddBar(props: {
           const song = suggestions.found()[Number(index)];
           if (song) void add({ title: song.title, artist: song.artist, nonSong: false }, [song]);
         }}
-        createLabel="새로 추가"
+        createLabel="새 항목 추가"
         onCreate={() => {
           setKind("song");
           setNaming(true);
@@ -503,7 +510,7 @@ export function SongAddBar(props: {
         anchor={props.anchor ?? bar()}
       />
       <Popover
-        title="새로 추가"
+        title="새 항목 추가"
         titleLook="heading"
         open={naming()}
         onOpenChange={(open) => {

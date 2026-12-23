@@ -24,10 +24,10 @@ export interface SongRange {
 }
 
 const modes = [
-  { value: "copy", label: "원본 그대로", icon: "film" },
-  { value: "exact", label: "정확하게 자르기", icon: "clip" },
-  { value: "sound", label: "소리만", icon: "music" },
-] satisfies { value: ExportMode; label: string; icon: "film" | "clip" | "music" }[];
+  { value: "copy", label: "원본 그대로" },
+  { value: "exact", label: "정확하게 자르기" },
+  { value: "sound", label: "소리만" },
+] satisfies { value: ExportMode; label: string }[];
 
 /** Asks for the range and form of a performance's file. Stays mounted, so a menu can open it. */
 export function SongExportDialog(props: {
