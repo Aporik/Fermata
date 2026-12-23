@@ -52,7 +52,7 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 - In the watch panel, floating buttons on top switch the view. Buttons at the bottom work on the content, such as adding, editing, or choosing its source. The chat keeps its bottom for the newest message, so its button floats under the tabs instead.
 - The row under the watch title stays on one line. The channel name gets an ellipsis first. Only under 400 px does the channel take its own line. The tools keep the right end, so a button that comes later stands before them and moves none.
 - A video in a list has no menu button. A right click opens its menu, and so do Shift+F10 and the Menu key on the focused card or row. It is the menu that the button on Watch opens, and never has an item of its own.
-- Selection mode ends when its action succeeds. A failed or cancelled action keeps the selection.
+- Selection mode ends when its action succeeds, or with Esc. A failed or cancelled action keeps the selection. Ctrl+A in the mode chooses everything the list shows.
 
 ## Moving around
 

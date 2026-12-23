@@ -1,8 +1,5 @@
 import { isPlainKey } from "../layout/grid-keys";
-
-const TYPED_IN = "input:not([type='range']), textarea, [contenteditable]";
-const POPUPS =
-  ":is([role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox']):popover-open";
+import { openPopups, TYPED_IN } from "./popups";
 
 /**
  * Whether a key asks to delete what `viewer` shows. A field keeps the key, and so does a menu or a
@@ -13,7 +10,6 @@ export function pressesDelete(event: KeyboardEvent, viewer: Element) {
   const { target } = event;
   if (!isPlainKey(event) || !(target instanceof Element)) return false;
   // Without a focus, the key belongs to what is open.
-  if (target === document.body)
-    return [...document.querySelectorAll(POPUPS)].every((popup) => popup === viewer);
+  if (target === document.body) return openPopups().every((popup) => popup === viewer);
   return target.closest("[popover]") === viewer && !target.closest(TYPED_IN);
 }
