@@ -17,15 +17,11 @@ import type {
   ConflictKind,
   Connection,
   IdentityConflict,
-  Leftover,
-  LeftoverKind,
 } from "../desktop/bindings";
 import type { PlansSource } from "../downloads/plans";
-import { bytes } from "../import/format";
 import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
-import { confirm } from "../ui/components/dialog";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon, type IconName } from "../ui/components/icon";
 import { reasonOf, reasons } from "./cause";
@@ -50,7 +46,6 @@ export function FirstRun(props: {
   const [busy, setBusy] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const [acknowledged, setAcknowledged] = createSignal(false);
-  const [cleared, setCleared] = createSignal(false);
   const [settingUp, setSettingUp] = createSignal(false);
   const closed = createMemo(() => {
     const current = status();
@@ -95,25 +90,11 @@ export function FirstRun(props: {
       if (folder) await props.source.relocate(folder);
     },
   };
-  /** The open Archive, until the person moves past what opening it found. */
+  /** The open Archive with conflicting records, until the person moves past them. */
   const report = createMemo(() => {
     const current = status();
     if (current.kind !== "open" || acknowledged()) return undefined;
-    const staging = current.staging;
-    const found =
-      current.conflicts.length > 0 ||
-      staging.kind === "unreadable" ||
-      staging.leftovers.length > 0 ||
-      cleared();
-    return found ? current : undefined;
-  });
-  const leftovers = createMemo(() => {
-    const staging = report()?.staging;
-    return staging?.kind === "read" && staging.leftovers.length ? staging.leftovers : undefined;
-  });
-  const unreadable = createMemo(() => {
-    const staging = report()?.staging;
-    return staging?.kind === "unreadable" ? staging.detail : undefined;
+    return current.conflicts.length > 0 ? current : undefined;
   });
   async function attempt(run: () => Promise<void>) {
     if (busy()) return;
@@ -136,22 +117,6 @@ export function FirstRun(props: {
       setSettingUp(intent === "create" && next.kind === "open");
     });
   const reopen = () => attempt(async () => void setStatus(await props.source.reopen()));
-  /** Deletes the leftovers that the report shows, once the person confirms. */
-  async function clear(entries: Leftover[]) {
-    if (busy()) return;
-    const agreed = await confirm({
-      title: "남은 파일을 지울까요?",
-      description: "다시 받거나 가져올 수 있는 파일이에요.",
-      detail: `${entries.length}개, ${bytes(total(entries))}`,
-      confirmLabel: "지우기",
-      danger: true,
-    });
-    if (!agreed) return;
-    await attempt(async () => {
-      setStatus(await props.source.clear(entries.map((entry) => entry.name)));
-      setCleared(true);
-    });
-  }
   const Create = () => (
     <Choice
       icon="add"
@@ -292,79 +257,21 @@ export function FirstRun(props: {
           <Match when={report()}>
             {(current) => (
               <Window>
-                <Show when={current().conflicts.length}>
-                  <div class={styles.banner}>
-                    <Alert tone="warning" title="겹치는 기록이 있어요">
-                      <Show
-                        when={current().conflicts.some(({ kind }) => hiding.has(kind))}
-                        fallback="YouTube 소스가 같은 기록은 모두 목록에 남아요."
-                      >
-                        채널 ID나 항목 ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
-                      </Show>
-                    </Alert>
-                  </div>
-                  <ul class={styles.list}>
-                    <For each={current().conflicts}>
-                      {(conflict) => <Conflict conflict={conflict} />}
-                    </For>
-                  </ul>
-                </Show>
-                <Switch>
-                  <Match when={unreadable()}>
-                    {(detail) => (
-                      <div class={styles.banner}>
-                        <Alert tone="danger" title="중단된 작업의 파일을 확인하지 못했어요">
-                          <ErrorText error={detail()} />
-                        </Alert>
-                      </div>
-                    )}
-                  </Match>
-                  <Match when={leftovers()}>
-                    {(entries) => (
-                      <>
-                        <div class={styles.banner}>
-                          <Alert
-                            tone="warning"
-                            title="중단된 작업의 파일이 남아 있어요"
-                            action={
-                              <Button
-                                icon="trash"
-                                variant="danger"
-                                disabled={busy()}
-                                onClick={() => void clear(entries())}
-                              >
-                                비우기
-                              </Button>
-                            }
-                          />
-                        </div>
-                        <ul class={styles.list}>
-                          <For each={entries()}>
-                            {(leftover) => <LeftoverRow leftover={leftover} />}
-                          </For>
-                        </ul>
-                        <p class={styles.total}>
-                          <span>합계</span>
-                          <span>{bytes(total(entries()))}</span>
-                        </p>
-                      </>
-                    )}
-                  </Match>
-                  <Match when={cleared()}>
-                    <div class={styles.banner}>
-                      <Alert tone="info" title="남은 파일을 비웠어요" />
-                    </div>
-                  </Match>
-                </Switch>
-                <Show when={failure()}>
-                  {(message) => (
-                    <div class={styles.banner}>
-                      <Alert tone="danger" title="요청을 처리하지 못했어요">
-                        <ErrorText error={message()} />
-                      </Alert>
-                    </div>
-                  )}
-                </Show>
+                <div class={styles.banner}>
+                  <Alert tone="warning" title="겹치는 기록이 있어요">
+                    <Show
+                      when={current().conflicts.some(({ kind }) => hiding.has(kind))}
+                      fallback="YouTube 소스가 같은 기록은 모두 목록에 남아요."
+                    >
+                      채널 ID나 항목 ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
+                    </Show>
+                  </Alert>
+                </div>
+                <ul class={styles.list}>
+                  <For each={current().conflicts}>
+                    {(conflict) => <Conflict conflict={conflict} />}
+                  </For>
+                </ul>
                 <p class={styles.root}>{current().root}</p>
                 <Button variant="primary" onClick={() => setAcknowledged(true)}>
                   계속
@@ -419,26 +326,4 @@ function Conflict(props: { conflict: IdentityConflict }) {
       </ul>
     </li>
   );
-}
-
-const leftoverLabels: Record<LeftoverKind, string> = {
-  media: "미디어 파일",
-  folder: "저장하던 폴더",
-  file: "기타 파일",
-};
-
-function LeftoverRow(props: { leftover: Leftover }) {
-  return (
-    <li class={[styles.row, styles.leftover]}>
-      <span class={styles.text}>
-        <strong>{leftoverLabels[props.leftover.kind]}</strong>
-        <span>{props.leftover.name}</span>
-      </span>
-      <span class={styles.size}>{bytes(props.leftover.size)}</span>
-    </li>
-  );
-}
-
-function total(entries: Leftover[]) {
-  return entries.reduce((sum, entry) => sum + entry.size, 0);
 }

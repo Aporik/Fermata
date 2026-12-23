@@ -882,6 +882,36 @@ fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
     }
 }
 
+/// A crash during a remux leaves the part, whose record already names the staged version.
+#[test]
+fn a_part_is_finalized_again_after_a_crash_whose_remux_was_cleared() {
+    let fixture = Fixture::new();
+    let item = fixture.item("crashed");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    crate::test_media::clip(&folder.join("001.ts"), 0);
+    let staged = lock(&fixture.shared.archive)
+        .stage_media(MediaKind::Video, Origin::Recording)
+        .unwrap();
+    std::fs::write(staged.path(), "partial remux").unwrap();
+    let record = part::Record {
+        video: "crashed".into(),
+        version: Some(staged.version().id),
+        ..part::Record::default()
+    };
+    part::write(&folder, 1, &record).unwrap();
+    let remux = staged.path().to_owned();
+    drop(staged);
+
+    let cleared = lock(&fixture.shared.archive).leftovers().unwrap().clear();
+    assert_eq!(cleared.entries, 1);
+    assert!(!remux.exists());
+    assert!(part::list(&folder).unwrap()[0].size > 0);
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let archive = lock(&fixture.shared.archive);
+    assert_eq!(archive.catalog().items[&item].missing, []);
+}
+
 #[test]
 fn every_part_is_saved_after_the_first_moves_the_item_folder() {
     let fixture = Fixture::new();

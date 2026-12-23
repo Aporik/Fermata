@@ -1,100 +1,96 @@
 //! What saves and imports leave in `staging/`.
 //!
 //! `staging/` holds only bytes that Fermata can fetch or copy again. A save or an import removes
-//! its own files when it ends, so only a crash leaves entries behind. Opening an Archive deletes
-//! none of them. [`Archive::leftovers`] reports them, and [`Archive::clear_leftovers`] deletes
-//! them when the person asks.
+//! its own files when it ends, so only a crash or a drive that went away leaves entries behind.
+//! Nothing uses them again, because each save and import stages under a new UUID. The app lists
+//! them with [`Archive::leftovers`] each time it opens an Archive, and deletes them.
 
 use std::collections::HashMap;
-use std::fs::{self, DirEntry, FileType};
+use std::fs::{self, FileType};
 use std::io::{self, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{Archive, At, Result};
 
 pub(super) const STAGING: &str = "staging";
 
-/// An entry of `staging/` that no running save or import of this process holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Leftover {
-    /// The name of the file or folder in `staging/`.
-    pub name: String,
-    pub kind: LeftoverKind,
-    /// Every file in a folder counts.
-    pub size: u64,
-}
+/// Entries of `staging/` that no running save or import of this process held when listed. None
+/// joins an item later, so [`Self::clear`] is safe while new work stages files.
+#[derive(Debug)]
+pub struct Leftovers(Vec<PathBuf>);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LeftoverKind {
-    /// A `.mkv` or `.mka` file. A save had finished it, or an import was still copying it.
-    Media,
-    /// A folder where yt-dlp was saving.
-    Folder,
-    /// Any other file, such as an attachment that had not joined its item.
-    File,
+/// What [`Leftovers::clear`] did.
+#[derive(Debug, Default)]
+pub struct Cleared {
+    pub entries: usize,
+    /// Every file in a deleted folder counts.
+    pub bytes: u64,
+    /// Why each entry that stayed could not be deleted, such as a file that a program holds open.
+    pub failures: Vec<io::Error>,
 }
 
 impl Archive {
-    /// Lists `staging/` without the entries that running saves and imports hold. Deletes nothing.
-    pub fn leftovers(&self) -> Result<Vec<Leftover>> {
-        let mut leftovers = Vec::new();
-        for (name, entry) in self.unheld()? {
-            let path = entry.path();
-            let file_type = entry.file_type().at(&path)?;
-            let kind = if file_type.is_dir() {
-                LeftoverKind::Folder
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "mkv" || extension == "mka")
-            {
-                LeftoverKind::Media
-            } else {
-                LeftoverKind::File
-            };
-            let size = size(&path, file_type).at(&path)?;
-            leftovers.push(Leftover { name, kind, size });
-        }
-        leftovers.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(leftovers)
-    }
-
-    /// Deletes the leftovers named in `names`. Skips a name that a running save or import holds,
-    /// or that is not in `staging/`.
-    pub fn clear_leftovers(&self, names: &[String]) -> Result<()> {
-        for (name, entry) in self.unheld()? {
-            if !names.contains(&name) {
-                continue;
-            }
-            let path = entry.path();
-            if entry.file_type().at(&path)?.is_dir() {
-                fs::remove_dir_all(&path)
-            } else {
-                fs::remove_file(&path)
-            }
-            .at(&path)?;
-        }
-        Ok(())
-    }
-
-    /// The entries of `staging/` that no running save or import holds, with their names.
-    fn unheld(&self) -> Result<Vec<(String, DirEntry)>> {
+    /// Lists `staging/` without the entries that running saves and imports hold. Refuses a
+    /// `staging/` that is a link, so no caller deletes outside the root.
+    pub fn leftovers(&self) -> Result<Leftovers> {
         self.verify_root()?;
         let staging = self.root.join(STAGING);
-        let entries = match fs::read_dir(&staging) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        match fs::symlink_metadata(&staging) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Leftovers(Vec::new())),
+            Ok(found) if !found.is_dir() => {
+                return Err(ErrorKind::NotADirectory.into()).at(&staging);
+            }
             result => result.at(&staging)?,
         };
         let mut unheld = Vec::new();
-        for entry in entries {
+        for entry in fs::read_dir(&staging).at(&staging)? {
             let entry = entry.at(&staging)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !self.holds.contains(&name) {
-                unheld.push((name, entry));
+            if !self.holds.contains(&entry.file_name().to_string_lossy()) {
+                unheld.push(entry.path());
             }
         }
-        Ok(unheld)
+        Ok(Leftovers(unheld))
     }
+}
+
+impl Leftovers {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Deletes every entry it can. Deletes a link itself, never what it points to.
+    pub fn clear(self) -> Cleared {
+        let mut cleared = Cleared::default();
+        for path in self.0 {
+            match delete(&path) {
+                Ok(bytes) => {
+                    cleared.entries += 1;
+                    cleared.bytes += bytes;
+                }
+                // An earlier listing's clear can still be running.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => cleared.failures.push(error),
+            }
+        }
+        cleared
+    }
+}
+
+/// Deletes a file, a folder, or a link, and returns its size.
+fn delete(path: &Path) -> io::Result<u64> {
+    let file_type = fs::symlink_metadata(path)?.file_type();
+    let bytes = size(path, file_type).unwrap_or_default();
+    if file_type.is_dir() {
+        fs::remove_dir_all(path)?;
+    } else if let Err(error) = fs::remove_file(path) {
+        if !file_type.is_symlink() {
+            return Err(error);
+        }
+        // Windows deletes a link to a folder, such as a junction, only as a folder.
+        fs::remove_dir(path)?;
+    }
+    Ok(bytes)
 }
 
 /// Reads sizes by path, because a directory entry can report 0 for a file that a program holds

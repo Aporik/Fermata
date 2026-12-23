@@ -199,6 +199,12 @@ fn samples() -> Vec<Event> {
         Event::App(App::TickGap { seconds: 600 }),
         Event::App(App::Archive { connected: false }),
         Event::App(App::Automation { on: true }),
+        Event::App(App::Leftovers {
+            items: 2,
+            bytes: 1024,
+            kept: 1,
+            failure: Some("Access is denied. (os error 5)".into()),
+        }),
         Event::Poll(Poll {
             channel: id(1),
             youtube: "UC0000000000000000000001".into(),
@@ -538,6 +544,7 @@ fn shape(event: &Event) -> &'static str {
             App::TickGap { .. } => "app.tick_gap",
             App::Archive { .. } => "app.archive",
             App::Automation { .. } => "app.automation",
+            App::Leftovers { .. } => "app.leftovers",
         },
         Event::Poll(poll) if poll.source == Source::LiveChat => "poll.live_chat",
         Event::Poll(poll) if poll.source == Source::LiveProbe => "poll.live_probe",

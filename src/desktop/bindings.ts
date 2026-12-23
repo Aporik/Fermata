@@ -411,11 +411,6 @@ export const commands = {
 	/**  Tries the chosen Archive again, as a launch does. Never opens another Archive found there. */
 	reopenArchive: () => __TAURI_INVOKE<ArchiveStatus>("reopen_archive"),
 	/**
-	 *  Deletes the leftovers in `staging/` that the person chose from the open status, and returns
-	 *  the status again. Skips files that a running save or import holds.
-	 */
-	clearStaging: (names: string[]) => __TAURI_INVOKE<ArchiveStatus>("clear_staging", { names }),
-	/**
 	 *  Queues a save of an item, whose end queues its chat replay when it has one. Its states arrive on
 	 *  every subscriber, ending with `done`, `cancelled`, or `failed`, and `retrying` between
 	 *  attempts. An item that a Live tab lists as live or upcoming is recorded instead, with its
@@ -614,7 +609,7 @@ refused: Refusal | null } | { kind: "open"; root: string;
  */
 connected: boolean; 
 /**  Why the Archive is not at its root, while disconnected. */
-away: Cause | null; conflicts: IdentityConflict[]; staging: Staging };
+away: Cause | null; conflicts: IdentityConflict[] };
 
 export type ArtistRank = {
 	/**  As the newest performance writes it. */
@@ -1489,15 +1484,6 @@ export type LanguageModels = {
 	api: ApiConnection | null,
 };
 
-export type Leftover = {
-	/**  The file or folder name in `staging/`. */
-	name: string,
-	kind: LeftoverKind,
-	size: number,
-};
-
-export type LeftoverKind = "media" | "folder" | "file";
-
 export type LibraryCounts = {
 	all: number,
 	saved: number,
@@ -2342,14 +2328,6 @@ export type Stage =
 "post_live" | 
 /**  The processed archive. */
 "vod";
-
-/**
- *  What a crash left in the Archive's `staging/`, without the files of running saves and
- *  imports. Opening the Archive deletes none of it.
- */
-export type Staging = 
-/**  Sorted by name. */
-{ kind: "read"; leftovers: Leftover[] } | { kind: "unreadable"; detail: string };
 
 export type Start = 
 /**  Back to the collected time. */
