@@ -14,9 +14,6 @@
   display: grid;
   overflow: auto;
   max-height: 288px;
-  padding: var(--space-4);
-  border-radius: var(--radius-panel);
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .row {

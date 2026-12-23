@@ -146,7 +146,7 @@ export function FindChannel(props: {
       </Show>
       <Show when={props.setup.named()}>
         <Field
-          label="표시 이름"
+          label="이름"
           value={props.setup.name()}
           disabled={props.setup.busy()}
           onValueChange={(value: string) => props.setup.setName(value)}

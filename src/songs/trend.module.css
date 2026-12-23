@@ -20,7 +20,6 @@
 
 .bar {
   width: 100%;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: var(--fg-2);
 
   &[data-empty] {

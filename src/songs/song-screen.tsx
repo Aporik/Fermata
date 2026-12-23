@@ -74,9 +74,7 @@ export function SongScreen(props: {
             when={page()}
             fallback={
               <Page>
-                <Empty icon="music" title="부른 기록이 없어요">
-                  세트리스트에서 이 노래가 빠졌어요.
-                </Empty>
+                <Empty icon="music" title="부른 기록이 없어요" />
               </Page>
             }
           >
@@ -102,6 +100,8 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
   const entries = createMemo(() => performanceEntries(props.page, imageOf));
   const [extracting, setExtracting] = createSignal<Extracting>();
   const first = () => props.page.streams.find((stream) => stream.item.id === props.page.first);
+
+  const several = () => props.page.channels.length > 1;
 
   /** Starts song mode over every playable performance, at this one. */
   function play(item: ItemId, performance: Performance) {
@@ -156,14 +156,18 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
                     <ChannelAvatar channel={count.channel.id} name={count.channel.name} size="sm" />
                     <span class={styles.channelName}>{count.channel.name}</span>
                   </a>
-                  <span>{count.count}회</span>
+                  <Show when={several()}>
+                    <span>{count.count}회</span>
+                  </Show>
                 </li>
               )}
             </For>
           </ul>
-          <div class={styles.trend}>
-            <TrendBars trend={props.page.trend} />
-          </div>
+          <Show when={props.page.trend.recent + props.page.trend.previous > 0}>
+            <div class={styles.trend}>
+              <TrendBars trend={props.page.trend} />
+            </div>
+          </Show>
         </>
       }
       actions={
@@ -183,6 +187,7 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
             <StreamRow
               stream={stream}
               place={index() + 1}
+              channel={several()}
               image={imageOf(stream.item)}
               onPlay={(performance) => play(stream.item.id, performance)}
               onExtract={(performance) => void extract(stream.item.id, performance)}
@@ -255,6 +260,8 @@ function PerformanceItems(props: {
 function StreamRow(props: {
   stream: SongStream;
   place: number;
+  /** Names the channel, on a page that several channels share. */
+  channel: boolean;
   image?: string;
   onPlay: (performance: Performance) => void;
   onExtract: (performance: Performance) => void;
@@ -274,7 +281,7 @@ function StreamRow(props: {
       status={videoStatus(videos, item())}
       dim={playable().length === 0}
       badge={
-        clock(performances()[0]) === undefined ? undefined : (
+        several() || clock(performances()[0]) === undefined ? undefined : (
           <>
             <Icon name="play" size={13} />
             {clock(performances()[0])}
@@ -287,7 +294,9 @@ function StreamRow(props: {
       }}
       meta={
         <>
-          <span>{item().channelName}</span>
+          <Show when={props.channel}>
+            <span>{item().channelName}</span>
+          </Show>
           <PublishedDate published={item().published} />
           <SavedMark saved={item().media === "saved"} />
           <Show when={several()}>

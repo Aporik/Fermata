@@ -86,12 +86,12 @@ export function SongRankRow(props: {
       <Show when={props.trend} fallback={<span class={styles.count}>{props.song.count}회</span>}>
         <span class={styles.count}>
           {props.song.recent}회
-          <Show when={change() !== 0}>
-            <span class={styles.change}>
+          <span class={styles.change}>
+            <Show when={change() !== 0}>
               <Icon name={change() > 0 ? "arrowUp" : "arrowDown"} size={12} />
               {Math.abs(change())}
-            </span>
-          </Show>
+            </Show>
+          </span>
         </span>
       </Show>
       <IconButton icon="play" label="노래 모드로 재생" size="sm" onClick={props.onPlay} />

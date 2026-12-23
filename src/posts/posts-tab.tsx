@@ -70,18 +70,18 @@ export function PostsTab(props: {
               action={
                 <Show when={linked()}>
                   <Button icon="download" onClick={() => props.onCollect()}>
-                    게시글 저장
+                    게시글 다운로드
                   </Button>
                 </Show>
               }
             >
-              {linked() ? undefined : "YouTube 채널을 연결하면 게시글을 저장할 수 있어요."}
+              {linked() ? undefined : "YouTube 채널을 연결하면 게시글을 다운로드할 수 있어요."}
             </Empty>
           }
         >
           <PostList>
             <For each={posts()} keyed={(post) => post.id}>
-              {(post) => <PostCard post={post()} author={props.channel} source={props.source} />}
+              {(post) => <PostCard post={post()} source={props.source} />}
             </For>
           </PostList>
           <Show when={page().more && posts().length} keyed>

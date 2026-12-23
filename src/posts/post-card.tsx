@@ -10,13 +10,11 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import { ChannelAvatar } from "../channels/channel-avatar";
-import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
+import type { AttachmentDto, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
 import { fail } from "../organize/organizer";
 import { libraryPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
-import { AvatarPlace } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { ImageViewer } from "../ui/components/image-viewer";
@@ -45,9 +43,6 @@ interface Files {
   open: (link: LinkDto) => void;
 }
 
-/** The channel whose posts these are. */
-type Author = { id: ChannelId; name: string };
-
 /** A video that Fermata can play opens Watch. Every other link opens in the browser. */
 async function openLink(source: PostsSource, link: LinkDto) {
   const from = location.hash;
@@ -58,7 +53,7 @@ async function openLink(source: PostsSource, link: LinkDto) {
   if (location.hash === from) location.hash = playHref(play);
 }
 
-export function PostCard(props: { post: PostDto; author: Author; source: PostsSource }) {
+export function PostCard(props: { post: PostDto; source: PostsSource }) {
   const [shown, setShown] = createSignal(0);
   const content = () => props.post.revisions[shown()] ?? props.post.revisions[0];
   const seen = (index: number) => formatMoment(props.post.revisions[index].observed);
@@ -76,19 +71,17 @@ export function PostCard(props: { post: PostDto; author: Author; source: PostsSo
 
   return (
     <li class={styles.post} data-earlier={shown() > 0 ? "" : undefined}>
-      <ChannelAvatar channel={props.author.id} name={props.author.name} size="md" />
       <div class={styles.body}>
         <div class={styles.head}>
-          <span class={styles.name}>{props.author.name}</span>
+          <time class={styles.date} title={date().tooltip}>
+            {date().label}
+          </time>
           <Show when={props.post.members}>
             <span class={styles.members}>
               <Icon name="members" size={14} />
               회원 전용
             </span>
           </Show>
-          <time class={styles.date} title={date().tooltip}>
-            {date().label}
-          </time>
           <Show when={props.post.revisions.length > 1}>
             <Menu
               trigger={(trigger) => (
@@ -342,7 +335,7 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
         {(video) => (
           <button
             type="button"
-            class={[styles.attachment, styles.video]}
+            class={styles.video}
             disabled={!video().video}
             onClick={() => {
               const id = video().video;
@@ -358,7 +351,7 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
         {(repost) => {
           const date = () => formatPublished(repost().published);
           return (
-            <div class={[styles.attachment, styles.repost]}>
+            <div class={styles.repost}>
               <div class={styles.head}>
                 <Icon name="repeat" size={14} />
                 <span class={styles.name}>{repost().name ?? "알 수 없는 채널"}</span>
@@ -375,12 +368,7 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
         }}
       </Match>
       <Match when={props.attachment.kind === "unknown" && props.attachment}>
-        {(unknown) => (
-          <span class={[styles.attachment, styles.unknown]} title={unknown().renderer}>
-            <Icon name="info" size={14} />
-            {renderers[unknown().renderer] ?? "첨부"}
-          </span>
-        )}
+        {(unknown) => <span class={styles.unknown}>{renderers[unknown().renderer] ?? "첨부"}</span>}
       </Match>
     </Switch>
   );
@@ -391,7 +379,7 @@ function Poll(props: { poll: Extract<AttachmentDto, { kind: "poll" }>; files: Fi
   const [chosen, setChosen] = createSignal(0);
   const buttons: (HTMLButtonElement | undefined)[] = [];
   return (
-    <div class={styles.attachment}>
+    <div>
       <ul class={styles.poll}>
         <For each={props.poll.choices} keyed={false}>
           {(choice, index) => (
@@ -503,7 +491,6 @@ export function PostsSkeleton(props: { label: string }) {
       <Repeat count={3}>
         {() => (
           <div class={styles.post} aria-hidden="true">
-            <AvatarPlace size="md" />
             <div class={styles.body}>
               <div class={styles.head}>
                 <Bar width="30%" />

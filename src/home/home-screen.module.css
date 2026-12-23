@@ -30,11 +30,6 @@
     color: var(--fg);
   }
 
-  > span:not([data-icon]) {
-    color: var(--fg-3);
-    font-variant-numeric: tabular-nums;
-  }
-
   &[aria-expanded="true"] > [data-icon] {
     rotate: 180deg;
   }

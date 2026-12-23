@@ -70,8 +70,7 @@ export function YoutubeLookup(props: {
         }}
       >
         <Field
-          label="YouTube 채널"
-          placeholder="채널 이름, 주소 또는 @핸들"
+          label="채널 이름, 주소 또는 @핸들"
           autofocus
           autocomplete="off"
           spellcheck={false}

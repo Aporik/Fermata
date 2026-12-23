@@ -51,7 +51,7 @@ export function RenameDialog(props: {
     >
       <div class={styles.form}>
         <Field
-          label="표시 이름"
+          label="이름"
           value={name()}
           disabled={busy()}
           onValueChange={setDraft}
