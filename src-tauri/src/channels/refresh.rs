@@ -39,7 +39,6 @@ pub enum ScanEventDto {
         created: u32,
         updated: u32,
         skipped: u32,
-        feed_error: Option<String>,
         index_stale: bool,
     },
     Finished {
@@ -68,7 +67,6 @@ impl ScanEventDto {
             created: count(page.created),
             updated: count(page.updated),
             skipped: count(page.skipped),
-            feed_error: page.feed.and(page.skipped_error),
             index_stale: page.index_stale,
         }
     }
@@ -639,7 +637,7 @@ mod tests {
             assert_eq!(started["full"], true);
             // Both feeds fail without ending the scan.
             for _ in 0..2 {
-                assert!(events.try_recv().unwrap()["feedError"].is_string());
+                assert_eq!(events.try_recv().unwrap()["state"], "progress");
             }
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
             assert!(runtime.status(false, 0).active.is_empty());

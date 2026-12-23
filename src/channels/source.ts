@@ -45,6 +45,5 @@ export interface Scan {
   pages: number;
   observed: number;
   created: number;
-  feedError: string | null;
   error: string | null;
 }
