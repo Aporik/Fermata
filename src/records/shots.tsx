@@ -207,6 +207,10 @@ export function Shots(props: {
         }))}
         index={index()}
         onIndexChange={(to) => turn(pictures()[to])}
+        onDelete={() => {
+          const shot = current();
+          if (shot) void removeViewed(shot);
+        }}
         origin={(to) => {
           const shot = pictures()[to];
           return shot && list?.cardOf(keyOf(shot));
