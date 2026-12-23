@@ -87,10 +87,13 @@ export function PlanView(props: {
   );
   const shown = createMemo(() => {
     const q = query().trim().toLowerCase(),
-      key = active().key;
+      key = active().key,
+      // The unassigned group has the key of its facet, which lists only what still needs a channel.
+      facet = facets.some((f) => f.key === key);
     return rows().filter(
       (row) =>
-        (key === "all" || row.category === key || (row.target && targetKey(row.target) === key)) &&
+        (key === "all" ||
+          (facet ? row.category === key : !!row.target && targetKey(row.target) === key)) &&
         (!q || [row.title, row.path, row.channel].some((s) => s.toLowerCase().includes(q))),
     );
   });

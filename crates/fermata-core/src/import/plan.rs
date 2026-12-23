@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::metadata::{Sources, base_name, read_sources};
 mod walk;
-use super::known::{Known, KnownFiles, holder, known_files, misses_media, takes_media};
+use super::known::{Hashed, Known, KnownFiles, holder, known_files, misses_media, takes_media};
 use super::sidecar::Sidecar;
 use super::{ImportError, Importer, lock, same};
 use crate::archive::{Archive, ChannelId, ItemId, Published, SourceId, VersionId};
@@ -89,12 +89,12 @@ pub enum Verdict {
     Duplicate {
         item: ItemId,
     },
-    /// An earlier entry of this plan has the same YouTube ID, or is the same missing file, and is
-    /// imported instead.
+    /// An earlier entry of this plan has the same YouTube ID, the same size and SHA-256, or is the
+    /// same missing file, and is imported instead.
     DuplicateInBatch {
         first: EntryId,
     },
-    /// An item records a source file with the same name, size, and SHA-256.
+    /// An item records a source file with the same size and SHA-256, whatever its name.
     AlreadyImported {
         item: ItemId,
     },
@@ -245,7 +245,9 @@ impl Importer {
             }
             drop(send_result);
 
-            let mut add = |plan: &mut ImportPlan, inspected| {
+            let mut add = |plan: &mut ImportPlan, mut inspected: Inspected| {
+                // Hashed here, since a large file takes a while and the Archive stays free.
+                decisions.hash_twins(&mut inspected);
                 let (target, entry) = decisions.decide(inspected, &lock(archive), &known);
                 plan.add(target.clone(), entry.clone());
                 Found::Entry { target, entry }
@@ -300,10 +302,9 @@ impl Importer {
             probe.as_ref(),
             &candidate.folders,
         );
-        let name = base_name(&candidate.media);
         let mut same_size = known.get(&candidate.size).into_iter().flatten();
         let sha256 = if candidate.unsupported.is_none()
-            && same_size.any(|known| known.name.as_ref() == Some(&name) || known.is_missing())
+            && same_size.any(|known| known.hashed == Hashed::Source || known.is_missing())
         {
             same::sha256(&candidate.media, None).unwrap_or_else(|_| {
                 candidate.unsupported = Some(Unsupported::Unreadable);
@@ -336,7 +337,7 @@ struct Candidate {
 struct Inspected {
     candidate: Candidate,
     sources: Sources,
-    /// Computed only when an earlier import recorded the same name and size, or a missing version
+    /// Computed only when an earlier import, a missing version, or an earlier entry of the plan
     /// has the same size.
     sha256: Option<String>,
 }
@@ -380,9 +381,38 @@ struct Decisions {
     first: HashMap<String, EntryId>,
     /// The entry that puts each missing version back.
     refills: HashMap<VersionId, EntryId>,
+    /// The imported entries by their size, which two copies of one file share.
+    sizes: HashMap<u64, Vec<Twin>>,
+}
+
+/// An imported entry that a later one may be a copy of.
+struct Twin {
+    id: EntryId,
+    media: PathBuf,
+    /// Computed once a later entry has the same size.
+    sha256: Option<String>,
 }
 
 impl Decisions {
+    /// Hashes the file and the earlier entries of its size, so that [`Self::decide`] can tell a
+    /// copy. A file that cannot be read keeps no hash and is told at import.
+    fn hash_twins(&mut self, inspected: &mut Inspected) {
+        let candidate = &inspected.candidate;
+        let Some(twins) = self.sizes.get_mut(&candidate.size) else {
+            return;
+        };
+        if candidate.unsupported.is_some() {
+            return;
+        }
+        let hash = |path: &Path| same::sha256(path, None).ok().flatten();
+        if inspected.sha256.is_none() {
+            inspected.sha256 = hash(&candidate.media);
+        }
+        for twin in twins.iter_mut().filter(|twin| twin.sha256.is_none()) {
+            twin.sha256 = hash(&twin.media);
+        }
+    }
+
     /// Picks the verdict and channel of one entry. The channel is that of the item the media
     /// joins, or else the one with the entry's YouTube channel ID.
     fn decide(
@@ -402,10 +432,9 @@ impl Decisions {
         let id = EntryId(self.next);
         self.next += 1;
         let video = sources.merge(None).video;
-        let name = base_name(&candidate.media);
-        let imported = sha256.and_then(|sha256| {
+        let imported = sha256.as_ref().and_then(|sha256| {
             (known.get(&candidate.size).into_iter().flatten())
-                .find(|known| known.name.as_ref() == Some(&name) && known.sha256 == sha256)
+                .find(|known| known.hashed == Hashed::Source && known.sha256 == *sha256)
                 .map(|known| known.item)
         });
         let attach = existing
@@ -422,15 +451,27 @@ impl Decisions {
             (None, None, _) => Verdict::Ready,
         };
         if verdict.imports() {
-            let first =
-                (video.as_ref()).map(|video| *self.first.entry(video.clone()).or_insert(id));
-            // Two files of one video can both be missing.
-            let first = match refill {
-                Some(known) => Some(*self.refills.entry(known.version).or_insert(id)),
-                None => first,
-            };
+            let twin = (self.sizes.get(&candidate.size).into_iter().flatten())
+                .find(|twin| sha256.is_some() && twin.sha256 == sha256)
+                .map(|twin| twin.id);
+            // A copy of an earlier entry is not the first of its video.
+            let first = twin.or_else(|| {
+                let first =
+                    (video.as_ref()).map(|video| *self.first.entry(video.clone()).or_insert(id));
+                // Two files of one video can both be missing.
+                match refill {
+                    Some(known) => Some(*self.refills.entry(known.version).or_insert(id)),
+                    None => first,
+                }
+            });
             if let Some(first) = first.filter(|first| *first != id) {
                 verdict = Verdict::DuplicateInBatch { first };
+            } else {
+                self.sizes.entry(candidate.size).or_default().push(Twin {
+                    id,
+                    media: candidate.media.clone(),
+                    sha256,
+                });
             }
         }
 

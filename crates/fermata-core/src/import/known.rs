@@ -27,8 +27,6 @@ pub(super) struct Known {
     pub kind: MediaKind,
     pub hashed: Hashed,
     pub sha256: String,
-    /// The name of an imported file.
-    pub name: Option<String>,
     /// Where the item lists the version's file. `None` once it is discarded.
     file: Option<PathBuf>,
 }
@@ -47,11 +45,11 @@ pub(super) fn known_files(archive: &Archive) -> KnownFiles {
     let mut files = KnownFiles::new();
     for entry in archive.catalog().items.values() {
         let record = &entry.record;
-        let imports = (record.imports.iter())
-            .map(|i| (i.version, i.size, &i.sha256, Hashed::Source, Some(&i.name)));
-        let downloads = (record.downloads().iter())
-            .map(|d| (d.version, d.size, &d.sha256, Hashed::Saved, None));
-        for (version, size, sha256, hashed, name) in imports.chain(downloads) {
+        let imports =
+            (record.imports.iter()).map(|i| (i.version, i.size, &i.sha256, Hashed::Source));
+        let downloads =
+            (record.downloads().iter()).map(|d| (d.version, d.size, &d.sha256, Hashed::Saved));
+        for (version, size, sha256, hashed) in imports.chain(downloads) {
             let listed = record.versions().iter().find(|one| one.id == version);
             files.entry(size).or_default().push(Known {
                 item: record.id(),
@@ -59,7 +57,6 @@ pub(super) fn known_files(archive: &Archive) -> KnownFiles {
                 kind: listed.map_or(MediaKind::Video, |listed| listed.kind),
                 hashed,
                 sha256: sha256.clone(),
-                name: name.cloned(),
                 file: listed.map(|listed| {
                     let folder = archive.root().join(&entry.folder);
                     folder.join(listed.file_name())

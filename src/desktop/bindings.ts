@@ -2686,11 +2686,11 @@ export type Verdict = { kind: "ready" } |
 /**  The YouTube ID belongs to an item that already has its media. */
 { kind: "duplicate"; item: ItemId } | 
 /**
- *  An earlier entry of this plan has the same YouTube ID, or is the same missing file, and is
- *  imported instead.
+ *  An earlier entry of this plan has the same YouTube ID, the same size and SHA-256, or is the
+ *  same missing file, and is imported instead.
  */
 { kind: "duplicateInBatch"; first: EntryId } | 
-/**  An item records a source file with the same name, size, and SHA-256. */
+/**  An item records a source file with the same size and SHA-256, whatever its name. */
 { kind: "alreadyImported"; item: ItemId } | { kind: "unsupported"; reason: Unsupported };
 
 export type VersionId = string;
