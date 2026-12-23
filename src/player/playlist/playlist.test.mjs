@@ -28,22 +28,8 @@ const { setAutoplay } = await import("./autoplay.ts");
 const entries = await import("./entries.ts");
 const listen = await import("../../listen/queue.ts");
 
-const {
-  afterRange,
-  arranged,
-  begin,
-  continueAt,
-  cycled,
-  eligible,
-  ended,
-  filtered,
-  neighbor,
-  pick,
-  playingEntry,
-  shuffled,
-  skipped,
-  stuck,
-} = playlist;
+const { arranged, begin, cycled, ended, neighbor, pick, playingEntry, shuffled, skipped, stuck } =
+  playlist;
 
 /** An entry that plays `item`, saved unless `online`. */
 function entry(item, online = false) {
@@ -128,13 +114,13 @@ test("only a play the person chose counts as picked", () => {
   const next = ended(state, 1);
   assert.equal(next.picked, false);
   assert.equal(pick(next, 2).picked, true);
-  assert.equal(skipped(pick(next, 0), 3, "failed").picked, false);
+  assert.equal(skipped(pick(next, 0), 3).picked, false);
 });
 
 test("a failed start skips the occurrence for the rest of the context, even on repeat", () => {
   let state = cycled(begin(context([entry("a", true), entry("b")]), 0, 1));
   assert.equal(state.repeat, "list");
-  state = skipped(state, 1, "failed");
+  state = skipped(state, 1);
   assert.equal(playing(state), "b");
   assert.deepEqual(state.failed, [0]);
   assert.equal(pick(state, 0), state);
@@ -142,32 +128,11 @@ test("a failed start skips the occurrence for the rest of the context, even on r
   state = ended(state, state.turn);
   assert.equal(playing(state), "b");
   assert.equal(state.restart, true);
-  state = skipped(state, state.turn, "failed");
-  assert.equal(stuck(state), "failed");
+  state = skipped(state, state.turn);
+  assert.equal(stuck(state), true);
   assert.equal(ended(state, state.turn), state);
   // Another error from the stuck play marks nothing twice.
-  assert.deepEqual(skipped(state, state.turn, "failed").failed, [0, 1]);
-});
-
-test("nothing eligible stops on repeat instead of going around", () => {
-  let state = begin(context([entry("a"), entry("b"), entry("c")]), 0, 1);
-  state = cycled(filtered(state, "songs"));
-  for (let step = 0; step < 3; step++) state = skipped(state, state.turn, "empty");
-  assert.equal(stuck(state), "empty");
-  const turn = state.turn;
-  assert.equal(skipped(state, turn, "empty").turn, turn);
-  // A new filter checks every entry again.
-  assert.deepEqual(filtered(state, "talk").empty, []);
-  assert.equal(stuck(filtered(state, "talk")), undefined);
-});
-
-test("an occurrence without eligible ranges can still be picked after an edit", () => {
-  let state = filtered(begin(context([entry("a"), entry("b")]), 0, 1), "songs");
-  state = skipped(state, 1, "empty");
-  assert.equal(playing(state), "b");
-  const back = pick(state, 0);
-  assert.equal(playing(back), "a");
-  assert.deepEqual(back.empty, []);
+  assert.deepEqual(skipped(state, state.turn).failed, [0, 1]);
 });
 
 test("repeat cycles off, list, one, and stops after the last with repeat off", () => {
@@ -204,74 +169,11 @@ test("shuffle keeps the current item first and restores the original order", () 
   assert.equal(restored.shuffled, false);
 });
 
-test("a late end, failure, or load or edit that finds no range from one play cannot change the next", () => {
+test("a late end or failure from one play cannot change the next", () => {
   const state = begin(context([entry("a"), entry("b"), entry("c")]), 0, 1);
   const next = ended(state, 1);
   assert.equal(ended(next, 1), next);
-  assert.equal(skipped(next, 1, "failed"), next);
-  assert.equal(skipped(next, 1, "empty"), next);
-});
-
-test("songs play the tracks joined, talk what analysis heard outside them", () => {
-  const songs = [
-    { start: 100, end: 200 },
-    { start: 190, end: 250 },
-    { start: 400, end: 500 },
-  ];
-  const analyzed = [
-    { start: 0, end: 300 },
-    { start: 350, end: 600 },
-  ];
-  assert.equal(eligible("all", songs, analyzed, []), undefined);
-  assert.deepEqual(eligible("songs", songs, analyzed, []), [
-    { start: 100, end: 250 },
-    { start: 400, end: 500 },
-  ]);
-  // Unknown stretches between analyses are never talk, nor slivers between songs.
-  assert.deepEqual(eligible("talk", [...songs, { start: 500.5, end: 520 }], analyzed, []), [
-    { start: 0, end: 100 },
-    { start: 250, end: 300 },
-    { start: 350, end: 400 },
-    { start: 520, end: 600 },
-  ]);
-  // Singing no song names is not talk either.
-  assert.deepEqual(eligible("talk", songs, analyzed, [{ start: 20, end: 60 }]), [
-    { start: 0, end: 20 },
-    { start: 60, end: 100 },
-    { start: 250, end: 300 },
-    { start: 350, end: 400 },
-    { start: 500, end: 600 },
-  ]);
-  assert.deepEqual(eligible("talk", songs, [], []), []);
-  assert.deepEqual(eligible("songs", [], analyzed, []), []);
-});
-
-test("a filter change continues inside a range or moves to the next", () => {
-  const ranges = [
-    { start: 100, end: 250 },
-    { start: 400, end: 500 },
-  ];
-  assert.equal(continueAt(ranges, 0), 100);
-  assert.equal(continueAt(ranges, 120), 120);
-  assert.equal(continueAt(ranges, 300), 400);
-  assert.equal(continueAt(ranges, 499.99), undefined);
-  assert.equal(continueAt(ranges, 600), undefined);
-});
-
-test("playback that runs out of a range goes to the next, however far it moved", () => {
-  const ranges = [
-    { start: 100, end: 250 },
-    { start: 400, end: 500 },
-  ];
-  assert.equal(afterRange(ranges, 249.7, 250.1, false), 400);
-  assert.equal(afterRange(ranges, 499.8, 500, false), "end");
-  assert.equal(afterRange(ranges, 200, 200.25, false), undefined);
-  assert.equal(afterRange(ranges, 300, 300.25, false), undefined);
-  // Across a gap in a broadcast, or a slow report at high speed.
-  assert.equal(afterRange(ranges, 249.8, 320, false), 400);
-  // Just after a seek, only a short move counts, since a long one may be a stale report.
-  assert.equal(afterRange(ranges, 249.7, 250.1, true), 400);
-  assert.equal(afterRange(ranges, 200, 320, true), undefined);
+  assert.equal(skipped(next, 1), next);
 });
 
 test("lists keep current entries, repeats and what can play", () => {
@@ -374,7 +276,7 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
   // An end that arrives late from the occurrence before changes nothing.
   const now = playlist.playlist();
   playlist.finish(opened.turn);
-  playlist.skip(opened.turn, "failed");
+  playlist.skip(opened.turn);
   flush();
   assert.equal(playlist.playlist(), now);
   // The same item opened online in place of its saved media drops it.
@@ -433,7 +335,6 @@ test("song mode keeps its own queue while Watch plays a list", () => {
   const queued = listen.queue();
   playlist.follow(() => context([entry("a"), entry("b")]), 0);
   playlist.arrive(watch("a"));
-  playlist.setFilter("songs");
   playlist.cycleRepeat();
   playlist.toggleShuffle();
   playlist.arrive(undefined);
@@ -480,13 +381,13 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   flush();
   const turn = open("channel");
   playlist.finish(turn);
-  assert.equal(playlist.skip(turn, "empty"), false);
+  assert.equal(playlist.skip(turn), false);
   flush();
   assert.equal(playing(playlist.playlist()), "a");
-  assert.equal(stuck(playlist.playlist()), "empty");
+  assert.equal(stuck(playlist.playlist()), true);
   playlist.recheck(turn);
   flush();
-  assert.equal(stuck(playlist.playlist()), undefined);
+  assert.equal(stuck(playlist.playlist()), false);
   // A playlist goes on either way.
   playlist.finish(open("playlist"));
   flush();
@@ -497,56 +398,6 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   playlist.finish(again);
   flush();
   assert.equal(playing(playlist.playlist()), "b");
-  playlist.arrive(undefined);
-  flush();
-});
-
-test("a filter with nothing to play never leaves a video the person named", () => {
-  const open = () => {
-    playlist.arrive(undefined);
-    playlist.follow(() => context([entry("a"), entry("b"), entry("c")]), 0);
-    playlist.arrive(watch("a"));
-    flush();
-    return playlist.playlist().turn;
-  };
-  // The video the list opened on stays, marked as having nothing.
-  let turn = open();
-  playlist.setFilter("songs");
-  flush();
-  assert.equal(playlist.skip(turn, "empty"), false);
-  flush();
-  assert.equal(playing(playlist.playlist()), "a");
-  assert.equal(stuck(playlist.playlist()), "empty");
-  // So does a row the person picks.
-  playlist.switchTo(2);
-  flush();
-  turn = playlist.playlist().turn;
-  assert.equal(playlist.skip(turn, "empty"), false);
-  flush();
-  assert.equal(playing(playlist.playlist()), "c");
-  // A step to the video before or after goes on to one that plays.
-  open();
-  playlist.stepTo(1);
-  flush();
-  turn = playlist.playlist().turn;
-  assert.equal(playing(playlist.playlist()), "b");
-  assert.equal(playlist.skip(turn, "empty"), true);
-  flush();
-  assert.equal(playing(playlist.playlist()), "c");
-  // Playback that reaches such a video moves on, unless it already plays there.
-  turn = open();
-  playlist.finish(turn);
-  flush();
-  turn = playlist.playlist().turn;
-  assert.equal(playing(playlist.playlist()), "b");
-  assert.equal(playlist.skip(turn, "empty", true), false);
-  flush();
-  assert.equal(playing(playlist.playlist()), "b");
-  playlist.recheck(turn);
-  flush();
-  assert.equal(playlist.skip(turn, "empty"), true);
-  flush();
-  assert.equal(playing(playlist.playlist()), "c");
   playlist.arrive(undefined);
   flush();
 });

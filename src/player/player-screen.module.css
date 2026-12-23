@@ -49,6 +49,11 @@
   .people {
     flex-basis: 100%;
   }
+
+  /* At the end of its line, so the button that songs bring moves nothing. */
+  .tools {
+    margin-inline-start: auto;
+  }
 }
 
 .tools {

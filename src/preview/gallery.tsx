@@ -59,10 +59,9 @@ const sorts = [
   { value: "oldest", label: "오래된순" },
   { value: "title", label: "제목순" },
 ];
-const ranges = [
-  { value: "all", label: "전체" },
-  { value: "songs", label: "노래만", icon: "music" },
-  { value: "talk", label: "잡담만", icon: "talk" },
+const formats = [
+  { value: "video", label: "영상", icon: "film" },
+  { value: "sound", label: "소리만", icon: "music" },
 ] as const;
 const tabs = [
   { value: "chat", label: "채팅" },
@@ -85,7 +84,7 @@ export function Gallery() {
   const [model, setModel] = createSignal("");
   const [quality, setQuality] = createSignal("title");
   const [membersOnly, setMembersOnly] = createSignal(true);
-  const [range, setRange] = createSignal<(typeof ranges)[number]["value"]>("all");
+  const [format, setFormat] = createSignal<(typeof formats)[number]["value"]>("video");
   const [automatic, setAutomatic] = createSignal(true);
   const [sortPage, setSortPage] = createSignal(false);
   const [found, setFound] = createSignal("");
@@ -379,7 +378,7 @@ export function Gallery() {
 
       <Group title="고르기">
         <Row>
-          <Segmented label="재생 범위" value={range()} options={[...ranges]} onChange={setRange} />
+          <Segmented label="형식" value={format()} options={[...formats]} onChange={setFormat} />
           <Switch label="자동 보존" checked={automatic()} onChange={setAutomatic} />
           <Switch label="고정" checked disabled onChange={() => {}} />
         </Row>
