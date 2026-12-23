@@ -92,19 +92,14 @@
   line-height: 1.35;
 }
 
-.status {
+.trouble {
   display: flex;
   align-items: center;
   gap: var(--space-4);
   overflow: hidden;
   font-size: var(--text-xs);
   font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-3);
-
-  &[data-tone] {
-    color: var(--tone-fg);
-  }
+  color: var(--tone-fg);
 
   > span {
     overflow: hidden;
@@ -114,19 +109,16 @@
 }
 
 .pane {
+  --pane-head: 60px;
   --pane-end: 28px;
 
+  /* Keeps the head below the close button. */
+  isolation: isolate;
   overflow-y: auto;
+  scroll-padding-top: var(--pane-head);
   scrollbar-gutter: stable;
-  padding: var(--space-16) var(--space-16) var(--pane-end) var(--space-24);
+  padding: 0 var(--space-16) var(--pane-end) var(--space-24);
   outline: none;
-}
-
-.head {
-  margin-bottom: var(--space-20);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: 1.5;
 }
 
 .close {

@@ -57,8 +57,6 @@ const gradients = {
   "src/shorts/shorts-screen.module.css .title background": "keeps a title readable over its video",
   "src/ui/layout/list-page.module.css .hero &::after background":
     "keeps text readable over the cover",
-  "src/ui/layout/list-page.module.css @media (width < 820px) .hero &::after background":
-    "keeps text readable over the cover",
   "src/ui/tokens.css :root --backdrop": "the ground under the window's glass, from OshiArchive",
 };
 

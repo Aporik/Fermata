@@ -14,7 +14,6 @@ export function PlaylistSkeleton(props: {
     <ListPageSkeleton
       bar
       label="재생목록 불러오는 중"
-      kind={{ label: "재생목록", href: "#playlists" }}
       meta={
         props.published ? (
           <span class={styles.publisher}>

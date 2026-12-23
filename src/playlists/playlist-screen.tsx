@@ -19,7 +19,6 @@ import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { SectionHead } from "../ui/components/heading";
-import { Icon } from "../ui/components/icon";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
 import { ListBar } from "../ui/layout/list-bar";
@@ -27,7 +26,7 @@ import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
 import { createRowSelection, SelectableList, type RowSelection } from "../ui/layout/row-selection";
 import { VideoRow } from "../ui/layout/video-row";
-import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
+import { HiddenMark, IconFact, PublishedDate, SavedMark } from "../videos/published-date";
 import { SelectionActions } from "../videos/selection-actions";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
@@ -122,7 +121,6 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
   return (
     <ListPage
       image={cover()}
-      kind={{ label: "재생목록", href: "#playlists" }}
       name={summary().name}
       count={count()}
       actions={
@@ -261,10 +259,7 @@ function EntryRow(props: {
           <Show when={item()}>{(item) => <HiddenMark item={item().id} />}</Show>
           <SavedMark saved={item()?.media === "saved"} />
           <Show when={unavailable()}>
-            <span class={styles.unavailable}>
-              <Icon name="hide" size={13} />
-              볼 수 없음
-            </span>
+            <IconFact icon="hide">볼 수 없음</IconFact>
           </Show>
         </>
       }

@@ -2,7 +2,6 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createMemo, createSignal, Errored, For, Loading, Show, useContext } from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { ItemId, LibraryItem, Performance, SongPage, SongStream } from "../desktop/bindings";
-import { searchHref } from "../library/search";
 import type { LibrarySource } from "../library/source";
 import { listen, performanceEntries } from "../listen/entries";
 import { exportTo } from "../player/clips/export";
@@ -54,7 +53,6 @@ export function SongScreen(props: {
           fallback={
             <ListPageSkeleton
               label="노래 불러오는 중"
-              kind={songList}
               meta={
                 <>
                   <Bar width="96px" />
@@ -85,8 +83,6 @@ export function SongScreen(props: {
     </Panel>
   );
 }
-
-const songList = { label: "노래", href: searchHref({ tab: "songs" }) };
 
 /** The performance being extracted, as found on its item's bar. */
 interface Extracting {
@@ -132,7 +128,6 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
   return (
     <ListPage
       image={props.page.streams[0] ? imageOf(props.page.streams[0].item) : undefined}
-      kind={songList}
       name={props.page.title}
       count={`${props.page.count}회`}
       meta={

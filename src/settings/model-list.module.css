@@ -12,10 +12,6 @@
   /* The height of the question. */
   scroll-margin-bottom: var(--space-64);
 
-  & ~ & {
-    border-top: 1px solid var(--border);
-  }
-
   &:hover:not([data-disabled], [data-readonly]) {
     background: var(--hover);
   }
@@ -46,7 +42,6 @@
 .api {
   display: flex;
   align-items: center;
-  border-top: 1px solid var(--border);
 
   > button:not(.option) {
     margin-inline: var(--space-4) var(--space-12);
@@ -109,7 +104,6 @@
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-10) var(--space-12) var(--space-10) var(--space-16);
-  border-top: 1px solid var(--border);
   background: var(--raised);
   transition: opacity var(--dur-fast) var(--ease-out);
 

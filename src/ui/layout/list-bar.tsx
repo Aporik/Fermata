@@ -87,7 +87,9 @@ export function ListBar(props: {
               const everything = () => props.all.length > 0 && count() === props.all.length;
               return (
                 <div class={styles.selection} role="toolbar" aria-label="선택한 항목">
-                  <span class={styles.count}>{count()}개 선택</span>
+                  <span class={styles.count}>
+                    {count()}개<span class={styles.word}> 선택</span>
+                  </span>
                   <Button
                     variant="ghost"
                     size="sm"
