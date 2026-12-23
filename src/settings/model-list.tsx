@@ -209,8 +209,8 @@ function Question(props: {
     const size = modelSize(model.size);
     const replaced = props.installed.map(({ name }) => name).join(", ");
     return replaced
-      ? `${size}를 새로 받고, 다 받으면 ${replaced} 파일은 지워요.`
-      : `${size}를 새로 받아요.`;
+      ? `${size}를 새로 다운로드하고, 끝나면 ${replaced} 파일은 지워요.`
+      : `${size}를 새로 다운로드해요.`;
   };
   return (
     <div class={styles.words} role="status">
