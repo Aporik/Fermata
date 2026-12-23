@@ -67,7 +67,6 @@ function Channel(props: { channel: ChannelDetails }) {
           </For>
         </VideoGrid>
       </div>
-      <p class={styles.note}>예시 데이터로 채운 화면이에요.</p>
     </>
   );
 }

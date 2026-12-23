@@ -61,7 +61,6 @@
 }
 .steps [aria-current] {
   color: var(--fg);
-  font-weight: 650;
 }
 .steps [aria-current] span {
   background: var(--primary);

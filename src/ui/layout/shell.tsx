@@ -15,7 +15,7 @@ import { Icon, type IconName } from "../components/icon";
 import { Bar } from "../components/skeleton";
 import skeleton from "../components/skeleton.module.css";
 import { Tooltip } from "../components/tooltip";
-import { StatusChip } from "../components/status";
+import { StatusChip, statuses } from "../components/status";
 import { formatWhole } from "../format";
 import { useTitleBar, WindowButtons } from "./window-frame";
 import styles from "./shell.module.css";
@@ -147,8 +147,8 @@ export function NavItem(
       </Show>
       <Show when={props.problem}>
         <span class={styles.problem} data-tone="warning">
-          <Show when={!compact()}>
-            <Icon name="warning" size={14} />
+          <Show when={compact()} fallback={<Icon name="warning" size={14} />}>
+            <span class={styles.dot} />
           </Show>
           <span class={compact() ? styles.hidden : undefined}>{props.problem}</span>
         </span>
@@ -157,8 +157,8 @@ export function NavItem(
         <StatusChip status="collecting" />
       </Show>
       <Show when={props.status === "recording"}>
-        <span class={styles.live} data-tone="live" />
-        <span class={styles.hidden}>녹화 중</span>
+        <span class={styles.dot} data-tone="live" />
+        <span class={styles.hidden}>{statuses.recording.label}</span>
       </Show>
     </>
   );
@@ -166,13 +166,11 @@ export function NavItem(
     <Tooltip
       {...rest}
       label={
-        props.status === "collecting"
-          ? `${props.label} · 수집 중`
-          : props.status === "recording"
-            ? `${props.label} · 녹화 중`
-            : props.problem
-              ? `${props.label} · ${props.problem}`
-              : props.label
+        props.status
+          ? `${props.label} · ${statuses[props.status].label}`
+          : props.problem
+            ? `${props.label} · ${props.problem}`
+            : props.label
       }
       side="right"
       disabled={!compact() && !props.keys}

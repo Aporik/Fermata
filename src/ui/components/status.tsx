@@ -49,11 +49,7 @@ export function StatusChip(props: {
         data-pill={props.pill ? "" : undefined}
         data-tone={statuses[props.status].tone}
       >
-        <Icon
-          name={statuses[props.status].icon}
-          size={14}
-          breathes={props.status === "recording"}
-        />
+        <Icon name={statuses[props.status].icon} size={14} />
         {props.label ?? statuses[props.status].label}
         {props.count === undefined ? "" : " " + props.count}
       </span>

@@ -30,7 +30,6 @@
     }
 
     &[aria-current] {
-      font-weight: 600;
       color: var(--fg);
     }
   }

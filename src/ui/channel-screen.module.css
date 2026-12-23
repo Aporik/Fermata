@@ -7,12 +7,6 @@
   margin-top: var(--space-28);
 }
 
-.note {
-  margin-top: var(--space-24);
-  font-size: var(--text-meta);
-  color: var(--fg-3);
-}
-
 .notice {
   display: grid;
   justify-items: center;

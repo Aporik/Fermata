@@ -84,9 +84,6 @@
 .row[data-selected] {
   background: var(--active);
 }
-.facet[aria-pressed="true"] {
-  font-weight: 650;
-}
 .facet[data-tone="neutral"][aria-pressed="true"] {
   color: var(--fg);
 }

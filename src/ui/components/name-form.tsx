@@ -40,7 +40,7 @@ export function NameForm(props: {
         value={name()}
         onValueChange={(value) => setName(value)}
       />
-      <Button type="submit" variant="primary" size="sm" disabled={name().trim() === ""}>
+      <Button type="submit" variant="primary" size="lg" disabled={name().trim() === ""}>
         {props.submitLabel}
       </Button>
     </form>

@@ -172,22 +172,6 @@
   color: var(--tone-fg);
 }
 
-.live {
-  composes: breathe from "../components/skeleton.module.css";
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin-inline: auto 1px;
-  border-radius: 50%;
-  background: var(--tone);
-
-  [data-compact] & {
-    position: absolute;
-    top: 6px;
-    left: 30px;
-  }
-}
-
 .problem {
   display: flex;
   flex: none;
@@ -196,16 +180,20 @@
   margin-inline-start: auto;
   font-size: var(--text-control);
   color: var(--tone-fg);
+}
 
-  [data-compact] &::before {
-    content: "";
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: var(--tone);
+
+  [data-compact] & {
     position: absolute;
     top: 6px;
     left: 30px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--tone);
   }
 }
 

@@ -1,4 +1,4 @@
-import { Field as FieldRoot, FieldDescription, FieldError, FieldLabel } from "@ui-sdk/solid/field";
+import { Field as FieldRoot, FieldError, FieldLabel } from "@ui-sdk/solid/field";
 import { Input, InputClear, InputGroup } from "@ui-sdk/solid/input";
 import { omit, Show, type ComponentProps } from "solid-js";
 import styles from "./field.module.css";
@@ -8,13 +8,12 @@ import { Kbd } from "./kbd";
 export function Field(
   props: Omit<ComponentProps<typeof Input>, "class" | "style"> & {
     label: string;
-    description?: string;
     error?: string;
     /** Puts the label in front of the input instead of above it. */
     inline?: boolean;
   },
 ) {
-  const input = omit(props, "label", "description", "error", "inline");
+  const input = omit(props, "label", "error", "inline");
   return (
     <FieldRoot
       class={styles.field}
@@ -24,9 +23,6 @@ export function Field(
     >
       <FieldLabel class={styles.label}>{props.label}</FieldLabel>
       <Input {...input} class={styles.input} />
-      <Show when={props.description}>
-        <FieldDescription class={styles.note}>{props.description}</FieldDescription>
-      </Show>
       <FieldError match class={styles.note} data-tone="danger">
         {props.error}
       </FieldError>

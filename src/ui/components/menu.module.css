@@ -39,10 +39,6 @@
     background: var(--active);
   }
 
-  &:is([data-checked], [data-selected]) {
-    font-weight: 600;
-  }
-
   &[data-disabled] {
     opacity: 0.4;
     cursor: default;

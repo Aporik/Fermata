@@ -13,7 +13,6 @@ export function ChannelDetailsDialog(props: { channel: ChannelDetails }) {
   return (
     <Dialog
       title={props.channel.name}
-      description="채널 정보"
       trigger={(trigger) => (
         <Button {...trigger} icon="info">
           채널 정보
