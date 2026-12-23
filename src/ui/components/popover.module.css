@@ -86,7 +86,6 @@
   }
 
   &[data-checked] {
-    font-weight: 600;
     background: var(--active);
   }
 

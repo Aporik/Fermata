@@ -1,7 +1,3 @@
-.breathe {
-  animation: breathe var(--loop-breath) ease-in-out infinite alternate;
-}
-
 /* Stands in for what a first load brings. It keeps its room from the start but fades in late, so a
    fast read never flashes it. Put it around the parts that breathe, never inside another one. */
 .place {
@@ -39,10 +35,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .breathe {
-    animation: none;
-  }
-
   .place {
     animation: appear var(--dur-base) var(--delay-skeleton) backwards;
   }

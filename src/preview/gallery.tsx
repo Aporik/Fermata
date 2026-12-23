@@ -100,7 +100,7 @@ export function Gallery() {
       title: "이 재생목록을 삭제할까요?",
       description: "재생목록만 사라지고 영상은 그대로 남아요.",
       detail: "영상 6개",
-      confirmLabel: "삭제",
+      confirmLabel: "재생목록 삭제",
       danger: true,
     });
     setAnswer(agreed ? "삭제를 골랐어요." : "취소했어요.");
@@ -251,7 +251,7 @@ export function Gallery() {
               focused
               label="재생목록 이름"
               placeholder="재생목록 이름"
-              submitLabel="만들기"
+              submitLabel="재생목록 만들기"
               onSubmit={setAnswer}
             />
           </Popover>
@@ -324,7 +324,6 @@ export function Gallery() {
         <Row>
           <Dialog
             title="채널 추가"
-            description="채널 주소를 붙여 넣으면 이름과 최근 영상을 먼저 가져와요."
             trigger={(trigger) => <Button {...trigger}>대화상자</Button>}
             actions={
               <>
@@ -332,7 +331,7 @@ export function Gallery() {
                 <DialogClose
                   render={(close) => (
                     <Button {...close} variant="primary">
-                      추가
+                      채널 추가
                     </Button>
                   )}
                 />
@@ -398,12 +397,7 @@ export function Gallery() {
 
       <Group title="설정 행">
         <SettingBox>
-          <SwitchRow
-            name="자동 보존"
-            note="새 영상을 저장해요."
-            checked={automatic()}
-            onChange={setAutomatic}
-          />
+          <SwitchRow name="자동 보존" checked={automatic()} onChange={setAutomatic} />
           <SettingRow name="보관함" note="E:\보관함">
             <Button size="sm">바꾸기</Button>
           </SettingRow>
@@ -434,11 +428,7 @@ export function Gallery() {
             presets={[{ icon: "reset", label: "원래 시간", seconds: () => 192 }]}
           />
         </Row>
-        <Field
-          label="채널 이름"
-          defaultValue="느린오후 녹음실"
-          description="나만 보는 이름이에요."
-        />
+        <Field label="채널 이름" defaultValue="느린오후 녹음실" />
         <Field label="채널 주소" defaultValue="ftp://" error="YouTube 채널 주소를 넣어 주세요." />
         <Field label="아티스트" inline defaultValue="물결다방" />
         <SuggestField
@@ -520,9 +510,10 @@ export function Gallery() {
         <Empty
           icon="playlist"
           title="재생목록이 없어요"
-          action={<Button variant="primary">새 재생목록</Button>}
-        >
-          마음에 드는 영상을 모아 이어서 볼 수 있어요.
+          action={<Button variant="primary">재생목록 만들기</Button>}
+        />
+        <Empty icon="download" title="다운로드한 영상이 없어요">
+          영상을 우클릭해 다운로드하세요.
         </Empty>
       </Group>
 

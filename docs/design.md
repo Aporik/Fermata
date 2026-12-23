@@ -10,13 +10,32 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 - Never put glass on glass. A modal dims the window without blurring it.
 - Let content scroll under floating controls. Do not cut it off with a line.
 - Show hover with color or a faint fill. Never underline on hover.
+- Draw as few borders as possible, and never one inside another. A fill or a gap separates as well.
+- A view has one filled primary button.
+- A badge marks only an exception a person must notice. The normal case and plain facts get none.
+- Nothing pulses to draw the eye, and no icon only decorates.
+- A chart draws straight lines and square marks, and shows a point that stands alone.
 
 ## Saying less
 
-- Show that an action is unavailable by disabling it, not by explaining it. Put what an icon does in its tooltip.
+- Delete text a person can act without. A label is enough for a field or a setting. What helps but is not needed goes in a tooltip, and so does what an icon does.
+- Show a fact once on a screen, and drop one a person cannot act on, such as a count, a time or a total. Hide a section that does not apply.
+- Copy is plain and literal, in words a viewer knows, with one word for one thing on every screen. It holds no slogans and no names from the code.
+- A button names its exact action, such as `재생목록 만들기`.
+- Put no small label above a heading, and no zero in front of a number, as in `01`.
+- Show that an action is unavailable by disabling it, not by explaining it.
 - An error says in one Korean sentence what happened and what the person can do, never the raw text. Use `ErrorText` or `toastError`, which keep the raw text for copying, and add a row to `src/ui/error-text.ts` for a new cause.
 - An empty state has an icon and a title. Add one sentence only when the title and the button do not say how to fill it. Add a button only when there is one obvious next step that is not already underway.
 - While a first load runs, show skeletons in the places the items will take, never an empty state. Whatever is known already, such as a title or its tabs, shows at once. `skeleton.place` keeps the room from the start and fades in after 120 ms, so a fast read never flashes. A refresh shows progress on its own button only.
+
+## Layout
+
+- A control sits next to what it changes, and a whole row is its click target.
+- The gap between two groups is larger than any gap inside them.
+- Controls side by side have one height, and what is stacked shares one left edge.
+- Text uses the width there is before it wraps or is cut. Give it no maximum width of its own.
+- Hover, selection and loading take no other space, so nothing shifts.
+- Check a screen at the smallest window `src-tauri/tauri.conf.json` allows and at 1280 by 800. The first item of its main content shows whole without scrolling.
 
 ## Popover or dialog
 

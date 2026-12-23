@@ -17,15 +17,29 @@ import {
   DialogTrigger,
 } from "@ui-sdk/solid/dialog";
 import type { JSX } from "@solidjs/web";
-import { For, Show, type ComponentProps } from "solid-js";
+import { For, onSettled, Show, type ComponentProps } from "solid-js";
 import { Button, IconButton } from "./button";
 import styles from "./dialog.module.css";
 
+/**
+ * Stops development when a dialog opens over another one. Settings and a `Viewer` fill the window
+ * like a screen, so a dialog may open over them.
+ */
+function Alone() {
+  onSettled(() => {
+    if (import.meta.env.DEV && document.querySelectorAll("[data-dialog][data-open]").length > 1)
+      throw new Error("A dialog opened over another. Swap the page inside the first one instead.");
+  });
+  return null;
+}
+
+/** For another step, change `title`, `actions` and the children, as `ApiDialog` does. */
 export function Dialog(props: {
   /** Leave it out when `open` controls the dialog, such as for one that a menu opens. */
   trigger?: ComponentProps<typeof DialogTrigger>["render"];
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  /** `reason` is how it closes, such as `outside-press`. */
+  onOpenChange?: (open: boolean, reason: string) => void;
   title: string;
   description?: string;
   wide?: boolean;
@@ -34,12 +48,16 @@ export function Dialog(props: {
   children?: JSX.Element;
 }) {
   return (
-    <DialogRoot open={props.open} onOpenChange={(open) => props.onOpenChange?.(open)}>
+    <DialogRoot
+      open={props.open}
+      onOpenChange={(open, { reason }) => props.onOpenChange?.(open, reason)}
+    >
       <Show when={props.trigger}>
         <DialogTrigger render={props.trigger} />
       </Show>
       <DialogBackdrop class={styles.backdrop} />
-      <DialogContent class={styles.dialog} data-wide={props.wide ? "" : undefined}>
+      <DialogContent class={styles.dialog} data-dialog="" data-wide={props.wide ? "" : undefined}>
+        <Alone />
         <div class={styles.body}>
           <DialogTitle class={styles.title}>{props.title}</DialogTitle>
           <Show when={props.description}>
@@ -96,9 +114,16 @@ export function ConfirmDialog(props: { asker?: typeof confirm }) {
   return (
     <AlertDialog controller={(props.asker ?? confirm).controller}>
       <AlertDialogBackdrop class={styles.backdrop} />
-      <AlertDialogContent<Question> class={styles.dialog}>
+      <AlertDialogContent<Question>
+        class={styles.dialog}
+        // Quitting asks whatever is open.
+        data-dialog={props.asker ? undefined : ""}
+      >
         {(state) => (
           <div class={styles.body}>
+            <Show when={!props.asker}>
+              <Alone />
+            </Show>
             <AlertDialogTitle class={styles.title}>{state.payload?.title}</AlertDialogTitle>
             <Show when={state.payload?.description}>
               {(description) => (

@@ -14,8 +14,6 @@
   align-content: start;
   gap: var(--space-14);
   padding: var(--space-16);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
 
   > h2 {
     font-size: var(--text-section);

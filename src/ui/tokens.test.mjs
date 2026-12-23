@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
-import { globSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { declarations, files as find } from "./stylesheets.mjs";
 
 /** The preview's own switch stands outside the design. */
-const files = globSync("src/**/*.css").filter(
-  (file) => !/[\\/](tokens|scene-switch\.module)\.css$/.test(file),
+const files = find("src/**/*.css").filter(
+  (file) => !/\/(tokens|scene-switch\.module)\.css$/.test(file),
 );
 const tokens = readFileSync("src/ui/tokens.css", "utf8");
-
-/** Each `property: value` of a file with its line, comments removed. */
-function* declarations(file) {
-  const css = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, (comment) =>
-    comment.replace(/[^\n]/g, " "),
-  );
-  for (const match of css.matchAll(/([\w-]+)\s*:\s*([^;{}]+);/g)) {
-    const line = css.slice(0, match.index).split("\n").length;
-    yield { where: `${file}:${line}`, property: match[1], value: match[2].trim() };
-  }
-}
 
 /** The parts of a value that stand outside every function, so arithmetic keeps its numbers. */
 function plain(value) {

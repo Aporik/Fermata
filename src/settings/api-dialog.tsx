@@ -1,11 +1,11 @@
 import { toast } from "@ui-sdk/solid/toast";
-import { createSignal, onFlush, onSettled, Show, untrack } from "solid-js";
+import { createSignal, flush, onFlush, onSettled, Show, untrack } from "solid-js";
 import type { ApiConnection, ApiProblem, ModelPurpose } from "../desktop/bindings";
 import { apiProblems } from "../downloads/api-problems";
 import type { DownloadsSource } from "../downloads/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { CancelButton, confirm, Dialog } from "../ui/components/dialog";
+import { CancelButton, Dialog } from "../ui/components/dialog";
 import { Field } from "../ui/components/field";
 import { SuggestField } from "../ui/components/suggest-field";
 import styles from "./api-dialog.module.css";
@@ -23,8 +23,8 @@ const places: Partial<Record<ApiProblem, Place>> = {
 
 /** What leaves this PC for the service. */
 const sent: Record<ModelPurpose, string> = {
-  summary: "요약할 내용을 이 주소로 보내요.",
-  translation: "번역할 자막과 채팅을 이 주소로 보내요.",
+  summary: "요약할 내용을 입력한 주소로 보내요.",
+  translation: "번역할 자막과 채팅을 입력한 주소로 보내요.",
 };
 
 /**
@@ -45,6 +45,9 @@ export function ApiDialog(props: {
   const [models, setModels] = createSignal<string[]>([]);
   const [checking, setChecking] = createSignal(false);
   const [failure, setFailure] = createSignal<{ place: Place; text: string }>();
+  const [forgetting, setForgetting] = createSignal(false);
+  let forgetButton: HTMLElement | undefined;
+  let keepButton: HTMLElement | undefined;
   let modelInput: HTMLInputElement | undefined;
   let closed = false;
   let waiting = false;
@@ -86,14 +89,14 @@ export function ApiDialog(props: {
     }
   }
 
+  /** Swaps the page. The pressed button goes away, so its counterpart takes the focus. */
+  function askToForget(asking: boolean) {
+    setForgetting(asking);
+    flush();
+    (asking ? keepButton : forgetButton)?.focus();
+  }
+
   async function forget() {
-    const agreed = await confirm({
-      title: "API 연결을 지울까요?",
-      description: "저장된 주소와 API 키를 지워요.",
-      confirmLabel: "지우기",
-      danger: true,
-    });
-    if (!agreed) return;
     try {
       await props.source.forgetApi();
       props.onSaved();
@@ -105,20 +108,41 @@ export function ApiDialog(props: {
   return (
     <Dialog
       open
-      title="API 연결"
-      onOpenChange={(open) => {
-        if (!open) props.onClose();
+      title={forgetting() ? "API 연결을 지울까요?" : "API 연결"}
+      description={forgetting() ? "저장된 주소와 API 키를 지워요." : sent[props.purpose]}
+      onOpenChange={(open, reason) => {
+        if (open) return;
+        if (!forgetting()) props.onClose();
+        // The second press of a double click lands beside the question, which is smaller.
+        else if (reason !== "outside-press") askToForget(false);
       }}
       actions={
-        <>
+        <Show
+          when={!forgetting()}
+          fallback={
+            <>
+              <Button
+                ref={(element: HTMLElement) => (keepButton = element)}
+                variant="outline"
+                onClick={() => askToForget(false)}
+              >
+                취소
+              </Button>
+              <Button variant="danger" onClick={forget}>
+                연결 지우기
+              </Button>
+            </>
+          }
+        >
           <Show when={saved}>
             {(saved) => (
               <span class={styles.aside}>
                 <Button
                   variant="ghost"
                   icon="unlink"
+                  ref={(element: HTMLElement) => (forgetButton = element)}
                   disabled={saved().used || checking()}
-                  onClick={() => void forget()}
+                  onClick={() => askToForget(true)}
                 >
                   연결 지우기
                 </Button>
@@ -135,12 +159,13 @@ export function ApiDialog(props: {
           >
             연결 확인
           </Button>
-        </>
+        </Show>
       }
     >
       <form
         id="api-connection"
         class={styles.form}
+        hidden={forgetting()}
         onSubmit={(event) => {
           event.preventDefault();
           void connect();
@@ -148,7 +173,6 @@ export function ApiDialog(props: {
       >
         <Field
           label="주소"
-          description={sent[props.purpose]}
           placeholder="https://api.example.com/v1"
           spellcheck={false}
           value={address()}

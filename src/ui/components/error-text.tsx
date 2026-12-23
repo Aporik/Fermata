@@ -42,7 +42,7 @@ export function CopyError(props: { error: unknown }) {
     <span class={styles.copy}>
       <IconButton
         icon={copied() ? "check" : "copy"}
-        label="오류 내용 복사"
+        label="오류 복사"
         hint={copied() ? "복사됨" : detail()}
         size="xs"
         onClick={() => void copy()}

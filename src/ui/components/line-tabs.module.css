@@ -17,7 +17,6 @@
   }
 
   &[data-selected] {
-    font-weight: 600;
     color: var(--fg);
   }
 }
