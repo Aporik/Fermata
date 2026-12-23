@@ -87,7 +87,7 @@ export function TagsButton(props: {
       <NameForm
         label="새 태그"
         placeholder="새 태그"
-        submitLabel="만들기"
+        submitLabel="태그 만들기"
         maxLength={LONGEST}
         onSubmit={(name) => put(tagNamed(name), true)}
       />

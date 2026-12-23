@@ -312,7 +312,7 @@ function WholeNote(props: { note: Note; image: string | undefined; onDelete: () 
           </Button>
         </span>
         <Button icon="copy" variant="ghost" onClick={() => void copy(props.note)}>
-          복사
+          메모 복사
         </Button>
         <Button icon="film" disabled={!plays()} onClick={() => watch(props.note)}>
           원본 영상에서 보기

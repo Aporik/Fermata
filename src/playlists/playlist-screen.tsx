@@ -34,11 +34,6 @@ import { VideoMenuItems } from "../videos/video-menu";
 import { PlaylistSkeleton } from "./list-skeleton";
 import styles from "./playlists.module.css";
 
-function formatDay(iso: string) {
-  const date = new Date(iso);
-  return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
-}
-
 function itemHref(item: LibraryItem | null) {
   if (!item) return undefined;
   return item.media === "saved" ? `#play/${item.id}` : `#channel/${item.channel}`;
@@ -109,7 +104,6 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
     void props.library
       .browsePlaylist(summary().source)
       .catch((error) => fail(error, "YouTube를 열지 못했어요."));
-  const hasMeta = () => Boolean(summary().publisherName || summary().observed);
   /** An entry by its place, since a playlist can hold a video twice. */
   const keys = createMemo(() => props.detail.entries.map((_, index) => String(index)));
   const selection = createRowSelection({
@@ -155,32 +149,25 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
         </>
       }
       meta={
-        <Show when={hasMeta()}>
-          <>
-            <Show when={summary().publisherName}>
-              {(name) => (
-                <Show
-                  when={summary().publisherChannel}
-                  fallback={
-                    <span class={styles.publisher}>
-                      <Avatar name={name()} size="sm" />
-                      {name()}
-                    </span>
-                  }
-                >
-                  {(channel) => (
-                    <a class={styles.publisher} href={`#channel/${channel()}`}>
-                      <ChannelAvatar channel={channel()} name={name()} size="sm" />
-                      {name()}
-                    </a>
-                  )}
-                </Show>
+        <Show when={summary().publisherName}>
+          {(name) => (
+            <Show
+              when={summary().publisherChannel}
+              fallback={
+                <span class={styles.publisher}>
+                  <Avatar name={name()} size="sm" />
+                  {name()}
+                </span>
+              }
+            >
+              {(channel) => (
+                <a class={styles.publisher} href={`#channel/${channel()}`}>
+                  <ChannelAvatar channel={channel()} name={name()} size="sm" />
+                  {name()}
+                </a>
               )}
             </Show>
-            <Show when={summary().observed}>
-              {(observed) => <span>마지막 확인 {formatDay(observed())}</span>}
-            </Show>
-          </>
+          )}
         </Show>
       }
     >
@@ -215,7 +202,7 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
         </Show>
         <Show when={props.detail.removed.length > 0}>
           <section class={styles.section} aria-label="목록에서 빠진 영상">
-            <SectionHead count={props.detail.removed.length}>목록에서 빠진 영상</SectionHead>
+            <SectionHead>목록에서 빠진 영상</SectionHead>
             <ul class={styles.list}>
               <For each={props.detail.removed}>
                 {(entry) => <RemovedRow entry={entry} library={props.library} />}
@@ -294,13 +281,8 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
   return (
     <VideoRow
       size="row"
-      lead={
-        <span class={styles.removedLead}>
-          <Show when={props.entry.occurrence > 1} fallback={<Icon name="history" size={14} />}>
-            #{props.entry.occurrence}
-          </Show>
-        </span>
-      }
+      // Empty, so the thumbnail lines up with those of the numbered rows.
+      lead={<span />}
       title={title()}
       href={itemHref(item())}
       image={item() ? props.library.thumbnailUrl(item()!) : undefined}
@@ -318,7 +300,9 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
           <Show when={props.entry.occurrence > 1}>
             <span>{props.entry.occurrence}번째 항목</span>
           </Show>
-          <span>마지막 확인 {formatDay(props.entry.seen)}</span>
+          <span>
+            마지막 확인 <PublishedDate published={{ precision: "exact", at: props.entry.seen }} />
+          </span>
           <SavedMark saved={item()?.media === "saved"} />
         </>
       }

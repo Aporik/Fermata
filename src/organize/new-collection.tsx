@@ -20,7 +20,7 @@ export function NewCollectionButton(props: { organizer: Organizer }) {
       onOpenChange={setOpen}
       trigger={(trigger) => (
         <Button {...trigger} variant="primary" size="sm" icon="add">
-          새 재생목록
+          재생목록 만들기
         </Button>
       )}
     >
@@ -28,7 +28,7 @@ export function NewCollectionButton(props: { organizer: Organizer }) {
         focused
         label="재생목록 이름"
         placeholder="재생목록 이름"
-        submitLabel="만들기"
+        submitLabel="재생목록 만들기"
         onSubmit={(name) => {
           setOpen(false);
           void props.organizer.create(name, []).then((created) => {
@@ -55,7 +55,7 @@ export function NewCollectionDialog(props: { organizer: Organizer }) {
               focused
               label="재생목록 이름"
               placeholder="재생목록 이름"
-              submitLabel="만들기"
+              submitLabel="재생목록 만들기"
               onSubmit={(name) => {
                 props.organizer.endNaming();
                 void props.organizer.create(name, items()).then((created) => {
@@ -94,7 +94,6 @@ export function SaveToCollection(props: {
         {(collection) => (
           <PopoverCheck
             label={collection.name}
-            value={`${collection.items.length}개`}
             checked={holdsAll(collection, props.items)}
             onChange={(checked) => {
               changed = true;
@@ -109,7 +108,7 @@ export function SaveToCollection(props: {
       <PopoverNew
         label="새 재생목록"
         placeholder="재생목록 이름"
-        submitLabel="만들기"
+        submitLabel="재생목록 만들기"
         onSubmit={(name) => {
           changed = true;
           void props.organizer.create(name, props.items);

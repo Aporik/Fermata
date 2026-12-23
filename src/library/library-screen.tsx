@@ -33,7 +33,7 @@ import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
 import { MenuItem } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
-import { formatClock, formatVotes } from "../ui/format";
+import { formatClock } from "../ui/format";
 import { ControlBarSkeleton, ListArea } from "../ui/layout/list-bar";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
@@ -45,11 +45,6 @@ import { SearchBar } from "./search-bar";
 import type { LibrarySource } from "./source";
 import { createKept } from "../ui/layout/kept-scroll";
 import styles from "./library-screen.module.css";
-
-function formatDay(iso: string) {
-  const date = new Date(iso);
-  return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}.`;
-}
 
 function pollShare(percentage: string | null) {
   if (!percentage) return "0%";
@@ -112,7 +107,7 @@ export function LibraryScreen(props: {
   return (
     <Panel>
       <Page>
-        <PageTitle>{text() ? `“${text()}” 검색 결과` : "검색"}</PageTitle>
+        <PageTitle>검색</PageTitle>
         <Errored
           fallback={(error, retry) => (
             <Alert
@@ -178,7 +173,7 @@ function ResultsSkeleton(props: { tab: SearchTab; onChange: (change: Partial<Sea
         when={props.tab === "posts"}
         fallback={
           <div class={styles.waiting}>
-            <ResultRowsSkeleton label="항목 불러오는 중">
+            <ResultRowsSkeleton label="검색 결과 불러오는 중">
               {() => (
                 <>
                   <div class={styles.channel}>
@@ -475,31 +470,29 @@ const tabLabels: Record<SearchTab, string> = {
 };
 
 /** What each tab shows before anything is searched or saved. */
-const unsearched: Record<SearchTab, { icon: IconName; title: string; body: string }> = {
+const unsearched: Record<SearchTab, { icon: IconName; title: string; body?: string }> = {
   items: {
     icon: "search",
-    title: "아직 찾을 항목이 없어요",
+    title: "영상이 없어요",
     body: "채널을 등록하거나 파일을 가져오세요.",
   },
   posts: {
     icon: "comment",
-    title: "보존된 게시글이 없어요",
+    title: "게시글이 없어요",
     body: "채널의 다운로드에서 게시글을 고르세요.",
   },
   playlists: {
     icon: "playlist",
-    title: "팔로우한 재생목록이 없어요",
+    title: "YouTube 재생목록이 없어요",
     body: "채널의 다운로드에서 재생목록을 고르세요.",
   },
   songs: {
     icon: "music",
-    title: "부른 노래를 찾아요",
-    body: "세트리스트의 곡명이나 아티스트로 찾을 수 있어요.",
+    title: "곡명이나 아티스트를 검색하세요",
   },
   transcripts: {
     icon: "captions",
-    title: "말한 내용을 찾아요",
-    body: "스크립트와 자막에서 찾을 수 있어요.",
+    title: "스크립트와 자막의 내용을 검색하세요",
   },
 };
 
@@ -568,7 +561,7 @@ function ItemRow(props: {
         </span>
       </p>
       <p class={styles.meta}>
-        {props.item.source ? "YouTube" : "로컬 파일"} ·{" "}
+        <Show when={!props.item.source}>로컬 파일 · </Show>
         <PublishedDate published={props.item.published} /> <HiddenMark item={props.item.id} />{" "}
         <SavedMark saved={props.item.media === "saved"} />
       </p>
@@ -626,10 +619,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
         <Show when={props.post.imageCount > 0 || props.post.video}>
           <div class={styles.postFacts}>
             <Show when={props.post.imageCount > 0}>
-              <span class={styles.postChip}>
-                <Icon name="capture" size={14} />
-                이미지 {props.post.imageCount}장
-              </span>
+              <span class={styles.postImages}>이미지 {props.post.imageCount}장</span>
             </Show>
             <Show when={props.post.video}>
               {(video) => (
@@ -665,23 +655,18 @@ function PostRow(props: { post: LibraryPost; query: string }) {
         </Show>
         <Show when={props.post.poll}>
           {(poll) => (
-            <>
-              <ul class={styles.poll}>
-                <For each={poll().choices} keyed={false}>
-                  {(choice) => (
-                    <li style={{ "--part": pollShare(choice().percentage) }}>
-                      <span>
-                        <Marked text={choice().text} needle={props.query} />
-                      </span>
-                      <Show when={choice().percentage}>{(share) => <span>{share()}</span>}</Show>
-                    </li>
-                  )}
-                </For>
-              </ul>
-              <Show when={poll().total}>
-                {(total) => <p class={styles.pollTotal}>{formatVotes(total())}</p>}
-              </Show>
-            </>
+            <ul class={styles.poll}>
+              <For each={poll().choices} keyed={false}>
+                {(choice) => (
+                  <li style={{ "--part": pollShare(choice().percentage) }}>
+                    <span>
+                      <Marked text={choice().text} needle={props.query} />
+                    </span>
+                    <Show when={choice().percentage}>{(share) => <span>{share()}</span>}</Show>
+                  </li>
+                )}
+              </For>
+            </ul>
           )}
         </Show>
         <Show when={props.post.repost}>
@@ -701,10 +686,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
               </Show>
               <Show when={repost().imageCount > 0}>
                 <div class={styles.postFacts}>
-                  <span class={styles.postChip}>
-                    <Icon name="capture" size={14} />
-                    이미지 {repost().imageCount}장
-                  </span>
+                  <span class={styles.postImages}>이미지 {repost().imageCount}장</span>
                 </div>
               </Show>
             </div>
@@ -729,7 +711,6 @@ function PlaylistRow(props: {
     if (props.playlist.unavailableCount > 0)
       parts.push(`볼 수 없음 ${props.playlist.unavailableCount}개`);
     if (props.playlist.removedCount > 0) parts.push(`빠짐 ${props.playlist.removedCount}개`);
-    if (props.playlist.observed) parts.push(`확인 ${formatDay(props.playlist.observed)}`);
     return parts.join(" · ");
   };
   return (
@@ -737,12 +718,6 @@ function PlaylistRow(props: {
       title={<Marked text={props.playlist.name} needle={props.query} />}
       href={`#playlist/${props.playlist.id}`}
       image={image()}
-      badge={
-        <>
-          <Icon name="playlist" size={13} />
-          {props.playlist.entryCount}개
-        </>
-      }
     >
       <Show when={props.playlist.publisherName}>
         {(name) => (

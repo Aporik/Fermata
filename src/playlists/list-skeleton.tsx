@@ -7,7 +7,7 @@ import styles from "./playlists.module.css";
 
 /** Holds the page of a playlist while it is read. */
 export function PlaylistSkeleton(props: {
-  /** A channel published it, so the page also says who and when it was last read. */
+  /** A channel published it, so the page also says who. */
   published?: boolean;
 }) {
   return (
@@ -17,13 +17,10 @@ export function PlaylistSkeleton(props: {
       kind={{ label: "재생목록", href: "#playlists" }}
       meta={
         props.published ? (
-          <>
-            <span class={styles.publisher}>
-              <AvatarPlace size="sm" />
-              <Bar width="72px" />
-            </span>
-            <Bar width="128px" />
-          </>
+          <span class={styles.publisher}>
+            <AvatarPlace size="sm" />
+            <Bar width="72px" />
+          </span>
         ) : undefined
       }
       actions={

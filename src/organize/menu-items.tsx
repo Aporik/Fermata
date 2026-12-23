@@ -7,7 +7,7 @@ export function CollectionMenuItems(props: { onRename: () => void; onDelete: () 
   return (
     <>
       <MenuItem icon="edit" onSelect={() => props.onRename()}>
-        이름 바꾸기
+        이름 변경
       </MenuItem>
       <MenuSeparator />
       <MenuItem icon="trash" danger onSelect={() => props.onDelete()}>
@@ -34,7 +34,6 @@ export function SaveToCollectionSub(props: { organizer: Organizer; items: ItemId
           {(collection) => (
             <MenuCheckbox
               label={collection.name}
-              value={`${collection.items.length}개`}
               checked={holdsAll(collection, props.items)}
               onChange={(checked) => props.organizer.put(collection.id, props.items, checked)}
             />

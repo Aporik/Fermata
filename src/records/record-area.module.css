@@ -12,8 +12,8 @@
 /* A long name is cut before the search gets too narrow to use. */
 .channel {
   display: flex;
+  flex-shrink: 99;
   min-width: 64px;
-  max-width: 220px;
 
   > button {
     flex: 0 1 auto;

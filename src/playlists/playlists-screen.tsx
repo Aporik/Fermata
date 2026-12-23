@@ -8,7 +8,6 @@ import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { PageTitle, SectionHead } from "../ui/components/heading";
-import { Icon } from "../ui/components/icon";
 import { Page, Panel } from "../ui/layout/panel";
 import { VideoCard } from "../ui/layout/video-card";
 import { VideoGrid } from "../ui/layout/video-grid";
@@ -50,7 +49,7 @@ function Followed(props: { library: LibrarySource }) {
       <Loading fallback={null}>
         <Show when={listed().length > 0}>
           <section class={styles.section}>
-            <SectionHead count={listed().length}>YouTube 재생목록</SectionHead>
+            <SectionHead>YouTube 재생목록</SectionHead>
             <div class={styles.grid}>
               <VideoGrid>
                 <For each={listed()} keyed={(playlist) => playlist.id}>
@@ -82,12 +81,6 @@ export function PlaylistCard(props: { playlist: LibraryPlaylist; library: Librar
       title={props.playlist.name}
       href={`#playlist/${props.playlist.id}`}
       image={cover()}
-      badge={
-        <>
-          <Icon name="playlist" size={13} />
-          {props.playlist.entryCount}개
-        </>
-      }
       meta={
         <>
           <Show when={props.playlist.publisherName}>{(name) => <span>{name()}</span>}</Show>
