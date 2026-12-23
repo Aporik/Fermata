@@ -72,9 +72,22 @@ body {
   display: block;
 }
 
-:focus-visible {
+/* It weighs nothing, so what a component says about its own focus wins wherever its file loads. */
+:where(:focus-visible) {
+  border-radius: var(--radius-sm);
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* What the focus scrolls to stops short of the edge, which would cut its mark. */
+:where(a, button, input, summary, [tabindex]) {
+  scroll-margin: var(--space-6);
+}
+
+/* A press or a script after it moved the focus. See `focus-mark.ts`. */
+:where(:root:not([data-keyboard])) :focus-visible,
+:root:not([data-keyboard]) :focus-visible::after {
+  outline: none;
 }
 
 ::-webkit-scrollbar {

@@ -39,6 +39,8 @@
 
 .target {
   text-align: start;
+  /* The rest of the row below the title, so the focus brings all of its mark into view. */
+  scroll-margin-bottom: 112px;
 
   &::after {
     content: "";

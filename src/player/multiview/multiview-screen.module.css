@@ -123,6 +123,11 @@
     position: relative;
     z-index: 1;
   }
+
+  /* The card cuts what reaches past the bar. */
+  & :focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 /* All of the bar that holds no button. */
@@ -231,7 +236,7 @@
   opacity: 0;
   transition: opacity var(--dur-base);
 
-  .screen:is(:hover, :has(:focus-visible), :not([data-playing])) > & {
+  .screen:is(:hover, :has(:is([data-keyboard] :focus-visible)), :not([data-playing])) > & {
     opacity: 1;
   }
 }
@@ -314,9 +319,10 @@
       background-color: color-mix(in srgb, var(--fg) 18%, transparent);
     }
 
-    &:is([aria-pressed="true"], :focus-visible) {
+    outline-offset: -4px;
+
+    &[aria-pressed="true"] {
       outline: 2px solid var(--accent);
-      outline-offset: -4px;
     }
   }
 }

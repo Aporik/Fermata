@@ -99,6 +99,8 @@
   font-size: var(--text-control);
   font-weight: 600;
   color: var(--fg);
+  /* The rest of the card below the name, so the focus brings all of its mark into view. */
+  scroll-margin-bottom: 160px;
 
   /* The whole card opens the channel's posts. */
   &::after {
