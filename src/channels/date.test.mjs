@@ -38,6 +38,6 @@ test("an estimate shows as far as it is known, and the tooltip says it is one", 
 });
 
 test("a date that is missing or was not read is unknown", () => {
-  assert.equal(label(null), "날짜 미상");
-  assert.equal(label(approximate(0, "unknown")), "날짜 미상");
+  assert.deepEqual(formatPublished(null), { label: "날짜 미상" });
+  assert.deepEqual(formatPublished(approximate(0, "unknown")), { label: "날짜 미상" });
 });

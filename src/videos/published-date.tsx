@@ -29,7 +29,8 @@ export function PublishedDate(props: { published: Published | null; timed?: bool
     // draw over it.
     <span>
       <Tooltip
-        label={date().tooltip}
+        label={date().tooltip ?? ""}
+        disabled={!date().tooltip}
         render={(trigger) => (
           <span {...trigger} aria-label={date().label} class={styles.date} onClick={followLink}>
             {date().label}

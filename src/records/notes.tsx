@@ -91,8 +91,7 @@ export function Notes(props: {
 
   /** Asks first, since a deleted note cannot come back. Resolves whether all of them are gone. */
   async function remove(notes: Note[]) {
-    if (!(await askToDelete("메모", notes.map(titleOf), "삭제한 메모는 되돌릴 수 없어요.")))
-      return false;
+    if (!(await askToDelete("메모", notes.map(titleOf), "되돌릴 수 없어요."))) return false;
     try {
       for (const { id } of notes)
         props.onSaved(
@@ -112,7 +111,7 @@ export function Notes(props: {
         when={props.total > 0}
         fallback={
           <Empty icon="write" title="메모가 없어요">
-            영상 옆 메모에 적으면 여기에 모여요.
+            영상 옆 메모에서 적을 수 있어요.
           </Empty>
         }
       >

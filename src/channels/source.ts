@@ -43,7 +43,6 @@ export interface Scan {
   active: boolean;
   full: boolean;
   pages: number;
-  observed: number;
   created: number;
   error: string | null;
 }

@@ -36,8 +36,8 @@ test("promotion drops byte progress outside the transfer", () => {
     describePromotion({ state: "saving", version: "vod", status: { state: "processing" } }),
     "VOD 파일 처리 중",
   );
-  assert.equal(progress("comparing"), "VOD 비교 중");
-  assert.equal(progress("applying"), "VOD 적용 중");
+  assert.equal(progress("comparing"), "다시보기 정리 중");
+  assert.equal(progress("applying"), "다시보기 정리 중");
 });
 
 const downloading = { state: "downloading", part: "video", received: 10, size: 40 };

@@ -81,9 +81,8 @@ export function promotionLabel(promotion: OpenPromotion): string {
   const version = promotion.version === "post_live" ? "다시보기" : "VOD";
   switch (promotion.state) {
     case "comparing":
-      return version + " 비교 중";
     case "applying":
-      return version + " 적용 중";
+      return "다시보기 정리 중";
     case "saving": {
       const { status } = promotion;
       return status.state === "processing" || status.state === "publishing"
