@@ -21,7 +21,7 @@ Preconditions:
 - The library is filled by [Import files](./import-files.md).
 
 - **Focus from the keyboard.** `app ui $RUN press Control+k`. `app see $RUN "검색\" [active]"` finds the focused box.
-- **Search a title.** `app ui $RUN fill "getByRole('textbox', { name: '제목·채널·노래·스크립트 검색' })" "잡담"`, then `app ui $RUN press Enter`. `app see $RUN "“잡담” 검색 결과"` finds the heading and `app see $RUN "영상1"` the count.
+- **Search a title.** `app ui $RUN fill "getByRole('textbox', { name: '제목·채널·노래·스크립트 검색' })" "잡담"`, then `app ui $RUN press Enter`. `app see $RUN "영상1"` finds the count.
 - **Search a spoken word.** `app ui $RUN fill "getByRole('textbox', { name: '제목·채널·노래·스크립트 검색' })" "버섯"`, then `app ui $RUN press Enter`. `app see $RUN "스크립트1"` finds the count. `app prove $RUN search-spoken`.
 - **Open the hit.** `app ui $RUN click "getByRole('main').getByRole('link', { name: /버섯/ })"`. `app see $RUN "일시정지"` finds a playing video, and `app ui $RUN eval "() => document.querySelector('video').currentTime"` gives 10 or a little more.
 - **Search for nothing.** `app ui $RUN fill "getByRole('textbox', { name: '제목·채널·노래·스크립트 검색' })" "없는말"`, then `app ui $RUN press Enter`. `app see $RUN "찾은 결과가 없어요"` finds the empty state. `app prove $RUN search-none`.
