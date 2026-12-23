@@ -86,6 +86,7 @@ export function CandidateItems(props: { candidates: Candidates; onWrite: () => v
           <PopoverItem
             icon={icons[candidate().label.kind]}
             label={candidateLabel(candidate())}
+            value={props.candidates.isUsed(candidate()) ? "사용 중" : undefined}
             checked={props.candidates.isUsed(candidate())}
             onSelect={() => props.candidates.open(candidate().choice)}
           />
