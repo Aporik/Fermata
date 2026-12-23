@@ -181,7 +181,7 @@ export function PlayerScreen(props: {
       (error: unknown) => {
         if (!current) return;
         gone = true;
-        fail(error);
+        setProblem({ title: "이 영상을 재생할 수 없어요", error });
       },
     );
     return () => {

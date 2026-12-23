@@ -34,32 +34,34 @@ export function Thumbnail(props: {
   /** Watched part, from 0 to 1. */
   watched?: number;
 }) {
+  const icon = () => <Icon name={props.icon ?? "film"} size={missing[props.shape ?? "card"]} />;
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
       <Show
         when={props.image}
         fallback={
           <Show when={!props.place}>
-            <span class={styles.missing}>
-              <Icon name={props.icon ?? "film"} size={missing[props.shape ?? "card"]} />
-            </span>
+            <span class={styles.missing}>{icon()}</span>
           </Show>
         }
       >
         {(image) => (
-          <Show
-            when={props.upright && props.shape !== "short"}
-            fallback={<Picture src={image()} />}
-          >
-            <span class={styles.blur}>
+          <>
+            <Show
+              when={props.upright && props.shape !== "short"}
+              fallback={<Picture src={image()} />}
+            >
+              <span class={styles.blur}>
+                <span class={styles.upright}>
+                  <Picture src={image()} />
+                </span>
+              </span>
               <span class={styles.upright}>
                 <Picture src={image()} />
               </span>
-            </span>
-            <span class={styles.upright}>
-              <Picture src={image()} />
-            </span>
-          </Show>
+            </Show>
+            <span class={[styles.missing, styles.broken]}>{icon()}</span>
+          </>
         )}
       </Show>
       <Show when={props.status && statuses[props.status]}>

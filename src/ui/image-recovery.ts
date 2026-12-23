@@ -4,7 +4,7 @@ const DELAY_MS = 1000;
 
 /**
  * Loads an image again when it fails, twice on its own, and whenever the window gets the focus or
- * the network back. The image stays hidden while it is broken. Pass it an `img` as a `ref`, and
+ * the network back. The image stays hidden and has `data-broken` while it is broken. Pass it an `img` as a `ref`, and
  * call `dispose` when the image goes away.
  */
 export function createImageRecovery() {
@@ -28,6 +28,7 @@ export function createImageRecovery() {
     address = image.src;
     failed = true;
     image.style.visibility = "hidden";
+    image.dataset.broken = "";
     clearTimeout(timer);
     if (tries < TRIES) timer = setTimeout(retry, DELAY_MS * ++tries);
   }
@@ -37,6 +38,7 @@ export function createImageRecovery() {
     failed = false;
     tries = 0;
     image.style.visibility = "";
+    delete image.dataset.broken;
   }
   return {
     attach: (found: HTMLImageElement) => {

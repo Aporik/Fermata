@@ -104,7 +104,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
         let youtube = (record.youtube_source()).map(|source| source.id.clone());
         let representative = record.representative();
         if representative.is_none() && youtube.is_none() {
-            return Err("the item has no media".into());
+            return Err("the item has nothing to play".into());
         }
         let owner = catalog.channels.get(&entry.owner);
         let channel = owner.map(|channel| PlayableChannel {
