@@ -1,4 +1,4 @@
-import type { ArchiveStatus, Leftover } from "../desktop/bindings";
+import type { ArchiveStatus } from "../desktop/bindings";
 import type { ArchiveSource } from "./source";
 
 const picked = "D:\\Fermata Archive";
@@ -9,7 +9,6 @@ const opened: ArchiveStatus = {
   connected: true,
   away: null,
   conflicts: [],
-  staging: { kind: "read", leftovers: [] },
 };
 
 const conflicted: ArchiveStatus = {
@@ -30,12 +29,6 @@ const conflicted: ArchiveStatus = {
     },
   ],
 };
-
-const leftovers: Leftover[] = [
-  { name: "2f6c1d0e-7a4b-4c8e-9f21-5b3a6d7e8f90.mkv", kind: "media", size: 1_843_200_000 },
-  { name: "8e1a4c2b-3d5f-4a6b-8c7d-9e0f1a2b3c4d", kind: "folder", size: 412_000_000 },
-  { name: "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f-thumbnail.webp", kind: "file", size: 84_000 },
-];
 
 const delay = <T>(value: T) => new Promise<T>((done) => setTimeout(() => done(value), 400));
 
@@ -66,13 +59,6 @@ function fixture(initial: ArchiveStatus): ArchiveSource {
             },
       ),
     reopen: () => delay(initial),
-    clear: (names) => {
-      if (current.kind === "open" && current.staging.kind === "read") {
-        const left = current.staging.leftovers.filter((leftover) => !names.includes(leftover.name));
-        current = { ...current, staging: { kind: "read", leftovers: left } };
-      }
-      return delay(current);
-    },
   };
 }
 
@@ -102,14 +88,5 @@ export const onboardingFixtures: Record<string, () => ArchiveSource> = {
       },
     }),
   "first-run-conflicts": () => fixture(conflicted),
-  "first-run-leftovers": () => fixture({ ...opened, staging: { kind: "read", leftovers } }),
-  "first-run-staging": () =>
-    fixture({
-      ...opened,
-      staging: {
-        kind: "unreadable",
-        detail: "D:\\Fermata Archive\\staging: Access is denied. (os error 5)",
-      },
-    }),
   "archive-disconnected": () => fixture({ ...opened, connected: false, away: "noDrive" }),
 };

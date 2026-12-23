@@ -109,7 +109,7 @@ fn main() {
             if !matches!(event, tauri::RunEvent::Exit) {
                 return;
             }
-            // Each save and import removes its own staged files, so only a crash leaves leftovers.
+            // Waiting lets each save and import remove its own staged files.
             if let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref() {
                 // A save that quitting cancels stays queued for the next launch.
                 let background = app.state::<Arc<background::Background>>();

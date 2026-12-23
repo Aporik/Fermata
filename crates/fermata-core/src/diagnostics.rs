@@ -68,6 +68,15 @@ pub enum App {
     Automation {
         on: bool,
     },
+    /// The Archive opened or returned, and Fermata deleted `items` leftovers in `staging/` and
+    /// could not delete `kept` others.
+    Leftovers {
+        items: usize,
+        bytes: u64,
+        kept: usize,
+        /// The first error, or why `staging/` could not be read.
+        failure: Option<String>,
+    },
 }
 
 /// What a poll or a sweep page read.

@@ -358,45 +358,7 @@ pub enum ArchiveStatus {
         /// Why the Archive is not at its root, while disconnected.
         away: Option<Cause>,
         conflicts: Vec<IdentityConflict>,
-        staging: Staging,
     },
-}
-
-/// What a crash left in the Archive's `staging/`, without the files of running saves and
-/// imports. Opening the Archive deletes none of it.
-#[derive(Serialize, Type)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Staging {
-    /// Sorted by name.
-    Read {
-        leftovers: Vec<Leftover>,
-    },
-    Unreadable {
-        detail: String,
-    },
-}
-
-#[derive(Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct Leftover {
-    /// The file or folder name in `staging/`.
-    name: String,
-    kind: LeftoverKind,
-    // Export a non-null JS number. Keep the actual byte count as u64 for large media.
-    #[specta(type = u32)]
-    size: u64,
-}
-
-#[derive(Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum LeftoverKind {
-    Media,
-    Folder,
-    File,
 }
 
 /// Records that claim one identity. Records that share a permanent ID stay out of the index
@@ -447,34 +409,11 @@ fn open_status(library: &Library) -> ArchiveStatus {
             })
         })
         .collect();
-    let staging = match archive.leftovers() {
-        Err(_) if !connected => Staging::Read {
-            leftovers: Vec::new(),
-        },
-        Ok(leftovers) => Staging::Read {
-            leftovers: leftovers
-                .into_iter()
-                .map(|leftover| Leftover {
-                    name: leftover.name,
-                    kind: match leftover.kind {
-                        archive::LeftoverKind::Media => LeftoverKind::Media,
-                        archive::LeftoverKind::Folder => LeftoverKind::Folder,
-                        archive::LeftoverKind::File => LeftoverKind::File,
-                    },
-                    size: leftover.size,
-                })
-                .collect(),
-        },
-        Err(error) => Staging::Unreadable {
-            detail: error.to_string(),
-        },
-    };
     ArchiveStatus::Open {
         root: archive.root().display().to_string(),
         connected,
         away,
         conflicts,
-        staging,
     }
 }
 
@@ -500,13 +439,6 @@ fn connection(library: &Library) -> Connection {
         Cause::away(&root, id)
     };
     Connection { connected, away }
-}
-
-fn clear_staging_of(library: &Library, names: &[String]) -> Result<ArchiveStatus, String> {
-    lock(&library.archive)
-        .clear_leftovers(names)
-        .map_err(|error| error.to_string())?;
-    Ok(open_status(library))
 }
 
 fn status(app: &AppHandle, launcher: &Launcher) -> ArchiveStatus {
@@ -557,20 +489,6 @@ pub async fn relocate_archive(folder: String, app: AppHandle) -> Result<(), Stri
         app.state::<Launcher>().home.relocate(Path::new(&folder))?;
         app.request_restart();
         Ok(())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-/// Deletes the leftovers in `staging/` that the person chose from the open status, and returns
-/// the status again. Skips files that a running save or import holds.
-#[tauri::command]
-#[specta::specta]
-pub async fn clear_staging(names: Vec<String>, app: AppHandle) -> Result<ArchiveStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let opened = app.try_state::<Opened>().ok_or("no Archive is open")?;
-        let library = opened.inner().clone()?;
-        clear_staging_of(&library, &names)
     })
     .await
     .map_err(|error| error.to_string())?

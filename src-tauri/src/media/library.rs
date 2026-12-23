@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use fermata_core::archive::{self, Archive, ArchiveId, ClipId, Connection, ItemId, VersionId};
+use fermata_core::archive::{
+    self, Archive, ArchiveId, ClipId, Connection, ItemId, Leftovers, VersionId,
+};
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
@@ -95,8 +97,8 @@ impl Library {
         Self::new(archive, workspaces)
     }
 
-    /// Indexes `archive` into its own Workspace under `workspaces`, and empties that Workspace's
-    /// temporary folder.
+    /// Indexes `archive` into its own Workspace under `workspaces`, empties that Workspace's
+    /// temporary folder, and starts deleting the leftovers in the Archive's `staging/`.
     pub(crate) fn new(mut archive: Archive, workspaces: &Path) -> Result<Self, String> {
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
@@ -108,6 +110,7 @@ impl Library {
         // Scratch that only this Workspace uses, never Archive data. The Archive's lock keeps
         // other instances out, so nothing in it is in use yet.
         let _ = fs::remove_dir_all(temp_folder(workspaces, archive.id()));
+        clear_leftovers(&archive);
         Self::assemble(archive, workspace, workspaces)
     }
 
@@ -202,18 +205,19 @@ impl Library {
     }
 
     /// Looks at the Archive's root again. Releases a root that went away, and takes back,
-    /// rescans, and reindexes one that returned. Only the background threads call this, since
-    /// a return rescans the whole Archive.
+    /// rescans, reindexes, and clears the leftovers of one that returned. Only the background
+    /// threads call this, since a return rescans the whole Archive.
     pub fn refresh_connection(&self) -> bool {
         let mut archive = lock(&self.archive);
         let found = archive.check_connection().unwrap_or_else(|error| {
             eprintln!("archive: {error}");
             Connection::Gone
         });
-        if found == Connection::Returned
-            && let Err(error) = archive.reindex(&mut lock(&self.workspace))
-        {
-            eprintln!("reindex: {error}");
+        if found == Connection::Returned {
+            if let Err(error) = archive.reindex(&mut lock(&self.workspace)) {
+                eprintln!("reindex: {error}");
+            }
+            clear_leftovers(&archive);
         }
         if found != Connection::Here {
             // A return also means it was gone, even if no one looked meanwhile.
@@ -263,6 +267,39 @@ impl Library {
             cancel.cancel();
         }
     }
+}
+
+/// Deletes what earlier work left in `staging/`, on its own thread, so nothing waits for a slow
+/// drive. `archive` is not shared yet or is locked, so nothing stages a file while this lists the
+/// entries, and what is staged later has another name.
+fn clear_leftovers(archive: &Archive) {
+    match archive.leftovers() {
+        Ok(leftovers) if leftovers.is_empty() => {}
+        Ok(leftovers) => drop(thread::spawn(move || clear(leftovers))),
+        Err(error) => {
+            // Every other error names the root's path.
+            let failure = match error {
+                archive::Error::Io { source, .. } => source.to_string(),
+                _ => "the Archive's root went away or changed".to_owned(),
+            };
+            crate::diagnostics::emit(Event::App(App::Leftovers {
+                items: 0,
+                bytes: 0,
+                kept: 0,
+                failure: Some(failure),
+            }));
+        }
+    }
+}
+
+fn clear(leftovers: Leftovers) {
+    let cleared = leftovers.clear();
+    crate::diagnostics::emit(Event::App(App::Leftovers {
+        items: cleared.entries,
+        bytes: cleared.bytes,
+        kept: cleared.failures.len(),
+        failure: cleared.failures.first().map(ToString::to_string),
+    }));
 }
 
 fn workspace_file(workspaces: &Path, id: ArchiveId) -> PathBuf {
@@ -339,6 +376,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::capture;
 
     #[test]
     fn stopping_waits_until_every_job_has_removed_its_files() {
@@ -360,6 +398,36 @@ mod tests {
         }
         jobs.stop();
         assert!(staged.iter().all(|path| !path.exists()));
+    }
+
+    #[test]
+    fn leftovers_are_logged_without_paths_and_never_stop_an_archive_from_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = Archive::create(dir.path().join("archive")).unwrap();
+        let staging = archive.root().join("staging");
+        fs::write(&staging, "not a folder").unwrap();
+        let events = capture(|| clear_leftovers(&archive));
+        let [Event::App(App::Leftovers { failure, .. })] = &*events else {
+            panic!("{events:?}");
+        };
+        let failure = failure.as_ref().unwrap();
+        assert!(!failure.contains("staging"), "{failure}");
+        let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
+        assert_eq!(fs::read(&staging).unwrap(), b"not a folder");
+
+        fs::remove_file(&staging).unwrap();
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("left.mkv"), "media bytes").unwrap();
+        let leftovers = lock(&library.archive).leftovers().unwrap();
+        assert_eq!(
+            capture(|| clear(leftovers)),
+            [Event::App(App::Leftovers {
+                items: 1,
+                bytes: 11,
+                kept: 0,
+                failure: None,
+            })]
+        );
     }
 
     #[test]
