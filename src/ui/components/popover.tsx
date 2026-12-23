@@ -16,19 +16,16 @@ import {
   Show,
   type ComponentProps,
 } from "solid-js";
-import { motion } from "../motion";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
 import { NameForm } from "./name-form";
 import { SwitchControl } from "./switch";
 
-const PAGE_SHIFT = 14;
-
 /**
  * Holds one page at a time. To open another page, change `title` and the children, and pass
  * `onBack`. Going back returns the focus to the `PopoverItem` labeled like the page it leaves.
- * `title` also names the page. Changing it slides when either page has `onBack`.
+ * `title` also names the page. Another page is there at once, as a submenu is.
  */
 export function Popover(props: {
   /** Leave it out when `open` controls the popover. */
@@ -54,8 +51,17 @@ export function Popover(props: {
   children: JSX.Element;
 }) {
   let body: HTMLElement | undefined;
-  const [turns, setTurns] = createSignal(0);
   const look = () => (props.onBack ? "heading" : (props.titleLook ?? "caption"));
+
+  // The library follows a new size a frame late unless something else moved. This wakes it when
+  // the page changes, so a popover above its anchor never leaves it.
+  createEffect(
+    () => props.title,
+    (title, before) => {
+      if (before !== undefined && title !== before)
+        window.visualViewport?.dispatchEvent(new Event("scroll"));
+    },
+  );
 
   function back() {
     const left = props.title;
@@ -66,13 +72,7 @@ export function Popover(props: {
   }
 
   return (
-    <PopoverRoot
-      open={props.open}
-      onOpenChange={(open) => {
-        setTurns((count) => count + 1);
-        props.onOpenChange?.(open);
-      }}
-    >
+    <PopoverRoot open={props.open} onOpenChange={props.onOpenChange}>
       <Show when={props.trigger}>
         <PopoverTrigger render={props.trigger} />
       </Show>
@@ -84,12 +84,7 @@ export function Popover(props: {
         anchor={props.anchor}
         sideOffset={props.sideOffset ?? 6}
       >
-        <Pages
-          ref={(element) => (body = element)}
-          title={props.title}
-          inner={props.onBack !== undefined}
-          turn={turns()}
-        >
+        <div class={styles.body} ref={(element) => (body = element)}>
           <header class={styles.header} data-look={look()}>
             <Show when={props.onBack}>
               <BackButton onClick={back} />
@@ -98,115 +93,10 @@ export function Popover(props: {
             {props.action}
           </header>
           {props.children}
-        </Pages>
+        </div>
       </PopoverContent>
     </PopoverRoot>
   );
-}
-
-/** Slides a new page in and moves the surface, which fits this element, to the page's size. */
-function Pages(props: {
-  ref: (element: HTMLElement) => void;
-  title: string;
-  /** The page has one before it. */
-  inner: boolean;
-  /** Changes when the popover opens or closes, where a new page shows at once. */
-  turn: number;
-  children: JSX.Element;
-}) {
-  let body!: HTMLDivElement;
-  let page!: HTMLDivElement;
-  /** The titles that lead to the shown page. */
-  let trail: string[] = [];
-  /** As last painted, also halfway through a change. */
-  let painted: { width: number; height: number } | undefined;
-  let running: Animation[] = [];
-
-  onSettled(() => {
-    const observer = new ResizeObserver(([entry]) => {
-      const box = entry?.borderBoxSize[0];
-      if (box) painted = { width: box.inlineSize, height: box.blockSize };
-    });
-    observer.observe(body);
-    return () => observer.disconnect();
-  });
-
-  createEffect(
-    () => ({ title: props.title, inner: props.inner, turn: props.turn }),
-    (now, before) => {
-      if (!before || now.turn !== before.turn) {
-        stop();
-        trail = [now.title];
-        return;
-      }
-      if (now.title === before.title) return;
-      if (!now.inner && !before.inner) {
-        trail = [now.title];
-        return;
-      }
-      const known = trail.indexOf(now.title);
-      const back = known >= 0 || !now.inner;
-      if (back) trail = trail.slice(0, Math.max(known, 0));
-      trail.push(now.title);
-      // Focusing the new page would scroll it while it is still cut to the old size.
-      queueMicrotask(() => enter(back ? -PAGE_SHIFT : PAGE_SHIFT));
-    },
-  );
-
-  function stop() {
-    for (const animation of running) animation.cancel();
-    running = [];
-  }
-
-  function enter(shift: number) {
-    stop();
-    // The library follows a new size a frame late unless something else moved. This wakes it now, so
-    // a popover above its anchor never leaves it.
-    window.visualViewport?.dispatchEvent(new Event("scroll"));
-    const timing = motion("--spring-snap");
-    const fade = motion("--dur-slow", "--ease-out");
-    if (!timing || !fade) return;
-    const to = sizeOf(body);
-    const from = painted ?? to;
-    const width = sizeOf(page).width;
-    running = [
-      body.animate(
-        {
-          width: [`${from.width}px`, `${to.width}px`],
-          height: [`${from.height}px`, `${to.height}px`],
-          overflow: ["hidden", "hidden"],
-        },
-        timing,
-      ),
-      page.animate({ opacity: [0, 1] }, fade),
-      page.animate(
-        {
-          transform: [`translateX(${shift}px)`, "none"],
-          // Never narrower than it ends, so its text keeps its lines.
-          width: [`${width + Math.max(from.width - to.width, 0)}px`, `${width}px`],
-        },
-        timing,
-      ),
-    ];
-  }
-
-  return (
-    <div
-      class={styles.body}
-      ref={(element) => {
-        body = element;
-        props.ref(element);
-      }}
-    >
-      <div ref={(element) => (page = element)}>{props.children}</div>
-    </div>
-  );
-}
-
-/** Without the scale of a surface that is still opening. */
-function sizeOf(element: Element) {
-  const { width, height } = getComputedStyle(element);
-  return { width: Number.parseFloat(width), height: Number.parseFloat(height) };
 }
 
 function BackButton(props: { onClick: () => void }) {

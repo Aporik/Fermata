@@ -12,9 +12,8 @@
   color: var(--fg);
   background: var(--surface);
   box-shadow: var(--shadow-float);
-  transition:
-    opacity var(--dur-fast) var(--ease-out),
-    scale var(--spring-pop);
+  /* Full of words, so it only fades. */
+  transition: opacity var(--dur-base) var(--ease-out);
 
   &:not(:popover-open) {
     display: none;
@@ -22,17 +21,15 @@
 
   &:is([data-starting-style], [data-ending-style]) {
     opacity: 0;
-    scale: var(--pop-enter-large);
   }
 
   &[data-ending-style] {
-    scale: var(--pop-exit);
-    transition:
-      opacity var(--dur-fast) var(--ease-exit),
-      scale var(--dur-fast) var(--ease-exit);
+    transition: opacity var(--dur-fast) var(--ease-exit);
 
     /* As a surface does, so the button that closed it does not hold it in the page. */
-    & * {
+    & *,
+    & *::before,
+    & *::after {
       transition: none;
     }
   }

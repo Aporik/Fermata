@@ -1,16 +1,16 @@
 .list[data-sorting] {
   cursor: grabbing;
 
+  /* Rows hold words, so they make room without passing their place. */
   > li {
-    transition: translate var(--spring-move);
+    transition: translate var(--spring-snap);
   }
 
   > li[data-lifted] {
     z-index: 1;
     background: var(--raised);
     box-shadow: var(--shadow-lifted);
-    scale: 1.015;
-    transition: scale var(--spring-pop);
+    transition: none;
   }
 }
 

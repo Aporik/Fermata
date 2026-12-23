@@ -3,9 +3,8 @@
   border-radius: var(--radius-lg);
   max-width: 320px;
   pointer-events: none;
-  /* It names what the pointer is on, so it comes without a spring. */
-  --surface-spring: var(--dur-fast) var(--ease-out);
-  --surface-enter: var(--pop-exit);
+  /* It names what the pointer is on, so it only fades. */
+  --surface-enter: 0px;
 }
 
 .body {

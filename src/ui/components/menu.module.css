@@ -3,6 +3,14 @@
   --list-height: var(--available-height);
   border-radius: var(--radius-menu);
   min-width: var(--anchor-width);
+  /* A menu is there at once, as is a list of options. It fades only as it goes. */
+  --surface-enter: 0px;
+  --surface-fade: 0s;
+
+  /* A submenu also goes at once, so it never lies over the next one. */
+  & .menu {
+    --surface-leave: 0s;
+  }
 }
 
 .list {

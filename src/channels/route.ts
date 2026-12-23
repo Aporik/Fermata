@@ -60,6 +60,27 @@ export type Route =
   | { kind: "short"; item: ItemId }
   | { kind: "multiview" };
 
+/**
+ * Names the page a route shows. Two routes with one name change the page in place, such as another
+ * tab of a channel or another search.
+ */
+export function pageOf(route: Route): string {
+  switch (route.kind) {
+    case "home":
+      return `home ${route.list ?? ""}`;
+    case "channel":
+    case "collection":
+    case "playlist":
+      return `${route.kind} ${route.id}`;
+    case "song":
+      return `song ${route.key}`;
+    case "play":
+      return `play ${route.item}`;
+    default:
+      return route.kind;
+  }
+}
+
 /** Reads the address `hash`. Without one it opens `initial`, and anything unknown leads home. */
 export function routeFromHash(hash: string, initial?: ChannelId): Route {
   if (hash === "#channels") return { kind: "channels" };

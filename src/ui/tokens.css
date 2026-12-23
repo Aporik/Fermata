@@ -1,14 +1,41 @@
-/* Animated by floating surfaces. Children inherit them, so the glass can counter the scale. */
+/*
+ * Animated by floating surfaces. Children inherit them, so what a surface holds fades with it and
+ * its glass grows into place.
+ */
 @property --pop-o {
   syntax: "<number>";
   inherits: true;
   initial-value: 1;
 }
 
-@property --pop-s {
-  syntax: "<number>";
+@property --pop-g {
+  syntax: "<length>";
   inherits: true;
-  initial-value: 1;
+  initial-value: 0px;
+}
+
+/*
+ * How one kind of surface moves. They never inherit, so a menu inside a dialog keeps its own. See
+ * `components/surface.module.css`.
+ */
+@property --surface-enter {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --surface-fade {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --surface-leave {
+  syntax: "*";
+  inherits: false;
+}
+
+@property --surface-slide {
+  syntax: "*";
+  inherits: false;
 }
 
 :root {
@@ -200,9 +227,10 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   /*
    * A spring is a time and a curve together, as in `transition: scale var(--spring-pop)`. Snap
-   * settles without passing its place, for sizes. Move passes it by 4%, for what slides. Pop
-   * passes it by 8%, for what a press lets go of and what opens. `tokens.test.mjs` holds their
-   * stiffness and writes the curves.
+   * settles without passing its place, for sizes and for anything that holds words. Move passes
+   * it by 4%, for what slides. Pop passes it by 8%, for what a press lets go of. Only a part
+   * without words may pass its place. `tokens.test.mjs` holds their stiffness and writes the
+   * curves.
    */
   --spring-snap: 380ms
     linear(
@@ -278,10 +306,10 @@
       1,
       1
     );
-  /* How small a popup starts and ends. A dialog fills more of the window, so it grows less. */
-  --pop-enter: 0.86;
-  --pop-enter-large: 0.95;
-  --pop-exit: 0.96;
+  /* How far inside its edges the glass of a popup starts. A dialog is larger, so it grows more. */
+  --plate-enter: 6px;
+  --plate-enter-large: 10px;
+  /* How small the plate of a control gets under a press. Its label keeps its size. */
   --press-scale: 0.96;
   --spin: 0.9s linear infinite;
   /* What repeats while something plays or loads. */
@@ -343,9 +371,8 @@
     --spring-snap: 1ms linear;
     --spring-move: 1ms linear;
     --spring-pop: 1ms linear;
-    --pop-enter: 1;
-    --pop-enter-large: 1;
-    --pop-exit: 1;
+    --plate-enter: 0px;
+    --plate-enter-large: 0px;
     --press-scale: 1;
     --spin: 0s;
   }
