@@ -146,7 +146,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             youtube::download::subscribe_download_events,
             live::live_recordings,
             live::subscribe_live_events,
-            promotion::live_timelines,
             promotion::list_trash,
             promotion::delete_media,
             promotion::restore_version,

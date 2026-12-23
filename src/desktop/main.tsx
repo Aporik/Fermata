@@ -419,7 +419,6 @@ const live: LiveSource = {
     channel.onmessage = listener;
     await commands.subscribeLiveEvents(channel);
   },
-  timelines: commands.liveTimelines,
   trash: commands.listTrash,
   deleteMedia: commands.deleteMedia,
   restore: async (item, version) => {

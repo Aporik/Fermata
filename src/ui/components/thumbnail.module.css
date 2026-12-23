@@ -127,12 +127,16 @@
 .watched {
   position: absolute;
   inset: auto 0 0;
-  height: 3px;
-  background: var(--media-track);
+  height: 5px;
+  padding-block: 1px;
+  /* A dark edge holds the white part apart from a light picture above and a light page below. */
+  background:
+    linear-gradient(var(--media-track), var(--media-track)) content-box,
+    var(--media-plate);
 
   > span {
     display: block;
     height: 100%;
-    background: var(--tone);
+    background: var(--media-fg);
   }
 }

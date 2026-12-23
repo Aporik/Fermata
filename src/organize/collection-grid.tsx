@@ -91,7 +91,6 @@ function CollectionCard(props: {
       }
       meta={<span>영상 {props.collection.items.length}개</span>}
       stack
-      menuLabel="재생목록 메뉴"
       menu={() => (
         <CollectionMenuItems
           onRename={() => startRename()}

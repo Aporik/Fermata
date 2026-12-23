@@ -1,11 +1,4 @@
-import type {
-  BarDto,
-  RecordingDto,
-  SourceDto,
-  TimelineDto,
-  TrashEntryDto,
-  TrashedDto,
-} from "../desktop/bindings";
+import type { RecordingDto, TrashEntryDto, TrashedDto } from "../desktop/bindings";
 import type { LiveSource } from "./source";
 
 const minute = 60_000;
@@ -25,37 +18,10 @@ function trashed(versionId: string, reason: TrashedDto["reason"], ago: number): 
   };
 }
 
-function bar(placed: [SourceDto, number, number][], unplaced: [SourceDto, number][] = []): BarDto {
-  return {
-    end: Math.max(...placed.map(([, , end]) => end)),
-    placed: placed.map(([source, start, end]) => ({ source, start, end })),
-    unplaced: unplaced.map(([source, length]) => ({ source, length })),
-  };
-}
-
 /**
- * Item IDs match the channel fixture. 1 keeps its recording, with a VOD that could not be placed
- * after it. 5 shows its VOD with recording excerpts over a cut and a mute. 6 shows its VOD with
- * a recording part whose place is unknown after it.
+ * Item IDs match the channel fixture. Item 5 kept recording excerpts and item 6 discarded a
+ * recording it covered.
  */
-function timelines(): TimelineDto[] {
-  return [
-    { item: "1", bar: bar([["recording", 12, 2240]], [["vod", 2241]]) },
-    {
-      item: "5",
-      bar: bar([
-        ["vod", 0, 1400],
-        ["recording", 1400, 1520],
-        ["vod", 1520, 2530],
-        ["recording", 2530, 2645],
-        ["vod", 2645, 3820],
-      ]),
-    },
-    { item: "6", bar: bar([["vod", 0, 5400]], [["recording", 900]]) },
-  ];
-}
-
-/** Item 5 kept recording excerpts and item 6 discarded a recording it covered. */
 function discarded(): { item: string; title: string; trash: TrashedDto[] }[] {
   return [
     {
@@ -133,7 +99,6 @@ export function liveFixture(trash: "some" | "none" | "many" | "fails" = "some"):
         300,
       );
     },
-    timelines: async () => timelines(),
     trash: async () => {
       if (trash === "fails" && reads++ % 2 === 0) throw new Error("Fixture failure (os error 5)");
       const all = entries();

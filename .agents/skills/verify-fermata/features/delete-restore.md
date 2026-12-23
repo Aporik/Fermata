@@ -10,7 +10,7 @@ A person deletes a saved video. Its file goes to the trash for 7 days, while its
 
 ## How to get to it (user POV)
 
-- Choose `삭제` in `영상 메뉴` under the player, on a card, or with a right click on a video.
+- Choose `삭제` in `영상 메뉴` under the player, or in the menu that a right click on a card or row opens.
 - Restore in `설정`, under `휴지통`.
 
 ## Driving it with app.mjs
