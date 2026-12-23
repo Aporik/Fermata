@@ -38,8 +38,7 @@ export function Dialog(props: {
   /** Leave it out when `open` controls the dialog, such as for one that a menu opens. */
   trigger?: ComponentProps<typeof DialogTrigger>["render"];
   open?: boolean;
-  /** `reason` is how it closes, such as `outside-press`. */
-  onOpenChange?: (open: boolean, reason: string) => void;
+  onOpenChange?: (open: boolean) => void;
   title: string;
   description?: string;
   wide?: boolean;
@@ -48,10 +47,7 @@ export function Dialog(props: {
   children?: JSX.Element;
 }) {
   return (
-    <DialogRoot
-      open={props.open}
-      onOpenChange={(open, { reason }) => props.onOpenChange?.(open, reason)}
-    >
+    <DialogRoot open={props.open} onOpenChange={(open) => props.onOpenChange?.(open)}>
       <Show when={props.trigger}>
         <DialogTrigger render={props.trigger} />
       </Show>
