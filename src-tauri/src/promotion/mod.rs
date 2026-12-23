@@ -15,7 +15,7 @@ use tauri::State;
 use crate::background::Background;
 use crate::media::{Library, Opened, blocking, lock};
 use crate::youtube::download::Downloads;
-use timeline::{BarDto, Versions};
+use timeline::Versions;
 pub use timeline::{PieceDto, ProgramDto};
 #[cfg(test)]
 pub use timeline::{SoundDto, SourceDto};
@@ -105,52 +105,6 @@ fn trashed(trashed: &archive::Trashed) -> TrashedDto {
         at: trashed.at.to_string(),
         expires: (trashed.at.checked_add(archive::TRASH_KEPT).ok()).map(|at| at.to_string()),
     }
-}
-
-/// One live item's bar of broadcast time.
-#[derive(Clone, Debug, Serialize, Type)]
-pub struct TimelineDto {
-    item: ItemId,
-    bar: BarDto,
-}
-
-/// The bar of each live item whose versions come from more than one source.
-#[tauri::command]
-#[specta::specta]
-pub async fn live_timelines(opened: State<'_, Opened>) -> Result<Vec<TimelineDto>, String> {
-    blocking(opened, |library| {
-        let promotions =
-            (lock(&library.workspace).promotions()).map_err(|error| error.to_string())?;
-        let items: Vec<_> = {
-            let archive = lock(&library.archive);
-            (promotions.into_iter())
-                .filter_map(|progress| {
-                    let entry = archive.catalog().items.get(&progress.item)?;
-                    let folder = archive.root().join(&entry.folder);
-                    Some((progress, entry.record.clone(), folder))
-                })
-                .collect()
-        };
-        // ffprobe runs after the Archive lock is released.
-        Ok((items.iter())
-            .filter_map(|(progress, record, folder)| {
-                let versions = Versions {
-                    listed: record.versions(),
-                    representative: record.representative().map(|version| version.id),
-                    trash: record.trash(),
-                };
-                let pending = progress.pending.as_ref();
-                let bar = timeline::bar(&versions, &progress.checks, pending, |version| {
-                    length(&library, folder, version)
-                })?;
-                Some(TimelineDto {
-                    item: progress.item,
-                    bar,
-                })
-            })
-            .collect())
-    })
-    .await
 }
 
 /// What the player plays of an item's clock across its versions, or `None` while the

@@ -1,8 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { Match, Switch, Show, type ComponentProps } from "solid-js";
-import { IconButton } from "../components/button";
 import { NameInput, type Rename } from "../components/name-input";
-import { ContextMenu, Menu } from "../components/menu";
+import { ContextMenu } from "../components/menu";
 import { SelectMark } from "../components/select-mark";
 import { Bar } from "../components/skeleton";
 import { Thumbnail } from "../components/thumbnail";
@@ -24,13 +23,11 @@ export function VideoCard(
     onFollow?: () => void;
     /** Opens something over the page, in place of `href`. */
     onOpen?: () => void;
-    /** Opens from a button and on a right click. A short card has no room for the button. */
+    /** Opens on a right click. */
     menu?: () => JSX.Element;
     dim?: boolean;
     /** Shows layers behind the thumbnail, for a card of a list of videos. */
     stack?: boolean;
-    /** Names the menu button. */
-    menuLabel?: string;
     /** Set while the grid selects. A click then selects the card instead of opening it. */
     selection?: { selected: boolean; onToggle?: () => void };
   },
@@ -65,7 +62,7 @@ export function VideoCard(
             <h2 class={styles.title}>
               <Switch
                 fallback={
-                  <span data-card="" class={styles.target} tabindex={-1}>
+                  <span data-card="" class={styles.target} tabindex={props.menu ? 0 : -1}>
                     {props.title}
                   </span>
                 }
@@ -121,23 +118,6 @@ export function VideoCard(
               {(detail) => <div class={styles.detail}>{detail()}</div>}
             </Show>
           </div>
-          <Show when={props.menu && !props.selection && props.shape !== "short"}>
-            <div class={styles.menu}>
-              <Menu
-                align="end"
-                trigger={(button) => (
-                  <IconButton
-                    {...button}
-                    icon="moreVertical"
-                    label={props.menuLabel ?? "영상 메뉴"}
-                    shape="tall"
-                  />
-                )}
-              >
-                {props.menu?.()}
-              </Menu>
-            </div>
-          </Show>
           {content}
         </li>
       )}

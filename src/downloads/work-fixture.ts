@@ -320,7 +320,6 @@ export function workFixture(asked: string | null) {
     subscribe: async (listener) => {
       emitRecording = listener;
     },
-    timelines: async () => [],
   };
   const organize: OrganizeSource = {
     ...organizeFixture(),
