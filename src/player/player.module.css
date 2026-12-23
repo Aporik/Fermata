@@ -59,37 +59,71 @@
   }
 }
 
-/* In the middle of the picture. */
+/*
+ * In the middle of the picture. Its icon is `--flash` wide, which follows the picture's width:
+ * 20 px in the smallest window, 29 px at 960 px and 36 px from a full HD screen on.
+ */
 .disc {
+  --flash: clamp(20px, 1.6cqw + 14px, 36px);
+
   position: absolute;
   inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--space-2);
-  width: 92px;
-  height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--flash) * 0.4);
+  width: calc(var(--flash) * 1.9);
+  height: calc(var(--flash) * 1.9);
   margin: auto;
-  border-radius: 50%;
-  font-size: var(--text-control);
+  border-radius: var(--radius-full);
+  font-size: max(var(--text-control), calc(var(--flash) * 0.5));
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   background: var(--media-control);
   backdrop-filter: var(--media-badge-blur);
   pointer-events: none;
+
+  /* A Short's picture is narrow for its size. */
+  .player[data-feed] & {
+    --flash: clamp(22px, 4cqw + 12px, 36px);
+  }
 }
 
-/* Grows a little while it fades, so it reads as an answer and not as a control. */
+/*
+ * An icon alone stands in a circle, and one with words in a pill of the same height. It grows a
+ * little while it fades, so it reads as an answer and not as a control.
+ */
 .feedback {
   composes: disc;
   animation: answer var(--dur-answer) var(--ease-out) forwards;
 
+  &[data-words] {
+    width: fit-content;
+    max-width: 60cqw;
+    padding-inline: calc(var(--flash) * 0.6);
+  }
+
+  /* One that follows another takes its place under a press, without appearing anew. */
+  &[data-again] {
+    animation-name: answer-again;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    animation-name: fade;
+    &,
+    &[data-again] {
+      animation-name: fade;
+    }
   }
 }
 
 @keyframes fade {
+  0%,
+  80% {
+    opacity: 1;
+  }
+
   to {
     opacity: 0;
   }
@@ -97,16 +131,35 @@
 
 @keyframes answer {
   from {
-    scale: 0.9;
+    scale: 0.85;
+    opacity: 0;
   }
 
-  40% {
+  15%,
+  70% {
     scale: 1;
     opacity: 1;
   }
 
   to {
-    scale: 1.06;
+    scale: 1.08;
+    opacity: 0;
+  }
+}
+
+@keyframes answer-again {
+  from {
+    scale: 0.9;
+  }
+
+  15%,
+  70% {
+    scale: 1;
+    opacity: 1;
+  }
+
+  to {
+    scale: 1.08;
     opacity: 0;
   }
 }

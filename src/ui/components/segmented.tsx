@@ -8,10 +8,12 @@ import { For, Show } from "solid-js";
 import { Icon, type IconName } from "./icon";
 import styles from "./segmented.module.css";
 
-interface Option<T extends string> {
+export interface Option<T extends string> {
   value: T;
   label: string;
   icon?: IconName;
+  /** Nothing to choose it for now. */
+  disabled?: boolean;
 }
 
 export function Segmented<T extends string>(props: {
@@ -39,6 +41,7 @@ export function Segmented<T extends string>(props: {
             class={styles.item}
             id={option.value === props.value ? props.id : undefined}
             value={option.value}
+            disabled={option.disabled}
             aria-label={option.label}
           >
             <Show when={option.icon}>{(icon) => <Icon name={icon()} size={14} />}</Show>

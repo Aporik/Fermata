@@ -105,11 +105,14 @@ export function createRangePlay(options: {
         return;
       }
       if (!found) return;
+      const changed = following !== shown;
       if (found.length === 0) {
-        skip(turn, "empty");
+        // An edit that takes the last range away leaves playback where it is.
+        if (opened && !changed) followed = found;
+        // A change of filter never leaves a video that already plays.
+        else skip(turn, "empty", opened);
         return;
       }
-      const changed = following !== shown;
       followed = found;
       following = shown;
       const from = at ?? openedAt ?? (restart ? 0 : (resume ?? 0));
@@ -119,9 +122,9 @@ export function createRangePlay(options: {
       }
       // An edit that moves a range leaves playback where it is until it runs out.
       if (!changed) return;
-      const next = continueAt(found, from);
-      if (next === undefined) moveOn();
-      else if (next !== from || ranOut) options.seek(next);
+      // Past the last range, the filter starts the video's ranges over.
+      const next = continueAt(found, from) ?? found[0].start;
+      if (next !== from || ranOut) options.seek(next);
     },
   );
 

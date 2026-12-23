@@ -69,6 +69,8 @@ export interface Playlist extends Context {
   restart: boolean;
   /** The person chose the play under way, rather than playback reaching it. */
   picked: boolean;
+  /** The person chose it by itself, as from its row, rather than by stepping to it. */
+  named: boolean;
 }
 
 /** Starts a context at the entry `index`, unless that entry cannot play. */
@@ -88,6 +90,7 @@ export function begin(context: Context, index: number, turn: number): Playlist |
     turn,
     restart: false,
     picked: true,
+    named: true,
   };
 }
 
@@ -147,23 +150,29 @@ export function neighbor(state: Playlist, step: -1 | 1): number | undefined {
   return undefined;
 }
 
-function playAt(state: Playlist, at: number, picked = false): Playlist {
+function playAt(state: Playlist, at: number, picked = false, named = false): Playlist {
   return {
     ...state,
     at,
     turn: state.turn + 1,
     restart: state.order[at] === state.order[state.at],
     picked,
+    named,
   };
 }
 
-/** Switches to the occurrence at `at` in play order, unless it failed or already plays. */
-export function pick(state: Playlist, at: number): Playlist {
+/**
+ * Switches to the occurrence at `at` in play order, unless it failed or already plays. `named`
+ * where the person chose that very occurrence, which then stays even where the filter finds
+ * nothing in it. A step to the video before or after moves on from such a one.
+ */
+export function pick(state: Playlist, at: number, named = true): Playlist {
   const index = state.order[at];
   if (index === undefined || (at === state.at && !stuck(state))) return state;
   if (!state.entries[index]?.play || state.failed.includes(index)) return state;
   // The person may have added what the filter looks for since it was skipped.
-  return playAt({ ...state, empty: state.empty.filter((found) => found !== index) }, at, true);
+  const open = { ...state, empty: state.empty.filter((found) => found !== index) };
+  return playAt(open, at, true, named);
 }
 
 /** The play `turn` reached its end: the same item again on repeat one, else the next. */
@@ -381,15 +390,25 @@ export function switchTo(at: number) {
   if (current) update(pick(current, at));
 }
 
+/** Steps to the occurrence at `at`, as Previous and Next do. */
+export function stepTo(at: number) {
+  if (current) update(pick(current, at, false));
+}
+
 /** The play `turn` reached its end. A play that is no longer under way changes nothing. */
 export function finish(turn: number) {
   if (current?.turn === turn && listed(current)) update(ended(current, turn));
 }
 
-/** Skips the play `turn`. Returns whether another occurrence plays now. */
-export function skip(turn: number, why: "failed" | "empty"): boolean {
+/**
+ * Skips the play `turn`, or with `stay` only marks it. Returns whether another occurrence plays
+ * now. A press never plays another video than the one it names, so an occurrence the person named
+ * stays where the filter finds nothing in it.
+ */
+export function skip(turn: number, why: "failed" | "empty", stay = false): boolean {
   if (current?.turn !== turn) return false;
-  update(skipped(current, turn, why, !listed(current)));
+  const alone = stay || !listed(current) || (why === "empty" && current.named);
+  update(skipped(current, turn, why, alone));
   return current.turn !== turn;
 }
 

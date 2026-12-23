@@ -3,9 +3,8 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
-import type { CaptionMode } from "../desktop/bindings";
 import { captionTrack, type Captions } from "./transcripts/captions";
-import { ModePopover } from "./translation/mode-popover";
+import { troubleOf } from "./translation/status";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
@@ -20,20 +19,14 @@ import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
 import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
-import { clampSpeed, formatSpeed, SpeedButton } from "./speed";
+import { captionLanguages, SettingsButton, type Choice } from "./settings";
+import { clampSpeed, formatSpeed } from "./speed";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
 import { setVolume, sound, toggleMuted as toggleSound } from "./volume";
 import styles from "./player.module.css";
 
 const volume = () => sound().volume;
 const muted = () => sound().muted;
-
-const captionModes: { value: CaptionMode; label: string }[] = [
-  { value: "off", label: "끄기" },
-  { value: "original", label: "원문" },
-  { value: "korean", label: "한국어" },
-  { value: "both", label: "원문+한국어" },
-];
 
 /** Playback stands still this long before it says so, since a short stop would only flicker. */
 const STALL_MS = 400;
@@ -132,8 +125,10 @@ export function Player(props: {
   steps?: { previous: Step; next: Step };
   /** The videos beside this one in the list that Watch plays. */
   videos?: { previous?: () => void; next?: () => void };
-  /** Whether playback goes on through a channel's or a search's list, which a button switches. */
-  autoplay?: { on: boolean; toggle: () => void };
+  /** Whether Watch goes on through a channel's or a search's list, which the settings switch. */
+  autoplay?: Choice;
+  /** Whether a saved file's picture lights the page around it, which the settings switch. */
+  light?: Choice;
   /** Playback reached the end of the media or of `range`. */
   onEnded?: () => void;
   /** The range's end is a guess, which the time says. */
@@ -185,6 +180,10 @@ export function Player(props: {
         a?.original === b?.original && a?.korean === b?.korean && a?.room === b?.room,
     },
   );
+  /** Why Korean captions do not come now, which the CC button says. */
+  const trouble = createMemo(() =>
+    isKorean(translation.captionMode()) ? troubleOf(translation.state()) : undefined,
+  );
   /** The list that Korean is wanted for, while its captions show here. */
   const translated = createMemo(() =>
     isKorean(translation.captionMode()) && captions() ? props.captions?.revision : undefined,
@@ -212,8 +211,13 @@ export function Player(props: {
   const speed = () => (elsewhere() ? requestedSpeed() : (embedSpeed() ?? requestedSpeed()));
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [hoverAt, setHoverAt] = createSignal<number>();
-  // What a click on the picture or a shortcut just did. The controls show their own changes.
-  const [feedback, setFeedback] = createSignal<{ icon: IconName; text?: string }>();
+  /**
+   * What a click on the picture or a shortcut just did. The controls show their own changes.
+   * `again` where it follows another that still showed, which it replaces in place.
+   */
+  const [feedback, setFeedback] = createSignal<{ icon: IconName; text?: string; again: boolean }>();
+  /** Seconds that skips in a row moved so far, back below zero, while their answer shows. */
+  let skipped = 0;
   const [row, setRow] = createSignal<HTMLElement>();
   const [host, setHost] = createSignal<HTMLElement>();
   const [engine, setEngine] = createSignal<Engine>();
@@ -391,9 +395,11 @@ export function Player(props: {
   function show(icon: IconName, text?: string) {
     clearTimeout(timer);
     bounced = undefined;
-    setFeedback({ icon, text });
+    skipped = 0;
+    setFeedback((before) => ({ icon, text, again: before !== undefined }));
     timer = setTimeout(() => {
       bounced = undefined;
+      skipped = 0;
       setFeedback(undefined);
     }, 700);
   }
@@ -489,9 +495,12 @@ export function Player(props: {
   /** The engine's own position, since the shown one lags behind keys pressed in a row. */
   const now = () => engine()?.position ?? position();
 
+  /** Skips in a row the same way add up in what shows, as `10초`, `20초` and on. */
   function skip(seconds: number) {
-    if (!move(now() + seconds, seconds < 0 ? "back" : "forward"))
-      show(seconds < 0 ? "backward" : "forward", `${Math.abs(seconds)}초`);
+    if (move(now() + seconds, seconds < 0 ? "back" : "forward")) return;
+    const total = skipped * seconds > 0 ? skipped + seconds : seconds;
+    show(seconds < 0 ? "backward" : "forward", `${Math.abs(total)}초`);
+    skipped = total;
   }
 
   /** Moves to a track's start, from where the engine is now, or to where its sound begins. */
@@ -512,6 +521,8 @@ export function Player(props: {
 
   /** Previous and Next move between songs, not between videos. */
   const bySong = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
+  /** What they step by: the songs of a queue, the ranges of a video's bar, or videos. */
+  const unit = () => (props.steps ? "곡" : bySong() ? "구간" : "영상");
   const stepping = () => bySong() || props.videos !== undefined;
   const previous = createMemo(
     (): Step =>
@@ -551,7 +562,7 @@ export function Player(props: {
     if (!captions()) return show("languages", "자막 없음");
     const mode = translation.toggleCaptions();
     if (mode === "off") show("languages", "자막 끔");
-    else show("captions", captionModes.find(({ value }) => value === mode)?.label);
+    else show("captions", captionLanguages.find(({ value }) => value === mode)?.label);
   }
 
   function changeSpeed(step: number) {
@@ -637,6 +648,7 @@ export function Player(props: {
         ref={(element) => (player = element)}
         class={styles.player}
         data-idle={playing() && idle() ? "" : undefined}
+        data-feed={props.feed ? "" : undefined}
         onPointerMove={wake}
         onPointerDown={wake}
         aria-label="플레이어"
@@ -672,14 +684,21 @@ export function Player(props: {
         </Show>
         <Show when={buffering() && !feedback()}>
           <p class={styles.disc} role="status" aria-label="불러오는 중">
-            <Icon name="loading" size={30} />
+            <Icon name="loading" size="var(--flash)" />
           </p>
         </Show>
         <Show when={feedback()} keyed>
           {(shown) => (
-            <p class={styles.feedback} role="status">
-              <Icon name={shown.icon} size={26} />
-              {shown.icon === "speed" ? formatSpeed(speed()) : shown.text}
+            <p
+              class={styles.feedback}
+              role="status"
+              data-again={shown.again ? "" : undefined}
+              data-words={shown.text || shown.icon === "speed" ? "" : undefined}
+            >
+              <Icon name={shown.icon} size="var(--flash)" />
+              <Show when={shown.icon === "speed" ? formatSpeed(speed()) : shown.text}>
+                {(text) => <span>{text()}</span>}
+              </Show>
             </p>
           )}
         </Show>
@@ -784,7 +803,7 @@ export function Player(props: {
               <Show when={stepping()}>
                 <StepButton
                   icon="previous"
-                  label={bySong() ? "이전 곡" : "이전 영상"}
+                  label={`이전 ${unit()}`}
                   videoLabel="이전 영상"
                   step={previous()}
                 />
@@ -799,20 +818,10 @@ export function Player(props: {
               <Show when={stepping()}>
                 <StepButton
                   icon="next"
-                  label={bySong() ? "다음 곡" : "다음 영상"}
+                  label={`다음 ${unit()}`}
                   videoLabel="다음 영상"
                   step={next()}
                 />
-              </Show>
-              <Show when={bySong() && props.videos}>
-                {(videos) => (
-                  <StepButton
-                    icon="nextVideo"
-                    label="다음 영상"
-                    videoLabel="다음 영상"
-                    step={{ go: videos().next }}
-                  />
-                )}
               </Show>
             </div>
             <div class={[styles.group, styles.volume]}>
@@ -847,17 +856,6 @@ export function Player(props: {
               </p>
             </Show>
             <div class={[styles.group, styles.end]}>
-              <Show when={props.autoplay}>
-                {(autoplay) => (
-                  <IconButton
-                    icon="autoplay"
-                    label={`자동 재생 ${autoplay().on ? "끄기" : "켜기"}`}
-                    shape="player"
-                    aria-pressed={autoplay().on ? "true" : "false"}
-                    onClick={() => autoplay().toggle()}
-                  />
-                )}
-              </Show>
               <Show when={props.media?.kind !== "online" && props.onScreenshot}>
                 {(save) => (
                   <IconButton
@@ -868,20 +866,27 @@ export function Player(props: {
                   />
                 )}
               </Show>
-              <Show when={props.captions}>
-                <Show
-                  when={captions()}
-                  fallback={<IconButton icon="languages" label="자막" shape="player" disabled />}
-                >
-                  <CaptionButton anchor={row()} />
-                </Show>
+              <Show when={captions()}>
+                <IconButton
+                  icon={
+                    trouble()?.icon ??
+                    (translation.captionMode() === "off" ? "languages" : "captions")
+                  }
+                  label={translation.captionMode() === "off" ? "자막 켜기" : "자막 끄기"}
+                  hint={trouble()?.label}
+                  keys="C"
+                  shape="player"
+                  aria-pressed={translation.captionMode() === "off" ? "false" : "true"}
+                  onClick={() => translation.toggleCaptions()}
+                />
               </Show>
-              <Show
-                when={!live()}
-                fallback={<IconButton icon="speed" label="재생 속도" shape="player" disabled />}
-              >
-                <SpeedButton anchor={row()} speed={speed()} onChange={setSpeed} />
-              </Show>
+              <SettingsButton
+                anchor={row()}
+                light={props.media?.kind === "online" ? undefined : props.light}
+                autoplay={props.autoplay}
+                captions={captions() !== undefined}
+                speed={live() ? undefined : { value: speed(), set: setSpeed }}
+              />
               <Show when={props.panel}>
                 {(panel) => (
                   <IconButton
@@ -916,22 +921,6 @@ export function Player(props: {
   );
 }
 
-function CaptionButton(props: { anchor?: Element }) {
-  const translation = useContext(TranslationContext);
-  return (
-    <ModePopover
-      label="자막"
-      icon={translation.captionMode() === "off" ? "languages" : "captions"}
-      look={{ shape: "player" }}
-      modes={captionModes}
-      mode={translation.captionMode()}
-      onChoose={(mode) => translation.chooseCaptions(mode)}
-      anchor={props.anchor}
-      sideOffset={30}
-    />
-  );
-}
-
 /** Previous or Next, which a right click moves a video in the queue with. */
 function StepButton(props: { icon: IconName; label: string; videoLabel: string; step: Step }) {
   return (
@@ -946,7 +935,8 @@ function StepButton(props: { icon: IconName; label: string; videoLabel: string; 
     >
       <IconButton
         icon={props.icon}
-        label={props.step.video ? `${props.label} · 우클릭은 ${props.videoLabel}` : props.label}
+        label={props.label}
+        hint={props.step.video ? `L: ${props.label}, R: ${props.videoLabel}` : undefined}
         shape="player"
         disabled={!props.step.go}
         onClick={() => props.step.go?.()}

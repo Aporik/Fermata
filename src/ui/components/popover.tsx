@@ -21,6 +21,7 @@ import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
 import { NameForm } from "./name-form";
+import { SwitchControl } from "./switch";
 
 const PAGE_SHIFT = 14;
 
@@ -282,6 +283,22 @@ export function PopoverCheck(props: {
   );
 }
 
+/** Takes effect at once. A press anywhere on its row switches it. */
+export function PopoverSwitch(props: {
+  icon?: IconName;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label class={styles.item}>
+      <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
+      <span class={styles.name}>{props.label}</span>
+      <SwitchControl checked={props.checked} onChange={props.onChange} />
+    </label>
+  );
+}
+
 /** The last row of a list that can grow. It turns into a name field in place. */
 export function PopoverNew(props: {
   label: string;
@@ -325,7 +342,8 @@ export function PopoverNew(props: {
 
 export function PopoverRadio<T extends string>(props: {
   label: string;
-  value: T;
+  /** `undefined` while none of them is chosen. */
+  value: T | undefined;
   options: { value: T; label: string }[];
   /** `passing` tells that an arrow key came by, which can go on to the next option. */
   onChange: (value: T, passing: boolean) => void;
@@ -333,7 +351,7 @@ export function PopoverRadio<T extends string>(props: {
   return (
     <RadioGroup
       aria-label={props.label}
-      value={props.value}
+      value={props.value ?? null}
       onValueChange={(value, details) =>
         value && props.onChange(value as T, details.reason === "list-navigation")
       }

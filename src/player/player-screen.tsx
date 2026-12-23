@@ -52,7 +52,7 @@ import { SongExportDialog, type Performance } from "./clips/song-export";
 import { Collaborators } from "./collaborators";
 import { EarlierDetailsDialog, EarlierDetailsItem } from "./earlier-details";
 import type { PictureSize } from "./engine";
-import { Glow, glows } from "./glow";
+import { Glow, glows, setGlows } from "./glow";
 import { LinkedText } from "./linked-text";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
@@ -67,7 +67,7 @@ import {
   listed,
   neighbor,
   skip,
-  switchTo,
+  stepTo,
   type Filter,
 } from "./playlist/playlist";
 import { PlaylistTab } from "./playlist/playlist-tab";
@@ -584,7 +584,7 @@ export function PlayerScreen(props: {
     if (!state) return undefined;
     const to = (step: -1 | 1) => {
       const at = neighbor(state, step);
-      return at === undefined ? undefined : () => switchTo(at);
+      return at === undefined ? undefined : () => stepTo(at);
     };
     return { previous: to(-1), next: to(1) };
   });
@@ -598,10 +598,13 @@ export function PlayerScreen(props: {
       if (items) arrange(items);
     },
   );
-  /** A list keeps the control, since its other videos may have songs. */
+  /** Whether the playing video has something for a filter, which holds until that is known. */
+  const offers = (filter: Filter) => rangesOf(filter)?.length !== 0;
+  const offersSongs = createMemo(() => offers("songs"));
+  const offersTalk = createMemo(() => offers("talk"));
+  /** The control acts on the playing video, and stays while a filter is on. */
   const hasRanges = createMemo(
     () =>
-      shownList() !== undefined ||
       range.filter() !== "all" ||
       (seekable() && tracks().length > 0 && (setlists.view()?.analyzed.length ?? 0) > 0),
   );
@@ -835,11 +838,8 @@ export function PlayerScreen(props: {
                     glow={glow()}
                     notes
                     videos={videos()}
-                    autoplay={
-                      queue()?.kind === "channel" || queue()?.kind === "search"
-                        ? { on: autoplay(), toggle: () => setAutoplay(!autoplay()) }
-                        : undefined
-                    }
+                    autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
+                    light={{ on: glows(), toggle: () => setGlows(!glows()) }}
                     onEnded={() => {
                       if (airing()) return;
                       if (!playingAlone) finish(props.turn);
@@ -909,7 +909,7 @@ export function PlayerScreen(props: {
                   />
                 </div>
                 <Show when={hasRanges()}>
-                  <RangeControl value={range.filter()} />
+                  <RangeControl value={range.filter()} songs={offersSongs()} talk={offersTalk()} />
                 </Show>
                 <div class={styles.tools} role="toolbar" aria-label="영상 도구">
                   <Show when={seekable() && !airing() && tracks().length > 0}>

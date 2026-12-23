@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { ItemId, Playable } from "../desktop/bindings";
-import { Glow, glows } from "../player/glow";
+import { Glow, glows, setGlows } from "../player/glow";
 import { heardLength } from "../player/online/heard";
 import type { Playback } from "../player/playback";
 import { Player, type PlayerControls } from "../player/player";
@@ -76,6 +76,7 @@ export function PlayingShort(props: {
           captions={transcript.captions()}
           gain={gain()}
           glow={glow()}
+          light={{ on: glows(), toggle: () => setGlows(!glows()) }}
           feed
           onFullscreen={props.onFullscreen}
           onPicture={(size) => setSeen(size !== undefined)}
