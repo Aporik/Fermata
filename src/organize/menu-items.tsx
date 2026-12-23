@@ -17,26 +17,34 @@ export function CollectionMenuItems(props: { onRename: () => void; onDelete: () 
   );
 }
 
-/** A list is checked while it holds every one of `items`. */
+/** A list is checked while it holds every one of `items`. Without any list it asks for a new one. */
 export function SaveToCollectionSub(props: { organizer: Organizer; items: ItemId[] }) {
+  const create = () => props.organizer.askForName(props.items);
   return (
-    <MenuSub icon="playlistAdd" label="재생목록에 저장" disabled={props.items.length === 0}>
-      <For each={props.organizer.collections()}>
-        {(collection) => (
-          <MenuCheckbox
-            label={collection.name}
-            value={`${collection.items.length}개`}
-            checked={holdsAll(collection, props.items)}
-            onChange={(checked) => props.organizer.put(collection.id, props.items, checked)}
-          />
-        )}
-      </For>
-      <Show when={props.organizer.collections().length > 0}>
+    <Show
+      when={props.organizer.collections().length > 0}
+      fallback={
+        <MenuItem icon="playlistAdd" disabled={props.items.length === 0} onSelect={create}>
+          새 재생목록에 저장
+        </MenuItem>
+      }
+    >
+      <MenuSub icon="playlistAdd" label="재생목록에 저장" disabled={props.items.length === 0}>
+        <For each={props.organizer.collections()}>
+          {(collection) => (
+            <MenuCheckbox
+              label={collection.name}
+              value={`${collection.items.length}개`}
+              checked={holdsAll(collection, props.items)}
+              onChange={(checked) => props.organizer.put(collection.id, props.items, checked)}
+            />
+          )}
+        </For>
         <MenuSeparator />
-      </Show>
-      <MenuItem icon="add" onSelect={() => props.organizer.askForName(props.items)}>
-        새 재생목록
-      </MenuItem>
-    </MenuSub>
+        <MenuItem icon="add" onSelect={create}>
+          새 재생목록
+        </MenuItem>
+      </MenuSub>
+    </Show>
   );
 }
