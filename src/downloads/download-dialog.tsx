@@ -89,7 +89,7 @@ export function DownloadDialog(props: {
   const title = () => {
     const open = editing();
     if (!open) return "다운로드";
-    return open.rule ? "편집" : "추가";
+    return open.rule ? "조건 편집" : "조건 추가";
   };
 
   return (
@@ -129,28 +129,27 @@ export function DownloadDialog(props: {
                 keyed
                 fallback={
                   <div class={styles.list}>
-                    <section aria-label="자동">
-                      <h3 class={styles.label}>자동</h3>
-                      <Show when={!props.automation}>
-                        <div class={styles.notice}>
-                          <Alert
-                            tone="info"
-                            title="자동 갱신이 꺼져 있어요"
-                            action={
-                              <Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>
-                            }
-                          />
-                        </div>
-                      </Show>
-                      <Show
-                        when={current().rules.length}
-                        fallback={<p class={styles.meta}>없음</p>}
-                      >
+                    <Show when={current().rules.length}>
+                      <section aria-label="자동">
+                        <h3 class={styles.label}>자동</h3>
+                        <Show when={!props.automation}>
+                          <div class={styles.notice}>
+                            <Alert
+                              tone="info"
+                              title="자동 갱신이 꺼져 있어요"
+                              action={
+                                <Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>
+                              }
+                            />
+                          </div>
+                        </Show>
                         <ol class={styles.rows}>
                           <For each={current().rules} keyed={(rule) => rule.id}>
                             {(rule, index) => (
                               <li class={styles.row}>
-                                <span class={styles.order}>{index() + 1}</span>
+                                <Show when={current().rules.length > 1}>
+                                  <span class={styles.order}>{index() + 1}</span>
+                                </Show>
                                 <span class={styles.summary}>
                                   {describeCondition(rule().condition)}
                                 </span>
@@ -204,8 +203,8 @@ export function DownloadDialog(props: {
                             )}
                           </For>
                         </ol>
-                      </Show>
-                    </section>
+                      </section>
+                    </Show>
                     <Show when={current().batches.length}>
                       <section aria-label="한 번">
                         <h3 class={styles.label}>한 번</h3>
@@ -231,7 +230,7 @@ export function DownloadDialog(props: {
                           setEditing({ condition: { sources: null, kinds: [], words: [] } })
                         }
                       >
-                        추가
+                        조건 추가
                       </Button>
                     </div>
                   </div>
@@ -261,8 +260,10 @@ export function DownloadDialog(props: {
 function RulesSkeleton() {
   return (
     <div class={styles.list}>
-      <section aria-label="자동">
-        <h3 class={styles.label}>자동</h3>
+      <section>
+        <h3 class={styles.label}>
+          <Bar width="24px" />
+        </h3>
         <div
           class={[styles.rows, skeleton.place]}
           role="status"
@@ -286,7 +287,7 @@ function RulesSkeleton() {
       </section>
       <div class={styles.footer}>
         <Button icon="add" disabled>
-          추가
+          조건 추가
         </Button>
       </div>
     </div>

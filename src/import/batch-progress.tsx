@@ -12,7 +12,7 @@ import { StatusChip } from "../ui/components/status";
 import { Icon } from "../ui/components/icon";
 import { formatClock } from "../ui/format";
 import { channelName, terminal, type Statuses } from "./plan";
-import { mediaIcon, bytes } from "./format";
+import { mediaIcon } from "./format";
 import { Failure } from "./entry-table";
 import styles from "./import-screen.module.css";
 function progress(status: ImportStatus) {
@@ -61,7 +61,6 @@ export function BatchProgress(props: {
     history().filter((job) => status(job.entry.id)?.state === state).length;
   return (
     <section class={styles.running}>
-      <h2>파일을 가져오고 있어요</h2>
       <div class={styles.hero}>
         <div class={styles.overall}>
           <Progress
@@ -80,8 +79,8 @@ export function BatchProgress(props: {
                 <div class={styles.text}>
                   <strong>{job().entry.title}</strong>
                   <p>
-                    {job().channel} ·{" "}
-                    {job().entry.verdict.kind === "attach" ? "기존 항목 연결" : "새로 저장"}
+                    {job().channel}
+                    {job().entry.verdict.kind === "attach" ? " · 기존 항목 연결" : ""}
                   </p>
                 </div>
                 <Button
@@ -104,16 +103,13 @@ export function BatchProgress(props: {
       </div>
       <div class={styles.history}>
         <header>
-          <h3>처리 내역</h3>
-          <span>{history().length}</span>
-          <StatusChip status="saved" label="완료" count={count("done")} />
+          <h2>처리 내역</h2>
           <StatusChip status="failed" count={count("failed")} />
           <StatusChip status="cancelled" count={count("cancelled")} />
         </header>
         <div class={styles.record}>
           <span>파일 이름</span>
           <span>채널</span>
-          <span>크기</span>
           <span>처리 결과</span>
         </div>
         <For each={history()}>
@@ -129,7 +125,6 @@ export function BatchProgress(props: {
                   <span class={styles.title}>{job.entry.title}</span>
                 </strong>
                 <span class={styles.title}>{job.channel}</span>
-                <span>{bytes(job.entry.size)}</span>
                 <Show
                   when={failure()}
                   fallback={

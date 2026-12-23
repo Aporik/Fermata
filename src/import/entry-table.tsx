@@ -165,14 +165,7 @@ export function EntryTable(props: {
               </Switch>
             </div>
             <div class={styles.verdict}>
-              <Switch
-                fallback={
-                  <span data-tone="neutral">
-                    <Icon name="add" size={14} />
-                    새로 저장
-                  </span>
-                }
-              >
+              <Switch>
                 <Match when={failed()}>{(status) => <Failure status={status()} />}</Match>
                 <Match when={row().category === "cancelled"}>
                   <StatusChip status="cancelled" />

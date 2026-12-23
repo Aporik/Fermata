@@ -53,6 +53,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
   const [asked, setAsked] = createSignal<string>();
   const [connecting, setConnecting] = createSignal(false);
   const chosen = () => chosenOf(props.found);
+  const marked = () => asked() ?? chosen();
   const change = () => {
     const id = asked();
     return id === undefined || id === chosen() ? undefined : id;
@@ -60,7 +61,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
   const model = (id: string | undefined) => props.found.models.find((model) => model.id === id);
   /** The model in use can lack the GPU it was chosen for, and a disabled radio takes no focus. */
   const landing = () => {
-    const id = asked() ?? chosen();
+    const id = marked();
     if (id === API || model(id)?.lacks === null) return id;
     return props.found.models.find((model) => model.lacks === null)?.id ?? API;
   };
@@ -86,7 +87,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     <SettingBox>
       <RadioGroup
         aria-label={props.label}
-        value={asked() ?? chosen()}
+        value={marked()}
         readOnly={props.models.busy()}
         onValueChange={(id) => setAsked(id ?? undefined)}
       >
@@ -97,7 +98,10 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
               id={model().id === landing() ? props.id : undefined}
               disabled={model().lacks !== null}
               // The old model works until the new one is here.
-              used={props.found.download ? model().installed : model().id === chosen()}
+              used={
+                model().id !== marked() &&
+                (props.found.download ? model().installed : model().id === chosen())
+              }
               name={
                 <>
                   {model().name}
@@ -120,7 +124,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
           <Choice
             value={API}
             id={landing() === API ? props.id : undefined}
-            used={chosen() === API}
+            used={chosen() === API && marked() !== API}
             name="API"
             note={
               <Show when={props.found.api} fallback="OpenAI 호환 서버">
@@ -144,7 +148,6 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
             <Question
               model={model(id())}
               installed={props.found.models.filter((model) => model.installed)}
-              connected={Boolean(props.found.api?.model)}
             />
             <Button size="sm" variant="outline" disabled={props.models.busy()} onClick={answer}>
               취소
@@ -175,6 +178,7 @@ function Choice(props: {
   value: string;
   id?: string;
   disabled?: boolean;
+  /** In use while another choice is marked. The mark says it otherwise. */
   used: boolean;
   name: JSX.Element;
   note: JSX.Element;
@@ -203,12 +207,10 @@ function Question(props: {
   model?: LanguageModel;
   /** What a new model replaces, once it is here. */
   installed: LanguageModel[];
-  /** The API has a connection that answered. */
-  connected: boolean;
 }) {
   const cost = () => {
     const model = props.model;
-    if (!model) return props.connected ? "이 PC 대신 API로 처리해요." : "연결할 주소가 필요해요.";
+    if (!model) return "이 PC 대신 API로 처리해요.";
     if (model.installed) return undefined;
     const size = modelSize(model.size);
     const replaced = props.installed.map(({ name }) => name).join(", ");

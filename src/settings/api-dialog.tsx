@@ -194,7 +194,6 @@ export function ApiDialog(props: {
         />
         <SuggestField
           label="모델"
-          placeholder="모델 이름"
           value={model()}
           suggestions={models()}
           error={errorAt("model")}

@@ -29,7 +29,7 @@ import styles from "./work-row.module.css";
 const places: Record<Fix, string> = {
   "setting-sign-in": "로그인",
   "setting-summary-model": "API 설정",
-  "setting-tool": "yt-dlp 확인",
+  "setting-tool": "다운로드 도구",
 };
 
 const go = (href: string) => {

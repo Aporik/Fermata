@@ -217,9 +217,7 @@ export function PlanView(props: {
       </Show>
       <div class={styles.workspace} data-result={props.result ? "" : undefined}>
         <aside>
-          <p class={styles.archive}>
-            미디어 {rows().length - props.plan.orphans.length}개 · {size()}
-          </p>
+          <p class={styles.size}>전체 {size()}</p>
           <For each={visibleFacets()}>
             {(facet) => (
               <button
@@ -325,7 +323,6 @@ export function PlanView(props: {
                 fallback={
                   <>
                     <h2 class={styles.clip}>{active().name}</h2>
-                    <span>{shown().length}</span>
                     <label class={styles.search}>
                       <Icon name="search" />
                       <input

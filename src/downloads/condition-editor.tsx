@@ -281,7 +281,7 @@ export function ConditionEditor(props: {
           뒤로
         </Button>
         <Button variant="primary" disabled={!valid() || saving()} onClick={() => void save()}>
-          {batch() ? "지금 저장" : rule ? "저장" : "추가"}
+          {batch() ? "지금 저장" : rule ? "저장" : "조건 추가"}
         </Button>
       </div>
     </div>

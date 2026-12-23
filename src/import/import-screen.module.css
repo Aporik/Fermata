@@ -87,7 +87,6 @@
 }
 .picker,
 .hero {
-  border: 1px solid var(--border);
   background: var(--raised);
   border-radius: var(--radius-panel);
 }
@@ -97,17 +96,13 @@
   padding: var(--space-64) var(--space-20);
   color: var(--fg-2);
 }
-.picker > span {
-  margin: auto;
-}
-.picker h2,
-.running h2 {
+.picker h2 {
   color: var(--fg);
   font-size: var(--text-xl);
   font-weight: 650;
 }
 .picker h2 {
-  margin: var(--space-20) 0 var(--space-8);
+  margin-bottom: var(--space-8);
 }
 .picker p {
   font-size: var(--text-sm);
@@ -190,7 +185,7 @@
   font-variant-numeric: tabular-nums;
 }
 .hero {
-  margin: var(--space-24) 0 var(--space-32);
+  margin-bottom: var(--space-32);
   padding: var(--space-24) var(--space-28);
 }
 .overall {
@@ -251,16 +246,14 @@
   color: var(--fg-3);
   margin-bottom: var(--space-14);
 }
-.history h3 {
+.history h2 {
+  margin-right: auto;
   font-size: var(--text-lg);
   color: var(--fg);
 }
-.history header > span:first-of-type {
-  margin-right: auto;
-}
 .record {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 22% 14% 22%;
+  grid-template-columns: minmax(0, 1fr) 24% 28%;
   align-items: center;
   gap: var(--space-12);
   padding: var(--space-14) var(--space-12);

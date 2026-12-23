@@ -10,7 +10,7 @@ import skeleton from "../ui/components/skeleton.module.css";
 import { Read } from "../ui/components/read";
 import styles from "./panes.module.css";
 import type { SettingsState } from "./state";
-import { deletion, describeTrash, type Trash } from "./trash";
+import { deletion, type Trash } from "./trash";
 
 /** The Archive's discarded files, with the one that goes first on top. */
 export function TrashPane(props: { state: SettingsState }) {
@@ -32,31 +32,23 @@ export function TrashPane(props: { state: SettingsState }) {
       {(found) => (
         <Show
           when={found().entries.length}
-          fallback={
-            <Empty icon="trash" title="휴지통이 비어 있어요">
-              삭제한 영상은 7일 동안 여기에 있어요.
-            </Empty>
-          }
+          fallback={<Empty icon="trash" title="휴지통이 비어 있어요" />}
         >
-          <SettingBox>
-            <SettingRow name={describeTrash(found())}>
-              <Button
-                size="sm"
-                icon="trash"
-                disabled={trash().running() !== undefined}
-                onClick={() => void trash().empty(found())}
-              >
-                휴지통 비우기
-              </Button>
-            </SettingRow>
-          </SettingBox>
-          <div class={styles.files}>
-            <SettingBox>
-              <For each={found().entries} keyed={(entry) => entry.path}>
-                {(entry) => <TrashRow trash={trash()} entry={entry()} />}
-              </For>
-            </SettingBox>
+          <div class={styles.tools}>
+            <Button
+              size="sm"
+              icon="trash"
+              disabled={trash().running() !== undefined}
+              onClick={() => void trash().empty(found())}
+            >
+              휴지통 비우기
+            </Button>
           </div>
+          <SettingBox>
+            <For each={found().entries} keyed={(entry) => entry.path}>
+              {(entry) => <TrashRow trash={trash()} entry={entry()} />}
+            </For>
+          </SettingBox>
         </Show>
       )}
     </Read>

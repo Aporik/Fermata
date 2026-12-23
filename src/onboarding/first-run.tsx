@@ -216,9 +216,7 @@ export function FirstRun(props: {
                           title="기존 아카이브 열기"
                           disabled={busy()}
                           onClick={() => void choose("open")}
-                        >
-                          archive.json이 있는 폴더를 고르세요.
-                        </Choice>
+                        />
                       </>
                     }
                   >
@@ -228,17 +226,13 @@ export function FirstRun(props: {
                         title="다시 연결"
                         disabled={busy()}
                         onClick={() => void reopen()}
-                      >
-                        같은 위치를 다시 확인해요.
-                      </Choice>
+                      />
                       <Choice
                         icon="folder"
                         title="다른 위치에서 열기"
                         disabled={busy()}
                         onClick={() => void choose("open")}
-                      >
-                        폴더를 옮겼다면 새 위치를 고르세요.
-                      </Choice>
+                      />
                       <Create />
                     </>
                   </Show>
@@ -290,7 +284,8 @@ function Choice(props: {
   title: string;
   disabled: boolean;
   onClick: () => void;
-  children: JSX.Element;
+  /** What the folder has to be. */
+  children?: JSX.Element;
 }) {
   return (
     <button type="button" class={styles.choice} disabled={props.disabled} onClick={props.onClick}>
@@ -299,7 +294,9 @@ function Choice(props: {
       </span>
       <span class={styles.text}>
         <strong>{props.title}</strong>
-        <span>{props.children}</span>
+        <Show when={props.children}>
+          <span>{props.children}</span>
+        </Show>
       </span>
     </button>
   );
