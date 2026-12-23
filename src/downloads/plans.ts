@@ -19,6 +19,8 @@ export interface PlansSource {
   /** Replaces a channel's rules, in order. */
   setRules(channel: ChannelId, rules: RuleInputDto[]): Promise<ChannelPlanDto>;
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
+  /** The name of the YouTube channel with this ID, absent when YouTube has none. Reads YouTube. */
+  channelName(id: string): Promise<string | undefined>;
   /** The public playlists of a linked YouTube channel as `[id, name]`. Reads YouTube. */
   channelPlaylists(source: SourceId): Promise<[string, string][]>;
   /** Starts the batches that have something to save. */
@@ -150,11 +152,6 @@ export function describeCondition(condition: ConditionDto) {
   );
   if (condition.words.length)
     parts.push(`제목에 ${condition.words.map((word) => `“${word}”`).join(" 또는 ")}`);
-  if (condition.sources && !playlists)
-    parts.push(
-      condition.sources.length === 1
-        ? condition.sources[0].id
-        : `채널 ${condition.sources.length}개`,
-    );
+  if (condition.sources && !playlists) parts.push(`채널 ${condition.sources.length}개`);
   return parts.join(" · ");
 }

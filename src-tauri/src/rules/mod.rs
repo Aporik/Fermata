@@ -175,7 +175,6 @@ pub struct BatchDto {
     id: BatchId,
     condition: ConditionDto,
     quality: QualityDto,
-    created: String,
     total: u32,
     done: u32,
     /// Ended or cancelled.
@@ -259,7 +258,6 @@ fn plan(library: &Library, channel: ChannelId) -> Result<ChannelPlanDto, String>
                     id: batch.id,
                     condition: (&batch.condition).into(),
                     quality: batch.quality.into(),
-                    created: batch.created.to_string(),
                     total: count(batch.items.len()),
                     done: progress.done,
                     failed: progress.failed,

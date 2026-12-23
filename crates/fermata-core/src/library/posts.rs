@@ -79,7 +79,6 @@ pub struct LibraryPost {
     pub video: Option<LibraryPostVideo>,
     pub repost: Option<LibraryPostRepost>,
     pub edited: bool,
-    pub revision_count: u32,
 }
 
 pub(super) struct FoundPosts {
@@ -200,7 +199,6 @@ fn library_post(
         video,
         repost,
         edited: !entry.history.is_empty(),
-        revision_count: u32::try_from(entry.history.len()).unwrap_or(u32::MAX),
     }
 }
 

@@ -433,6 +433,7 @@ const plans: PlansSource = {
   list: commands.downloadPlans,
   setRules: commands.setRules,
   preview: commands.previewCondition,
+  channelName: async (id) => (await commands.findYoutubeChannels(id))[0]?.name,
   channelPlaylists: commands.channelPlaylists,
   startBatches: commands.startBatches,
   stopBatch: commands.stopBatch,

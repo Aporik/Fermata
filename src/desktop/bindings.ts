@@ -325,7 +325,6 @@ export const commands = {
 	searchSongLines: (scope: SearchScope) => __TAURI_INVOKE<SongResults>("search_song_lines", { scope }),
 	/**  Every performance of the song `key`, or `null` when the Archive holds none. */
 	songPage: (key: string, offset: number) => __TAURI_INVOKE<{
-	key: string,
 	title: string,
 	artist: string | null,
 	/**  Seconds of the original recording, where the catalog knows it. */
@@ -657,7 +656,6 @@ export type BatchDto_Deserialize = {
 	id: BatchId,
 	condition: ConditionDto_Deserialize,
 	quality: QualityDto,
-	created: string,
 	total: number,
 	done: number,
 	/**  Ended or cancelled. */
@@ -670,7 +668,6 @@ export type BatchDto_Serialize = {
 	id: BatchId,
 	condition: ConditionDto_Serialize,
 	quality: QualityDto,
-	created: string,
 	total: number,
 	done: number,
 	/**  Ended or cancelled. */
@@ -890,9 +887,6 @@ export type ChannelSummary = {
 	subscribed: boolean,
 	/**  Names the profile image that the channel has, and changes with it. */
 	avatar: string | null,
-	/**  Without what the person hid, as `saved_count` is. */
-	itemCount: number,
-	savedCount: number,
 };
 
 /**
@@ -1522,12 +1516,9 @@ export type LibraryPlaylist = {
 	id: PlaylistId,
 	name: string,
 	source: SourceId,
-	publisher: string | null,
 	publisherChannel: ChannelId | null,
 	publisherName: string | null,
-	observed: string | null,
 	entryCount: number,
-	availableCount: number,
 	unavailableCount: number,
 	removedCount: number,
 	/**  First entry in the saved order that Fermata holds with a thumbnail or saved media. */
@@ -1549,7 +1540,6 @@ export type LibraryPost = {
 	video: LibraryPostVideo | null,
 	repost: LibraryPostRepost | null,
 	edited: boolean,
-	revisionCount: number,
 };
 
 export type LibraryPostPoll = {
@@ -1840,7 +1830,6 @@ export type PlaylistItemEntry = {
 	video: string,
 	title: string | null,
 	uploader: string | null,
-	uploaderChannel: ChannelId | null,
 	uploaderName: string | null,
 	availability: PlaylistAvailability,
 	item: LibraryItem | null,
@@ -1851,7 +1840,6 @@ export type PlaylistRemovedEntry = {
 	occurrence: number,
 	title: string | null,
 	uploader: string | null,
-	uploaderChannel: ChannelId | null,
 	uploaderName: string | null,
 	seen: string,
 	item: LibraryItem | null,
@@ -2113,7 +2101,7 @@ export type RunningWorkDto = {
 	importing: boolean,
 };
 
-export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; created: number; updated: number; skipped: number; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
+export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; created: number; updated: number } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
 /**
  *  The background added or changed items of the channel or read more of them, or its avatar
  *  changed.
@@ -2251,7 +2239,6 @@ export type SongLink_Serialize = {
 };
 
 export type SongPage = {
-	key: string,
 	title: string,
 	artist: string | null,
 	/**  Seconds of the original recording, where the catalog knows it. */

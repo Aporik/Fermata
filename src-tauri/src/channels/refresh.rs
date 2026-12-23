@@ -37,8 +37,6 @@ pub enum ScanEventDto {
         pages: u32,
         created: u32,
         updated: u32,
-        skipped: u32,
-        index_stale: bool,
     },
     Finished {
         continuing: bool,
@@ -64,8 +62,6 @@ impl ScanEventDto {
             pages,
             created: count(page.created),
             updated: count(page.updated),
-            skipped: count(page.skipped),
-            index_stale: page.index_stale,
         }
     }
 }
