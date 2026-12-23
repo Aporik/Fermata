@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::{Broadcast, Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 use crate::index::{Seen, SourceName};
+use crate::youtube::percent_decode;
 
 pub(super) fn following(tab: Tab) -> Option<Tab> {
     match tab {
@@ -40,10 +41,12 @@ pub(crate) fn name(response: &Value) -> Option<SourceName> {
     let handle = channel["vanityChannelUrl"]
         .as_str()
         .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
-        .filter(|s| s.starts_with('@') && s.len() > 1);
+        .filter(|s| s.starts_with('@') && s.len() > 1)
+        // YouTube percent-encodes a handle that is not ASCII.
+        .map(|handle| percent_decode(handle).unwrap_or_else(|| handle.to_owned()));
     (!name.is_empty()).then(|| SourceName {
         name: name.to_owned(),
-        handle: handle.map(str::to_owned),
+        handle,
     })
 }
 

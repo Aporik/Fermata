@@ -377,6 +377,14 @@ fn an_empty_page_with_a_continuation_is_not_the_end() {
 }
 
 #[test]
+fn a_plus_in_a_redirect_is_a_space() {
+    assert_eq!(
+        destination("https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2Fa+b%2Bc"),
+        Some("https://example.org/a b+c".into())
+    );
+}
+
+#[test]
 fn drops_links_that_are_not_web() {
     assert_eq!(destination("javascript:alert(1)"), None);
     assert_eq!(

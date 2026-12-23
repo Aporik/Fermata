@@ -17,6 +17,8 @@ fn normalizes_channel_routes_only() {
     }
     for (input, path) in [
         (" @creator ", "@creator"),
+        ("@별빛작업실", "@별빛작업실"),
+        ("@ほしのこうぼう", "@ほしのこうぼう"),
         ("https://m.youtube.com/@creator/shorts", "@creator"),
         ("http://www.youtube.com/c/Creator/featured", "c/Creator"),
         ("youtube.com/user/Creator/live", "user/Creator"),
