@@ -149,25 +149,25 @@ pub(crate) fn delete(
 ) -> Result<Vec<String>, String> {
     let shots = (lock(&library.workspace).screenshots()).map_err(|error| error.to_string())?;
     let owned: HashMap<_, _> = owners(&shots).collect();
-    let remove = |id: &str| -> Result<(), String> {
-        if let Some(file) = owned.get(id).map(|file| folder.join(file)) {
-            let there = match size(&file) {
-                Err(error) if error.kind() == ErrorKind::NotFound => false,
-                size => size.map_err(|error| error.to_string())?.is_some(),
-            };
-            if there {
-                recycle(&file)?;
-            }
+    let clear = |id: &str| -> Result<(), String> {
+        let Some(file) = owned.get(id).map(|file| folder.join(file)) else {
+            return Ok(());
+        };
+        match size(&file) {
+            Ok(Some(_)) => recycle(&file),
+            Ok(None) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
         }
-        (lock(&library.workspace).remove_screenshot(id)).map_err(|error| error.to_string())
     };
     let (gone, kept): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
-        let removed = remove(id);
-        if let Err(error) = &removed {
+        let cleared = clear(id);
+        if let Err(error) = &cleared {
             eprintln!("screenshots: {error}");
         }
-        removed.is_ok()
+        cleared.is_ok()
     });
+    (lock(&library.workspace).remove_screenshots(&gone)).map_err(|error| error.to_string())?;
     cache::forget(library, |key| {
         (key.strip_prefix(SMALL_KEY)).is_some_and(|rest| gone.iter().any(|id| rest.starts_with(id)))
     });
@@ -176,7 +176,7 @@ pub(crate) fn delete(
 
 /// The ID and the file of each of `shots`, newest first, that its file belongs to. A name that the
 /// person freed can name a later PNG, which then shows only its own moment.
-pub(crate) fn owners(shots: &[Screenshot]) -> impl Iterator<Item = (&str, &str)> {
+fn owners(shots: &[Screenshot]) -> impl Iterator<Item = (&str, &str)> {
     let mut names = HashSet::new();
     (shots.iter())
         .filter(move |shot| names.insert(shot.file.to_lowercase()))
@@ -208,14 +208,14 @@ struct Measured {
 /// Threads that open PNGs. A virus scanner can hold each one for 10 ms the first time.
 const READERS: usize = 8;
 
-/// The PNGs that `folder` holds of `shots`, which are IDs with file names. Only a PNG that is new
-/// or changed is opened, since the Workspace's cache keeps the sizes of the others.
+/// The PNGs that `folder` holds of `shots`, newest first, by the ID each belongs to. Only a PNG that
+/// is new or changed is opened, since the Workspace's cache keeps the sizes of the others.
 pub(crate) fn pictures(
     library: &Library,
     folder: &Path,
-    shots: &[(&str, &str)],
+    shots: &[Screenshot],
 ) -> HashMap<String, Picture> {
-    let mut held: HashMap<String, Metadata> = (fs::read_dir(folder).into_iter().flatten())
+    let held: HashMap<String, Metadata> = (fs::read_dir(folder).into_iter().flatten())
         .flatten()
         .filter_map(|entry| {
             let about = entry.metadata().ok().filter(Metadata::is_file)?;
@@ -229,9 +229,8 @@ pub(crate) fn pictures(
 
     let mut there = Vec::new();
     let mut unread = Vec::new();
-    for &(id, file) in shots {
-        let Some((taken, changed)) = held.remove(&file.to_lowercase()).as_ref().and_then(times)
-        else {
+    for (id, file) in owners(shots) {
+        let Some((taken, changed)) = held.get(&file.to_lowercase()).and_then(times) else {
             continue;
         };
         match known.get(id).filter(|known| known.changed == changed) {
@@ -416,7 +415,7 @@ mod tests {
             let shot = lock(&library.workspace).screenshots().unwrap().remove(0);
             let (jpeg, mime) = small(&library, &folder, &shot.id).unwrap();
             assert_eq!((jpeg_size(&jpeg), mime), (shown, "image/jpeg"));
-            let listed = [(shot.id.as_str(), shot.file.as_str())];
+            let listed = [shot.clone()];
             // The second read answers from the cache.
             for _ in 0..2 {
                 let Size { width, height } = pictures(&library, &folder, &listed)[&shot.id].size;
@@ -523,7 +522,7 @@ mod tests {
         )
         .unwrap();
         let shot = lock(&library.workspace).screenshots().unwrap().remove(0);
-        let listed = [(shot.id.as_str(), shot.file.as_str())];
+        let listed = [shot.clone()];
         let before = pictures(&library, &folder, &listed)[&shot.id];
         let replace = |bytes: &[u8], later: u64| {
             let path = folder.join(&shot.file);

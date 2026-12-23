@@ -115,8 +115,7 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
         .map(|item| item.id)
         .collect();
 
-    let own: Vec<_> = screenshots::owners(&taken).collect();
-    let pictures = screenshots::pictures(library, folder, &own);
+    let pictures = screenshots::pictures(library, folder, &taken);
     let screenshots = taken
         .into_iter()
         .map(|shot| {

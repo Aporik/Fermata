@@ -16,7 +16,7 @@ import { Notes, NotesSkeleton } from "./notes";
 import type { Narrow } from "./record-area";
 import styles from "./records-screen.module.css";
 import { Shots, ShotsSkeleton } from "./shots";
-import { channelsOf, clipsOf, narrow, notesOf, shotsOf, type Narrowing, type Saved } from "./view";
+import { channelsOf, clipsOf, narrow, notesOf, shotsOf, type Narrowing } from "./view";
 
 type RecordTab = "screenshots" | "clips" | "notes";
 const recordTabs: RecordTab[] = ["screenshots", "clips", "notes"];
@@ -110,17 +110,21 @@ function RecordsSkeleton(props: { tab: RecordTab }) {
 
 function Records(props: Sources & { found: RecordsDto }) {
   const items = createMemo(() => new Map(props.found.items.map((item) => [item.id, item])));
-  /** Items edited here, as saved. They keep their order until the screen reopens. */
-  const [saved, setSaved] = createSignal<Saved>(new Map());
-  const save = (item: ItemId, work: UserWorkDto) =>
-    setSaved((before) => new Map(before).set(item, work));
-  /** Screenshots deleted here. */
-  const [gone, setGone] = createSignal<ReadonlySet<string>>(new Set());
-  const shots = createMemo(() =>
-    shotsOf(props.found, items()).filter(({ shot }) => !gone().has(shot.id)),
-  );
-  const clips = createMemo(() => clipsOf(props.found, items(), saved()));
-  const notes = createMemo(() => notesOf(props.found, items(), saved()));
+  /** The records with what was edited here. Items keep their order until the screen reopens. */
+  const [records, setRecords] = createSignal<RecordsDto>(() => props.found);
+  const save = (item: ItemId, { notes, clips }: UserWorkDto) =>
+    setRecords((now) => ({
+      ...now,
+      work: now.work.map((one) => (one.item === item ? { ...one, notes, clips } : one)),
+    }));
+  const drop = (ids: string[]) =>
+    setRecords((now) => ({
+      ...now,
+      screenshots: now.screenshots.filter(({ id }) => !ids.includes(id)),
+    }));
+  const shots = createMemo(() => shotsOf(records(), items()));
+  const clips = createMemo(() => clipsOf(records(), items()));
+  const notes = createMemo(() => notesOf(records(), items()));
 
   // The search and the channel hold for every tab, so its count tells where to look.
   const [query, setQuery] = createKept("records query", "");
@@ -164,7 +168,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           total={shots().length}
           narrow={narrowing}
           organizer={props.organizer}
-          onDeleted={(ids) => setGone((before) => new Set([...before, ...ids]))}
+          onDeleted={drop}
         />
       </TabsPanel>
       <TabsPanel class={styles.panel} value="clips">

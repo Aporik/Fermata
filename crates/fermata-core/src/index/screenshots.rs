@@ -64,10 +64,13 @@ impl Workspace {
         Ok(found)
     }
 
-    /// Forgets the screenshot `id`. One already gone is not an error.
-    pub fn remove_screenshot(&mut self, id: &str) -> Result<()> {
-        self.db
-            .execute("DELETE FROM screenshots WHERE id = ?1", [id])?;
+    /// Forgets the screenshots `ids`, all or none. One already gone is not an error.
+    pub fn remove_screenshots(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM screenshots WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -142,7 +145,9 @@ mod tests {
         );
         assert_eq!(workspace.screenshot_file("1").unwrap(), None);
         for _ in 0..2 {
-            workspace.remove_screenshot(&found[1].id).unwrap();
+            workspace
+                .remove_screenshots(std::slice::from_ref(&found[1].id))
+                .unwrap();
             assert_eq!(workspace.screenshots().unwrap(), found[..1]);
         }
     }

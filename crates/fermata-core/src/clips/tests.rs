@@ -15,6 +15,10 @@ fn new_id<T: std::str::FromStr<Err: std::fmt::Debug>>() -> T {
     uuid::Uuid::new_v4().to_string().parse().unwrap()
 }
 
+fn clip_of(name: &str, version: VersionId, start: f64, end: f64) -> Clip {
+    Clip::new(name, version, start, end, Timestamp::now())
+}
+
 fn span(at: f64, broadcast: f64, length: f64) -> serde_json::Value {
     json!({ "at": at, "broadcast": broadcast, "length": length })
 }
@@ -94,7 +98,7 @@ fn a_bar_gives_each_piece_its_share_of_the_clip_and_skips_gaps() {
 fn a_clip_on_the_representative_keeps_its_seconds() {
     let version = new_id::<VersionId>();
     let item = item(&[(version, vec![span(0.0, 4.0, 50.0)])], version, &[]);
-    let clip = Clip::new("Song", version, 10.0, 20.0, Timestamp::now());
+    let clip = clip_of("Song", version, 10.0, 20.0);
     assert_eq!(place(&item, &clip, |_| None), placed(version, 10.0, 20.0));
 }
 
@@ -110,7 +114,7 @@ fn a_clip_follows_the_maps_to_a_new_representative() {
         new,
         &[],
     );
-    let clip = Clip::new("Song", old, 10.0, 20.0, Timestamp::now());
+    let clip = clip_of("Song", old, 10.0, 20.0);
     assert_eq!(place(&item, &clip, |_| None), placed(new, 8.0, 18.0));
 }
 
@@ -125,7 +129,7 @@ fn where_the_representative_lacks_the_range_the_clip_plays_on_its_own_version() 
         new,
         &[],
     );
-    let clip = Clip::new("Song", old, 15.0, 18.0, Timestamp::now());
+    let clip = clip_of("Song", old, 15.0, 18.0);
     assert_eq!(place(&item, &clip, |_| None), placed(old, 15.0, 18.0));
     // Nor does a representative play past its end.
     let whole = || vec![span(0.0, 0.0, 100.0)];
@@ -142,7 +146,7 @@ fn a_clip_whose_version_left_the_item_follows_the_map_it_kept() {
         kept,
         &[(gone, vec![span(0.0, 30.0, 20.0)])],
     );
-    let clip = Clip::new("Song", gone, 5.0, 8.0, Timestamp::now());
+    let clip = clip_of("Song", gone, 5.0, 8.0);
     assert_eq!(place(&item, &clip, |_| None), placed(kept, 35.0, 38.0));
 }
 
@@ -150,7 +154,7 @@ fn a_clip_whose_version_left_the_item_follows_the_map_it_kept() {
 fn a_clip_that_no_version_holds_plays_on_the_representative_at_its_own_seconds() {
     let (forgotten, kept) = (new_id::<VersionId>(), new_id::<VersionId>());
     let item = item(&[(kept, vec![span(0.0, 0.0, 10.0)])], kept, &[]);
-    let clip = Clip::new("Song", forgotten, 15.0, 18.0, Timestamp::now());
+    let clip = clip_of("Song", forgotten, 15.0, 18.0);
     assert_eq!(place(&item, &clip, |_| None), placed(kept, 15.0, 18.0));
 }
 
@@ -165,7 +169,7 @@ fn a_clip_across_a_cut_in_the_representative_plays_on_a_version_that_holds_it_wh
         vod,
         &[],
     );
-    let clip = Clip::new("Song", recording, 9.0, 14.0, Timestamp::now());
+    let clip = clip_of("Song", recording, 9.0, 14.0);
     assert_eq!(place(&item, &clip, |_| None), placed(recording, 9.0, 14.0));
 }
 

@@ -38,6 +38,9 @@ const ratioOf = ({ shot: { picture } }: Shot) => (picture ? picture.width / pict
 /** How tall rows are before they are stretched, taller in a wide window. */
 const rowHeight = (width: number) => Math.min(Math.max(width / 5.4, 180), 260);
 
+/** How many files a toast names. */
+const NAMED = 5;
+
 const keyOf = (shot: Shot) => shot.shot.id;
 const momentOf = ({ shot }: Shot) => formatClock(shot.seconds ?? 0);
 const nameOf = (shot: Shot) => `${shot.title} ${momentOf(shot)}`;
@@ -109,11 +112,10 @@ export function Shots(props: {
       if (gone.length) onGone?.();
       props.onDeleted(gone);
       if (!kept.size) return true;
+      const files = shots.filter((shot) => kept.has(keyOf(shot))).map(({ shot }) => shot.file);
+      const more = files.length - NAMED;
       toast.error("휴지통으로 옮기지 못한 스크린샷이 있어요.", {
-        description: shots
-          .filter((shot) => kept.has(keyOf(shot)))
-          .map(({ shot }) => shot.file)
-          .join(", "),
+        description: files.slice(0, NAMED).join(", ") + (more > 0 ? ` 외 ${more}개` : ""),
       });
     } catch (error) {
       fail(error, "스크린샷을 삭제하지 못했어요.");
@@ -121,11 +123,17 @@ export function Shots(props: {
     return false;
   }
 
-  /** Goes on with the next picture, or closes after the last one. */
-  function removeViewed(shot: Shot) {
-    const next = pictures()[index() + 1] ?? pictures()[index() - 1];
-    return remove([shot], () => (next ? turn(next) : setOpen(false)));
-  }
+  /**
+   * Goes on with the next picture, or closes after the last one, unless the person left this one
+   * before it was gone.
+   */
+  const removeViewed = (shot: Shot) =>
+    remove([shot], () => {
+      if (!open() || viewed() !== keyOf(shot)) return;
+      const next = pictures()[index() + 1] ?? pictures()[index() - 1];
+      if (next) turn(next);
+      else setOpen(false);
+    });
 
   return (
     <>
