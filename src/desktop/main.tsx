@@ -290,6 +290,7 @@ const archive: ArchiveSource = {
 };
 
 const downloads: DownloadsSource = {
+  itemResults: commands.itemResults,
   singingInputs: commands.singingInputs,
   analyzeSinging: async (item, version) => {
     await commands.analyzeSinging(item, version);
@@ -305,7 +306,6 @@ const downloads: DownloadsSource = {
   setAutomaticDetection: async (on) => {
     await commands.setAutomaticDetection(on);
   },
-  transcriptGenerated: commands.transcriptGenerated,
   transcribe: async (item) => {
     await commands.transcribe(item);
   },

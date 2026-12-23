@@ -290,7 +290,7 @@ function Found(props: { library: LibrarySource; text: string }) {
   };
   const results = createMemo(() =>
     props.library.search({
-      scope: { text: props.text, channel: null, sort: "relevance", limit: 200 },
+      scope: { text: props.text, channel: null, sort: "newest", limit: 200 },
       filter: "saved",
       kind: null,
       tag: null,

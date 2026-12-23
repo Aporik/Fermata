@@ -1,21 +1,21 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, onCleanup, Show, useContext } from "solid-js";
+import { createMemo, createSignal, onCleanup, Show, useContext } from "solid-js";
 import { offersChat, SaveMenuItems } from "../downloads/save-menu";
-import { SingingMenuItem, type Request } from "../downloads/singing";
+import { singingInput, SingingMenuItem, type Request } from "../downloads/singing";
 import { itemStep } from "../downloads/step";
-import { TranscriptMenuItem } from "../downloads/transcripts";
+import { TranscriptMenuItem, Transcripts } from "../downloads/transcripts";
 import { isOpen } from "../live/describe";
 import { SaveToCollectionSub } from "../organize/menu-items";
 import { fail, useOrganizer } from "../organize/organizer";
 import { MultiviewMenuItem } from "../player/multiview/menu-item";
 import { IconButton } from "../ui/components/button";
-import { MenuItem, MenuSeparator } from "../ui/components/menu";
+import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { Videos, type Video } from "./video-actions";
 
 /**
- * The menu of a video, the same wherever it is listed: getting it, its data, opening it elsewhere,
- * then the lists it is in, where the `children` take it out of the one that shows it, and deleting
- * its files.
+ * The menu of a video, the same wherever it is listed: getting it, then its data and opening it
+ * elsewhere, then the lists it is in, where the `children` take it out of the one that shows it,
+ * and last deleting its files. What a person rarely needs is one level down.
  */
 export function VideoMenuItems(props: {
   video: Video;
@@ -23,8 +23,8 @@ export function VideoMenuItems(props: {
   withoutPlaylists?: boolean;
   /** The version singing is analyzed on, in place of the representative. */
   version?: Request["version"];
-  /** More of the video's own data. */
-  data?: JSX.Element;
+  /** What only this screen does with the video, after its analyses. */
+  own?: JSX.Element;
   children?: JSX.Element;
 }) {
   const videos = useContext(Videos);
@@ -36,12 +36,29 @@ export function VideoMenuItems(props: {
     (props.video.youtube !== null &&
       !props.video.airing &&
       !isOpen(videos.live.recording(props.video.id)));
+  const source = useContext(Transcripts);
+  // The menu mounts its items when it opens, so these read only then.
+  const results = createMemo(() => source?.itemResults(props.video.id));
+  const inputs = createMemo(() => source?.singingInputs(props.video.id));
   const open = () =>
     void videos.open(props.video.id).catch((error) => fail(error, "열지 못했어요."));
   const reveal = () =>
     void videos.reveal(props.video.id).catch((error) => fail(error, "폴더를 열지 못했어요."));
   const browse = (video: string) =>
     void videos.browse(video).catch((error) => fail(error, "YouTube를 열지 못했어요."));
+  const singing = () => (
+    <SingingMenuItem
+      item={props.video.id}
+      title={props.video.title}
+      version={props.version}
+      analyzed={!!singingInput(inputs() ?? [], props.version)?.result}
+    />
+  );
+  const folder = () => (
+    <MenuItem icon="folder" onSelect={reveal}>
+      폴더 열기
+    </MenuItem>
+  );
   return (
     <>
       <Show when={saved()}>
@@ -51,35 +68,36 @@ export function VideoMenuItems(props: {
         <SaveToCollectionSub organizer={organizer} items={[props.video.id]} />
       </Show>
       <Show when={props.video.youtube !== null}>
-        <SaveItems video={props.video} />
+        <SaveItems video={props.video} chatSaved={results()?.chat} />
       </Show>
       <Show when={saved() || !props.withoutPlaylists || props.video.youtube !== null}>
         <MenuSeparator />
       </Show>
       <Show when={analyzable()}>
-        <SingingMenuItem item={props.video.id} title={props.video.title} version={props.version} />
-        <Show when={saved()}>
-          <TranscriptMenuItem item={props.video.id} />
+        <Show when={saved()} fallback={singing()}>
+          <MenuSub icon="analysis" label="분석">
+            {singing()}
+            <TranscriptMenuItem item={props.video.id} generated={results()?.transcript} />
+          </MenuSub>
         </Show>
       </Show>
-      {props.data}
-      <Show when={analyzable() || "data" in props}>
-        <MenuSeparator />
-      </Show>
-      <Show when={saved()}>
-        <MenuItem icon="play" onSelect={open}>
-          기본 플레이어로 열기
-        </MenuItem>
-      </Show>
-      <MenuItem icon="folder" onSelect={reveal}>
-        폴더 열기
-      </MenuItem>
-      <Show when={props.video.youtube}>
-        {(video) => (
-          <MenuItem icon="youtube" onSelect={() => browse(video())}>
-            YouTube에서 열기
-          </MenuItem>
-        )}
+      {props.own}
+      <Show when={saved() || props.video.youtube !== null} fallback={folder()}>
+        <MenuSub icon="external" label="다른 곳에서 열기">
+          <Show when={saved()}>
+            <MenuItem icon="play" onSelect={open}>
+              기본 플레이어로 열기
+            </MenuItem>
+          </Show>
+          {folder()}
+          <Show when={props.video.youtube}>
+            {(video) => (
+              <MenuItem icon="youtube" onSelect={() => browse(video())}>
+                YouTube에서 열기
+              </MenuItem>
+            )}
+          </Show>
+        </MenuSub>
       </Show>
       <MenuSeparator />
       <MenuItem
@@ -90,6 +108,7 @@ export function VideoMenuItems(props: {
       </MenuItem>
       {props.children}
       <Show when={saved()}>
+        <MenuSeparator />
         <MenuItem icon="trash" danger onSelect={() => void videos.deletion.ask([props.video])}>
           삭제
         </MenuItem>
@@ -99,7 +118,7 @@ export function VideoMenuItems(props: {
 }
 
 /** Saves a YouTube video, or stops the step that saves it now, as its badge shows it. */
-function SaveItems(props: { video: Video }) {
+function SaveItems(props: { video: Video; chatSaved: boolean | undefined }) {
   const { downloads, live } = useContext(Videos);
   const item = () => props.video.id;
   const step = () => itemStep(downloads, live, item());
@@ -113,10 +132,13 @@ function SaveItems(props: { video: Video }) {
       fallback={
         <SaveMenuItems
           status={job()}
+          saved={props.video.media !== "metadataOnly"}
           chat={offersChat(props.video.broadcast, job())}
+          chatSaved={props.chatSaved}
           promoting={promoting() && step()?.status !== "queued"}
           onSave={(quality) => downloads.save(item(), quality)}
           onSaveChat={() => downloads.saveChat(item())}
+          cancelLabel={download() ? "다운로드 취소" : "채팅 저장 취소"}
           onCancel={() => (download() ? downloads.cancel(item()) : downloads.cancelChat(item()))}
         />
       }

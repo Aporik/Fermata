@@ -374,7 +374,7 @@ function QueueList(props: { state: Queue }) {
               onOpen={props.state.failed.includes(index) ? undefined : () => playPlace(place())}
               menu={
                 props.state.entries[index].songs.length > 0
-                  ? () => <SongPageItems songs={props.state.entries[index].songs} />
+                  ? () => <SongPageItems flat songs={props.state.entries[index].songs} />
                   : undefined
               }
             />

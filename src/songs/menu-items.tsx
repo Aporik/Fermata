@@ -1,29 +1,34 @@
 import { For, Show } from "solid-js";
 import type { Song } from "../desktop/bindings";
-import { MenuItem } from "../ui/components/menu";
+import { MenuItem, MenuSub } from "../ui/components/menu";
 import { songHref } from "./href";
 
-/** Opens the page of each distinct song, naming the song when a line has several. */
-export function SongPageItems(props: { songs: Song[] }) {
-  const distinct = () =>
-    props.songs.filter(
-      (song, index) => props.songs.findIndex((other) => other.key === song.key) === index,
-    );
-  return (
-    <Show when={distinct().length > 1} fallback={<PageItem song={distinct()[0]} />}>
-      <For each={distinct()}>{(song) => <PageItem song={song} named />}</For>
-    </Show>
-  );
-}
+const distinct = (songs: Song[]) =>
+  songs.filter((song, index) => songs.findIndex((other) => other.key === song.key) === index);
 
-function PageItem(props: { song: Song | undefined; named?: boolean }) {
-  return (
-    <Show when={props.song}>
+/** Opens the song's page. The songs of a medley share one submenu, unless `flat`. */
+export function SongPageItems(props: {
+  songs: Song[];
+  /** For a menu with nothing else in it. */
+  flat?: boolean;
+}) {
+  const songs = () => distinct(props.songs);
+  const items = (name: (title: string) => string) => (
+    <For each={songs()}>
       {(song) => (
-        <MenuItem icon="music" onSelect={() => (location.hash = songHref(song().key))}>
-          {props.named ? `${song().title} 곡 페이지` : "곡 페이지 보기"}
+        <MenuItem icon="music" onSelect={() => (location.hash = songHref(song.key))}>
+          {name(song.title)}
         </MenuItem>
       )}
+    </For>
+  );
+  return (
+    <Show when={songs().length > 1} fallback={items(() => "곡 페이지 보기")}>
+      <Show when={!props.flat} fallback={items((title) => `${title} 곡 페이지`)}>
+        <MenuSub icon="music" label="곡 페이지 보기">
+          {items((title) => title)}
+        </MenuSub>
+      </Show>
     </Show>
   );
 }

@@ -114,6 +114,11 @@ export function downloadsFixture(
   const transcripts = new Map<ItemId, { job: TranscriptJob; start: number | null }>();
   const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
+    itemResults: async (item) => ({
+      // Every other item, so that both names show.
+      chat: Number(item) % 2 === 1,
+      transcript: transcripts.get(item)?.job.stage.state === "done",
+    }),
     singingInputs: async (item) => [
       {
         version: null,
@@ -149,7 +154,6 @@ export function downloadsFixture(
     setAutomaticDetection: async (on) => {
       automatic = on;
     },
-    transcriptGenerated: async (item) => transcripts.get(item)?.job.stage.state === "done",
     transcribe: async (item) => {
       const job: TranscriptJob = { item, stage: { state: "queued" } };
       transcripts.set(item, { job, start: Date.now() });

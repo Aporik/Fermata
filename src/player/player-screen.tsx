@@ -965,7 +965,7 @@ export function PlayerScreen(props: {
                         video={playableVideo(props.item, resaved() ?? playable())}
                         withoutPlaylists
                         version={alone()?.version ?? versionAt(position()) ?? null}
-                        data={
+                        own={
                           <EarlierDetailsItem
                             source={props.source}
                             item={props.item}

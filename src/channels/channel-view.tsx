@@ -162,7 +162,6 @@ export function ChannelView(props: {
               <MenuItem icon="link" onSelect={() => setDialog("link")}>
                 YouTube 소스 연결
               </MenuItem>
-              <MenuSeparator />
               <MenuItem
                 icon="settings"
                 onSelect={() => settings.open(toControl("setting-automation"))}
@@ -170,7 +169,8 @@ export function ChannelView(props: {
                 자동 갱신 설정
               </MenuItem>
               <Show when={linked() && props.channel.subscribed}>
-                <MenuItem icon="close" onSelect={() => void remove()}>
+                <MenuSeparator />
+                <MenuItem icon="close" danger onSelect={() => void remove()}>
                   채널 등록 해제
                 </MenuItem>
               </Show>

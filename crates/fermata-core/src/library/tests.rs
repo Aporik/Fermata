@@ -124,21 +124,21 @@ fn finds_titles_across_local_and_youtube_items_ignoring_case() {
     assert_eq!(
         found,
         [
-            ("piano take 2", "Local Files", false),
             ("Piano Practice", "달빛 작업실", true),
+            ("piano take 2", "Local Files", false),
         ]
     );
 }
 
 #[test]
-fn channel_names_match_after_titles_and_list_items_newest_first() {
+fn title_and_channel_matches_mix_newest_first() {
     let fixture = library();
     assert_eq!(
         fixture.titles("달빛", LibraryFilter::All),
         [
-            "달빛 아래 산책",
             "Piano Practice",
             "Rehearsal",
+            "달빛 아래 산책",
             "겨울밤 라이브"
         ]
     );
@@ -163,11 +163,11 @@ fn filters_by_representative_version_and_counts_every_filter() {
     let fixture = library();
     assert_eq!(
         fixture.titles("", LibraryFilter::Saved),
-        ["piano take 2", "Rehearsal", "겨울밤 라이브"]
+        ["Rehearsal", "piano take 2", "겨울밤 라이브"]
     );
     assert_eq!(
         fixture.titles("", LibraryFilter::MetadataOnly),
-        ["달빛 아래 산책", "Piano Practice"]
+        ["Piano Practice", "달빛 아래 산책"]
     );
 
     let results = fixture.search("", LibraryFilter::Saved);
@@ -175,8 +175,8 @@ fn filters_by_representative_version_and_counts_every_filter() {
     assert_eq!(
         media,
         [
-            MediaState::Saved,
             MediaState::FileMissing,
+            MediaState::Saved,
             MediaState::Saved
         ]
     );
@@ -341,10 +341,10 @@ fn tags_match_like_channel_names_and_notes_never_match() {
         fixture.titles("からおけ", LibraryFilter::All),
         ["Piano Practice"]
     );
-    // Title matches come first.
+    // A tag match goes by its date among the title matches.
     assert_eq!(
         fixture.titles("piano", LibraryFilter::All),
-        ["piano take 2", "Piano Practice", "Rehearsal"]
+        ["Piano Practice", "Rehearsal", "piano take 2"]
     );
     assert_eq!(
         fixture.titles("morning 달빛", LibraryFilter::All),
@@ -736,7 +736,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
                 0,
                 Entry {
                     video: "untracked01".into(),
-                    title: Some("カラオケ 練習".into()),
+                    title: Some("カラオケ 練習 모음".into()),
                     uploader: None,
                     availability: Availability::Available,
                 },
@@ -837,8 +837,13 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     assert_eq!(by_entry.playlists[0].name, "Acoustic Sessions");
     assert_eq!(
         by_entry.playlists[0].matched_entry.as_deref(),
-        Some("カラオケ 練習")
+        Some("カラオケ 練習 모음")
     );
+
+    // One matches by an entry and the other by name, and they list by name either way.
+    let both = search(&workspace, &LibraryQuery::new("모음")).unwrap();
+    let names: Vec<_> = both.playlists.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Acoustic Sessions", "겨울 선곡 모음"]);
 
     let by_removed = search(&workspace, &LibraryQuery::new("초기")).unwrap();
     assert_eq!(by_removed.playlist_count, 1);

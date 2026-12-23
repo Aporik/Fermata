@@ -130,6 +130,7 @@ export const commands = {
 	earlierItemDetails: (item: ItemId) => __TAURI_INVOKE<EarlierDetails[]>("earlier_item_details", { item }),
 	/**  The names of the channels of a collaboration besides the item's own, from the item's saved `info.json`. */
 	itemCollaborators: (item: ItemId) => __TAURI_INVOKE<string[]>("item_collaborators", { item }),
+	itemResults: (item: ItemId) => __TAURI_INVOKE<ItemResults>("item_results", { item }),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,
@@ -257,8 +258,6 @@ export const commands = {
 	watchModes: () => __TAURI_INVOKE<WatchModes>("watch_modes"),
 	setCaptionMode: (mode: CaptionMode) => __TAURI_INVOKE<null>("set_caption_mode", { mode }),
 	setChatMode: (mode: ChatMode) => __TAURI_INVOKE<null>("set_chat_mode", { mode }),
-	/**  Whether the item has a transcript from a successful run, for `다시 생성`. */
-	transcriptGenerated: (item: ItemId) => __TAURI_INVOKE<boolean>("transcript_generated", { item }),
 	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
 	transcribe: (item: ItemId) => __TAURI_INVOKE<null>("transcribe", { item }),
 	/**  Waiting and running runs in the order they run, then the last ended ones. */
@@ -1401,6 +1400,14 @@ export type ItemRecordsDto = {
 	clips: Clip[],
 };
 
+/**  What an item already has, so its menu says which of its actions would run again. */
+export type ItemResults = {
+	/**  A chat file, from a recording, a save or an import. */
+	chat: boolean,
+	/**  A transcript from a successful run. */
+	transcript: boolean,
+};
+
 export type KeptPicture = {
 	/**  As a message names it. */
 	id: string,
@@ -1567,11 +1574,7 @@ export type LibraryQuery = {
 };
 
 export type LibraryResults = {
-	/**
-	 *  By relevance, items whose titles match come first, then items matched through their channel
-	 *  name or tags, then through a song line. Each group lists channels by name and items newest
-	 *  first.
-	 */
+	/**  Items that match by title, channel name, tag or song line, by date. */
 	items: LibraryItem[],
 	/**  The first matching song line of each of `items` that only a line matched. */
 	lines: { [key in ItemId]: SungLine },
@@ -1579,16 +1582,13 @@ export type LibraryResults = {
 	itemChannels: ChannelId[],
 	/**  Matches of the text under each filter, before the limit. */
 	counts: LibraryCounts,
-	/**
-	 *  By relevance, posts whose body or attachments match come first, then channel-name matches,
-	 *  newest first.
-	 */
+	/**  Posts that match by body, attachments or channel name, by date. */
 	posts: LibraryPost[],
 	/**  Total matching posts, before the limit. */
 	postCount: number,
 	/**  The channels of every post that matches when the scope names no channel. */
 	postChannels: ChannelId[],
-	/**  Followed playlists whose names match come first, then publisher and entry matches. */
+	/**  Followed playlists that match by name, publisher or entry, by name. */
 	playlists: LibraryPlaylist[],
 	/**  Total matching followed playlists, before the limit. */
 	playlistCount: number,
@@ -2120,11 +2120,8 @@ export type SearchScope = {
 	limit: number,
 };
 
-/**
- *  Followed playlists always list by relevance. Song lines and transcripts have no relevance, so
- *  it lists them newest first.
- */
-export type SearchSort = "relevance" | "newest" | "oldest";
+/**  By date. Followed playlists have none, so they always list by name. */
+export type SearchSort = "newest" | "oldest";
 
 /**  Broadcast seconds. */
 export type SegmentDto = {
