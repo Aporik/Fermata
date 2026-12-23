@@ -147,6 +147,8 @@ function Importer(props: ImportProps) {
       const preview = scanPreview(scanning);
       try {
         const plan = await props.source.plan(paths, (found) => preview.found(found));
+        // The plan can name a channel that is newer than this screen.
+        await refresh(library);
         setStage({ kind: "review", plan });
       } catch (error) {
         setStage(previous);

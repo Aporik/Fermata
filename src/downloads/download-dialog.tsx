@@ -158,7 +158,7 @@ export function DownloadDialog(props: {
                                   </Show>
                                   <button
                                     type="button"
-                                    class={styles.summary}
+                                    class={[styles.summary, styles.edit]}
                                     aria-label={`${describeCondition(rule().condition)} 편집`}
                                     onClick={edit}
                                   >
