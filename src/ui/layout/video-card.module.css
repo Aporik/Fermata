@@ -92,6 +92,9 @@
 .title {
   font-weight: 500;
   line-height: 1.45;
+  /* The clamp cuts at a line break, so text without spaces has to fill the last line. */
+  word-break: normal;
+  line-break: loose;
 
   /* The field for a new title reaches past the text. */
   &:has(> input) {

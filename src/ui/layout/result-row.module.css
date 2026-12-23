@@ -35,6 +35,8 @@
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  word-break: normal;
+  line-break: loose;
 }
 
 .target {

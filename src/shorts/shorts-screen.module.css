@@ -112,6 +112,8 @@
     overflow: hidden;
     line-height: 1.45;
     text-align: start;
+    word-break: normal;
+    line-break: loose;
   }
 }
 
