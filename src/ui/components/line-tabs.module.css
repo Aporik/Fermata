@@ -20,10 +20,6 @@
     font-weight: 600;
     color: var(--fg);
   }
-
-  &:focus-visible {
-    border-radius: var(--radius-sm);
-  }
 }
 
 .line {

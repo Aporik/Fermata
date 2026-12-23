@@ -37,7 +37,6 @@
   gap: var(--space-6);
   min-width: 0;
   scroll-margin-top: var(--space-16);
-  outline: none;
 
   > header {
     align-items: center;

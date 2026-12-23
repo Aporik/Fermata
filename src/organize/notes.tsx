@@ -1,6 +1,6 @@
 import { Textarea } from "@ui-sdk/solid/textarea";
 import { createSignal, flush, For, onSettled, Show } from "solid-js";
-import { Button, IconButton } from "../ui/components/button";
+import { Button } from "../ui/components/button";
 import { Tooltip } from "../ui/components/tooltip";
 import { formatClock } from "../ui/format";
 import { SidePanelActions } from "../ui/layout/side-panel";
@@ -66,9 +66,18 @@ export function Notes(props: {
       <Show
         when={writing() || !props.text}
         fallback={
-          // Writing also starts from the keyboard, with the edit button.
           <div
             class={styles.text}
+            role="group"
+            aria-label="메모"
+            aria-keyshortcuts="Enter"
+            tabindex="0"
+            onKeyDown={(event) => {
+              // A focused time keeps the key.
+              if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+              event.preventDefault();
+              write(props.text.length);
+            }}
             onClick={(event) => {
               if (!(event.target as Element).closest("button") && getSelection()?.isCollapsed)
                 write(props.text.length);
@@ -104,14 +113,6 @@ export function Notes(props: {
         />
       </Show>
       <SidePanelActions>
-        <Show when={!writing() && props.text}>
-          <IconButton
-            icon="edit"
-            label="메모 편집"
-            variant="glass"
-            onClick={() => write(props.text.length)}
-          />
-        </Show>
         <Tooltip
           label="재생 위치 넣기"
           keys="Ctrl ;"

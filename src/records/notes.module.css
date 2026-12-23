@@ -43,7 +43,8 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--lines);
-  margin-inline: var(--space-14);
+  margin-inline: var(--space-12);
+  padding-inline: var(--space-2);
   font-size: var(--text-control);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -53,6 +54,10 @@
   & button {
     position: relative;
     z-index: 1;
+    /* The text cuts what reaches past it, so the focus mark lies in this space. */
+    margin-inline: calc(-1 * var(--space-2));
+    padding-inline: var(--space-2);
+    outline-offset: -2px;
 
     .card[data-selecting] & {
       z-index: auto;
@@ -71,11 +76,6 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-
-  &:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
 }
 
 .source {
@@ -162,7 +162,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
-  outline: none;
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 .footer {

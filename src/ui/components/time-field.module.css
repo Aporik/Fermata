@@ -26,6 +26,11 @@
   box-shadow: inset 0 0 0 1px var(--border);
   user-select: text;
 
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px var(--fg-3);
+  }
+
   &[aria-invalid] {
     box-shadow: inset 0 0 0 1px var(--tone);
   }

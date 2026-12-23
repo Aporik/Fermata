@@ -101,6 +101,11 @@
     vertical-align: top;
   }
 
+  /* The rest of the row below the title, so the focus brings all of its mark into view. */
+  > :is(a, button, [tabindex]) {
+    scroll-margin-bottom: var(--space-48);
+  }
+
   > :is(a, button, [tabindex])::after {
     content: "";
     position: absolute;

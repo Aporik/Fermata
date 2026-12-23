@@ -14,7 +14,9 @@
     border-radius: 0;
   }
 
-  &[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) {
+  &[data-idle]:not(
+      :has(.controls:hover, :is([data-keyboard] :focus-visible), [aria-expanded="true"])
+    ) {
     cursor: none;
   }
 }
@@ -187,7 +189,10 @@
     }
   }
 
-  .player[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) & {
+  .player[data-idle]:not(
+      :has(.controls:hover, :is([data-keyboard] :focus-visible), [aria-expanded="true"])
+    )
+    & {
     bottom: 6%;
   }
 }
@@ -207,7 +212,10 @@
   padding: 0 var(--space-12) var(--space-12);
   transition: opacity var(--dur-base);
 
-  .player[data-idle]:not(:has(.controls:hover, :focus-visible, [aria-expanded="true"])) & {
+  .player[data-idle]:not(
+      :has(.controls:hover, :is([data-keyboard] :focus-visible), [aria-expanded="true"])
+    )
+    & {
     opacity: 0;
   }
 }

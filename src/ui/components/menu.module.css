@@ -29,7 +29,7 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  outline: none;
+  outline-offset: -2px;
 
   > [data-icon] {
     color: var(--fg-2);
@@ -91,7 +91,7 @@
   margin-inline-end: -4px;
   border-radius: 50%;
   cursor: pointer;
-  outline: none;
+  outline-offset: -2px;
 
   &[data-highlighted] {
     color: var(--fg);

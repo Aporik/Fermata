@@ -28,11 +28,14 @@
   padding-block: var(--space-16);
   padding-inline: max(20px, (100cqi - (100cqh - 220px) * 16 / 9) / 2);
 
-  /* Its scrollbar sits in the gap, so the player keeps the full width of the column. */
+  /*
+   * Its scrollbar sits in the gap, so the player keeps the full width of the column. The space at
+   * the start leaves room for a focus mark.
+   */
   .layout[data-panel] > & {
     scrollbar-gutter: stable;
-    margin-right: -16px;
-    padding-inline: 0 var(--space-4);
+    margin-inline: -4px -16px;
+    padding-inline: var(--space-4);
   }
 }
 
