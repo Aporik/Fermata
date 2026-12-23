@@ -611,6 +611,19 @@ fn a_scan_names_its_source_and_one_without_metadata_keeps_the_name() {
     assert_eq!(known(&f), None);
     for (name, handle, stored) in [
         ("Creator", "@creator", called("Creator", Some("@creator"))),
+        (
+            "Creator",
+            "@%EB%B3%84%EB%B9%9B%EC%9E%91%EC%97%85%EC%8B%A4",
+            called("Creator", Some("@별빛작업실")),
+        ),
+        (
+            "Creator",
+            "@%E3%81%BB%E3%81%97%E3%81%AE%E3%81%93%E3%81%86%E3%81%BC%E3%81%86",
+            called("Creator", Some("@ほしのこうぼう")),
+        ),
+        ("Creator", "@star%2", called("Creator", Some("@star%2"))),
+        ("Creator", "@star%+1", called("Creator", Some("@star%+1"))),
+        ("Creator", "@star%FF", called("Creator", Some("@star%FF"))),
         (" Renamed ", "channel/UC-example", called("Renamed", None)),
         (" ", "@creator", called("Renamed", None)),
     ] {

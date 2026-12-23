@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::catalog::browse::ago;
+use super::percent_decode;
 use crate::archive::{Published, TimeUnit};
 
 pub mod collect;
@@ -305,7 +306,7 @@ fn run(value: &Value) -> Run {
             .then(|| {
                 string("/commandMetadata/webCommandMetadata/url")
                     .and_then(|url| url.strip_prefix("/hashtag/"))
-                    .and_then(|tag| percent_decode(&tag.replace('+', "%2B")))
+                    .and_then(percent_decode)
                     .or_else(|| text.strip_prefix('#').map(str::to_owned))
             })
             .flatten()
@@ -335,35 +336,11 @@ fn destination(url: &str) -> Option<String> {
     let url = if is_redirect {
         let query = url.split_once('?')?.1;
         let q = query.split('&').find_map(|pair| pair.strip_prefix("q="))?;
-        percent_decode(q)?
+        percent_decode(&q.replace('+', " "))?
     } else {
         url.to_owned()
     };
     (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
-}
-
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' => {
-                let hex = text.get(i + 1..i + 3)?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                i += 3;
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            byte => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// Reads an attachment. One that cannot be read keeps its raw content, so its post still saves.
