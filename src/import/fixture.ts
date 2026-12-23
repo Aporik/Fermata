@@ -14,18 +14,7 @@ type Ending = "done" | "stalls" | "fails";
 const folder = "C:\\Users\\Creator\\Videos\\";
 
 const sample = (): ImportLibrary => ({
-  archive: "D:\\Fermata Archive",
-  channels: [
-    {
-      id: "channel-1",
-      name: "느린오후 녹음실",
-      items: [
-        { id: "item-1", title: "2019 봄 공연 실황", media: "video", missing: false },
-        { id: "item-2", title: "새벽 라디오 12회", media: "audio", missing: false },
-        { id: "item-3", title: "새벽 라디오 13회", media: null, missing: false },
-      ],
-    },
-  ],
+  channels: [{ id: "channel-1", name: "느린오후 녹음실" }],
   missingTool: null,
 });
 
@@ -219,23 +208,12 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
     report(entry.id, { state: "publishing" });
     await tick();
     const item = entry.verdict.kind === "attach" ? entry.verdict.item : `new-${batch}-${entry.id}`;
-    if (entry.verdict.kind !== "attach") {
-      let channel = library.channels.find(
-        (channel) => target.kind === "existing" && channel.id === target.channel,
-      );
-      if (!channel && target.kind === "new") {
-        channel = library.channels.find((channel) => channel.name === target.name);
-        if (!channel) {
-          channel = { id: `channel-${library.channels.length + 1}`, name: target.name, items: [] };
-          library.channels.push(channel);
-        }
-      }
-      channel?.items.push({ id: item, title: entry.title, media: "video", missing: false });
-    } else {
-      for (const channel of library.channels) {
-        for (const known of channel.items) if (known.id === item) known.media = "video";
-      }
-    }
+    if (
+      entry.verdict.kind !== "attach" &&
+      target.kind === "new" &&
+      !library.channels.some((channel) => channel.name === target.name)
+    )
+      library.channels.push({ id: `channel-${library.channels.length + 1}`, name: target.name });
     report(entry.id, { state: "done", item });
   }
 }

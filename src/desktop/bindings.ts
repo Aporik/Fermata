@@ -6,7 +6,7 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 export const commands = {
 	/**  The sample channel the UI preview also shows. */
 	sampleChannel: () => __TAURI_INVOKE<ChannelDetails>("sample_channel"),
-	/**  The open Archive and the channels that can receive an import. */
+	/**  The channels that can receive an import, by name. */
 	importLibrary: () => __TAURI_INVOKE<ImportLibrary>("import_library"),
 	/**  Asks for files, or for one folder, to import. Empty when the person closes the dialog. */
 	pickImportSources: (folder: boolean) => __TAURI_INVOKE<string[]>("pick_import_sources", { folder }),
@@ -1360,14 +1360,11 @@ export type IdentityConflict = {
 export type ImportChannel = {
 	id: ChannelId,
 	name: string,
-	/**  Sorted by title. */
-	items: ImportedItem[],
 };
 
 export type ImportFailure = "unassignedEntries" | "missingTool" | "unreadable" | "unsupported" | "alreadyImporting" | "insideArchive" | "invalidYoutubeId" | "duplicate" | "alreadyImported" | "copy" | "archive";
 
 export type ImportLibrary = {
-	archive: string,
 	channels: ImportChannel[],
 	/**  Why imports cannot run, when ffmpeg or ffprobe is missing. */
 	missingTool: string | null,
@@ -1384,15 +1381,6 @@ export type ImportPlan = {
 export type ImportStatus = { state: "queued" } | { state: "probing" } | 
 /**  Milliseconds of the source copied so far. */
 { state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: ItemId } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
-
-export type ImportedItem = {
-	id: ItemId,
-	title: string,
-	/**  The kind of the representative version. `None` for an item known only by its metadata. */
-	media: Media | null,
-	/**  The representative file is not in the item folder. */
-	missing: boolean,
-};
 
 export type ItemId = string;
 
@@ -1633,8 +1621,6 @@ export type Manual =
  *  ended, until the next check by hand.
  */
 { state: "failed"; failure: Failure; retrying: boolean };
-
-export type Media = "video" | "audio";
 
 export type MediaState = "metadataOnly" | 
 /**  The representative version is in the item folder. */

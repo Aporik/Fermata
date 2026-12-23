@@ -6,12 +6,10 @@ pub mod playback;
 pub mod screenshots;
 pub mod stream;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::import::{Batch, EntryId, Found, ImportError, ImportPlan, Status};
 use serde::Serialize;
@@ -31,7 +29,6 @@ pub type Opened = Result<Arc<Library>, String>;
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportLibrary {
-    archive: String,
     channels: Vec<ImportChannel>,
     /// Why imports cannot run, when ffmpeg or ffprobe is missing.
     missing_tool: Option<String>,
@@ -42,26 +39,6 @@ pub struct ImportLibrary {
 pub struct ImportChannel {
     id: ChannelId,
     name: String,
-    /// Sorted by title.
-    items: Vec<ImportedItem>,
-}
-
-#[derive(Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportedItem {
-    id: ItemId,
-    title: String,
-    /// The kind of the representative version. `None` for an item known only by its metadata.
-    media: Option<Media>,
-    /// The representative file is not in the item folder.
-    missing: bool,
-}
-
-#[derive(Clone, Copy, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum Media {
-    Video,
-    Audio,
 }
 
 /// A state of one entry of a running batch.
@@ -168,7 +145,7 @@ fn library(opened: &Opened) -> Result<Arc<Library>, String> {
     opened.clone()
 }
 
-/// The open Archive and the channels that can receive an import.
+/// The channels that can receive an import, by name.
 #[tauri::command]
 #[specta::specta]
 pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String> {
@@ -181,34 +158,10 @@ pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String
         .map(|entry| ImportChannel {
             id: entry.record.id(),
             name: entry.record.name.clone(),
-            items: Vec::new(),
         })
         .collect();
-    let mut by_id: HashMap<_, _> = channels
-        .iter_mut()
-        .map(|channel| (channel.id, channel))
-        .collect();
-    for entry in catalog.items.values() {
-        let Some(channel) = by_id.get_mut(&entry.owner) else {
-            continue;
-        };
-        let version = entry.record.representative();
-        channel.items.push(ImportedItem {
-            id: entry.record.id(),
-            title: entry.record.title.clone(),
-            media: version.map(|version| match version.kind {
-                MediaKind::Video => Media::Video,
-                MediaKind::Audio => Media::Audio,
-            }),
-            missing: version.is_some_and(|version| entry.missing.contains(&version.id)),
-        });
-    }
     channels.sort_by(|a, b| a.name.cmp(&b.name));
-    for channel in &mut channels {
-        channel.items.sort_by(|a, b| a.title.cmp(&b.title));
-    }
     Ok(ImportLibrary {
-        archive: archive.root().display().to_string(),
         channels,
         missing_tool: library.importer.as_ref().err().map(ToString::to_string),
     })
