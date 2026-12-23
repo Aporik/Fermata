@@ -87,7 +87,7 @@ export function TimelineTab(props: {
   onScreen: boolean;
   /** Keeps an unfinished correction while fullscreen shows the chat in place of the tab. */
   keepMounted: boolean;
-  /** Opens on `한눈에`. */
+  /** Opens on `요약`. */
   overview: boolean;
   onSearch: (text: string) => void;
   /** Plays a sentence's saved rows. */
@@ -534,7 +534,7 @@ export function TimelineTab(props: {
                 fallback={
                   <Finder
                     id="timeline-query"
-                    label="타임라인에서 찾기"
+                    label="타임라인에서 검색"
                     query={query()}
                     count={results().length}
                     step={shownStep()}
@@ -551,7 +551,7 @@ export function TimelineTab(props: {
                       <Show when={songEditing() && rowEditing()}>
                         <IconButton
                           icon={adding() === "song" ? "music" : "captions"}
-                          label={adding() === "song" ? "문장 추가로 바꾸기" : "노래 추가로 바꾸기"}
+                          label={adding() === "song" ? "문장 추가로 바꾸기" : "곡 추가로 바꾸기"}
                           variant="glass"
                           size="lg"
                           onClick={() => add(adding() === "song" ? "sentence" : "song")}
@@ -594,7 +594,7 @@ export function TimelineTab(props: {
                     <IconButton
                       id="timeline-find"
                       icon="search"
-                      label="찾기"
+                      label="검색"
                       variant="glass"
                       size="lg"
                       onClick={() => {

@@ -249,7 +249,7 @@ test("a video with one step names it where neither its state nor the default doe
   assert.deepEqual(Object.fromEntries(entries.map((e) => [e.video.id, describeStep(e)])), {
     a: "1.0 / 2.5 GB",
     b: undefined,
-    c: "채팅 저장",
+    c: "채팅 다운로드",
     d: undefined,
     e: undefined,
     f: "스크립트 생성",
@@ -313,7 +313,7 @@ test("a screen reader hears what changed, by name until there is too much", () =
   });
   assert.equal(
     describeChanges(before, after),
-    "A, 영상 저장 완료. A, 채팅 저장 실패. B, 영상 저장 시작",
+    "A, 영상 다운로드 완료. A, 채팅 다운로드 실패. B, 영상 다운로드 시작",
   );
   assert.equal(describeChanges(after, after), "");
   const ids = "abcdefgh".split("");

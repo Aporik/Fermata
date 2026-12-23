@@ -9,7 +9,7 @@ const confirmQuit = createConfirm<Question>();
 function stops(work: RunningWorkDto): string[] {
   return [
     ...work.recordings.map((title) => `${title} · 녹화 중`),
-    ...(work.saves > 0 ? [`받는 중인 항목 ${work.saves}개`] : []),
+    ...(work.saves > 0 ? [`다운로드 중인 영상 ${work.saves}개`] : []),
     ...(work.importing ? ["파일 가져오는 중"] : []),
   ];
 }

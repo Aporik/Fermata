@@ -60,7 +60,7 @@ export function downloadsFixture(
       status: {
         state: "failed",
         reason: "storage",
-        detail: "미리보기에서는 Archive에 저장하지 않아요.",
+        detail: "미리보기에서는 다운로드하지 않아요.",
         quality: chat ? null : { kind: "best" },
       },
     });

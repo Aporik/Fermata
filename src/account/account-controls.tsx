@@ -90,7 +90,9 @@ export function AccountControls(props: {
               }
               note={
                 <>
-                  <Show when={props.waiting}>영상 {props.waiting}개를 받지 못하고 있어요. </Show>
+                  <Show when={props.waiting}>
+                    영상 {props.waiting}개를 다운로드하지 못하고 있어요.{" "}
+                  </Show>
                   <AccountNote
                     account={props.account}
                     current={current()}

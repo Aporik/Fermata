@@ -232,7 +232,7 @@ function Collection(props: {
                     const lead = () => (
                       <>
                         <Show when={movable()}>
-                          <DragHandle label={known().get(item)?.title ?? "없는 항목"} />
+                          <DragHandle label={known().get(item)?.title ?? "없는 영상"} />
                         </Show>
                         <span class={styles.number}>{index() + 1}</span>
                       </>
@@ -252,7 +252,7 @@ function Collection(props: {
                           <VideoRow
                             size="row"
                             lead={lead()}
-                            title="아카이브에 없는 항목"
+                            title="아카이브에 없는 영상"
                             href={`#collection/${id()}`}
                             meta={null}
                             menu={takeOut}

@@ -55,7 +55,7 @@ export function collectionContext(
     const item = known.get(id);
     return item
       ? libraryEntry(item, image(item))
-      : { play: null, item: id, title: "아카이브에 없는 항목", channel: null };
+      : { play: null, item: id, title: "아카이브에 없는 영상", channel: null };
   });
   const { id, name, manual } = collection;
   return { kind: "playlist", name, entries, own: { id, manual } } satisfies Context;

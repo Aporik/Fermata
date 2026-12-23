@@ -21,7 +21,7 @@ export function ChannelDetailsDialog(props: { channel: ChannelDetails }) {
     >
       <dl class={styles.facts}>
         <div>
-          <dt>항목</dt>
+          <dt>영상</dt>
           <dd>{props.channel.items.length}개</dd>
         </div>
         <Show when={props.channel.items.length > 0}>

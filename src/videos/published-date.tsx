@@ -46,7 +46,7 @@ export function PublishedDate(props: { published: Published | null; timed?: bool
 export function SavedMark(props: { saved: boolean }) {
   return (
     <Show when={props.saved}>
-      <span class={styles.saved} role="img" aria-label="보존됨">
+      <span class={styles.saved} role="img" aria-label="저장됨">
         <Icon name="download" size={14} />
       </span>
     </Show>

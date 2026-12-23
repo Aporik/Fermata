@@ -80,7 +80,7 @@ export function SaveMenuItems(props: {
       <Show when={props.chat}>
         {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
         <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
-          <AgainLabel done={props.chatSaved} first="채팅 저장" again="채팅 다시 저장" />
+          <AgainLabel done={props.chatSaved} first="채팅 다운로드" again="채팅 다시 다운로드" />
         </MenuItem>
       </Show>
     </>

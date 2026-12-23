@@ -30,7 +30,7 @@ export function Notices(props: { problems: Problem[] }) {
               }
             >
               <Show when={saves()} fallback={words().note}>
-                영상 {saves()}개를 받지 못하고 있어요.
+                영상 {saves()}개를 다운로드하지 못하고 있어요.
               </Show>
             </Alert>
           );

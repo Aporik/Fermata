@@ -273,7 +273,7 @@ export function Finder(props: {
     >
       <SearchField
         label={props.label}
-        placeholder="찾기"
+        placeholder="검색"
         value={props.query}
         onInput={props.onQuery}
         onSubmit={() => props.onStep(back ? -1 : 1)}
@@ -301,7 +301,7 @@ export function Finder(props: {
       />
       <IconButton
         icon="close"
-        label="찾기 닫기"
+        label="검색 닫기"
         variant="glass"
         size="lg"
         onClick={props.onClose}

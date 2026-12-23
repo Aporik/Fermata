@@ -8,7 +8,7 @@ import { itemKinds, kinds, qualities, type ItemKind, type QualityChoice } from "
 import styles from "./collect-table.module.css";
 
 const pasts: { value: Past; label: string }[] = [
-  { value: "none", label: "받지 않음" },
+  { value: "none", label: "다운로드 안 함" },
   { value: "10", label: "최근 10개" },
   { value: "50", label: "최근 50개" },
   { value: "100", label: "최근 100개" },

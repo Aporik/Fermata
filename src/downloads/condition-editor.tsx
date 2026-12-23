@@ -256,7 +256,7 @@ export function ConditionEditor(props: {
       </Show>
       <Show when={problem()}>
         {(message) => (
-          <Alert tone="danger" title="저장하지 못했어요">
+          <Alert tone="danger" title={batch() ? "다운로드하지 못했어요" : "저장하지 못했어요"}>
             <ErrorText error={message()} />
           </Alert>
         )}
@@ -281,7 +281,7 @@ export function ConditionEditor(props: {
           뒤로
         </Button>
         <Button variant="primary" disabled={!valid() || saving()} onClick={() => void save()}>
-          {batch() ? "지금 저장" : rule ? "저장" : "조건 추가"}
+          {batch() ? "지금 다운로드" : rule ? "저장" : "조건 추가"}
         </Button>
       </div>
     </div>
@@ -322,7 +322,7 @@ function Preview(props: { found: PreviewDto; batch: boolean; onlyPosts: boolean 
         <p class={[styles.count, styles.posts]}>
           <Icon name="fileText" size={16} />
           게시글
-          <span class={styles.meta}>보존 {props.found.posts}개</span>
+          <span class={styles.meta}>저장 {props.found.posts}개</span>
         </p>
       </Show>
       <Show when={!props.onlyPosts}>
@@ -335,7 +335,9 @@ function Preview(props: { found: PreviewDto; batch: boolean; onlyPosts: boolean 
           }
         >
           <p class={styles.count}>
-            {props.batch ? `${props.found.queueable}개 저장` : `지금 ${props.found.matched}개 맞음`}
+            {props.batch
+              ? `${props.found.queueable}개 다운로드`
+              : `지금 ${props.found.matched}개 맞음`}
             <Show when={props.batch && props.found.matched > props.found.queueable}>
               <span class={styles.meta}>
                 {" "}

@@ -107,7 +107,7 @@ function EngineRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
               disabled={props.ytDlp.busy() && !checking()}
               onClick={() => (updates() ? props.ytDlp.check() : props.ytDlp.setChannel("nightly"))}
             >
-              도구 받기
+              도구 다운로드
             </Button>
           }
         >
@@ -122,10 +122,10 @@ function EngineRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
           </Button>
         </Show>
       </SettingRow>
-      <SettingRow name="받을 버전">
+      <SettingRow name="다운로드할 버전">
         <Segmented
           id={stuck() ? TOOL : undefined}
-          label="받을 버전"
+          label="다운로드할 버전"
           value={props.status.channel}
           options={channels}
           onChange={(channel) => void props.ytDlp.setChannel(channel)}
@@ -176,7 +176,7 @@ function EngineNote(props: { status: YtDlpStatus }) {
       <Match when={!props.status.current}>
         <span class={styles.outcome}>
           <StatusChip status="fileMissing" />
-          <span>· {failureOf(props.status) ?? "영상을 받지 못해요"}</span>
+          <span>· {failureOf(props.status) ?? "영상을 다운로드하지 못해요"}</span>
         </span>
       </Match>
     </Switch>

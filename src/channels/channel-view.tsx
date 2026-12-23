@@ -123,7 +123,7 @@ export function ChannelView(props: {
             <span>영상 {listed().length}개</span>
             <Show when={saved()}>
               <span>·</span>
-              <span>보존 {saved()}개</span>
+              <span>저장 {saved()}개</span>
             </Show>
             <Show when={!linked()}>
               <span>·</span>

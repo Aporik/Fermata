@@ -138,7 +138,7 @@ function SaveItems(props: { video: Video; chatSaved: boolean | undefined }) {
           promoting={promoting() && step()?.status !== "queued"}
           onSave={(quality) => downloads.save(item(), quality)}
           onSaveChat={() => downloads.saveChat(item())}
-          cancelLabel={download() ? "다운로드 취소" : "채팅 저장 취소"}
+          cancelLabel={download() ? "다운로드 취소" : "채팅 다운로드 취소"}
           onCancel={() => (download() ? downloads.cancel(item()) : downloads.cancelChat(item()))}
         />
       }

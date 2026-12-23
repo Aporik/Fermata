@@ -474,7 +474,7 @@ const unsearched: Record<SearchTab, { icon: IconName; title: string; body?: stri
   items: {
     icon: "search",
     title: "영상이 없어요",
-    body: "채널을 등록하거나 파일을 가져오세요.",
+    body: "채널을 추가하거나 파일을 가져오세요.",
   },
   posts: {
     icon: "comment",

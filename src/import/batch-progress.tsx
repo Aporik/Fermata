@@ -80,7 +80,7 @@ export function BatchProgress(props: {
                   <strong>{job().entry.title}</strong>
                   <p>
                     {job().channel}
-                    {job().entry.verdict.kind === "attach" ? " · 기존 항목 연결" : ""}
+                    {job().entry.verdict.kind === "attach" ? " · 기존 영상 연결" : ""}
                   </p>
                 </div>
                 <Button

@@ -40,9 +40,9 @@ export const problemWords: Record<Problem["kind"], Words> = {
   toolMissing: {
     badge: "다운로드 도구 없음",
     title: "다운로드 도구가 없어요",
-    note: "영상을 받지 못하고 있어요.",
+    note: "영상을 다운로드하지 못하고 있어요.",
     icon: "warning",
-    fix: "도구 받기",
+    fix: "도구 다운로드",
     target: toControl("setting-tool"),
   },
 };

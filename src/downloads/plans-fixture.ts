@@ -118,7 +118,7 @@ export function plansFixture(
             batch.open = 0;
             return plan(find(id));
           }
-      throw new Error("일괄 저장이 없어요.");
+      throw new Error("일괄 다운로드가 없어요.");
     },
     removeBatch: async (batchId) => {
       for (const [id, list] of batches)
@@ -129,7 +129,7 @@ export function plansFixture(
           );
           return plan(find(id));
         }
-      throw new Error("일괄 저장이 없어요.");
+      throw new Error("일괄 다운로드가 없어요.");
     },
   };
 }

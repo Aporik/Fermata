@@ -6,8 +6,8 @@ import styles from "./status.module.css";
 export type Tone = "live" | "danger" | "warning" | "success" | "info" | "progress" | "neutral";
 
 export const statuses = {
-  ready: { tone: "success", icon: "add", label: "새 항목" },
-  attach: { tone: "info", icon: "link", label: "항목에 연결" },
+  ready: { tone: "success", icon: "add", label: "새 영상" },
+  attach: { tone: "info", icon: "link", label: "영상에 연결" },
   unassigned: { tone: "warning", icon: "warning", label: "채널 미지정" },
   cancelled: { tone: "neutral", icon: "close", label: "취소" },
   importing: { tone: "progress", icon: "loading", label: "가져오는 중" },
@@ -20,7 +20,7 @@ export const statuses = {
   collecting: { label: "수집 중", icon: "loading", tone: "progress" },
   downloading: { label: "다운로드 중", icon: "downloading", tone: "progress" },
   queued: { label: "대기 중", icon: "waiting", tone: "neutral" },
-  saved: { label: "보존됨", icon: "saved", tone: "success" },
+  saved: { label: "저장됨", icon: "saved", tone: "success" },
   signedOut: { label: "로그인 안 함", icon: "key", tone: "neutral" },
   signInNeeded: { label: "로그인 필요", icon: "key", tone: "warning" },
   signedIn: { label: "로그인됨", icon: "check", tone: "success" },

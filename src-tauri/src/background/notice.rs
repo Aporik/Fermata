@@ -35,8 +35,8 @@ pub fn announce(app: &AppHandle, archive: &Archive, found: &[ItemId]) {
 fn notice(rows: &[(&str, &str)]) -> Option<(String, String)> {
     let title = match rows.len() {
         0 => return None,
-        1 => "새 항목".to_owned(),
-        n => format!("새 항목 {n}개"),
+        1 => "새 영상".to_owned(),
+        n => format!("새 영상 {n}개"),
     };
     let mut lines: Vec<_> = rows
         .iter()
@@ -58,12 +58,12 @@ mod tests {
         assert_eq!(notice(&[]), None);
         assert_eq!(
             notice(&[("Channel", "Upload")]),
-            Some(("새 항목".into(), "Channel · Upload".into()))
+            Some(("새 영상".into(), "Channel · Upload".into()))
         );
         let rows = [("A", "1"), ("A", "2"), ("B", "3"), ("B", "4"), ("B", "5")];
         assert_eq!(
             notice(&rows),
-            Some(("새 항목 5개".into(), "A · 1\nA · 2\nB · 3\n외 2개".into()))
+            Some(("새 영상 5개".into(), "A · 1\nA · 2\nB · 3\n외 2개".into()))
         );
     }
 }

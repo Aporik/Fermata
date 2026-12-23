@@ -32,7 +32,7 @@ export interface Note extends Source {
 }
 
 /** The title of a record's video. */
-export const titleOf = ({ item }: Source) => item?.title ?? "아카이브에 없는 항목";
+export const titleOf = ({ item }: Source) => item?.title ?? "아카이브에 없는 영상";
 
 /** `times` in milliseconds. A missing one takes that of the next one that has a time, else `last`. */
 function filled(times: (string | null | undefined)[], last?: number) {

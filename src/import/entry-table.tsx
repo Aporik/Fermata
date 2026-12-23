@@ -114,7 +114,7 @@ export function EntryTable(props: {
               >
                 <Match when={!props.onOpen && entry()?.verdict.kind === "attach"}>
                   <Tooltip
-                    label="기존 항목의 채널은 변경할 수 없어요"
+                    label="기존 영상의 채널은 변경할 수 없어요"
                     render={(trigger) => (
                       <span {...trigger} aria-label={row().channel + " 고정"} tabindex="0">
                         <span class={styles.clip}>{row().channel}</span>
@@ -167,7 +167,7 @@ export function EntryTable(props: {
                 <Match when={row().category === "attach"}>
                   <StatusChip
                     status="attach"
-                    label={props.onOpen ? "연결 완료" : "기존 항목 연결"}
+                    label={props.onOpen ? "연결 완료" : "기존 영상 연결"}
                   />
                 </Match>
                 <Match when={item()}>

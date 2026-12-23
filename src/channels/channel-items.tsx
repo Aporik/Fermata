@@ -206,12 +206,12 @@ export function ChannelItems(props: {
                   </Show>
                   <MenuSeparator />
                   <MenuCheckbox
-                    label="다운로드"
+                    label="저장됨"
                     checked={view().saved === true}
                     onChange={(checked) => change({ saved: checked ? true : undefined })}
                   />
                   <MenuCheckbox
-                    label="미다운로드"
+                    label="저장 안 됨"
                     checked={view().saved === false}
                     onChange={(checked) => change({ saved: checked ? false : undefined })}
                   />

@@ -185,7 +185,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
         <Match when={empty() && !subscribed()}>
           <div class={styles.start}>
             <BrandMark size={56} />
-            <h2>보존할 채널을 추가하세요</h2>
+            <h2>채널을 추가하세요</h2>
             <Button variant="primary" icon="add" onClick={() => props.onAdd()}>
               채널 추가
             </Button>

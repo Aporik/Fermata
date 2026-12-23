@@ -87,7 +87,7 @@ export function liveFixture(trash: "some" | "none" | "many" | "fails" = "some"):
   }
   function find(item: string) {
     const found = list.findLast((owner) => owner.item === item);
-    if (!found) throw new Error("이 항목에는 휴지통에 버린 버전이 없어요.");
+    if (!found) throw new Error("이 영상에는 휴지통에 버린 버전이 없어요.");
     return found;
   }
   return {

@@ -14,6 +14,6 @@ export async function playSong(library: LibrarySource, key: string) {
     if (entries.length === 0) toast.error("재생할 수 있는 공연이 없어요.");
     else listen(entries);
   } catch (error) {
-    toastError("노래를 불러오지 못했어요.", error);
+    toastError("곡을 불러오지 못했어요.", error);
   }
 }

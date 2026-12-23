@@ -32,8 +32,8 @@ import { speakerOf, stopRecording, type SaveStates } from "./step";
 
 /** What Fermata does for a video, in the order it does it. A status names it with `short`. */
 export const kinds = {
-  save: { label: "영상 저장", short: "영상", icon: "film" },
-  chat: { label: "채팅 저장", short: "채팅", icon: "comment" },
+  save: { label: "영상 다운로드", short: "영상", icon: "film" },
+  chat: { label: "채팅 다운로드", short: "채팅", icon: "comment" },
   singing: { label: "노래 구간 분석", short: "노래 구간", icon: "music" },
   transcript: { label: "스크립트 생성", short: "스크립트", icon: "captions" },
   summary: { label: "요약 생성", short: "요약", icon: "fileText" },
@@ -150,7 +150,7 @@ const analysisFailures: Record<DetectionFailure, string> = {
   missing_media: "분석할 내용을 찾지 못했어요",
   io: "임시 폴더에 쓰지 못했어요",
   tool: "앱에 포함된 도구를 실행하지 못했어요",
-  download: "오디오를 받지 못했어요",
+  download: "오디오를 다운로드하지 못했어요",
   decode: "파일의 소리를 읽지 못했어요",
   model: "모델이 작업을 끝내지 못했어요",
   storage: "아카이브에서 읽거나 쓰지 못했어요",
@@ -547,7 +547,7 @@ export function summaryStep({ item, regenerate, stage }: SummaryJob): WorkStep {
         pace: { part: "segments", done: stage.done, total: stage.total },
       });
     case "overview":
-      return analysing(kind, "한눈에 정리 중");
+      return analysing(kind, "요약 정리 중");
     case "done":
       return {
         kind,

@@ -22,7 +22,9 @@ export function troubleOf(state: TranslationState): { label: string; icon?: Icon
     case "model":
       return {
         label:
-          state.percent === null ? "번역 모델 받는 중" : `번역 모델 받는 중 · ${state.percent}%`,
+          state.percent === null
+            ? "번역 모델 다운로드 중"
+            : `번역 모델 다운로드 중 · ${state.percent}%`,
       };
     case "preparing":
       return { label: "번역 준비 중" };
@@ -44,7 +46,7 @@ const passing: ApiProblem[] = ["unpaid", "busy", "timeout", "server", "unreachab
 function stopOf(reason: TranslationStop): { text: string; fix: "retry" | "settings" } {
   switch (reason.kind) {
     case "download":
-      return { text: "번역 모델을 받지 못했어요", fix: "retry" };
+      return { text: "번역 모델을 다운로드하지 못했어요", fix: "retry" };
     case "start":
       return { text: "번역을 시작하지 못했어요", fix: "retry" };
     case "memory":
@@ -86,7 +88,7 @@ export function TranslationStatus(props: { mode: CaptionMode | ChatMode }) {
           <div class={styles.progress} aria-live="off">
             <Progress
               label={
-                `번역 모델 받는 중 · ${modelSize(found().size)}` +
+                `번역 모델 다운로드 중 · ${modelSize(found().size)}` +
                 (found().percent === null ? "" : ` 중 ${found().percent}%`)
               }
               value={found().percent}
