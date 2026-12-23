@@ -118,7 +118,7 @@ export function PopoverItem(props: {
   icon?: IconName;
   label: string;
   value?: string;
-  /** Marks the value as the current choice. */
+  /** Marks the item as the current choice. */
   checked?: boolean;
   last?: boolean;
   onSelect: () => void;
@@ -128,6 +128,7 @@ export function PopoverItem(props: {
       type="button"
       class={styles.item}
       data-page={props.last ? undefined : props.label}
+      aria-current={props.checked ? "true" : undefined}
       onClick={() => props.onSelect()}
     >
       <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
@@ -152,7 +153,6 @@ export function PopoverSeparator() {
 /** Takes effect at once, so the popover needs no button to save. */
 export function PopoverCheck(props: {
   label: string;
-  value?: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }) {
@@ -168,7 +168,6 @@ export function PopoverCheck(props: {
         </CheckboxIndicator>
       </Checkbox>
       <span class={styles.name}>{props.label}</span>
-      <span class={styles.value}>{props.value}</span>
     </label>
   );
 }

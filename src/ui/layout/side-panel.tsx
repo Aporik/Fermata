@@ -12,6 +12,8 @@ export function SidePanel(props: {
   tabs: { value: string; label: string }[] | undefined;
   value: string;
   onChange: (value: string) => void;
+  /** Fills a frame that draws the border and the corners. */
+  framed?: boolean;
   /** One `SidePanelTab` per tab. */
   children: JSX.Element;
 }) {
@@ -21,7 +23,11 @@ export function SidePanel(props: {
   /** A tab that comes or goes, or one that opens by itself, moves the thumb at once. */
   const still = () => switched()?.value !== props.value || switched()?.names !== names();
   return (
-    <aside class={styles.panel} aria-label={props.label}>
+    <aside
+      class={styles.panel}
+      data-framed={props.framed ? "" : undefined}
+      aria-label={props.label}
+    >
       <Tabs
         class={styles.tabs}
         value={props.value}

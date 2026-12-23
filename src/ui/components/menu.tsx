@@ -148,8 +148,6 @@ export function ChoiceMenu<T extends string>(props: {
 
 export function MenuCheckbox(props: {
   label: string;
-  /** Sits before the mark, such as a number of videos. */
-  value?: string;
   checked: boolean;
   closeOnSelect?: boolean;
   onChange: (checked: boolean) => void;
@@ -164,7 +162,6 @@ export function MenuCheckbox(props: {
     >
       {props.label}
       <span class={styles.end}>
-        <span class={styles.value}>{props.value}</span>
         <span class={styles.mark}>
           <MenuItemIndicator>
             <Icon name="check" />
