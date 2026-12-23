@@ -61,7 +61,10 @@ function Steps(props: { current: number }) {
                 <Icon name="check" size={12} />
               </Show>
             </span>
-            {label}
+            {/* The step is the screen's one heading. */}
+            <Show when={index() === props.current} fallback={label}>
+              <h1>{label}</h1>
+            </Show>
           </li>
         )}
       </For>
@@ -89,10 +92,7 @@ function AccountStep(props: { source: AccountSource; onNext: () => void }) {
   return (
     <>
       <div>
-        <h1 class={styles.title}>YouTube 로그인</h1>
-        <div class={styles.account}>
-          <AccountControls account={account} />
-        </div>
+        <AccountControls account={account} />
       </div>
       <Foot>
         <Button variant={account.signedIn() ? "primary" : "outline"} onClick={() => props.onNext()}>
@@ -150,7 +150,6 @@ function ChannelStep(props: {
           content = element;
         }}
       >
-        <h1 class={styles.title}>첫 채널 추가</h1>
         <Show
           when={setup.channel()}
           fallback={

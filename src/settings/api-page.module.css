@@ -1,0 +1,25 @@
+.about {
+  font-size: var(--text-control);
+  color: var(--fg-2);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-16);
+  margin-top: var(--space-16);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+/* Keeps apart from the actions that end the page. */
+.aside {
+  margin-inline-end: auto;
+}
+
+.about + .actions {
+  margin-top: var(--space-16);
+}

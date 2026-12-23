@@ -1,0 +1,21 @@
+.head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  /* Reaches below the close button. */
+  height: var(--pane-head);
+  margin-bottom: var(--space-4);
+  background: var(--surface);
+
+  > h3 {
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+
+  > button {
+    margin-inline-start: -6px;
+  }
+}

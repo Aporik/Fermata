@@ -1,5 +1,7 @@
-import { createContext, createSignal } from "solid-js";
+import { createContext, createSignal, onFlush } from "solid-js";
+import type { ApiConnection } from "../desktop/bindings";
 import { POPUP } from "../ui/components/popups";
+import type { Models } from "./models";
 
 export const categoryIds = [
   "general",
@@ -26,6 +28,19 @@ export interface SettingsTarget {
   category: CategoryId;
   /** Takes the focus as soon as its category shows it. */
   control?: ControlId;
+  /** Stands in place of the category until the person goes back. */
+  api?: ApiConnecting;
+}
+
+/** Entering or changing the API connection. */
+export interface ApiConnecting {
+  /** What the connection is for. */
+  models: Models;
+  saved: ApiConnection | null;
+  /** Asks whether to delete the connection, over what is typed. */
+  forgetting: boolean;
+  /** Runs once the category is back. `changed` tells that the connection is saved or deleted. */
+  onLeave: (changed: boolean) => void;
 }
 
 export const toControl = (control: ControlId): SettingsTarget => ({
@@ -47,6 +62,12 @@ export function createSettings() {
   const [still, setStill] = createSignal(false);
   /** What had the focus. A menu or popover gives it back to its own trigger. */
   let opener: Element | null = null;
+  function leaveApi(changed: boolean) {
+    const { category, api } = target();
+    if (!api) return;
+    setTarget({ category });
+    onFlush(() => api.onLeave(changed));
+  }
   return {
     target,
     opened,
@@ -69,6 +90,19 @@ export function createSettings() {
       setOpened(false);
     },
     show: (category: CategoryId) => setTarget({ category }),
+    connectApi: (api: Omit<ApiConnecting, "forgetting">) =>
+      setTarget(({ category }) => ({ category, api: { ...api, forgetting: false } })),
+    askToForgetApi: () =>
+      setTarget((last) => ({ ...last, api: last.api && { ...last.api, forgetting: true } })),
+    leaveApi,
+    /** Goes back one step, to the form or to the category. Returns whether there was one. */
+    back() {
+      const { category, api } = target();
+      if (!api) return false;
+      if (api.forgetting) setTarget({ category, api: { ...api, forgetting: false } });
+      else leaveApi(false);
+      return true;
+    },
     /** What led to Settings is gone, as a notice goes once its problem is solved. */
     orphaned: () => opener !== null && !opener.isConnected,
   };

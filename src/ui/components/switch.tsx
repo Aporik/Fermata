@@ -6,8 +6,6 @@ interface State {
   id?: string;
   /** Read aloud. Leave it out inside a `label`. */
   label?: string;
-  /** The ID of what explains it. */
-  describedBy?: string;
   checked: boolean;
   disabled?: boolean;
   onChange: (checked: boolean) => void;
@@ -38,7 +36,6 @@ export function SwitchControl(props: State) {
       class={styles.switch}
       id={props.id}
       aria-label={props.label}
-      aria-describedby={props.describedBy}
       checked={props.checked}
       disabled={props.disabled}
       onCheckedChange={(checked) => props.onChange(checked)}

@@ -12,10 +12,10 @@ import type { LiveSource } from "../live/source";
 import { IconButton } from "../ui/components/button";
 import dialog from "../ui/components/dialog.module.css";
 import { Icon } from "../ui/components/icon";
-import { Bar } from "../ui/components/skeleton";
-import skeleton from "../ui/components/skeleton.module.css";
-import { categories, statusOf, type CategoryStatus } from "./categories";
+import { ApiPage } from "./api-page";
+import { categories, troubleOf } from "./categories";
 import { createModels } from "./models";
+import { PaneHead } from "./pane-head";
 import { pointAt } from "./point-at";
 import styles from "./settings-window.module.css";
 import type { SettingsApp, SettingsState } from "./state";
@@ -68,8 +68,10 @@ export function SettingsWindow(
   return (
     <Dialog
       open={props.settings.opened()}
-      onOpenChange={(open) => {
-        if (!open) props.settings.close();
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (details.reason === "escape-key" && props.settings.back()) details.cancel();
+        else props.settings.close();
       }}
     >
       <DialogBackdrop class={dialog.backdrop} data-still={still()} />
@@ -128,11 +130,26 @@ function Categories(
         <TabsList class={styles.list} aria-label="설정 분류">
           <For each={categoryIds}>
             {(id) => (
-              <TabsTab class={styles.tab} value={id} data-category={id}>
+              <TabsTab
+                class={styles.tab}
+                value={id}
+                data-category={id}
+                // Leads back to it from the page in its place.
+                onClick={() => {
+                  if (props.settings.target().category === id) props.settings.leaveApi(false);
+                }}
+              >
                 <Icon name={categories[id].icon} size={18} />
                 <span class={styles.words}>
                   {categories[id].label}
-                  <Status status={statusOf(id, state)} />
+                  <Show when={troubleOf(id, state)}>
+                    {(trouble) => (
+                      <span class={styles.trouble} data-tone="warning">
+                        <Icon name="warning" size={12} />
+                        <span>{trouble()}</span>
+                      </span>
+                    )}
+                  </Show>
                 </span>
               </TabsTab>
             )}
@@ -144,8 +161,21 @@ function Categories(
           const { label, Pane } = categories[id];
           return (
             <TabsPanel class={styles.pane} value={id} tabindex={-1}>
-              <h3 class={styles.head}>{label}</h3>
-              <Pane state={state} />
+              {/* Stays in the page, so coming back finds it as it was. */}
+              <div hidden={props.settings.target().api !== undefined}>
+                <PaneHead title={label} />
+                <Pane state={state} />
+              </div>
+              <Show when={props.settings.target().api}>
+                {(api) => (
+                  <ApiPage
+                    page={api()}
+                    onForget={() => props.settings.askToForgetApi()}
+                    onBack={() => void props.settings.back()}
+                    onSaved={() => props.settings.leaveApi(true)}
+                  />
+                )}
+              </Show>
             </TabsPanel>
           );
         }}
@@ -158,27 +188,5 @@ function Categories(
         />
       </span>
     </>
-  );
-}
-
-function Status(props: { status: CategoryStatus | undefined }) {
-  return (
-    <Show
-      when={props.status}
-      fallback={
-        <span class={[styles.status, skeleton.place]}>
-          <Bar width="72px" />
-        </span>
-      }
-    >
-      {(status) => (
-        <span class={styles.status} data-tone={status().warns ? "warning" : undefined}>
-          <Show when={status().warns}>
-            <Icon name="warning" size={12} />
-          </Show>
-          <span>{status().text}</span>
-        </span>
-      )}
-    </Show>
   );
 }
