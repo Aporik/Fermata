@@ -267,6 +267,15 @@ test("a recording on its own opens for its gaps", () => {
   assert.deepEqual(gapped.lead.gaps, ["0:12–1:02:33"]);
 });
 
+test("a recording names its delay only when it started late", () => {
+  const delayed = (delay) => {
+    const recording = { state: "recording", started: "", delay, part: 1, gaps: [] };
+    return group({ saves: { a: { recording } } })[0].lead.delay;
+  };
+  assert.equal(delayed(12), "방송 시작 12초 뒤 녹화 시작");
+  assert.deepEqual([delayed(0), delayed(-3), delayed(null)], [undefined, undefined, undefined]);
+});
+
 test("a scheduled recording says when it starts, until the start passed", () => {
   const minutes = (count) => new Date(Date.now() + count * 60_000).toISOString();
   const waits = (next) => ({ recording: { state: "waiting", next, said: null } });

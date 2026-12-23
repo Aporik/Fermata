@@ -86,8 +86,9 @@ export function recordingStatus(state: RecordingStateDto): Status | undefined {
 export const joinFacts = (facts: readonly string[]) =>
   facts.map((fact) => fact.replaceAll(" ", "\u00a0")).join("\u00a0· ");
 
-/** How much of the start of a broadcast its recording lacks. */
-export const describeDelay = (delay: number) => `방송 시작 ${span(delay)} 뒤 녹화 시작`;
+/** How much of the start of a broadcast its recording lacks, if any. A slow clock gives a negative delay. */
+export const describeDelay = (delay: number | null) =>
+  delay !== null && delay > 0 ? `방송 시작 ${span(delay)} 뒤 녹화 시작` : undefined;
 
 /** One short line for a video card. */
 export function describeRecording(state: RecordingStateDto): string {
@@ -96,7 +97,8 @@ export function describeRecording(state: RecordingStateDto): string {
       return "라이브 시작을 기다려요";
     case "recording": {
       const facts: string[] = [];
-      if (state.delay) facts.push(describeDelay(state.delay));
+      const late = describeDelay(state.delay);
+      if (late) facts.push(late);
       if (state.gaps.length) facts.push(`빠진 구간 ${state.gaps.length}곳`);
       return joinFacts(facts) || "녹화 중";
     }

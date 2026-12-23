@@ -295,7 +295,12 @@ export function FirstRun(props: {
                 <Show when={current().conflicts.length}>
                   <div class={styles.banner}>
                     <Alert tone="warning" title="겹치는 기록이 있어요">
-                      ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
+                      <Show
+                        when={current().conflicts.some(({ kind }) => hiding.has(kind))}
+                        fallback="YouTube 소스가 같은 기록은 모두 목록에 남아요."
+                      >
+                        채널 ID나 항목 ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
+                      </Show>
                     </Alert>
                   </div>
                   <ul class={styles.list}>
@@ -392,6 +397,9 @@ function Choice(props: {
     </button>
   );
 }
+
+/** Folders with one Archive ID stay off the lists. Ones with one YouTube source do not. */
+const hiding: ReadonlySet<ConflictKind> = new Set(["channel", "item"]);
 
 const conflictLabels: Record<ConflictKind, string> = {
   channel: "채널 ID",

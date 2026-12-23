@@ -290,7 +290,7 @@ function recordingStep(
         phase: "running",
         state: "recording",
         started: recording.started,
-        delay: recording.delay ? describeDelay(recording.delay) : undefined,
+        delay: describeDelay(recording.delay),
         gaps: recording.gaps.map(describeGap),
 
         stop,
