@@ -383,7 +383,7 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
             )}
           </Show>
         </div>
-        <Show when={!loaded()}>
+        <Show when={turn().src && !loaded()}>
           <span class={styles.wait} role="status" aria-label="이미지 불러오는 중">
             <Icon name="loading" size={28} />
           </span>

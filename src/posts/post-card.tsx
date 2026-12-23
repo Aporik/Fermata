@@ -305,7 +305,7 @@ function PostViewer(props: {
     );
   // The files may go while the viewer shows them.
   createEffect(
-    () => props.open && saved().length === 0,
+    () => saved().length === 0,
     (empty) => {
       if (empty) props.onOpenChange(false);
     },
