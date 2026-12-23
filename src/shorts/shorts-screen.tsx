@@ -91,6 +91,8 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
   /** A step scrolls to `current`, whose way there passes others. */
   let gliding = false;
   let rest: ReturnType<typeof setTimeout> | undefined;
+  /** The height of the feed when it was last aligned. */
+  let aligned = 0;
 
   const place = () => (scroller ? scroller.scrollHeight / feed().length : 0);
 
@@ -125,11 +127,18 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
   /** Puts the one in view back in its place, whose height changed. */
   function align() {
     gliding = false;
-    if (scroller) scroller.scrollTop = index() * place();
+    if (!scroller) return;
+    aligned = scroller.clientHeight;
+    scroller.scrollTop = index() * place();
   }
 
   function scrolled() {
     if (!scroller || !place()) return;
+    // Fullscreen lays the feed out anew, which can snap to another Short before the observer runs.
+    if (scroller.clientHeight !== aligned) {
+      align();
+      return;
+    }
     const at = scroller.scrollTop / place();
     if (gliding) {
       if (Math.abs(at - index()) * place() < 2) gliding = false;
