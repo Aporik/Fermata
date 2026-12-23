@@ -366,7 +366,20 @@ function scoped<T>(
   const date = (entry: T) => {
     const published = of(entry).published;
     if (!published) return "";
-    return "at" in published ? published.at : "on" in published ? published.on : published.observed;
+    if (published.precision === "exact") return published.at;
+    if (published.precision === "day") return published.on;
+    const days = {
+      second: 0,
+      minute: 0,
+      hour: 0,
+      day: 1,
+      week: 7,
+      month: 30,
+      year: 365,
+      unknown: 0,
+    };
+    const ago = published.ago * days[published.unit] * 86_400_000;
+    return new Date(Date.parse(published.observed) - ago).toISOString();
   };
   const kept = found.filter(
     (entry) => scope.channel === null || of(entry).channel === scope.channel,
