@@ -384,9 +384,6 @@ export function PlanView(props: {
                 </div>
               </Show>
               <span>파일 이름</span>
-              <Show when={!props.result}>
-                <span>관련 파일</span>
-              </Show>
               <span>채널</span>
               <span>{props.result ? "처리 결과" : "처리 방식"}</span>
             </div>

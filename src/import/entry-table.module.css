@@ -23,7 +23,6 @@
 .toolbar,
 .dock,
 .file,
-.files span,
 .channel button,
 .channel > span,
 .verdict,
@@ -165,7 +164,7 @@
 .row,
 .columns {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 10% 23% minmax(132px, 18%);
+  grid-template-columns: 20px minmax(0, 1fr) 23% minmax(132px, 18%);
   gap: var(--space-12);
   align-items: center;
   padding: 0 var(--space-12);
@@ -231,7 +230,6 @@
   font-size: var(--text-meta);
   color: var(--fg-3);
 }
-.files > span,
 .channel button,
 .channel > span[tabindex],
 .verdict button {
@@ -321,7 +319,7 @@
   .columns {
     gap: var(--space-8);
     padding-inline: var(--space-8);
-    grid-template-columns: 20px minmax(0, 1fr) 62px 24% 126px;
+    grid-template-columns: 20px minmax(0, 1fr) 24% 126px;
   }
   .file {
     gap: 7px;
