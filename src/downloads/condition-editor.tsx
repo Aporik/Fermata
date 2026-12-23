@@ -230,7 +230,7 @@ export function ConditionEditor(props: {
       </Show>
       <Field
         label="제목에 들어 있는 말"
-        placeholder="예: 노래, 커버"
+        placeholder="쉼표로 나눠 입력"
         value={words()}
         disabled={onlyPosts()}
         onValueChange={(value: string) => setWords(value)}
