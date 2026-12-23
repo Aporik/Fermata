@@ -76,7 +76,7 @@ import eraser from "remixicon/icons/Design/eraser-line.svg?raw";
 import film from "remixicon/icons/Media/film-line.svg?raw";
 import gift from "remixicon/icons/Finance/gift-line.svg?raw";
 import history from "remixicon/icons/System/history-line.svg?raw";
-import nextVideo from "remixicon/icons/Arrows/skip-right-line.svg?raw";
+import light from "remixicon/icons/Weather/shining-2-line.svg?raw";
 import languages from "remixicon/icons/Media/closed-captioning-line.svg?raw";
 import moderator from "remixicon/icons/System/shield-fill.svg?raw";
 import repeatOne from "remixicon/icons/Media/repeat-one-line.svg?raw";
@@ -134,6 +134,7 @@ export const icons = {
   info,
   key,
   languages,
+  light,
   link,
   loading,
   maximize,
@@ -148,7 +149,6 @@ export const icons = {
   music,
   muted,
   next,
-  nextVideo,
   panelRight,
   pause,
   people,
@@ -190,7 +190,8 @@ export type IconName = keyof typeof icons;
 
 export function Icon(props: {
   name: IconName;
-  size?: number;
+  /** In pixels, or a custom property that holds a length where the place decides it. */
+  size?: number | `var(--${string})`;
   /** Marks something that goes on right now, such as a recording. */
   breathes?: boolean;
 }) {
@@ -198,7 +199,7 @@ export function Icon(props: {
     <span
       class={[styles.icon, { [skeleton.breathe]: props.breathes }]}
       data-icon={props.name}
-      style={{ width: `${props.size ?? 16}px` }}
+      style={{ width: typeof props.size === "string" ? props.size : `${props.size ?? 16}px` }}
       innerHTML={icons[props.name]}
       aria-hidden="true"
     />

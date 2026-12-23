@@ -21,6 +21,7 @@ import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import styles from "./popover.module.css";
 import { NameForm } from "./name-form";
+import { SwitchControl } from "./switch";
 
 const PAGE_SHIFT = 14;
 
@@ -278,6 +279,22 @@ export function PopoverCheck(props: {
       </Checkbox>
       <span class={styles.name}>{props.label}</span>
       <span class={styles.value}>{props.value}</span>
+    </label>
+  );
+}
+
+/** Takes effect at once. A press anywhere on its row switches it. */
+export function PopoverSwitch(props: {
+  icon?: IconName;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label class={styles.item}>
+      <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
+      <span class={styles.name}>{props.label}</span>
+      <SwitchControl checked={props.checked} onChange={props.onChange} />
     </label>
   );
 }

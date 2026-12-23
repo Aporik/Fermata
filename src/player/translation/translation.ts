@@ -24,14 +24,15 @@ export const isKorean = (mode: CaptionMode | ChatMode) => mode === "korean" || m
 
 export function createTranslation(options: { source: () => TranslationSource }) {
   const [captionMode, setCaptionMode] = createSignal<CaptionMode>("off");
-  /** What turning captions on brings back. */
-  let shown: Exclude<CaptionMode, "off"> = "original";
+  /** What the captions show once they are on, which turning them on brings back. */
+  const [captionLanguage, setCaptionLanguage] =
+    createSignal<Exclude<CaptionMode, "off">>("original");
   const [chatMode, setChatMode] = createSignal<ChatMode>("original");
   const [state, setState] = createSignal<TranslationState>({ state: "ready" });
   const listeners = new Set<(korean: Korean) => void>();
 
   function showCaptions(mode: CaptionMode) {
-    if (mode !== "off") shown = mode;
+    if (mode !== "off") setCaptionLanguage(mode);
     setCaptionMode(mode);
   }
 
@@ -112,13 +113,14 @@ export function createTranslation(options: { source: () => TranslationSource }) 
   return {
     source: options.source,
     captionMode,
+    captionLanguage,
     chatMode,
     state,
     retry,
     chooseCaptions,
     /** Turns captions off, or back to the last mode. Returns the mode now. */
     toggleCaptions(): CaptionMode {
-      const mode = captionMode() === "off" ? shown : "off";
+      const mode = captionMode() === "off" ? captionLanguage() : "off";
       void chooseCaptions(mode);
       return mode;
     },

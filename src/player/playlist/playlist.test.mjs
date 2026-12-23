@@ -501,6 +501,56 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   flush();
 });
 
+test("a filter with nothing to play never leaves a video the person named", () => {
+  const open = () => {
+    playlist.arrive(undefined);
+    playlist.follow(() => context([entry("a"), entry("b"), entry("c")]), 0);
+    playlist.arrive(watch("a"));
+    flush();
+    return playlist.playlist().turn;
+  };
+  // The video the list opened on stays, marked as having nothing.
+  let turn = open();
+  playlist.setFilter("songs");
+  flush();
+  assert.equal(playlist.skip(turn, "empty"), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "a");
+  assert.equal(stuck(playlist.playlist()), "empty");
+  // So does a row the person picks.
+  playlist.switchTo(2);
+  flush();
+  turn = playlist.playlist().turn;
+  assert.equal(playlist.skip(turn, "empty"), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "c");
+  // A step to the video before or after goes on to one that plays.
+  open();
+  playlist.stepTo(1);
+  flush();
+  turn = playlist.playlist().turn;
+  assert.equal(playing(playlist.playlist()), "b");
+  assert.equal(playlist.skip(turn, "empty"), true);
+  flush();
+  assert.equal(playing(playlist.playlist()), "c");
+  // Playback that reaches such a video moves on, unless it already plays there.
+  turn = open();
+  playlist.finish(turn);
+  flush();
+  turn = playlist.playlist().turn;
+  assert.equal(playing(playlist.playlist()), "b");
+  assert.equal(playlist.skip(turn, "empty", true), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  playlist.recheck(turn);
+  flush();
+  assert.equal(playlist.skip(turn, "empty"), true);
+  flush();
+  assert.equal(playing(playlist.playlist()), "c");
+  playlist.arrive(undefined);
+  flush();
+});
+
 /** The items of `state` in play order. */
 const inOrder = (state) => state.order.map((index) => state.entries[index].item);
 
