@@ -16,12 +16,6 @@ const playlists: { id: string; name: string; items: string[] | null }[] = [
   { id: "PLfixturecover", name: "커버곡", items: null },
 ];
 
-/** Made-up YouTube names of the linked channels. */
-const names: Record<string, string> = {
-  UCmoonstudio____________: "달빛 작업실",
-  UCmoonradio_____________: "달빛 라디오",
-};
-
 /** Keeps rules and batches in memory for the channels that `channels` returns. */
 export function plansFixture(
   channels: () => ChannelDetail[],
@@ -90,10 +84,6 @@ export function plansFixture(
           return { id: playlist, name: known?.items ? known.name : null, read: !!known?.items };
         }),
       };
-    },
-    channelName: async (id) => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      return names[id];
     },
     channelPlaylists: async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));

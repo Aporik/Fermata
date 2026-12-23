@@ -189,14 +189,12 @@ export function ConditionEditor(props: {
                   onChange={(value) => setEverySource(value === "every")}
                 />
                 <Show when={!everySource()}>
-                  {/* By ID, so a new read of the plan does not look the names up again. */}
-                  <For each={props.plan.sources.map((source) => source.id)}>
-                    {(id) => (
-                      <SourceSwitch
-                        id={id}
-                        source={props.source}
-                        checked={pickedIds().includes(id)}
-                        onChange={(on) => setPicked(toggle(pickedIds(), id, on))}
+                  <For each={props.plan.sources}>
+                    {(source) => (
+                      <Switch
+                        label={source.id}
+                        checked={pickedIds().includes(source.id)}
+                        onChange={(on) => setPicked(toggle(pickedIds(), source.id, on))}
                       />
                     )}
                   </For>
@@ -287,30 +285,6 @@ export function ConditionEditor(props: {
         </Button>
       </div>
     </div>
-  );
-}
-
-/** The Archive keeps only the ID of a linked YouTube channel, so its name comes from YouTube. */
-function SourceSwitch(props: {
-  id: string;
-  source: PlansSource;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  const name = createMemo(async () => {
-    const found = await props.source.channelName(props.id).catch(() => undefined);
-    return found ?? "알 수 없는 채널";
-  });
-  return (
-    <Loading
-      fallback={
-        <div class={skeleton.place} role="status" aria-label="채널 이름 불러오는 중">
-          <Bar width="120px" />
-        </div>
-      }
-    >
-      <Switch label={name()} checked={props.checked} onChange={props.onChange} />
-    </Loading>
   );
 }
 
