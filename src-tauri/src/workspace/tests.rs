@@ -322,20 +322,26 @@ fn tree(root: &Path) -> Vec<(PathBuf, Contents)> {
     found
 }
 
+const CRASHED_FOLDER: &str = "5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f";
+const CRASHED_MEDIA: &str = "0b9f6c1e-3f0c-4f43-9a51-6a2f0d3c8e11.mkv";
+
 /// A finished download and yt-dlp's folder of another save, as a crash leaves them.
 fn crash(root: &Path) {
     let staging = root.join("staging");
-    let folder = staging.join("5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f");
+    let folder = staging.join(CRASHED_FOLDER);
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("media.f137.mp4.part"), "partial").unwrap();
-    let media = "0b9f6c1e-3f0c-4f43-9a51-6a2f0d3c8e11.mkv";
-    fs::write(staging.join(media), "media bytes").unwrap();
+    fs::write(staging.join(CRASHED_MEDIA), "media bytes").unwrap();
 }
 
-/// Waits until the thread that clears `staging/` leaves `count` entries there.
-fn wait_for_staged(root: &Path, count: usize) {
+/// Waits until the thread that clears `staging/` has deleted what [`crash`] left.
+fn wait_for_clear(root: &Path) {
+    let staging = root.join("staging");
     let start = Instant::now();
-    while fs::read_dir(root.join("staging")).unwrap().count() != count {
+    while [CRASHED_FOLDER, CRASHED_MEDIA]
+        .iter()
+        .any(|name| staging.join(name).exists())
+    {
         assert!(start.elapsed() < Duration::from_secs(10), "leftovers stay");
         thread::yield_now();
     }
@@ -355,7 +361,7 @@ fn reopening_empties_staging_and_workspace_scratch_and_nothing_else() {
     fs::create_dir_all(scratch.join("5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f/_MEIfake")).unwrap();
 
     let library = home.reopen().unwrap().unwrap();
-    wait_for_staged(&root, 0);
+    wait_for_clear(&root);
     assert!(!scratch.exists());
     drop(library);
     assert_eq!(tree(&root), before);
@@ -381,6 +387,6 @@ fn a_returned_archive_drops_leftovers_and_keeps_what_a_running_save_holds() {
     assert!(!library.refresh_connection());
     fs::rename(&away, &marker).unwrap();
     assert!(library.refresh_connection());
-    wait_for_staged(&root, 1);
+    wait_for_clear(&root);
     assert_eq!(fs::read(running.path()).unwrap(), b"downloaded");
 }

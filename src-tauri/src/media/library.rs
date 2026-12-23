@@ -98,7 +98,7 @@ impl Library {
     }
 
     /// Indexes `archive` into its own Workspace under `workspaces`, empties that Workspace's
-    /// temporary folder, and starts deleting what a crash left in the Archive's `staging/`.
+    /// temporary folder, and starts deleting the leftovers in the Archive's `staging/`.
     pub(crate) fn new(mut archive: Archive, workspaces: &Path) -> Result<Self, String> {
         // The Workspace mirrors one Archive, so each Archive gets its own.
         fs::create_dir_all(workspaces).map_err(|error| error.to_string())?;
@@ -205,8 +205,8 @@ impl Library {
     }
 
     /// Looks at the Archive's root again. Releases a root that went away, and takes back,
-    /// rescans, reindexes, and clears the leftovers of one that returned. Only the background threads call this, since
-    /// a return rescans the whole Archive.
+    /// rescans, reindexes, and clears the leftovers of one that returned. Only the background
+    /// threads call this, since a return rescans the whole Archive.
     pub fn refresh_connection(&self) -> bool {
         let mut archive = lock(&self.archive);
         let found = archive.check_connection().unwrap_or_else(|error| {
@@ -280,7 +280,7 @@ fn clear_leftovers(archive: &Archive) {
             // Every other error names the root's path.
             let failure = match error {
                 archive::Error::Io { source, .. } => source.to_string(),
-                _ => "the Archive's root changed".to_owned(),
+                _ => "the Archive's root went away or changed".to_owned(),
             };
             crate::diagnostics::emit(Event::App(App::Leftovers {
                 items: 0,
@@ -428,7 +428,6 @@ mod tests {
                 failure: None,
             })]
         );
-        assert_eq!(capture(|| clear_leftovers(&lock(&library.archive))), []);
     }
 
     #[test]

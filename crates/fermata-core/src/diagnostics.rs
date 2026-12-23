@@ -68,8 +68,8 @@ pub enum App {
     Automation {
         on: bool,
     },
-    /// Opening the Archive deleted `items` entries that a crash left in `staging/`, and left
-    /// `kept` entries that it could not delete.
+    /// The Archive opened or returned, and Fermata deleted `items` leftovers in `staging/` and
+    /// could not delete `kept` others.
     Leftovers {
         items: usize,
         bytes: u64,
