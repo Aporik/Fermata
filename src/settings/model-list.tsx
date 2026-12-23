@@ -197,7 +197,7 @@ function Choice(props: {
   );
 }
 
-/** What the change costs, before it is made. */
+/** What the change costs, before it is made. A model that is here already costs nothing. */
 function Question(props: {
   /** `undefined` for the API. */
   model?: LanguageModel;
@@ -209,7 +209,7 @@ function Question(props: {
   const cost = () => {
     const model = props.model;
     if (!model) return props.connected ? "이 PC 대신 API로 처리해요." : "연결할 주소가 필요해요.";
-    if (model.installed) return "이미 받은 모델이라 새로 받지 않아요.";
+    if (model.installed) return undefined;
     const size = modelSize(model.size);
     const replaced = props.installed.map(({ name }) => name).join(", ");
     return replaced
@@ -221,7 +221,7 @@ function Question(props: {
       <span class={styles.name}>
         {props.model ? `${props.model.name} 모델로` : "API로"} 바꿀까요?
       </span>
-      <span class={styles.note}>{cost()}</span>
+      <Show when={cost()}>{(cost) => <span class={styles.note}>{cost()}</span>}</Show>
     </div>
   );
 }

@@ -45,8 +45,7 @@ export function createAccount(source: () => AccountSource) {
     async signOut() {
       const agreed = await confirm({
         title: "로그아웃할까요?",
-        description:
-          "앱에 남은 YouTube 로그인을 지워요. 멤버십 영상을 다시 저장하려면 다시 로그인해야 해요.",
+        description: "멤버십 영상을 저장하려면 다시 로그인해야 해요.",
         confirmLabel: "로그아웃",
         danger: true,
       });

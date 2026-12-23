@@ -27,12 +27,15 @@ const channelNotes = {
   bundled: "새 버전을 확인하지 않아요.",
 } satisfies Record<YtDlpChannel, string>;
 
+/** Something else than what was asked for arrived, and the log says what. */
+const refused = "받은 파일이 올바르지 않아 설치하지 않았어요";
+
 const failures = {
   network: "GitHub에 연결하지 못했어요",
-  limited: "GitHub가 요청을 제한했어요. 나중에 다시 확인해요",
-  signature: "서명이 맞지 않아 설치하지 않았어요",
-  checksum: "체크섬이 맞지 않아 설치하지 않았어요",
-  version: "내려받은 yt-dlp가 버전을 알리지 않아 설치하지 않았어요",
+  limited: "GitHub가 요청을 제한했어요",
+  signature: refused,
+  checksum: refused,
+  version: refused,
   storage: "도구 폴더에 쓰지 못했어요",
 } satisfies Record<UpdateFailure, string>;
 
@@ -69,17 +72,13 @@ export function EnginePane(props: { state: SettingsState }) {
       >
         {(status) => <EngineRows ytDlp={ytDlp()} status={status()} />}
       </Read>
-      <div class={styles.foot}>
-        <p>
-          새 yt-dlp는 GitHub 릴리스에서 받아 서명을 확인한 뒤 써요. 소스와 라이선스 고지도 릴리스에
-          있어요.
-        </p>
-        <Show when={ytDlp().status()?.current?.downloaded}>
+      <Show when={ytDlp().status()?.current?.downloaded}>
+        <div class={styles.foot}>
           <Button size="sm" variant="ghost" icon="link" onClick={() => ytDlp().openRelease()}>
             릴리스와 고지
           </Button>
-        </Show>
-      </div>
+        </div>
+      </Show>
     </>
   );
 }

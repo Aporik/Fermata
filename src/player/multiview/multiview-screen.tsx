@@ -437,7 +437,7 @@ function SwapCells() {
   return (
     <Dialog
       title="자리 바꾸기"
-      description="두 칸을 차례로 눌러 자리를 바꿔 보세요."
+      description="두 칸을 차례로 누르세요."
       onOpenChange={() => setPicked(undefined)}
       trigger={(trigger) => (
         <Button {...trigger} variant="ghost" size="sm" icon="swap" disabled={disabled()}>

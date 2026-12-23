@@ -2,22 +2,10 @@
   margin-bottom: var(--space-12);
 }
 
-.lead {
-  max-width: 64ch;
-  margin-bottom: var(--space-14);
-  font-size: var(--text-control);
-  color: var(--fg-2);
-}
-
 .foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-16);
+  justify-content: end;
   margin-top: var(--space-10);
-  padding-inline: var(--space-2);
-  font-size: var(--text-meta);
-  color: var(--fg-3);
 }
 
 .version {

@@ -76,7 +76,7 @@ export function HomeScreen(
           fallback={
             <>
               <PageTitle>홈</PageTitle>
-              <Notices problems={props.problems} downloads={props.downloads} />
+              <Notices problems={props.problems} />
               <Shown fallback={<OverviewSkeleton />}>
                 <Overview {...props} />
               </Shown>
@@ -204,9 +204,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
                 <Automate />
               </Show>
             }
-          >
-            라이브 일정과 새 영상, 보존한 영상이 여기에 나타나요.
-          </Empty>
+          />
         </Match>
         <Match when={true}>
           <Show when={airing().length}>
@@ -264,7 +262,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
             </Section>
           </Show>
           <Show when={rows("saved").length}>
-            <Section title={homeLists.saved} note="동영상·라이브" action={<More list="saved" />}>
+            <Section title={homeLists.saved} action={<More list="saved" />}>
               <Cards {...props} list="saved" rows={rows("saved")} />
             </Section>
           </Show>
@@ -286,14 +284,7 @@ function ListPage(props: Shared & { list: HomeList }) {
       <PageTitle parent={{ label: "홈", href: "#home" }}>{homeLists[props.list]}</PageTitle>
       <Shown fallback={<ListSkeleton list={props.list} />}>
         <div class={styles.list}>
-          <Show
-            when={rows().length}
-            fallback={
-              <Empty icon="film" title="영상이 없어요">
-                {nothing[props.list]}
-              </Empty>
-            }
-          >
+          <Show when={rows().length} fallback={<Empty icon="film" title="영상이 없어요" />}>
             <Growing length={rows().length}>
               {(count) => <Cards {...props} rows={rows().slice(0, count())} all={rows()} />}
             </Growing>
@@ -304,23 +295,10 @@ function ListPage(props: Shared & { list: HomeList }) {
   );
 }
 
-const nothing: Record<HomeList, string> = {
-  unfinished: "보다가 멈춘 영상이 여기에 나타나요.",
-  new: "구독한 채널에 새로 올라온 영상이 여기에 나타나요.",
-  saved: "보존한 영상이 여기에 나타나요.",
-};
-
-function Section(props: {
-  title: string;
-  note?: string;
-  action?: JSX.Element;
-  children: JSX.Element;
-}) {
+function Section(props: { title: string; action?: JSX.Element; children: JSX.Element }) {
   return (
     <section class={styles.section}>
-      <SectionHead note={props.note} action={props.action}>
-        {props.title}
-      </SectionHead>
+      <SectionHead action={props.action}>{props.title}</SectionHead>
       {/* The grid measures this box, which fills the row. */}
       <div>{props.children}</div>
     </section>

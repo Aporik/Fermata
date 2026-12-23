@@ -6,7 +6,7 @@ export interface ErrorText {
   detail: string;
 }
 
-const unknown = "예상하지 못한 오류가 생겼어요. 다시 시도해 보고, 계속되면 앱을 다시 시작하세요.";
+const unknown = "오류가 생겼어요. 다시 시도하고, 계속되면 앱을 다시 시작하세요.";
 const offline = "인터넷에 연결하지 못했어요. 연결을 확인하고 다시 시도하세요.";
 const unreached = "YouTube에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도하세요.";
 const disconnected = "아카이브에 연결할 수 없어요. 드라이브를 연결하고 다시 시도하세요.";

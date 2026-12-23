@@ -230,13 +230,8 @@ function Importer(props: ImportProps) {
       />
       <Show when={library().missingTool}>
         {(detail) => (
-          <Alert
-            tone="danger"
-            title={
-              detail().includes("ffprobe") ? "ffprobe를 찾지 못했어요" : "ffmpeg를 찾지 못했어요"
-            }
-          >
-            ffmpeg와 ffprobe를 PATH에 추가하고 Fermata를 다시 열어 주세요.
+          <Alert tone="danger" title="앱에 포함된 도구가 없어요">
+            <ErrorText error={detail()} text="Fermata를 다시 설치하세요." />
           </Alert>
         )}
       </Show>
@@ -253,7 +248,7 @@ function Importer(props: ImportProps) {
             <div class={styles.picker}>
               <Icon name="folder" size={48} />
               <h2>동영상과 오디오 가져오기</h2>
-              <p>폴더를 선택하면 하위 폴더까지 찾아 채널별로 정리해요.</p>
+              <p>하위 폴더까지 찾아요. 원본 파일은 그대로 남아요.</p>
               <div class={styles.actions}>
                 <Button
                   size="lg"
@@ -275,12 +270,7 @@ function Importer(props: ImportProps) {
                 </Button>
               </div>
             </div>
-            <div class={styles.trust}>
-              <Icon name="copy" />
-              원본 파일 유지 <Icon name="music" />
-              무손실 스트림 복사 <Icon name="captions" />
-              자막·썸네일 자동 연결
-            </div>
+
             <Library
               library={library()}
               onOpen={open}

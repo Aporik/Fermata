@@ -120,7 +120,7 @@ export function AccountControls(props: {
               </Show>
             </SettingRow>
             <Show when={current().status === "expired"}>
-              <SettingRow name="만료된 로그인" note="로그아웃하면 앱에 남은 로그인 정보를 지워요.">
+              <SettingRow name="만료된 로그인">
                 <SessionButtons />
               </SettingRow>
             </Show>
@@ -137,16 +137,13 @@ export function AccountControls(props: {
 function AccountNote(props: { account: Account; current: AccountDto }) {
   return (
     <Switch>
-      <Match when={props.account.running() === "signIn"}>
-        열린 창에서 로그인하세요. YouTube가 로그인을 받으면 창이 저절로 닫혀요.
-      </Match>
+      <Match when={props.account.running() === "signIn"}>열린 창에서 로그인하세요.</Match>
       <Match when={props.current.status === "signedOut"}>
-        멤버십 영상과 연령 제한 영상을 저장할 때만 로그인 정보를 써요.
+        멤버십 영상과 연령 제한 영상을 저장하려면 로그인하세요.
       </Match>
       <Match when={props.current.status === "expired"}>
-        YouTube가 이 로그인을 더 받지 않아요. 다시 로그인하거나 새 쿠키 파일을 가져오세요.
+        다시 로그인하거나 새 쿠키 파일을 가져오세요.
       </Match>
-      <Match when={props.current.source === "profile"}>앱에서 로그인했어요.</Match>
       <Match when={props.current.source === "file"}>쿠키 파일을 가져왔어요.</Match>
     </Switch>
   );
@@ -159,7 +156,7 @@ function ActingChannel(props: { account: Account }) {
     await refresh(channels);
   }
   return (
-    <SettingRow name="활동할 채널" note="플레이어, 채팅, 저장이 모두 이 채널로 YouTube를 써요.">
+    <SettingRow name="활동할 채널" note="플레이어, 채팅, 저장에 모두 써요.">
       <Errored
         fallback={(_, retry) => (
           <>

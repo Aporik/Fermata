@@ -141,8 +141,7 @@ export function FirstRun(props: {
     if (busy()) return;
     const agreed = await confirm({
       title: "남은 파일을 지울까요?",
-      description:
-        "다시 받거나 다시 가져올 수 있는 파일이에요. 지금 진행 중인 저장과 가져오기의 파일은 지우지 않아요.",
+      description: "다시 받거나 가져올 수 있는 파일이에요.",
       detail: `${entries.length}개, ${bytes(total(entries))}`,
       confirmLabel: "지우기",
       danger: true,
@@ -160,7 +159,7 @@ export function FirstRun(props: {
       disabled={busy()}
       onClick={() => void choose("create")}
     >
-      빈 폴더를 골라 새로 만들어요.
+      빈 폴더를 고르세요.
     </Choice>
   );
   return (
@@ -194,10 +193,7 @@ export function FirstRun(props: {
                     <>
                       <BrandMark size={44} />
                       <h1 class={styles.title}>Fermata 시작하기</h1>
-                      <p class={styles.lead}>
-                        영상과 메타데이터를 보관할 아카이브 폴더를 정하세요. 다음 실행부터 이
-                        아카이브를 바로 열어요.
-                      </p>
+                      <p class={styles.lead}>영상을 보관할 아카이브 폴더를 정하세요.</p>
                     </>
                   }
                 >
@@ -256,8 +252,7 @@ export function FirstRun(props: {
                           disabled={busy()}
                           onClick={() => void choose("open")}
                         >
-                          archive.json이 있는 폴더를 열어요. 백업에서 되살린 아카이브도 여기서
-                          열어요.
+                          archive.json이 있는 폴더를 고르세요.
                         </Choice>
                       </>
                     }
@@ -300,8 +295,7 @@ export function FirstRun(props: {
                 <Show when={current().conflicts.length}>
                   <div class={styles.banner}>
                     <Alert tone="warning" title="겹치는 기록이 있어요">
-                      ID가 같은 폴더는 하나만 남을 때까지 목록에 나오지 않아요. YouTube 소스가 같은
-                      기록은 각자 목록에 남아요.
+                      ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
                     </Alert>
                   </div>
                   <ul class={styles.list}>
@@ -314,7 +308,7 @@ export function FirstRun(props: {
                   <Match when={unreadable()}>
                     {(detail) => (
                       <div class={styles.banner}>
-                        <Alert tone="danger" title="staging 폴더를 읽지 못했어요">
+                        <Alert tone="danger" title="중단된 작업의 파일을 확인하지 못했어요">
                           <ErrorText error={detail()} />
                         </Alert>
                       </div>
@@ -337,10 +331,7 @@ export function FirstRun(props: {
                                 비우기
                               </Button>
                             }
-                          >
-                            저장이나 가져오기 도중 앱이 종료되어 staging 폴더에 남은 파일이에요.
-                            비우기 전에는 그대로 둬요.
-                          </Alert>
+                          />
                         </div>
                         <ul class={styles.list}>
                           <For each={entries()}>
@@ -356,9 +347,7 @@ export function FirstRun(props: {
                   </Match>
                   <Match when={cleared()}>
                     <div class={styles.banner}>
-                      <Alert tone="info" title="남은 파일을 비웠어요">
-                        staging 폴더에 남은 파일이 없어요.
-                      </Alert>
+                      <Alert tone="info" title="남은 파일을 비웠어요" />
                     </div>
                   </Match>
                 </Switch>

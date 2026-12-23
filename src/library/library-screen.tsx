@@ -479,17 +479,17 @@ const unsearched: Record<SearchTab, { icon: IconName; title: string; body: strin
   items: {
     icon: "search",
     title: "아직 찾을 항목이 없어요",
-    body: "채널을 등록하거나 파일을 가져오면 여기서 찾을 수 있어요.",
+    body: "채널을 등록하거나 파일을 가져오세요.",
   },
   posts: {
     icon: "comment",
     title: "보존된 게시글이 없어요",
-    body: "채널 다운로드 조건에서 게시글을 수집하면 여기서 찾을 수 있어요.",
+    body: "채널의 다운로드에서 게시글을 고르세요.",
   },
   playlists: {
     icon: "playlist",
     title: "팔로우한 재생목록이 없어요",
-    body: "채널 다운로드 조건에서 재생목록을 고르면 여기서 찾을 수 있어요.",
+    body: "채널의 다운로드에서 재생목록을 고르세요.",
   },
   songs: {
     icon: "music",
@@ -521,9 +521,7 @@ function Nothing(props: { tab: SearchTab; searched: boolean; onClear?: () => voi
             {(clear) => <Button onClick={() => clear()()}>필터 지우기</Button>}
           </Show>
         }
-      >
-        {props.searched ? "다른 말로 찾거나 글자를 줄여 보세요." : "다른 조건을 골라 보세요."}
-      </Empty>
+      />
     </Show>
   );
 }

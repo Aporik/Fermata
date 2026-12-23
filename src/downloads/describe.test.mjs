@@ -89,7 +89,7 @@ test("a save that the Archive did not take says why where Windows did", () => {
     failed("There is not enough space on the disk. (os error 112)"),
     /남은 공간이 없어요/,
   );
-  assert.equal(failed("something else"), "Archive에 저장하지 못했어요");
+  assert.equal(failed("something else"), "아카이브에 저장하지 못했어요");
 });
 
 test("a model that this PC cannot run names the GPU it needs", () => {

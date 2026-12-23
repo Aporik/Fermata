@@ -1,5 +1,5 @@
 import { For, Repeat, Show } from "solid-js";
-import type { TrashDto, TrashEntryDto } from "../desktop/bindings";
+import type { TrashEntryDto } from "../desktop/bindings";
 import { bytes } from "../import/format";
 import { origins, trashReasons } from "../live/describe";
 import { Button } from "../ui/components/button";
@@ -38,12 +38,8 @@ export function TrashPane(props: { state: SettingsState }) {
             </Empty>
           }
         >
-          <p class={styles.lead}>
-            삭제한 영상과, 라이브 항목에서 새 버전이나 발췌가 대신하게 된 파일을 여기로 옮겨요.
-            7일이 지나면 지우고, 그 전에는 복원할 수 있어요.
-          </p>
           <SettingBox>
-            <SettingRow name={describeTrash(found())} note={soonest(found())}>
+            <SettingRow name={describeTrash(found())}>
               <Button
                 size="sm"
                 icon="trash"
@@ -65,11 +61,6 @@ export function TrashPane(props: { state: SettingsState }) {
       )}
     </Read>
   );
-}
-
-function soonest({ entries }: TrashDto) {
-  const expires = entries[0]?.version?.expires;
-  return expires ? `가장 이른 파일은 ${deletion(expires)}` : "직접 지울 때까지 보관";
 }
 
 function TrashRow(props: { trash: Trash; entry: TrashEntryDto }) {

@@ -152,9 +152,7 @@ export function SignInRow(props: {
           </span>
         </div>
         <div class={styles.text}>
-          <h3 class={styles.title}>
-            로그인하면 영상 {formatWhole(props.entries.length)}개를 이어서 저장해요
-          </h3>
+          <h3 class={styles.title}>로그인하면 이어서 저장해요</h3>
           <div class={styles.meta}>
             <span class={styles.channel}>
               {props.entries.map(({ video }) => video.title).join(", ")}
@@ -225,7 +223,6 @@ export function ModelRow(props: { percent: number | null }) {
         </div>
         <div class={styles.text}>
           <h3 class={styles.title}>노래 구간 분석 모델</h3>
-          <div class={styles.meta}>다 받으면 분석을 시작할 수 있어요</div>
         </div>
         <div class={styles.state}>
           <Progress
@@ -292,8 +289,7 @@ function StepState(props: {
   row?: Entry;
 }) {
   const step = () => props.target.step;
-  /** Nothing is left to open that says more. */
-  const last = () => !props.row || !canOpen(props.row);
+
   const plain = () => props.row !== undefined && step().plain === true;
   const beside = () => {
     const now = step();
@@ -311,15 +307,18 @@ function StepState(props: {
       case "done":
         // A closed row stays quiet about what is over.
         return props.row ? undefined : now.reason;
+      case "problem":
+        // The label of a save that waits for a sign-in says it already.
+        return now.state === "failed" ? now.reason : undefined;
       default:
         return now.reason;
     }
   };
-  function recorded({ delay, gaps, reconnects }: Recording) {
+  function recorded({ delay, gaps }: Recording) {
     const facts = delay ? [delay] : [];
     // The button of a recording alone says it already.
     if (gaps.length && props.row?.steps.length !== 1) facts.push(describeGaps(gaps));
-    if (reconnects && last()) facts.push(`다시 연결 ${formatWhole(reconnects)}번`);
+
     return joinFacts(facts);
   }
   return (

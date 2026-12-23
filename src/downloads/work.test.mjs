@@ -291,7 +291,7 @@ test("a scheduled recording says when it starts, until the start passed", () => 
   assert.match(says.a, /시작 예정$/);
   assert.match(says.b, /시작 예정$/);
   assert.match(says.c, /시작 예정$/);
-  assert.match(says.d, /다시 확인$/);
+  assert.equal(says.d, "라이브 시작을 기다려요");
   assert.equal(says.e, "라이브 시작을 기다려요");
 });
 

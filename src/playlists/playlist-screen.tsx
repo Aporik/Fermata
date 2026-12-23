@@ -76,9 +76,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
                   action={
                     <Button onClick={() => (location.hash = "playlists")}>재생목록 보기</Button>
                   }
-                >
-                  아카이브에 없는 재생목록이에요.
-                </Empty>
+                />
               </Page>
             }
           >
@@ -188,11 +186,7 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
     >
       <Show
         when={props.detail.entries.length > 0 || props.detail.removed.length > 0}
-        fallback={
-          <Empty icon="playlist" title="담긴 영상이 없어요">
-            재생목록에 담긴 영상이 여기에 나타나요.
-          </Empty>
-        }
+        fallback={<Empty icon="playlist" title="담긴 영상이 없어요" />}
       >
         <Show
           when={props.detail.entries.length > 0}

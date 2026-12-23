@@ -52,9 +52,7 @@ export function CollectionScreen(props: {
                 action={
                   <Button onClick={() => (location.hash = "playlists")}>재생목록 보기</Button>
                 }
-              >
-                삭제된 재생목록이에요.
-              </Empty>
+              />
             </Page>
           </Show>
         }
@@ -156,7 +154,7 @@ function Collection(props: {
         when={props.collection.items.length > 0}
         fallback={
           <Empty icon="playlistAdd" title="담긴 영상이 없어요">
-            영상 메뉴에서 재생목록에 저장하면 여기에 나타나요.
+            영상 메뉴에서 저장할 수 있어요.
           </Empty>
         }
       >

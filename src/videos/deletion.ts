@@ -38,8 +38,7 @@ export function createDeletion(options: {
     const one = videos.length === 1 ? videos[0] : undefined;
     const agreed = await confirm({
       title: one ? "영상을 삭제할까요?" : `영상 ${videos.length}개를 삭제할까요?`,
-      description:
-        "저장한 파일을 휴지통으로 옮기고 7일 뒤에 지워요. 제목과 설명, 메모, 클립, 채팅은 남아요.",
+      description: "파일을 휴지통으로 옮기고 7일 뒤에 지워요. 메모, 클립, 채팅은 남아요.",
       detail: one?.title,
       confirmLabel: "삭제",
       danger: true,

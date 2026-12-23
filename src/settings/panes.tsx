@@ -26,7 +26,7 @@ export function GeneralPane(props: { state: SettingsState }) {
           <SwitchRow
             id={AUTOMATION}
             name="자동 갱신"
-            note="등록한 모든 채널의 새 영상과 라이브를 계속 확인해요. 무엇을 저장할지는 채널마다 다운로드에서 정해요."
+            note="등록한 채널의 새 영상과 라이브를 계속 확인해요."
             checked={props.state.automation}
             onChange={(on) => props.state.onAutomation(on)}
           />
@@ -48,7 +48,7 @@ export function GeneralPane(props: { state: SettingsState }) {
         <SettingBox>
           <SwitchRow
             name="채널·검색 목록 자동 재생"
-            note="영상이 끝나면 목록의 다음 영상을 재생해요."
+
             checked={autoplay()}
             onChange={setAutoplay}
           />
@@ -78,7 +78,7 @@ function LogsRow(props: { openLogs: () => Promise<void> }) {
   return (
     <SettingRow
       name="진단 로그"
-      note="모니터링, 저장, 계정 확인 기록을 이 PC에만 남기고 어디로도 보내지 않아요. 쿠키나 계정 정보는 남기지 않고, 90일이 지난 기록은 지워요."
+      note="이 PC에만 남겨요. 쿠키나 계정 정보는 들어 있지 않아요."
       below={
         problem() && (
           <Alert
@@ -110,23 +110,20 @@ export function AnalysisPane(props: { state: SettingsState }) {
   const source = () => props.state.downloads;
   return (
     <>
-      <SettingGroup
-        title="저장한 방송 처리"
-        note={props.state.automation === false ? undefined : "저장이 끝난 방송에 적용돼요."}
-      >
+      <SettingGroup title="저장한 방송 처리">
         <Show when={props.state.automation === false}>
           <Alert
             tone="info"
             title="자동 갱신이 꺼져 있어요"
             action={<Button onClick={() => props.state.onAutomation(true)}>자동 갱신 켜기</Button>}
           >
-            켜기 전에는 아래 작업을 자동으로 시작하지 않아요.
+            켜야 아래 작업을 시작해요.
           </Alert>
         </Show>
         <SettingBox>
           <SavedSwitchRow
             name="노래 구간 자동 분석"
-            note="방송에서 노래한 구간을 찾아요."
+
             read={() => source().automaticDetection()}
             save={(on) => source().setAutomaticDetection(on)}
           />

@@ -6,7 +6,7 @@ import type {
   TrashReasonDto,
 } from "../desktop/bindings";
 import type { Status } from "../ui/components/status";
-import { formatClock, formatWhen } from "../ui/format";
+import { formatClock } from "../ui/format";
 
 export const origins: Record<OriginDto, string> = {
   recording: "실시간 녹화",
@@ -87,22 +87,21 @@ export const joinFacts = (facts: readonly string[]) =>
   facts.map((fact) => fact.replaceAll(" ", "\u00a0")).join("\u00a0· ");
 
 /** How much of the start of a broadcast its recording lacks. */
-export const describeDelay = (delay: number) =>
-  delay > 0 ? `방송 시작 ${span(delay)} 뒤 녹화 시작` : "방송 시작과 함께 녹화";
+export const describeDelay = (delay: number) => `방송 시작 ${span(delay)} 뒤 녹화 시작`;
 
 /** One short line for a video card. */
 export function describeRecording(state: RecordingStateDto): string {
   switch (state.state) {
     case "waiting":
-      return state.next ? `${formatWhen(state.next)}에 다시 확인` : "라이브 시작을 기다려요";
+      return "라이브 시작을 기다려요";
     case "recording": {
       const facts: string[] = [];
-      if (state.delay !== null) facts.push(describeDelay(state.delay));
+      if (state.delay) facts.push(describeDelay(state.delay));
       if (state.gaps.length) facts.push(`빠진 구간 ${state.gaps.length}곳`);
       return joinFacts(facts) || "녹화 중";
     }
     case "finalizing":
-      return "버전으로 정리하는 중";
+      return "녹화 정리 중";
     case "ended": {
       const facts = [
         state.ended !== "failed"
@@ -110,7 +109,6 @@ export function describeRecording(state: RecordingStateDto): string {
           : state.versions
             ? "녹화가 중간에 끊겼어요"
             : "녹화하지 못했어요",
-        `버전 ${state.versions}개`,
       ];
       if (state.unfinalized) facts.push(`정리하지 못한 파트 ${state.unfinalized}개`);
       return joinFacts(facts);
@@ -126,11 +124,8 @@ export function describeRecording(state: RecordingStateDto): string {
   }
 }
 
-/** The broadcast ranges no part holds and the reconnects, for a tooltip. */
+/** The broadcast ranges no part holds, for a tooltip. */
 export function recordingDetail(state: RecordingStateDto) {
-  if (state.state !== "recording") return undefined;
-  const facts: string[] = [];
-  if (state.gaps.length) facts.push(`빠진 방송 구간 ${state.gaps.map(describeGap).join(", ")}`);
-  if (state.part > 1) facts.push(`다시 연결 ${state.part - 1}번`);
-  return facts.join(" · ") || undefined;
+  if (state.state !== "recording" || !state.gaps.length) return undefined;
+  return `빠진 방송 구간 ${state.gaps.map(describeGap).join(", ")}`;
 }
