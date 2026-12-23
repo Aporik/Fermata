@@ -1,8 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { Match, Repeat, Show, Switch } from "solid-js";
-import { IconButton } from "../components/button";
 import { Icon } from "../components/icon";
-import { ContextMenu, Menu } from "../components/menu";
+import { ContextMenu } from "../components/menu";
 import { Bar } from "../components/skeleton";
 import skeleton from "../components/skeleton.module.css";
 import type { Status } from "../components/status";
@@ -28,10 +27,8 @@ export function VideoRow(props: {
   onFollow?: () => void;
   /** Opens the row in place, where it has no `href`. */
   onOpen?: () => void;
-  /** Opens from a button and on a right click. */
+  /** Opens on a right click. */
   menu?: () => JSX.Element;
-  /** Names the menu button. */
-  menuLabel?: string;
   current?: boolean;
   dim?: boolean;
   /** Where the row lies in a list that keeps only some of its rows in the page. */
@@ -82,7 +79,7 @@ export function VideoRow(props: {
           </div>
           <div class={[styles.text, { [styles.dim]: props.dim }]}>
             <h2 class={styles.title}>
-              <Switch fallback={props.title}>
+              <Switch fallback={<span tabindex={props.menu && 0}>{props.title}</span>}>
                 <Match when={props.selection}>
                   {(selection) => (
                     <Show when={selection().onToggle} fallback={props.title}>
@@ -125,25 +122,6 @@ export function VideoRow(props: {
             </h2>
             <div class={styles.meta}>{props.meta}</div>
           </div>
-          <Show when={props.selection ? undefined : props.menu}>
-            {(menu) => (
-              <div class={styles.menu}>
-                <Menu
-                  align="end"
-                  trigger={(button) => (
-                    <IconButton
-                      {...button}
-                      icon="moreVertical"
-                      label={props.menuLabel ?? "영상 메뉴"}
-                      size="sm"
-                    />
-                  )}
-                >
-                  {menu()()}
-                </Menu>
-              </div>
-            )}
-          </Show>
           {content}
         </li>
       )}

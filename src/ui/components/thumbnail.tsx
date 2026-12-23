@@ -79,7 +79,7 @@ export function Thumbnail(props: {
       </Show>
       <Show when={props.watched}>
         {(watched) => (
-          <span class={styles.watched} data-tone="live">
+          <span class={styles.watched}>
             <span style={{ width: `${watched() * 100}%` }} />
           </span>
         )}

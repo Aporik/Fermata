@@ -1,5 +1,5 @@
-//! One live item's versions on a bar of broadcast time: colored by where each stretch comes
-//! from on cards, and played version by version in the player.
+//! One live item's versions on a bar of broadcast time, which the player plays version by version
+//! and colors by where each stretch comes from.
 //!
 //! At each broadcast second the bar shows the representative where it is confidently placed.
 //! Where the representative lacks the content, it shows another version that holds that second
@@ -20,31 +20,6 @@ pub enum SourceDto {
     Vod,
     /// Captured while the broadcast ran, or the replay YouTube served right after it.
     Recording,
-}
-
-/// Broadcast seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Type)]
-pub struct SegmentDto {
-    source: SourceDto,
-    start: f64,
-    end: f64,
-}
-
-/// Seconds a version holds at no confident place on the broadcast clock.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Type)]
-pub struct UnplacedDto {
-    source: SourceDto,
-    length: f64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
-pub struct BarDto {
-    /// The broadcast's length, as far as its versions are placed.
-    end: f64,
-    /// Sorted from 0 to `end`, with gaps where no version is placed.
-    placed: Vec<SegmentDto>,
-    /// Shown after `end`, in the order of the versions.
-    unplaced: Vec<UnplacedDto>,
 }
 
 /// What the player plays over one stretch of the bar.
@@ -231,55 +206,6 @@ fn unplaced_spans(track: &Track<'_>, length: &impl Fn(&Version) -> Option<f64>) 
         .filter(|span| span.estimated)
         .map(|span| (span.at, span.length))
         .collect()
-}
-
-/// The bar of an item, or `None` when every stretch would come from one source.
-/// `length` reads a version's file length, asked only for a version placed nowhere.
-pub fn bar(
-    versions: &Versions<'_>,
-    checks: &[Check],
-    pending: Option<&Pending>,
-    length: impl Fn(&Version) -> Option<f64>,
-) -> Option<BarDto> {
-    let layout = layout(versions, checks, pending);
-    let mut placed: Vec<SegmentDto> = Vec::new();
-    for stretch in &layout.stretches {
-        let source = layout.tracks[stretch.shown.0].source;
-        match placed.last_mut() {
-            Some(last) if last.source == source && last.end == stretch.start => {
-                last.end = stretch.end;
-            }
-            _ => placed.push(SegmentDto {
-                source,
-                start: stretch.start,
-                end: stretch.end,
-            }),
-        }
-    }
-    let mut unplaced: Vec<UnplacedDto> = Vec::new();
-    for track in &layout.tracks {
-        let seconds: f64 = (unplaced_spans(track, &length).iter())
-            .map(|&(_, length)| length)
-            .sum();
-        if seconds <= 0.0 {
-            continue;
-        }
-        match unplaced.last_mut() {
-            Some(last) if last.source == track.source => last.length += seconds,
-            _ => unplaced.push(UnplacedDto {
-                source: track.source,
-                length: seconds,
-            }),
-        }
-    }
-    let mut sources = (placed.iter().map(|segment| segment.source))
-        .chain(unplaced.iter().map(|unplaced| unplaced.source));
-    let first = sources.next()?;
-    sources.any(|source| source != first).then_some(BarDto {
-        end: layout.end,
-        placed,
-        unplaced,
-    })
 }
 
 /// What the player plays along the bar, one bar of one source included.
@@ -517,24 +443,18 @@ mod tests {
         }
     }
 
-    fn segment(source: SourceDto, start: f64, end: f64) -> SegmentDto {
-        SegmentDto { source, start, end }
-    }
-
-    fn bar_of(
-        listed: &[Version],
-        representative: u32,
-        trash: &[Trashed],
-        checks: &[Check],
-    ) -> Option<BarDto> {
-        let versions = Versions {
-            listed,
-            representative: Some(id(representative)),
-            trash,
-        };
-        bar(&versions, checks, None, |version| {
-            (version.id == id(9)).then_some(600.0)
-        })
+    /// The source of each stretch of the bar, from its start to its end.
+    fn sources(program: &ProgramDto) -> Vec<(SourceDto, f64, f64)> {
+        let mut found: Vec<(SourceDto, f64, f64)> = Vec::new();
+        for piece in &program.pieces {
+            match found.last_mut() {
+                Some((source, _, end)) if *source == piece.source && *end == piece.start => {
+                    *end = piece.end;
+                }
+                _ => found.push((piece.source, piece.start, piece.end)),
+            }
+        }
+        found
     }
 
     #[test]
@@ -565,19 +485,18 @@ mod tests {
             reason: fermata_core::archive::Reason::Excerpted,
             at: jiff::Timestamp::UNIX_EPOCH,
         }];
-        let bar = bar_of(&listed, 2, &trash, &[vod_check]).unwrap();
-        assert_eq!(bar.end, 3600.0);
+        let program = program_of(&listed, 2, &trash, &[vod_check]);
+        assert_eq!(program.clock_end, 3600.0);
         assert_eq!(
-            bar.placed,
+            sources(&program),
             [
-                segment(Vod, 0.0, 998.0),
-                segment(Recording, 998.0, 1202.0),
-                segment(Vod, 1202.0, 2498.0),
-                segment(Recording, 2498.0, 2602.0),
-                segment(Vod, 2602.0, 3600.0),
+                (Vod, 0.0, 998.0),
+                (Recording, 998.0, 1202.0),
+                (Vod, 1202.0, 2498.0),
+                (Recording, 2498.0, 2602.0),
+                (Vod, 2602.0, 3600.0),
             ]
         );
-        assert!(bar.unplaced.is_empty());
     }
 
     #[test]
@@ -587,14 +506,11 @@ mod tests {
             version(9, Origin::Recording, &[]),
         ];
         let checks = [check(2, 1, Verdict::Equivalent, &[])];
-        let bar = bar_of(&listed, 2, &[], &checks).unwrap();
-        assert_eq!(bar.placed, [segment(Vod, 0.0, 3600.0)]);
+        let program = program_of(&listed, 2, &[], &checks);
+        assert_eq!(program.clock_end, 3600.0);
         assert_eq!(
-            bar.unplaced,
-            [UnplacedDto {
-                source: Recording,
-                length: 600.0,
-            }]
+            sources(&program),
+            [(Vod, 0.0, 3600.0), (Recording, 3600.0, 4200.0)]
         );
     }
 
@@ -605,15 +521,11 @@ mod tests {
             version(2, Origin::Vod, &[(0.0, 2241.0)]),
         ];
         let checks = [check(2, 1, Verdict::Uncertain, &[])];
-        let bar = bar_of(&listed, 1, &[], &checks).unwrap();
-        assert_eq!(bar.end, 2240.0);
-        assert_eq!(bar.placed, [segment(Recording, 12.0, 2240.0)]);
+        let program = program_of(&listed, 1, &[], &checks);
+        assert_eq!(program.clock_end, 2240.0);
         assert_eq!(
-            bar.unplaced,
-            [UnplacedDto {
-                source: Vod,
-                length: 2241.0,
-            }]
+            sources(&program),
+            [(Recording, 12.0, 2240.0), (Vod, 2240.0, 4481.0)]
         );
     }
 
@@ -623,19 +535,11 @@ mod tests {
             version(1, Origin::Recording, &[(0.0, 100.0)]),
             version(2, Origin::Vod, &[(0.0, 100.0)]),
         ];
-        let bar = bar_of(&listed, 1, &[], &[]).unwrap();
-        assert_eq!(bar.placed, [segment(Recording, 0.0, 100.0)]);
-        assert_eq!(bar.unplaced.len(), 1);
-    }
-
-    #[test]
-    fn versions_of_one_source_show_no_bar() {
-        let listed = [
-            version(1, Origin::Recording, &[(0.0, 50.0), (60.0, 100.0)]),
-            version(2, Origin::PostLive, &[(40.0, 100.0)]),
-        ];
-        let checks = [check(2, 1, Verdict::Equivalent, &[])];
-        assert_eq!(bar_of(&listed, 2, &[], &checks), None);
+        let program = program_of(&listed, 1, &[], &[]);
+        assert_eq!(
+            sources(&program),
+            [(Recording, 0.0, 100.0), (Vod, 100.0, 200.0)]
+        );
     }
 
     #[test]
@@ -655,10 +559,10 @@ mod tests {
             reason: fermata_core::archive::Reason::Excerpted,
             at: jiff::Timestamp::UNIX_EPOCH,
         }];
-        let bar = bar_of(&listed, 1, &trash, &[vod_check]).unwrap();
+        let program = program_of(&listed, 1, &trash, &[vod_check]);
         assert_eq!(
-            bar.placed,
-            [segment(Vod, 0.0, 32.0), segment(Recording, 32.0, 600.0)]
+            sources(&program),
+            [(Vod, 0.0, 32.0), (Recording, 32.0, 600.0)]
         );
     }
 
@@ -679,13 +583,13 @@ mod tests {
             reason: fermata_core::archive::Reason::Excerpted,
             at: jiff::Timestamp::UNIX_EPOCH,
         }];
-        let bar = bar_of(&listed, 1, &trash, &[vod_check]).unwrap();
+        let program = program_of(&listed, 1, &trash, &[vod_check]);
         assert_eq!(
-            bar.placed,
+            sources(&program),
             [
-                segment(Recording, 0.0, 100.0),
-                segment(Vod, 100.0, 120.0),
-                segment(Recording, 120.0, 600.0),
+                (Recording, 0.0, 100.0),
+                (Vod, 100.0, 120.0),
+                (Recording, 120.0, 600.0),
             ]
         );
     }
@@ -717,16 +621,15 @@ mod tests {
             representative: Some(id(2)),
             trash: &trash,
         };
-        let bar = bar(&versions, &[], Some(&pending), |_| None).unwrap();
+        let program = program(&versions, &[], Some(&pending), |_| None);
         assert_eq!(
-            bar.placed,
+            sources(&program),
             [
-                segment(Vod, 0.0, 1000.0),
-                segment(Recording, 1000.0, 1100.0),
-                segment(Vod, 1100.0, 3600.0),
+                (Vod, 0.0, 1000.0),
+                (Recording, 1000.0, 1100.0),
+                (Vod, 1100.0, 3600.0),
             ]
         );
-        assert!(bar.unplaced.is_empty());
     }
 
     #[test]
@@ -756,35 +659,17 @@ mod tests {
             reason: fermata_core::archive::Reason::Excerpted,
             at: jiff::Timestamp::UNIX_EPOCH,
         }];
-        let bar = bar_of(&[vod, excerpt], 2, &trash, &[vod_check]).unwrap();
-        assert_eq!(bar.end, 2000.0);
+        let program = program_of(&[vod, excerpt], 2, &trash, &[vod_check]);
+        assert_eq!(program.clock_end, 2000.0);
         assert_eq!(
-            bar.placed,
+            sources(&program),
             [
-                segment(Vod, 0.0, 998.0),
-                segment(Recording, 998.0, 1202.0),
-                segment(Vod, 1202.0, 2000.0),
+                (Vod, 0.0, 998.0),
+                (Recording, 998.0, 1202.0),
+                (Vod, 1202.0, 3600.0),
+                (Recording, 3600.0, 3648.0),
             ]
         );
-        assert_eq!(
-            bar.unplaced,
-            [
-                UnplacedDto {
-                    source: Vod,
-                    length: 1600.0,
-                },
-                UnplacedDto {
-                    source: Recording,
-                    length: 48.0,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn a_single_version_shows_no_bar() {
-        let listed = [version(1, Origin::Recording, &[(0.0, 100.0)])];
-        assert_eq!(bar_of(&listed, 1, &[], &[]), None);
     }
 
     fn piece(start: f64, end: f64, version: u32, at: f64, source: SourceDto) -> PieceDto {
@@ -872,18 +757,6 @@ mod tests {
                 overlay,
                 piece(1520.0, 1800.0, 2, 1320.0, Vod),
                 piece(1800.0, 1900.0, 1, 1800.0, Recording),
-            ]
-        );
-        let bar = bar_of(&listed, 2, &[], &checks).unwrap();
-        assert_eq!(
-            bar.placed,
-            [
-                segment(Vod, 0.0, 998.0),
-                segment(Recording, 998.0, 1202.0),
-                segment(Vod, 1202.0, 1500.0),
-                segment(Recording, 1500.0, 1520.0),
-                segment(Vod, 1520.0, 1800.0),
-                segment(Recording, 1800.0, 1900.0),
             ]
         );
     }

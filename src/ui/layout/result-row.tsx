@@ -1,7 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Repeat, Show, type ComponentProps } from "solid-js";
-import { IconButton } from "../components/button";
-import { ContextMenu, Menu } from "../components/menu";
+import { ContextMenu } from "../components/menu";
 import { Bar } from "../components/skeleton";
 import skeleton from "../components/skeleton.module.css";
 import { Thumbnail } from "../components/thumbnail";
@@ -15,7 +14,7 @@ export function ResultRow(
     href?: string;
     /** Runs as the link is followed, before the route changes. */
     onFollow?: () => void;
-    /** Opens from a button and on a right click. */
+    /** Opens on a right click. */
     menu?: () => JSX.Element;
     dim?: boolean;
     children: JSX.Element;
@@ -37,7 +36,14 @@ export function ResultRow(
           </div>
           <div class={styles.text}>
             <h2 class={styles.title}>
-              <Show when={props.href} fallback={props.title}>
+              <Show
+                when={props.href}
+                fallback={
+                  <span class={styles.target} tabindex={props.menu && 0}>
+                    {props.title}
+                  </span>
+                }
+              >
                 {(href) => (
                   <a
                     class={styles.target}
@@ -54,20 +60,6 @@ export function ResultRow(
             </h2>
             {props.children}
           </div>
-          <Show when={props.menu}>
-            {(menu) => (
-              <div class={styles.menu}>
-                <Menu
-                  align="end"
-                  trigger={(button) => (
-                    <IconButton {...button} icon="moreVertical" label="영상 메뉴" shape="tall" />
-                  )}
-                >
-                  {menu()()}
-                </Menu>
-              </div>
-            )}
-          </Show>
           {content}
         </li>
       )}

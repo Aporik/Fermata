@@ -58,10 +58,6 @@
   }
 }
 
-.menu {
-  position: relative;
-}
-
 .skeletons {
   display: grid;
   gap: var(--space-4);
