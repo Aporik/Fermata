@@ -71,21 +71,37 @@ pub struct Clip {
     /// the clip was made on.
     pub start: f64,
     pub end: f64,
+    /// When the clip was made, in UTC. `None` on one that an earlier build saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    created: Option<Timestamp>,
 }
 
 impl Clip {
-    pub fn new(name: impl Into<String>, version: VersionId, start: f64, end: f64) -> Self {
+    /// A new clip, made at `at`.
+    pub fn new(
+        name: impl Into<String>,
+        version: VersionId,
+        start: f64,
+        end: f64,
+        at: Timestamp,
+    ) -> Self {
         Self {
             id: ClipId::generate(),
             name: name.into(),
             version,
             start,
             end,
+            created: Some(at),
         }
     }
 
     pub fn id(&self) -> ClipId {
         self.id
+    }
+
+    pub fn created(&self) -> Option<Timestamp> {
+        self.created
     }
 }
 

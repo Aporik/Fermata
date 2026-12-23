@@ -9,6 +9,7 @@ use fermata_core::archive::{
     Archive, Channel, ChannelId, Clip, Collection, Item, ItemId, Origin, Saved, SourceId,
 };
 use fermata_core::index::Workspace;
+use jiff::Timestamp;
 use rusqlite::Connection;
 
 const PAYLOAD: &[u8] = b"media payload";
@@ -103,7 +104,13 @@ fn an_archive_recovers_its_index_and_moves_between_workspaces() {
         archive.edit_user_work(item.id(), jiff::Timestamp::now(), &mut workspace, |work| {
             work.notes = "1:02 starts".into();
             work.set_tag("live", true);
-            work.add_clip(Clip::new("Start", media.version().id, 62.0, 90.0));
+            work.add_clip(Clip::new(
+                "Start",
+                media.version().id,
+                62.0,
+                90.0,
+                Timestamp::now(),
+            ));
         }),
     );
     let collection = Collection::new("Mix", vec![item.id()], jiff::Timestamp::now());

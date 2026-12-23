@@ -255,7 +255,11 @@ fn a_clip_across_a_reconnect_joins_both_recording_parts() {
         &item,
         made(Origin::Recording, 12, "T+14", vec![span(0.0, 14.0, 12.0)]),
     );
-    let clip = mark(&library, item.id(), Clip::new("Song", first, 10.5, 16.5));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", first, 10.5, 16.5, Timestamp::now()),
+    );
     assert_eq!(place(&library, item.id(), clip), Ok(on_clock(10.5, 16.5)));
     let file = exported(&library, item.id(), clip, &dir.path().join("out"));
     // The gap plays nothing.
@@ -283,7 +287,11 @@ fn a_clip_keeps_its_scene_after_the_vod_replaces_the_recording() {
         &item,
         made(Origin::Recording, 20, "T", vec![span(0.0, 0.0, 20.0)]),
     );
-    let clip = mark(&library, item.id(), Clip::new("Song", recording, 5.5, 8.5));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", recording, 5.5, 8.5, Timestamp::now()),
+    );
     let before = exported(&library, item.id(), clip, &dir.path().join("before"));
     // The VOD starts 2 seconds into the broadcast, so its seconds differ from the recording's.
     let vod = add(
@@ -313,7 +321,11 @@ fn a_clip_over_a_studio_cut_plays_the_excerpt_that_holds_the_cut() {
         &item,
         made(Origin::Recording, 26, "T", vec![span(0.0, 0.0, 26.0)]),
     );
-    let clip = mark(&library, item.id(), Clip::new("Song", recording, 8.5, 14.5));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", recording, 8.5, 14.5, Timestamp::now()),
+    );
     // The VOD lacks broadcast seconds 10 to 13, which an excerpt of the recording keeps.
     let vod = add(
         &library,
@@ -353,7 +365,11 @@ fn a_clip_on_an_unplaced_version_plays_there() {
     let old = add(&library, &item, made(Origin::Download, 20, "T", vec![]));
     let new = add(&library, &item, made(Origin::Download, 10, "T", vec![]));
     make_representative(&library, item.id(), new);
-    let clip = mark(&library, item.id(), Clip::new("Song", old, 15.5, 18.5));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", old, 15.5, 18.5, Timestamp::now()),
+    );
     assert_eq!(
         place(&library, item.id(), clip),
         Ok(ClipPlace {
@@ -365,7 +381,11 @@ fn a_clip_on_an_unplaced_version_plays_there() {
     let file = exported(&library, item.id(), clip, &dir.path().join("out"));
     assert_eq!(second_at(&file, 0.0), 15);
     // Nothing places the two on one clock, even where both have the seconds.
-    let early = mark(&library, item.id(), Clip::new("Intro", old, 2.5, 4.5));
+    let early = mark(
+        &library,
+        item.id(),
+        Clip::new("Intro", old, 2.5, 4.5, Timestamp::now()),
+    );
     assert_eq!(
         place(&library, item.id(), early),
         Ok(ClipPlace {
@@ -391,7 +411,11 @@ fn a_clip_of_a_placed_redownload_plays_on_the_bar() {
         10,
         vec![span(0.0, 0.0, 10.0)],
     );
-    let clip = mark(&library, item.id(), Clip::new("Song", old, 15.5, 18.5));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", old, 15.5, 18.5, Timestamp::now()),
+    );
     assert_eq!(place(&library, item.id(), clip), Ok(on_clock(15.5, 18.5)));
     let file = exported(&library, item.id(), clip, &dir.path().join("out"));
     assert_eq!(second_at(&file, 0.0), 15);
@@ -407,7 +431,11 @@ fn a_frame_a_little_in_stands_for_a_clip_until_it_moves() {
         &item,
         made(Origin::Recording, 12, "T", vec![span(0.0, 0.0, 12.0)]),
     );
-    let clip = mark(&library, item.id(), Clip::new("Song", recording, 2.9, 9.0));
+    let clip = mark(
+        &library,
+        item.id(),
+        Clip::new("Song", recording, 2.9, 9.0, Timestamp::now()),
+    );
     let shown = |library: &Library, clip| {
         let (still, mime) = super::still(library, item.id(), clip)?;
         assert_eq!(mime, "image/jpeg");
@@ -427,7 +455,11 @@ fn a_frame_a_little_in_stands_for_a_clip_until_it_moves() {
     };
     std::fs::remove_file(path).unwrap();
     assert_eq!(shown(&library, clip), Some(second));
-    let moved = mark(&library, item.id(), Clip::new("Next", recording, 4.0, 9.0));
+    let moved = mark(
+        &library,
+        item.id(),
+        Clip::new("Next", recording, 4.0, 9.0, Timestamp::now()),
+    );
     assert_eq!(shown(&library, moved), None);
 }
 
@@ -441,7 +473,7 @@ fn an_export_of_a_clip_no_longer_in_the_item_fails() {
         &item,
         made(Origin::Recording, 4, "T", vec![span(0.0, 0.0, 4.0)]),
     );
-    let clip = Clip::new("Song", recording, 1.0, 2.0);
+    let clip = Clip::new("Song", recording, 1.0, 2.0, Timestamp::now());
     let result = export(
         &library,
         item.id(),
@@ -475,7 +507,7 @@ fn a_song_exports_its_range_of_the_bar_with_tags_and_leaves_no_clip() {
     std::fs::create_dir_all(&folder).unwrap();
     let range = |title: &str, artist: Option<&str>| {
         ExportTarget::Song(SongRange {
-            id: Clip::new("Key", vod, 0.0, 1.0).id(),
+            id: Clip::new("Key", vod, 0.0, 1.0, Timestamp::now()).id(),
             start: 5.0,
             end: 9.0,
             title: title.to_owned(),

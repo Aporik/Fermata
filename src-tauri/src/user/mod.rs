@@ -121,7 +121,13 @@ fn save_clip(library: &Library, item: ItemId, input: ClipInput) -> Result<UserWo
             }
             None => found = false,
         },
-        None => work.add_clip(Clip::new(input.name, input.version, input.start, input.end)),
+        None => work.add_clip(Clip::new(
+            input.name,
+            input.version,
+            input.start,
+            input.end,
+            Timestamp::now(),
+        )),
     })?;
     if found {
         Ok(saved)

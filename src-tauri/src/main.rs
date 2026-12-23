@@ -17,6 +17,7 @@ mod media;
 mod music;
 mod promotion;
 mod quit;
+mod recycle_bin;
 mod rules;
 mod screen_cover;
 mod speech;

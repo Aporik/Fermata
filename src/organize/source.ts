@@ -27,8 +27,10 @@ export interface OrganizeSource {
   records(): Promise<RecordsDto>;
   /** The PNG of a screenshot, or a small picture of it for lists. */
   screenshotUrl(id: string, size?: "small"): string;
-  /** Shows the PNGs of screenshots in the file manager. */
-  revealScreenshots(ids: string[]): Promise<void>;
+  /** Shows the PNG of a screenshot in the file manager. */
+  revealScreenshot(id: string): Promise<void>;
+  /** Moves the PNGs to the Recycle Bin. Resolves with those that stay since theirs did not move. */
+  deleteScreenshots(ids: string[]): Promise<string[]>;
   /** A frame of a clip. */
   clipUrl(item: ItemId, clip: Clip): string;
   /** Every tag of the person's own on an item, once each. */

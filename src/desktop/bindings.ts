@@ -43,8 +43,13 @@ export const commands = {
 	 *  whether the Workspace now links the file to that moment. The file stays either way.
 	 */
 	saveScreenshot: (item: ItemId, version: string | null, seconds: number | null, png: string) => __TAURI_INVOKE<boolean>("save_screenshot", { item, version, seconds, png }),
-	/**  Shows the PNGs of the screenshots `ids` in the file manager. */
-	revealScreenshots: (ids: string[]) => __TAURI_INVOKE<null>("reveal_screenshots", { ids }),
+	/**  Shows the PNG of the screenshot `id` in the file manager. */
+	revealScreenshot: (id: string) => __TAURI_INVOKE<null>("reveal_screenshot", { id }),
+	/**
+	 *  Moves the PNGs of the screenshots `ids` to the Recycle Bin and forgets the screenshots. Returns
+	 *  those that stay because their PNG could not be moved. One without its PNG is forgotten too.
+	 */
+	deleteScreenshots: (ids: string[]) => __TAURI_INVOKE<string[]>("delete_screenshots", { ids }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
 	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
 	/**
@@ -170,21 +175,21 @@ export const commands = {
 	/**  Opens the item folder in the file manager. */
 	revealItem: (item: ItemId) => __TAURI_INVOKE<null>("reveal_item", { item }),
 	/**  The item's notes, tags, and clips. */
-	itemUserWork: (item: ItemId) => __TAURI_INVOKE<UserWorkDto>("item_user_work", { item }),
+	itemUserWork: (item: ItemId) => __TAURI_INVOKE<UserWorkDto_Serialize>("item_user_work", { item }),
 	/**  Replaces the item's notes and returns its user work as saved. */
-	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto>("set_item_notes", { item, notes }),
+	setItemNotes: (item: ItemId, notes: string) => __TAURI_INVOKE<UserWorkDto_Serialize>("set_item_notes", { item, notes }),
 	/**
 	 *  Puts a tag on the item or takes it off, a built-in one by its key. Leaves out `singing`, which
 	 *  the setlist holds.
 	 */
-	setItemTag: (item: ItemId, tag: string, on: boolean) => __TAURI_INVOKE<UserWorkDto>("set_item_tag", { item, tag, on }),
+	setItemTag: (item: ItemId, tag: string, on: boolean) => __TAURI_INVOKE<UserWorkDto_Serialize>("set_item_tag", { item, tag, on }),
 	/**
 	 *  Adds a clip, or replaces the one with the same ID. A clip that is new or moves to another
 	 *  version must name a version the item lists.
 	 */
-	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto>("save_item_clip", { item, clip }),
+	saveItemClip: (item: ItemId, clip: ClipInput) => __TAURI_INVOKE<UserWorkDto_Serialize>("save_item_clip", { item, clip }),
 	/**  Deletes a clip. One already gone is not an error. */
-	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto>("delete_item_clip", { item, clip }),
+	deleteItemClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<UserWorkDto_Serialize>("delete_item_clip", { item, clip }),
 	/**  The items that the person hid. */
 	hiddenItems: () => __TAURI_INVOKE<ItemId[]>("hidden_items"),
 	/**
@@ -193,7 +198,7 @@ export const commands = {
 	 */
 	hideItems: (items: ItemId[], hidden: boolean) => __TAURI_INVOKE<null>("hide_items", { items, hidden }),
 	/**  The person's screenshots, clips, and notes across every item. */
-	myRecords: () => __TAURI_INVOKE<RecordsDto>("my_records"),
+	myRecords: () => __TAURI_INVOKE<RecordsDto_Serialize>("my_records"),
 	/**
 	 *  Where a clip plays now: on the watch page's own clock, or on another version alone where the
 	 *  watch page lacks it.
@@ -1023,18 +1028,7 @@ export type CitedRow = {
 };
 
 /**  A named range of an item, which is a record and never a media file. */
-export type Clip = {
-	id: ClipId,
-	name: string,
-	/**  The version the clip was made on. */
-	version: VersionId,
-	/**
-	 *  Seconds on the item's bar where the player plays one, otherwise the time of the version
-	 *  the clip was made on.
-	 */
-	start: number | null,
-	end: number | null,
-};
+export type Clip = Clip_Serialize | Clip_Deserialize;
 
 export type ClipId = string;
 
@@ -1056,6 +1050,38 @@ export type ClipPlace = {
 	version: VersionId | null,
 	start: number | null,
 	end: number | null,
+};
+
+/**  A named range of an item, which is a record and never a media file. */
+export type Clip_Deserialize = {
+	id: ClipId,
+	name: string,
+	/**  The version the clip was made on. */
+	version: VersionId,
+	/**
+	 *  Seconds on the item's bar where the player plays one, otherwise the time of the version
+	 *  the clip was made on.
+	 */
+	start: number | null,
+	end: number | null,
+	/**  When the clip was made, in UTC. `None` on one that an earlier build saved. */
+	created?: string | null,
+};
+
+/**  A named range of an item, which is a record and never a media file. */
+export type Clip_Serialize = {
+	id: ClipId,
+	name: string,
+	/**  The version the clip was made on. */
+	version: VersionId,
+	/**
+	 *  Seconds on the item's bar where the player plays one, otherwise the time of the version
+	 *  the clip was made on.
+	 */
+	start: number | null,
+	end: number | null,
+	/**  When the clip was made, in UTC. `None` on one that an earlier build saved. */
+	created?: string | null,
 };
 
 export type ClockSpan = {
@@ -1381,7 +1407,9 @@ export type ImportedItem = {
 
 export type ItemId = string;
 
-export type ItemRecordsDto = {
+export type ItemRecordsDto = ItemRecordsDto_Serialize | ItemRecordsDto_Deserialize;
+
+export type ItemRecordsDto_Deserialize = {
 	item: ItemId,
 	/**  When the person last changed them, in UTC. */
 	edited: string,
@@ -1390,7 +1418,19 @@ export type ItemRecordsDto = {
 	/**  Plain text. */
 	notes: string,
 	/**  In the order they were made. */
-	clips: Clip[],
+	clips: Clip_Deserialize[],
+};
+
+export type ItemRecordsDto_Serialize = {
+	item: ItemId,
+	/**  When the person last changed them, in UTC. */
+	edited: string,
+	/**  The item has a picture, so its clips export with one. */
+	video: boolean,
+	/**  Plain text. */
+	notes: string,
+	/**  In the order they were made. */
+	clips: Clip_Serialize[],
 };
 
 /**  What an item already has, so its menu says which of its actions would run again. */
@@ -1958,13 +1998,24 @@ unfinalized: number } |
 /**  The stream was never recorded. */
 { state: "missed"; reason: Miss } | { state: "cancelled" };
 
-export type RecordsDto = {
+export type RecordsDto = RecordsDto_Serialize | RecordsDto_Deserialize;
+
+export type RecordsDto_Deserialize = {
 	/**  Each item a record names, once. One the Archive no longer holds is left out. */
 	items: LibraryItem[],
 	/**  Newest first. */
 	screenshots: ScreenshotDto[],
 	/**  Items with a clip or a note, last edited first. */
-	work: ItemRecordsDto[],
+	work: ItemRecordsDto_Deserialize[],
+};
+
+export type RecordsDto_Serialize = {
+	/**  Each item a record names, once. One the Archive no longer holds is left out. */
+	items: LibraryItem[],
+	/**  Newest first. */
+	screenshots: ScreenshotDto[],
+	/**  Items with a clip or a note, last edited first. */
+	work: ItemRecordsDto_Serialize[],
 };
 
 export type RefreshStatusDto = {
@@ -2631,7 +2682,10 @@ export type UpdateFailure =
 "storage";
 
 /**  An item's notes, tags, and clips. Empty before the person's first edit. */
-export type UserWorkDto = {
+export type UserWorkDto = UserWorkDto_Serialize | UserWorkDto_Deserialize;
+
+/**  An item's notes, tags, and clips. Empty before the person's first edit. */
+export type UserWorkDto_Deserialize = {
 	/**  Plain text. */
 	notes: string,
 	/**
@@ -2645,7 +2699,25 @@ export type UserWorkDto = {
 	 */
 	offered: string[],
 	/**  In the order they were made. */
-	clips: Clip[],
+	clips: Clip_Deserialize[],
+};
+
+/**  An item's notes, tags, and clips. Empty before the person's first edit. */
+export type UserWorkDto_Serialize = {
+	/**  Plain text. */
+	notes: string,
+	/**
+	 *  Built-in tags by their keys, then the person's own in their order. Without `singing`,
+	 *  which the setlist holds.
+	 */
+	tags: string[],
+	/**
+	 *  Keys of the built-in tags for what the item is, on or off. `singing` is one of a
+	 *  broadcast's.
+	 */
+	offered: string[],
+	/**  In the order they were made. */
+	clips: Clip_Serialize[],
 };
 
 /**  Whether a batch imports an entry. It imports `Ready` and `Attach` entries only. */

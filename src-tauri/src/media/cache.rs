@@ -11,9 +11,11 @@ use fermata_core::import::MediaTool;
 
 use super::{Library, lock};
 
+const IMAGES: &str = "thumbnails";
+
 /// Where the cache keeps the image under `key`.
 pub(crate) fn image_file(library: &Library, key: &str) -> PathBuf {
-    library.cache_dir.join("thumbnails").join(key)
+    library.cache_dir.join(IMAGES).join(key)
 }
 
 pub(crate) fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
@@ -40,6 +42,16 @@ pub(crate) fn made(
     let mime = detect_image_mime(&image)?;
     let _ = write(&file, &image);
     Some((image, mime))
+}
+
+/// Deletes the images whose key is one that `drops`.
+pub(crate) fn forget(library: &Library, drops: impl Fn(&str) -> bool) {
+    let images = fs::read_dir(library.cache_dir.join(IMAGES));
+    for entry in images.into_iter().flatten().flatten() {
+        if entry.file_name().to_str().is_some_and(&drops) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// ffmpeg runs of [`made`] at a time. A screen asks for dozens at once.

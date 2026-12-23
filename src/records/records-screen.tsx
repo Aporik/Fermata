@@ -1,6 +1,6 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, Errored, Loading, Match, Switch } from "solid-js";
-import type { Clip, ItemId, RecordsDto } from "../desktop/bindings";
+import type { ItemId, RecordsDto, UserWorkDto } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import type { Organizer } from "../organize/organizer";
 import type { PlayerSource } from "../player/source";
@@ -16,7 +16,7 @@ import { Notes, NotesSkeleton } from "./notes";
 import type { Narrow } from "./record-area";
 import styles from "./records-screen.module.css";
 import { Shots, ShotsSkeleton } from "./shots";
-import { channelsOf, clipsOf, narrow, notesOf, shotsOf, type Narrowing } from "./view";
+import { channelsOf, clipsOf, narrow, notesOf, shotsOf, type Narrowing, type Saved } from "./view";
 
 type RecordTab = "screenshots" | "clips" | "notes";
 const recordTabs: RecordTab[] = ["screenshots", "clips", "notes"];
@@ -110,11 +110,17 @@ function RecordsSkeleton(props: { tab: RecordTab }) {
 
 function Records(props: Sources & { found: RecordsDto }) {
   const items = createMemo(() => new Map(props.found.items.map((item) => [item.id, item])));
-  /** Clips of items edited here, as saved. Items keep their order until the screen reopens. */
-  const [edited, setEdited] = createSignal(new Map<ItemId, Clip[]>());
-  const shots = createMemo(() => shotsOf(props.found, items()));
-  const clips = createMemo(() => clipsOf(props.found, items(), edited()));
-  const notes = createMemo(() => notesOf(props.found, items()));
+  /** Items edited here, as saved. They keep their order until the screen reopens. */
+  const [saved, setSaved] = createSignal<Saved>(new Map());
+  const save = (item: ItemId, work: UserWorkDto) =>
+    setSaved((before) => new Map(before).set(item, work));
+  /** Screenshots deleted here. */
+  const [gone, setGone] = createSignal<ReadonlySet<string>>(new Set());
+  const shots = createMemo(() =>
+    shotsOf(props.found, items()).filter(({ shot }) => !gone().has(shot.id)),
+  );
+  const clips = createMemo(() => clipsOf(props.found, items(), saved()));
+  const notes = createMemo(() => notesOf(props.found, items(), saved()));
 
   // The search and the channel hold for every tab, so its count tells where to look.
   const [query, setQuery] = createKept("records query", "");
@@ -158,6 +164,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           total={shots().length}
           narrow={narrowing}
           organizer={props.organizer}
+          onDeleted={(ids) => setGone((before) => new Set([...before, ...ids]))}
         />
       </TabsPanel>
       <TabsPanel class={styles.panel} value="clips">
@@ -167,7 +174,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           narrow={narrowing}
           organizer={props.organizer}
           player={props.player}
-          onSaved={(item, saved) => setEdited((before) => new Map(before).set(item, saved))}
+          onSaved={save}
         />
       </TabsPanel>
       <TabsPanel class={styles.panel} value="notes">
@@ -177,6 +184,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           narrow={narrowing}
           organizer={props.organizer}
           library={props.library}
+          onSaved={save}
         />
       </TabsPanel>
     </Tabs>

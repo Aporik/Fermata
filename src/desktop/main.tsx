@@ -268,9 +268,10 @@ const organize: OrganizeSource = {
   records: commands.myRecords,
   screenshotUrl: (id, size) =>
     `${convertFileSrc("screenshot", "thumb")}/${id}${size === "small" ? "/small" : ""}`,
-  revealScreenshots: async (ids) => {
-    await commands.revealScreenshots(ids);
+  revealScreenshot: async (id) => {
+    await commands.revealScreenshot(id);
   },
+  deleteScreenshots: commands.deleteScreenshots,
   // The range is only there to ask again once the clip moved.
   clipUrl: (item, { id, start, end }) =>
     `${convertFileSrc("clip", "thumb")}/${item}/${id}?at=${start}-${end}`,

@@ -62,7 +62,7 @@ fn user_work_is_saved_beside_the_item_scanned_and_indexed() {
             .update_item(id, Some(&media), &[], &mut fixture.workspace, |_| {}),
     );
     let version = media.version().id;
-    let clip = Clip::new("Chorus", version, 61.5, 92.0);
+    let clip = Clip::new("Chorus", version, 61.5, 92.0, start());
     let clip_id = clip.id();
     fixture.edit_user(id, start(), |work| {
         work.notes = "12:34 the best part\n".into();
@@ -263,13 +263,19 @@ fn a_new_clip_names_a_listed_version_and_an_old_one_outlives_its_version() {
     let result = fixture
         .archive
         .edit_user_work(id, start(), &mut fixture.workspace, |work| {
-            work.add_clip(Clip::new("Lost", unknown, 0.0, 1.0));
+            work.add_clip(Clip::new("Lost", unknown, 0.0, 1.0, start()));
         });
     assert!(matches!(result, Err(Error::UnknownVersion(v)) if v == unknown));
     let result = fixture
         .archive
         .edit_user_work(id, start(), &mut fixture.workspace, |work| {
-            work.add_clip(Clip::new("Backwards", second.version().id, 5.0, 5.0));
+            work.add_clip(Clip::new(
+                "Backwards",
+                second.version().id,
+                5.0,
+                5.0,
+                start(),
+            ));
         });
     assert!(
         matches!(result, Err(Error::InvalidRecord { .. })),
@@ -277,7 +283,7 @@ fn a_new_clip_names_a_listed_version_and_an_old_one_outlives_its_version() {
     );
     assert!(!fixture.item_dir(id).join("user.json").exists());
 
-    let clip = Clip::new("Intro", second.version().id, 0.0, 30.0);
+    let clip = Clip::new("Intro", second.version().id, 0.0, 30.0, start());
     let clip_id = clip.id();
     fixture.edit_user(id, start(), |work| work.add_clip(clip));
     indexed(fixture.archive.discard(
@@ -301,6 +307,58 @@ fn a_new_clip_names_a_listed_version_and_an_old_one_outlives_its_version() {
     );
     fixture.edit_user(id, minutes(2), |work| assert!(work.remove_clip(clip_id)));
     assert_eq!(fixture.archive.catalog().user_work[&id].clips(), []);
+}
+
+#[test]
+fn a_clip_keeps_when_it_was_made_and_an_earlier_builds_clip_has_no_time() {
+    let mut fixture = Fixture::new();
+    let id = fixture.add_item("Video", None);
+    let media = fixture.staged("payload");
+    indexed(
+        fixture
+            .archive
+            .update_item(id, Some(&media), &[], &mut fixture.workspace, |_| {}),
+    );
+    let version = media.version().id;
+    let old = Clip::new("Old", version, 0.0, 30.0, start());
+    let old_id = old.id();
+    fixture.edit_user(id, start(), |work| work.add_clip(old));
+    let path = fixture.item_dir(id).join("user.json");
+    let saved =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+    let mut record = saved();
+    assert_eq!(record["format"], 1);
+    assert_eq!(record["clips"][0]["created"], "2026-12-01T00:00:00Z");
+    // As an earlier build saved it.
+    let clip = record["clips"][0].as_object_mut().unwrap();
+    clip.remove("created");
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let mut fixture = fixture.reopen();
+    assert_eq!(fixture.archive.catalog().problems, []);
+    fixture.archive.reindex(&mut fixture.workspace).unwrap();
+    fixture.index_matches();
+    let new = Clip::new("New", version, 5.0, 6.0, minutes(20));
+    let new_id = new.id();
+    fixture.edit_user(id, minutes(20), |work| work.add_clip(new));
+    fixture.edit_user(id, minutes(40), |work| {
+        work.clip_mut(old_id).unwrap().name = "Old again".into();
+        work.clip_mut(new_id).unwrap().name = "New again".into();
+        work.notes = "notes".into();
+    });
+    let record = saved();
+    assert_eq!(record["format"], 1);
+    assert_eq!(record["clips"][0].get("created"), None);
+    assert_eq!(record["clips"][1]["created"], "2026-12-01T00:20:00Z");
+    let clips = fixture.archive.catalog().user_work[&id].clips();
+    let made: Vec<_> = (clips.iter())
+        .map(|clip| (clip.name.as_str(), clip.created()))
+        .collect();
+    assert_eq!(
+        made,
+        [("Old again", None), ("New again", Some(minutes(20)))]
+    );
+    fixture.index_matches();
 }
 
 #[test]

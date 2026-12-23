@@ -2,10 +2,10 @@ import type { JSX } from "@solidjs/web";
 import { DialogClose } from "@ui-sdk/solid/dialog";
 import { toast } from "@ui-sdk/solid/toast";
 import { createMemo, createSignal, onSettled, Repeat, Show } from "solid-js";
+import type { ItemId, UserWorkDto } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { firstTime, noteHref } from "../organize/moments";
-import { SaveToCollection } from "../organize/new-collection";
-import type { Organizer } from "../organize/organizer";
+import { fail, type Organizer } from "../organize/organizer";
 import { TimedText } from "../organize/timed-text";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
@@ -22,6 +22,7 @@ import { columnsIn, masonry } from "../ui/layout/placed";
 import type { ListControls } from "../ui/layout/grid-keys";
 import { PlacedList } from "../ui/layout/placed-list";
 import { PublishedDate } from "../videos/published-date";
+import { askToDelete } from "./ask-to-delete";
 import { createNoteHeights, excerptOf } from "./note-heights";
 import styles from "./notes.module.css";
 import { RecordArea, RecordAreaSkeleton, type Narrow } from "./record-area";
@@ -40,10 +41,10 @@ const LEAST = 240;
 
 const hrefOf = ({ item }: Note, seconds: number | undefined) => item && noteHref(item, seconds);
 
-async function copy(notes: Note[]) {
+async function copy(note: Note) {
   try {
-    await navigator.clipboard.writeText(notes.map(copiedNote).join("\n\n"));
-    toast.success(notes.length > 1 ? `메모 ${notes.length}개를 복사했어요.` : "메모를 복사했어요.");
+    await navigator.clipboard.writeText(copiedNote(note));
+    toast.success("메모를 복사했어요.");
   } catch (error) {
     toastError("메모를 복사하지 못했어요.", error);
   }
@@ -64,6 +65,8 @@ export function Notes(props: {
   narrow: Narrow;
   organizer: Organizer;
   library: LibrarySource;
+  /** What an item holds after an edit here. */
+  onSaved: (item: ItemId, saved: UserWorkDto) => void;
 }) {
   const [sort, setSort] = createKept<NoteSort>("records notes sort", "newest");
   const [viewed, setViewed] = createSignal<string>();
@@ -86,82 +89,83 @@ export function Notes(props: {
   const shown = createMemo(() => sortNotes(props.notes, sort()));
   const current = () => shown().find((note) => keyOf(note) === viewed());
 
+  /** Asks first, since a deleted note cannot come back. Resolves whether all of them are gone. */
+  async function remove(notes: Note[]) {
+    if (!(await askToDelete("메모", notes.map(titleOf), "삭제한 메모는 되돌릴 수 없어요.")))
+      return false;
+    try {
+      for (const { id } of notes)
+        props.onSaved(
+          id,
+          await props.organizer.enqueue(() => props.organizer.source().setNotes(id, "")),
+        );
+      return true;
+    } catch (error) {
+      fail(error, "메모를 삭제하지 못했어요.");
+      return false;
+    }
+  }
+
   return (
-    <Show
-      when={props.total > 0}
-      fallback={
-        <Empty icon="write" title="메모가 없어요">
-          영상 옆 메모에 적으면 여기에 모여요.
-        </Empty>
-      }
-    >
-      <div ref={(element) => (ruler = element)} class={styles.ruler} aria-hidden="true" />
-      <RecordArea
-        narrow={props.narrow}
-        sort={sort()}
-        sorts={sorts}
-        onSort={setSort}
-        items={shown()}
-        key={keyOf}
-        actions={(notes, end) => {
-          const items = () => notes().flatMap(({ item }) => (item ? [item.id] : []));
-          return (
-            <>
-              <IconButton
-                icon="copy"
-                label="메모 복사"
-                size="sm"
-                disabled={!notes().length}
-                onClick={() => void copy(notes()).then(end)}
-              />
-              <SaveToCollection
-                organizer={props.organizer}
-                items={items()}
-                onSaved={end}
-                trigger={(trigger) => (
-                  <IconButton
-                    {...trigger}
-                    icon="playlistAdd"
-                    label="영상을 재생목록에 저장"
-                    size="sm"
-                    disabled={!items().length}
-                  />
-                )}
-              />
-            </>
-          );
-        }}
+    <>
+      <Show
+        when={props.total > 0}
+        fallback={
+          <Empty icon="write" title="메모가 없어요">
+            영상 옆 메모에 적으면 여기에 모여요.
+          </Empty>
+        }
       >
-        {(selection) => (
-          <PlacedList
-            ref={(controls) => (list = controls)}
-            label="메모"
-            items={shown()}
-            key={keyOf}
-            place={(width) => {
-              set();
-              const columns = columnsIn(width, LEAST, GAP);
-              return masonry(heightsOf(shown(), columns.width), columns, GAP);
-            }}
-            covered={BAR_COVERS}
-            chosen={selection.chosen()}
-            onChoose={selection.setChosen}
-          >
-            {(note, style) => (
-              <NoteCard
-                note={note()}
-                style={style()}
-                image={imageOf(props.library, note())}
-                selection={selection.of(keyOf(note()))}
-                onOpen={() => {
-                  setViewed(keyOf(note()));
-                  setOpen(true);
-                }}
-              />
-            )}
-          </PlacedList>
-        )}
-      </RecordArea>
+        <div ref={(element) => (ruler = element)} class={styles.ruler} aria-hidden="true" />
+        <RecordArea
+          narrow={props.narrow}
+          sort={sort()}
+          sorts={sorts}
+          onSort={setSort}
+          items={shown()}
+          key={keyOf}
+          actions={(notes, end) => (
+            <IconButton
+              icon="trash"
+              label="삭제"
+              size="sm"
+              disabled={!notes().length}
+              onClick={() => void remove(notes()).then((over) => over && end())}
+            />
+          )}
+        >
+          {(selection) => (
+            <PlacedList
+              ref={(controls) => (list = controls)}
+              label="메모"
+              items={shown()}
+              key={keyOf}
+              place={(width) => {
+                set();
+                const columns = columnsIn(width, LEAST, GAP);
+                return masonry(heightsOf(shown(), columns.width), columns, GAP);
+              }}
+              covered={BAR_COVERS}
+              chosen={selection.chosen()}
+              onChoose={selection.setChosen}
+            >
+              {(note, style) => (
+                <NoteCard
+                  note={note()}
+                  style={style()}
+                  image={imageOf(props.library, note())}
+                  selection={selection.of(keyOf(note()))}
+                  onOpen={() => {
+                    setViewed(keyOf(note()));
+                    setOpen(true);
+                  }}
+                  onDelete={() => void remove([note()])}
+                />
+              )}
+            </PlacedList>
+          )}
+        </RecordArea>
+      </Show>
       <Viewer
         label="메모 보기"
         open={open() && current() !== undefined}
@@ -169,10 +173,16 @@ export function Notes(props: {
         origin={() => list?.cardOf(viewed() ?? "")}
       >
         <Show when={current()}>
-          {(note) => <WholeNote note={note()} image={imageOf(props.library, note())} />}
+          {(note) => (
+            <WholeNote
+              note={note()}
+              image={imageOf(props.library, note())}
+              onDelete={() => void remove([note()])}
+            />
+          )}
         </Show>
       </Viewer>
-    </Show>
+    </>
   );
 }
 
@@ -204,6 +214,7 @@ function NoteCard(props: {
   image: string | undefined;
   selection: { selected: boolean; onToggle?: () => void } | undefined;
   onOpen: () => void;
+  onDelete: () => void;
 }) {
   const label = () => `${titleOf(props.note)} 메모`;
   return (
@@ -219,8 +230,12 @@ function NoteCard(props: {
             원본 영상에서 보기
           </MenuItem>
           <MenuSeparator />
-          <MenuItem icon="copy" onSelect={() => void copy([props.note])}>
+          <MenuItem icon="copy" onSelect={() => void copy(props.note)}>
             메모 복사
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem icon="trash" danger onSelect={props.onDelete}>
+            삭제
           </MenuItem>
         </>
       }
@@ -274,7 +289,7 @@ function NoteCard(props: {
   );
 }
 
-function WholeNote(props: { note: Note; image: string | undefined }) {
+function WholeNote(props: { note: Note; image: string | undefined; onDelete: () => void }) {
   const plays = () => hrefOf(props.note, undefined) !== undefined;
   return (
     <div class={styles.whole}>
@@ -292,7 +307,12 @@ function WholeNote(props: { note: Note; image: string | undefined }) {
         />
       </div>
       <footer class={styles.footer}>
-        <Button icon="copy" variant="ghost" onClick={() => void copy([props.note])}>
+        <span class={styles.delete}>
+          <Button icon="trash" variant="ghost" onClick={props.onDelete}>
+            삭제
+          </Button>
+        </span>
+        <Button icon="copy" variant="ghost" onClick={() => void copy(props.note)}>
           복사
         </Button>
         <Button icon="film" disabled={!plays()} onClick={() => watch(props.note)}>

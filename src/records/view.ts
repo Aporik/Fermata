@@ -1,4 +1,11 @@
-import type { Clip, ItemId, LibraryItem, RecordsDto, ScreenshotDto } from "../desktop/bindings";
+import type {
+  Clip,
+  ItemId,
+  LibraryItem,
+  RecordsDto,
+  ScreenshotDto,
+  UserWorkDto,
+} from "../desktop/bindings";
 import { matches, wordsOf } from "../organize/fold";
 
 /** What every record knows of the video it comes from. */
@@ -19,12 +26,17 @@ export interface ItemClip extends Source {
   clip: Clip;
   /** The item has a picture. */
   video: boolean;
+  /** When it was made, in milliseconds. */
+  made: number;
 }
 
 export interface Note extends Source {
   text: string;
   edited: string;
 }
+
+/** What the items edited on this screen hold now. */
+export type Saved = ReadonlyMap<ItemId, Pick<UserWorkDto, "notes" | "clips">>;
 
 /** The title of a record's video. */
 export const titleOf = ({ item }: Source) => item?.title ?? "아카이브에 없는 항목";
@@ -51,17 +63,27 @@ export function shotsOf(found: RecordsDto, items: Map<ItemId, LibraryItem>): Sho
 export function clipsOf(
   found: RecordsDto,
   items: Map<ItemId, LibraryItem>,
-  edited: Map<ItemId, Clip[]>,
+  saved: Saved,
 ): ItemClip[] {
-  return found.work.flatMap(({ item: id, video, clips }) =>
-    (edited.get(id) ?? clips).map((clip) => ({ id, item: items.get(id), video, clip })),
-  );
+  return found.work.flatMap(({ item: id, video, clips, edited }) => {
+    // A clip that an earlier build saved has no time. It counts as made with the next clip that
+    // has one, else when the item's records last changed.
+    let made = Date.parse(edited);
+    return (saved.get(id)?.clips ?? clips)
+      .toReversed()
+      .map((clip) => {
+        if (clip.created) made = Date.parse(clip.created);
+        return { id, item: items.get(id), video, clip, made };
+      })
+      .toReversed();
+  });
 }
 
-export function notesOf(found: RecordsDto, items: Map<ItemId, LibraryItem>): Note[] {
-  return found.work.flatMap(({ item: id, notes, edited }) =>
-    notes.trim() ? [{ id, item: items.get(id), text: notes.trim(), edited }] : [],
-  );
+export function notesOf(found: RecordsDto, items: Map<ItemId, LibraryItem>, saved: Saved): Note[] {
+  return found.work.flatMap(({ item: id, notes, edited }) => {
+    const text = (saved.get(id)?.notes ?? notes).trim();
+    return text ? [{ id, item: items.get(id), text, edited }] : [];
+  });
 }
 
 /** What the person narrows every tab to. */
@@ -150,15 +172,11 @@ export function groupShots(shots: Shot[], sort: ShotSort, now: Date): ShotGroup[
 /** Seconds a clip lasts. */
 export const lengthOf = ({ start, end }: Clip) => Math.max((end ?? 0) - (start ?? 0), 0);
 
-/** `clips` come by item, the last edited first, each item's in the order they were made. */
+/** Of clips made at one time, the later one of `clips` counts as the newer. */
 export function sortClips(clips: ItemClip[], sort: ClipSort): ItemClip[] {
   switch (sort) {
-    case "newest": {
-      const places = new Map<ItemId, number>();
-      for (const { id } of clips) if (!places.has(id)) places.set(id, places.size);
-      const place = ({ id }: ItemClip) => places.get(id) ?? 0;
-      return clips.toReversed().sort((a, b) => place(a) - place(b));
-    }
+    case "newest":
+      return clips.toReversed().sort((a, b) => b.made - a.made);
     case "oldest":
       return sortClips(clips, "newest").toReversed();
     case "name":
