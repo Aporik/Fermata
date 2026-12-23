@@ -90,7 +90,6 @@ import backward from "remixicon/icons/Media/rewind-fill.svg?raw";
 import forward from "remixicon/icons/Media/speed-fill.svg?raw";
 import copy from "remixicon/icons/Document/file-copy-line.svg?raw";
 import write from "remixicon/icons/Design/quill-pen-line.svg?raw";
-import external from "remixicon/icons/System/external-link-line.svg?raw";
 import zoomIn from "remixicon/icons/System/zoom-in-line.svg?raw";
 import zoomOut from "remixicon/icons/System/zoom-out-line.svg?raw";
 import star from "remixicon/icons/System/star-line.svg?raw";
