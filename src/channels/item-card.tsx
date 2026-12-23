@@ -3,9 +3,8 @@ import type { ChannelId, ChannelItemView, DownloadStatusDto } from "../desktop/b
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
 import { itemStep } from "../downloads/step";
-import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
-import { channelPlay } from "../player/playlist/entries";
+import { broadcastPlay, channelPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
 import { shortHref } from "../shorts/channel-shorts";
 import { statuses, type Status } from "../ui/components/status";
@@ -56,11 +55,11 @@ export function ItemCard(props: {
     if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
     return props.item.missingMedia ? "fileMissing" : undefined;
   };
-  /** Watch follows a broadcast while it is recorded, on its own and not within the list. */
-  const recordingNow = () => recording()?.state === "recording";
+  const broadcast = () => broadcastPlay(props.item, recording());
   const href = () => {
-    if (recordingNow()) return playHref({ item: props.item.id, online: false });
-    const found = channelPlay(props.item, isOpen(recording()));
+    const alone = broadcast();
+    if (alone) return playHref(alone);
+    const found = channelPlay(props.item, false);
     if (!found) return undefined;
     return props.shape === "short" ? shortHref(found.item) : playHref(found);
   };
@@ -78,7 +77,7 @@ export function ItemCard(props: {
       status={status()}
       dim={hidden()}
       href={href()}
-      onFollow={recordingNow() ? undefined : props.onWatch}
+      onFollow={broadcast() ? undefined : props.onWatch}
       menu={() => <VideoMenuItems video={channelVideo(props.item)} />}
       meta={
         props.shape === "short" ? (

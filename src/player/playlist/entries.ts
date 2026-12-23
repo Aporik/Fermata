@@ -5,7 +5,9 @@ import type {
   LibraryItem,
   PlaylistDetail,
   PlaylistItemEntry,
+  RecordingStateDto,
 } from "../../desktop/bindings";
+import { isOpen } from "../../live/describe";
 import { channelVideo, libraryVideo } from "../../videos/video-actions";
 import { playHref, type Context, type Entry, type Play } from "./playlist";
 
@@ -118,4 +120,14 @@ export function channelPlay(item: ChannelItemView, capturing: boolean): Play | n
   if (item.hasMedia) return item.missingMedia ? null : { item: item.id, online: false };
   if (item.source?.provider !== "youtube" || item.airing || capturing) return null;
   return { item: item.id, online: true };
+}
+
+/** Where a card opens a broadcast that lists skip because it airs or records, on its own. */
+export function broadcastPlay(
+  item: ChannelItemView,
+  recording: RecordingStateDto | undefined,
+): Play | null {
+  if (recording?.state === "recording") return { item: item.id, online: false };
+  if (item.hasMedia || item.source?.provider !== "youtube") return null;
+  return item.airing || isOpen(recording) ? { item: item.id, online: true } : null;
 }
