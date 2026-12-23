@@ -40,8 +40,14 @@ const NEAR = 2;
 /** A glide without a scroll event for this long has stopped. */
 const REST_MS = 200;
 
+/** A popover that opens over the feed scrolls and selects by itself. */
+const inPopover = (event: Event) =>
+  event.target instanceof Element && event.target.closest("[popover]") !== null;
+
 /** A press leaves no focus behind, or Space would press the button again in place of playing. */
-const keepFocus = (event: MouseEvent) => event.preventDefault();
+function keepFocus(event: MouseEvent) {
+  if (!inPopover(event)) event.preventDefault();
+}
 
 /** Shorts one below another. The one in view plays, and Up, Down and the wheel go on. */
 export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) {
@@ -136,7 +142,7 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
 
   /** A notch is less than half a place, which snapping would undo. A touchpad scrolls by itself. */
   function turned(event: WheelEvent) {
-    if (event.ctrlKey || event.shiftKey || !event.deltaY) return;
+    if (event.ctrlKey || event.shiftKey || !event.deltaY || inPopover(event)) return;
     if (!isNotch(event)) {
       gliding = false;
       return;
