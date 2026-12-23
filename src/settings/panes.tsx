@@ -39,7 +39,12 @@ export function GeneralPane(props: { state: SettingsState }) {
       <SettingGroup title="재생">
         <SettingBox>
           <SwitchRow name="채널·검색 목록 자동 재생" checked={autoplay()} onChange={setAutoplay} />
-          <SwitchRow name="조명 효과" checked={glows()} onChange={setGlows} />
+          <SwitchRow
+            name="조명 효과"
+            hint="영상 주변에 색이 번져요."
+            checked={glows()}
+            onChange={setGlows}
+          />
         </SettingBox>
       </SettingGroup>
       <SettingGroup title="문제 해결">

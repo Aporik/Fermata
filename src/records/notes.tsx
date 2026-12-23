@@ -226,7 +226,7 @@ function NoteCard(props: {
             disabled={!hrefOf(props.note, undefined)}
             onSelect={() => watch(props.note)}
           >
-            원본 영상에서 보기
+            원래 영상으로
           </MenuItem>
           <MenuSeparator />
           <MenuItem icon="copy" onSelect={() => void copy(props.note)}>
@@ -315,7 +315,7 @@ function WholeNote(props: { note: Note; image: string | undefined; onDelete: () 
           메모 복사
         </Button>
         <Button icon="film" disabled={!plays()} onClick={() => watch(props.note)}>
-          원본 영상에서 보기
+          원래 영상으로
         </Button>
       </footer>
     </div>

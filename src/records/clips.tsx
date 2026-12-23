@@ -235,7 +235,7 @@ export function Clips(props: {
                         disabled={!plays(found())}
                         onSelect={() => void watch(found())}
                       >
-                        원본 영상에서 보기
+                        원래 영상으로
                       </MenuItem>
                       <MenuSeparator />
                       {edits(found(), () => void remove([found()]))}

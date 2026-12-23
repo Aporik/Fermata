@@ -167,7 +167,7 @@ function Found(props: {
             fallback={<span class={styles.owned}>연결됨</span>}
           >
             <Button size="sm" onClick={() => props.onVisit(owner().id)}>
-              {owner().registered ? "등록된 채널 보기" : "보관 중인 채널 보기"}
+              {owner().registered ? "추가한 채널 보기" : "보관 중인 채널 보기"}
             </Button>
           </Show>
         )}

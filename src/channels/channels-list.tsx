@@ -33,8 +33,8 @@ export function ChannelsList(props: {
       }
     >
       <PageTitle action={<AddButton size="sm" onAdd={props.onAdd} />}>채널</PageTitle>
-      <Section title="등록 채널" channels={registered()} scans={props.scans} />
-      <Section title="보관 중인 미등록 채널" channels={kept()} scans={props.scans} />
+      <Section title="추가한 채널" channels={registered()} scans={props.scans} />
+      <Section title="보관 중인 채널" channels={kept()} scans={props.scans} />
     </Show>
   );
 }
@@ -87,7 +87,7 @@ export function ChannelsSkeleton(props: { onAdd: () => void }) {
     <>
       <PageTitle action={<AddButton size="sm" onAdd={props.onAdd} />}>채널</PageTitle>
       <section class={styles.section}>
-        <SectionHead>등록 채널</SectionHead>
+        <SectionHead>추가한 채널</SectionHead>
         <div class={[styles.grid, skeleton.place]} role="status" aria-label="채널 불러오는 중">
           <Repeat count={6}>
             {() => (
