@@ -44,7 +44,7 @@ export function AccountControls(props: {
         disabled={others("check")}
         onClick={() => props.account.check()}
       >
-        지금 확인
+        로그인 확인
       </Button>
       <Button
         size="sm"
@@ -124,7 +124,7 @@ export function AccountControls(props: {
               </Show>
             </SettingRow>
             <Show when={current().status === "expired"}>
-              <SettingRow name="만료된 로그인">
+              <SettingRow name="로그인 상태">
                 <SessionButtons />
               </SettingRow>
             </Show>
@@ -143,12 +143,8 @@ function AccountNote(props: { account: Account; current: AccountDto; waiting?: n
     <Switch>
       <Match when={props.account.running() === "signIn"}>열린 창에서 로그인하세요.</Match>
       <Match when={props.current.status === "signedOut" && !props.waiting}>
-        멤버십 영상과 연령 제한 영상을 저장하려면 로그인하세요.
+        멤버십과 연령 제한 영상에 필요해요.
       </Match>
-      <Match when={props.current.status === "expired"}>
-        다시 로그인하거나 새 쿠키 파일을 가져오세요.
-      </Match>
-      <Match when={props.current.source === "file"}>쿠키 파일을 가져왔어요.</Match>
     </Switch>
   );
 }
@@ -160,7 +156,7 @@ function ActingChannel(props: { account: Account }) {
     await refresh(channels);
   }
   return (
-    <SettingRow name="활동할 채널" note="플레이어, 채팅, 저장에 모두 써요.">
+    <SettingRow name="활동할 채널">
       <Errored
         fallback={(_, retry) => (
           <>

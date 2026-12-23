@@ -89,7 +89,7 @@ export function SingingDialog(props: {
       title="노래 구간 분석"
       description={props.request.title}
     >
-      <Errored fallback={<Alert tone="danger" title="분석 결과를 읽지 못했어요." />}>
+      <Errored fallback={<Alert tone="danger" title="분석 결과를 읽지 못했어요" />}>
         <Loading
           fallback={
             <div

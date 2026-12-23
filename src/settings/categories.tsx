@@ -76,7 +76,7 @@ export const categories: Record<CategoryId, Category> = {
     Pane: TranslationPane,
   },
   engine: {
-    label: "다운로드 엔진",
+    label: "다운로드 도구",
     icon: "download",
     status: ({ ytDlp }) =>
       statusFrom(ytDlp.reading, (status) => {

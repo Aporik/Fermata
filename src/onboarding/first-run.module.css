@@ -91,10 +91,6 @@
     color: var(--fg-3);
     user-select: text;
   }
-
-  code {
-    user-select: text;
-  }
 }
 
 .root {

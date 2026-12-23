@@ -21,12 +21,6 @@ const places: Partial<Record<ApiProblem, Place>> = {
   model: "model",
 };
 
-/** What leaves this PC for the service. */
-const sent: Record<ModelPurpose, string> = {
-  summary: "요약할 내용을 이 주소로 보내요.",
-  translation: "번역할 자막과 채팅을 이 주소로 보내요.",
-};
-
 /**
  * The one connection to a service, checked for one purpose at a time. Closing it stops a check.
  */
@@ -148,7 +142,6 @@ export function ApiDialog(props: {
       >
         <Field
           label="주소"
-          description={sent[props.purpose]}
           placeholder="https://api.example.com/v1"
           spellcheck={false}
           value={address()}
@@ -170,7 +163,6 @@ export function ApiDialog(props: {
         />
         <SuggestField
           label="모델"
-          placeholder="모델 이름"
           value={model()}
           suggestions={models()}
           error={errorAt("model")}

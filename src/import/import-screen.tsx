@@ -246,9 +246,8 @@ function Importer(props: ImportProps) {
         <Match when={stage().kind === "idle"}>
           <section class={styles.idle}>
             <div class={styles.picker}>
-              <Icon name="folder" size={48} />
               <h2>동영상과 오디오 가져오기</h2>
-              <p>하위 폴더까지 찾아요. 원본 파일은 그대로 남아요.</p>
+              <p>원본 파일은 그대로 남아요.</p>
               <div class={styles.actions}>
                 <Button
                   size="lg"
@@ -353,7 +352,7 @@ function Steps(props: { step: number }) {
           title="단축키"
           align="end"
           trigger={(trigger) => (
-            <Button {...trigger} size="sm" variant="ghost" icon="key">
+            <Button {...trigger} size="sm" variant="ghost">
               단축키
             </Button>
           )}

@@ -28,7 +28,10 @@ const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   signInRequired: { cause: "로그인한 계정으로는 볼 수 없는 영상이에요" },
   unavailable: { cause: "볼 수 없는 영상이에요" },
   formatUnavailable: { cause: "고른 화질이 없어요" },
-  outdated: { cause: "yt-dlp가 오래되었어요", advice: "설정에서 yt-dlp를 확인하세요" },
+  outdated: {
+    cause: "다운로드 도구가 오래됐어요",
+    advice: "설정에서 다운로드 도구를 업데이트하세요",
+  },
   mergeFailed: { cause: "영상과 소리를 합치지 못했어요" },
   transient: { cause: "다운로드하지 못했어요", advice: "다시 시도하세요" },
   noMedia: { cause: "파일을 받지 못했어요" },

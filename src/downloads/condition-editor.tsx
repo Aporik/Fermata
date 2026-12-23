@@ -230,7 +230,7 @@ export function ConditionEditor(props: {
       </Show>
       <Field
         label="제목에 들어 있는 말"
-        description="쉼표로 나눠요"
+        placeholder="예: 노래, 커버"
         value={words()}
         disabled={onlyPosts()}
         onValueChange={(value: string) => setWords(value)}
@@ -281,7 +281,7 @@ export function ConditionEditor(props: {
           뒤로
         </Button>
         <Button variant="primary" disabled={!valid() || saving()} onClick={() => void save()}>
-          {batch() ? "지금 저장" : rule ? "저장" : "추가"}
+          {batch() ? "지금 저장" : rule ? "저장" : "조건 추가"}
         </Button>
       </div>
     </div>

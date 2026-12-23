@@ -77,7 +77,7 @@ function Sums(props: { work: Work }) {
       const count = countOf(props.work, phase);
       return count ? [{ phase, title, count }] : [];
     });
-    // A single section says its number itself, and problems always come first.
+    // A single section is all there is to see, and problems always come first.
     return counted.length > 1 ? counted.filter(({ phase }) => phase !== "problem") : [];
   });
   function jump(phase: Phase) {
@@ -284,18 +284,15 @@ const SIGN_IN = "sign-in";
 
 function Section(props: { phase: Phase; work: Work; action?: JSX.Element; children: JSX.Element }) {
   const title = () => sections.find(({ phase }) => phase === props.phase)?.title;
-  const count = () => countOf(props.work, props.phase);
   return (
-    <Show when={count()}>
+    <Show when={countOf(props.work, props.phase)}>
       <section
         id={sectionId(props.phase)}
         class={styles.section}
         aria-label={title()}
         tabindex={-1}
       >
-        <SectionHead count={count()} action={props.action}>
-          {title()}
-        </SectionHead>
+        <SectionHead action={props.action}>{title()}</SectionHead>
         <ul class={styles.rows}>{props.children}</ul>
       </section>
     </Show>

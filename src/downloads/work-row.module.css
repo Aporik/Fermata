@@ -19,11 +19,27 @@
 /* Every size of row ends in the same two columns, so states and buttons line up down the page. */
 .line,
 .step {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) var(--state) 116px;
   align-items: center;
   gap: var(--space-16);
   padding: var(--space-8);
+}
+
+/*
+ * What a row leads to takes a click anywhere on it: its video, or what it opens where it stands for
+ * more than one. Its other buttons stay above that.
+ */
+:is(.title, .toggle)[data-row]::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+}
+
+:is(.line, .step) button:not([data-row]) {
+  position: relative;
+  z-index: 1;
 }
 
 .line[data-compact] {
