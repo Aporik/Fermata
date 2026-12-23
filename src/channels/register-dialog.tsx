@@ -51,7 +51,7 @@ export function RegisterChannelDialog(props: {
                 disabled={!setup.canRegister()}
                 onClick={() => void register()}
               >
-                등록
+                추가
               </Button>
             </>
           }

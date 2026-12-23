@@ -10,11 +10,13 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import type { AttachmentDto, LinkDto, PostDto, RunDto } from "../desktop/bindings";
+import { ChannelAvatar } from "../channels/channel-avatar";
+import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
 import { fail } from "../organize/organizer";
 import { libraryPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
+import { AvatarPlace } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
 import { ImageViewer } from "../ui/components/image-viewer";
@@ -43,6 +45,9 @@ interface Files {
   open: (link: LinkDto) => void;
 }
 
+/** The channel whose posts these are. */
+type Author = { id: ChannelId; name: string };
+
 /** A video that Fermata can play opens Watch. Every other link opens in the browser. */
 async function openLink(source: PostsSource, link: LinkDto) {
   const from = location.hash;
@@ -53,7 +58,7 @@ async function openLink(source: PostsSource, link: LinkDto) {
   if (location.hash === from) location.hash = playHref(play);
 }
 
-export function PostCard(props: { post: PostDto; source: PostsSource }) {
+export function PostCard(props: { post: PostDto; author: Author; source: PostsSource }) {
   const [shown, setShown] = createSignal(0);
   const content = () => props.post.revisions[shown()] ?? props.post.revisions[0];
   const seen = (index: number) => formatMoment(props.post.revisions[index].observed);
@@ -71,17 +76,19 @@ export function PostCard(props: { post: PostDto; source: PostsSource }) {
 
   return (
     <li class={styles.post} data-earlier={shown() > 0 ? "" : undefined}>
+      <ChannelAvatar channel={props.author.id} name={props.author.name} size="md" />
       <div class={styles.body}>
         <div class={styles.head}>
-          <time class={styles.date} title={date().tooltip}>
-            {date().label}
-          </time>
+          <span class={styles.name}>{props.author.name}</span>
           <Show when={props.post.members}>
             <span class={styles.members}>
               <Icon name="members" size={14} />
               회원 전용
             </span>
           </Show>
+          <time class={styles.date} title={date().tooltip}>
+            {date().label}
+          </time>
           <Show when={props.post.revisions.length > 1}>
             <Menu
               trigger={(trigger) => (
@@ -491,6 +498,7 @@ export function PostsSkeleton(props: { label: string }) {
       <Repeat count={3}>
         {() => (
           <div class={styles.post} aria-hidden="true">
+            <AvatarPlace size="md" />
             <div class={styles.body}>
               <div class={styles.head}>
                 <Bar width="30%" />

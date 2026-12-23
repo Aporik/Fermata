@@ -14,7 +14,7 @@ registerHooks({
   },
 });
 
-const { pageOf, routeFromHash } = await import("./route.ts");
+const { openTab, pageOf, routeFromHash, tabsOf } = await import("./route.ts");
 
 const page = (hash) => pageOf(routeFromHash(hash));
 
@@ -29,4 +29,13 @@ test("another channel, another video and another kind of page are other pages", 
   assert.notEqual(page("#play/5"), page("#play/6"));
   assert.notEqual(page("#home"), page("#channels"));
   assert.notEqual(page("#playlists"), page("#records"));
+});
+
+test("a local channel has no playlists or posts, and opens its first tab in their place", () => {
+  const labels = tabsOf(true).map(({ label }) => label);
+  assert.deepEqual(labels, ["동영상", "라이브", "Shorts", "통계"]);
+  assert.equal(openTab("posts", true), "videos");
+  assert.equal(openTab("playlists", true), "videos");
+  assert.equal(openTab("statistics", true), "statistics");
+  assert.equal(openTab("posts", false), "posts");
 });

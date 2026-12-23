@@ -35,7 +35,6 @@ export function PostsTab(props: {
   // Reads the list from the top, so a page never repeats or skips a post when new ones come in.
   const page = createMemo(() => props.source.list(props.channel.id, limit()));
   const posts = () => page().posts;
-  const linked = () => props.channel.sources.length > 0;
   // The first run only reads the revision the memos already loaded with.
   let loaded = false;
   createEffect(
@@ -68,20 +67,16 @@ export function PostsTab(props: {
               icon="fileText"
               title="게시글이 없어요"
               action={
-                <Show when={linked()}>
-                  <Button icon="download" onClick={() => props.onCollect()}>
-                    게시글 다운로드
-                  </Button>
-                </Show>
+                <Button icon="download" onClick={() => props.onCollect()}>
+                  게시글 다운로드
+                </Button>
               }
-            >
-              {linked() ? undefined : "YouTube 채널을 연결하면 게시글을 다운로드할 수 있어요."}
-            </Empty>
+            />
           }
         >
           <PostList>
             <For each={posts()} keyed={(post) => post.id}>
-              {(post) => <PostCard post={post()} source={props.source} />}
+              {(post) => <PostCard post={post()} author={props.channel} source={props.source} />}
             </For>
           </PostList>
           <Show when={page().more && posts().length} keyed>

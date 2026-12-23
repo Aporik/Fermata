@@ -157,7 +157,7 @@ export function FindChannel(props: {
       </Show>
       <Show when={props.setup.problem()}>
         {(message) => (
-          <Alert tone="danger" title="채널을 등록하지 못했어요">
+          <Alert tone="danger" title="채널을 추가하지 못했어요">
             <ErrorText error={message()} />
           </Alert>
         )}

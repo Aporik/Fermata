@@ -32,7 +32,7 @@ import { ChannelStatsTab, StatsSkeleton } from "./channel-stats";
 import { ChannelItems, ChannelItemsSkeleton } from "./channel-items";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
-import { channelHref, channelTabs, type ChannelTab } from "./route";
+import { channelHref, channelTabs, openTab, tabsOf, type ChannelTab } from "./route";
 import styles from "./channel-view.module.css";
 
 const itemTabs: Tab[] = ["videos", "live", "shorts"];
@@ -64,6 +64,7 @@ export function ChannelView(props: {
   const listed = createMemo(() => props.channel.items.filter((item) => !hidden.has(item.id)));
   const saved = createMemo(() => listed().filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
+  const tab = createMemo(() => openTab(props.tab, !linked()));
   const active = () => !!props.scan?.active;
   function visit(id: ChannelId) {
     setDialog(undefined);
@@ -199,14 +200,14 @@ export function ChannelView(props: {
           </Alert>
         )}
       </Show>
-      <ChannelTabs id={props.channel.id} tab={props.tab}>
+      <ChannelTabs id={props.channel.id} tab={tab()} tabs={tabsOf(!linked())}>
         <For each={itemTabs}>
-          {(tab) => (
-            <TabsPanel value={tab}>
-              <Show when={props.tab === tab}>
+          {(kind) => (
+            <TabsPanel value={kind}>
+              <Show when={tab() === kind}>
                 <ChannelItems
                   channel={props.channel}
-                  tab={tab}
+                  tab={kind}
                   source={props.source}
                   downloads={props.downloads}
                   live={props.live}
@@ -218,7 +219,7 @@ export function ChannelView(props: {
           )}
         </For>
         <TabsPanel value="playlists" class={styles.panel}>
-          <Show when={props.tab === "playlists"}>
+          <Show when={tab() === "playlists"}>
             <ChannelPlaylists
               channel={props.channel}
               library={props.library}
@@ -231,7 +232,7 @@ export function ChannelView(props: {
           </Show>
         </TabsPanel>
         <TabsPanel value="posts" class={styles.panel}>
-          <Show when={props.tab === "posts"}>
+          <Show when={tab() === "posts"}>
             <PostsTab
               channel={props.channel}
               source={props.source.posts}
@@ -244,7 +245,7 @@ export function ChannelView(props: {
           </Show>
         </TabsPanel>
         <TabsPanel value="statistics" class={styles.panel}>
-          <Show when={props.tab === "statistics"}>
+          <Show when={tab() === "statistics"}>
             <ChannelStatsTab channel={props.channel.id} library={props.library} />
           </Show>
         </TabsPanel>
@@ -283,7 +284,12 @@ export function ChannelView(props: {
   );
 }
 
-function ChannelTabs(props: { id: ChannelId; tab: ChannelTab; children: JSX.Element }) {
+function ChannelTabs(props: {
+  id: ChannelId;
+  tab: ChannelTab;
+  tabs: ReturnType<typeof tabsOf>;
+  children: JSX.Element;
+}) {
   return (
     <Tabs
       value={props.tab}
@@ -293,7 +299,7 @@ function ChannelTabs(props: { id: ChannelId; tab: ChannelTab; children: JSX.Elem
       }}
     >
       <div class={styles.tabs}>
-        <LineTabs label="채널 내용" tabs={[...channelTabs]} />
+        <LineTabs label="채널 내용" tabs={props.tabs} />
       </div>
       {props.children}
     </Tabs>
@@ -309,7 +315,10 @@ export function ChannelSkeleton(props: {
 }) {
   const avatars = useContext(ChannelAvatars);
   const linked = () => props.known?.sources.length !== 0;
-  const itemTab = () => itemTabs.find((tab) => tab === props.tab);
+  const tab = createMemo(() => openTab(props.tab, !linked()));
+  const itemTab = () => itemTabs.find((kind) => kind === tab());
+  /** Until the kind of channel is known, only the tabs that lead the row of both kinds. */
+  const tabs = () => (props.known ? tabsOf(!linked()) : channelTabs.slice(0, itemTabs.length));
   return (
     <div class={styles.view}>
       <ChannelHeaderSkeleton
@@ -328,26 +337,26 @@ export function ChannelSkeleton(props: {
           </>
         }
       />
-      <ChannelTabs id={props.id} tab={props.tab}>
+      <ChannelTabs id={props.id} tab={tab()} tabs={tabs()}>
         <Show
           when={itemTab()}
           fallback={
             <div class={styles.panel}>
               <Switch>
-                <Match when={props.tab === "playlists"}>
+                <Match when={tab() === "playlists"}>
                   <VideoGridSkeleton label="채널 불러오는 중" stack />
                 </Match>
-                <Match when={props.tab === "posts"}>
+                <Match when={tab() === "posts"}>
                   <PostsSkeleton label="채널 불러오는 중" />
                 </Match>
-                <Match when={props.tab === "statistics"}>
+                <Match when={tab() === "statistics"}>
                   <StatsSkeleton />
                 </Match>
               </Switch>
             </div>
           }
         >
-          {(tab) => <ChannelItemsSkeleton tab={tab()} />}
+          {(kind) => <ChannelItemsSkeleton tab={kind()} />}
         </Show>
       </ChannelTabs>
     </div>

@@ -26,7 +26,7 @@ export function ChannelsList(props: {
       when={props.channels.length}
       fallback={
         <Empty
-          title="등록한 채널이 없어요"
+          title="추가한 채널이 없어요"
           icon="people"
           action={<AddButton onAdd={props.onAdd} />}
         />
