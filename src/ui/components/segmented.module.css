@@ -45,13 +45,9 @@
     outline: 2px solid var(--accent);
   }
 
-  &:is([data-readonly], [data-disabled]) {
+  &[data-readonly] {
     opacity: 0.4;
     cursor: default;
-  }
-
-  &[data-disabled]:not([data-checked]):hover {
-    color: var(--fg-2);
   }
 }
 

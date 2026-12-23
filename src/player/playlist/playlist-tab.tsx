@@ -152,7 +152,7 @@ function Rows(props: ComponentProps<typeof PlaylistTab>) {
                 </>
               }
               current={current()}
-              dim={failed() || props.state.empty.includes(index)}
+              dim={failed()}
               title={entry().title}
               meta={<Show when={entry().channel}>{(name) => <span>{name()}</span>}</Show>}
               image={entry().image}

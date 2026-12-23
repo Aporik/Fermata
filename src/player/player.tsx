@@ -53,7 +53,6 @@ export type Media =
 export interface PlayerControls {
   /** Seeks, for links such as note timestamps. `play` also starts playback. */
   seek: (seconds: number, play?: boolean) => void;
-  pause: () => void;
 }
 
 /** The only stretch of the bar that plays, which the controls show from zero. */
@@ -148,11 +147,8 @@ export function Player(props: {
    * ready. Shows the screenshot button.
    */
   onScreenshot?: (png: Promise<Blob>, seconds: number) => Promise<void>;
-  /**
-   * Seconds into the file, or on the program's bar, as playback moves. `sought` where a seek or
-   * a new engine put playback there, not playback running on.
-   */
-  onPosition?: (seconds: number, sought: boolean) => void;
+  /** Seconds into the file, or on the program's bar, as playback moves. */
+  onPosition?: (seconds: number) => void;
   /** Seconds of the file or the program, 0 until known. */
   onLength?: (seconds: number) => void;
   onPlaying?: (playing: boolean) => void;
@@ -327,14 +323,12 @@ export function Player(props: {
     (glow) => () => glow?.follow(undefined),
   );
 
-  /** Engines report where a seek lands while it runs. */
-  let seeking = false;
   const events: EngineEvents = {
     onTime: (seconds) => {
       // The drag tells where it is itself, ahead of the picture.
       if (dragged !== undefined) return;
       setPosition(seconds);
-      props.onPosition?.(seconds, seeking);
+      props.onPosition?.(seconds);
       if (props.range && seconds >= props.range.end - END_SLACK) end();
     },
     onLength: setFileLength,
@@ -368,7 +362,6 @@ export function Player(props: {
       const from = range ? Math.min(Math.max(start ?? range.start, range.start), range.end) : start;
       setPosition(from ?? 0);
       let created: Engine;
-      seeking = true;
       if (media.kind === "online") {
         props.onPicture?.(undefined);
         created = new Online(to, styles.frame, media.online, from ?? 0, {
@@ -383,7 +376,6 @@ export function Player(props: {
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
         if (range && media.pieces.length === 0) props.onError();
       }
-      seeking = false;
       running = created;
       setEngine(created);
       return () => {
@@ -448,12 +440,7 @@ export function Player(props: {
     ended = false;
     dragged = undefined;
     // A lone file's element stops at its end, which a file without a duration does not tell.
-    seeking = true;
-    try {
-      running?.seek(inside(seconds));
-    } finally {
-      seeking = false;
-    }
+    running?.seek(inside(seconds));
     if (play) running?.play();
   }
 
@@ -480,7 +467,7 @@ export function Player(props: {
     ended = false;
     running?.scrub?.(seconds);
     setPosition(seconds);
-    props.onPosition?.(seconds, true);
+    props.onPosition?.(seconds);
   }
 
   /** Goes on from where the drag ended, as it played before. */
@@ -616,7 +603,7 @@ export function Player(props: {
   };
 
   onSettled(() => {
-    props.onControls?.({ seek, pause: () => running?.pause() });
+    props.onControls?.({ seek });
   });
 
   onSettled(() => {

@@ -64,23 +64,21 @@ import { Player, type Media, type PlayerControls } from "./player";
 import { autoplay, setAutoplay } from "./playlist/autoplay";
 import {
   arrange,
-  eligible,
   finish,
   listed,
   neighbor,
+  playlist,
+  recheck,
   skip,
-  stepTo,
-  type Filter,
+  stuck,
+  switchTo,
 } from "./playlist/playlist";
 import { PlaylistTab } from "./playlist/playlist-tab";
-import { RangeControl } from "./playlist/range-control";
-import { createRangePlay } from "./playlist/range-play";
 import { barSeconds, chatMap } from "./program";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { PlayerSource } from "./source";
-import { NoRanges, PlaysOutside, UnseenBroadcast } from "./stage-notices";
-import { boundedRanges, type Range } from "./timeline/timeline";
+import { PlaysOutside, UnseenBroadcast } from "./stage-notices";
 import { createTalk } from "./timeline/talk";
 import { TimelineTab } from "./timeline/timeline-tab";
 import { tracksOf } from "./tracks";
@@ -173,8 +171,8 @@ export function PlayerScreen(props: {
         if (saved === (untrack(playable).version !== null) && !gone) return;
         gone = false;
         const at = saved ? barSeconds(found, untrack(position)) : untrack(position);
-        range.retryAt(at);
-        setBack({ at, paused: !untrack(playing) });
+        recheck(props.turn);
+        setBack({ at, paused: untrack(paused) });
         setProblem(undefined);
         setAlone(undefined);
         setPlayable(found);
@@ -265,8 +263,25 @@ export function PlayerScreen(props: {
       playingAlone = now;
     },
   );
-  /** Where the route starts the item itself. */
-  const itemStart = () => (props.version === undefined ? props.start : undefined);
+  /** The Watch playlist, while it plays this page's turn. */
+  const queue = createMemo(() => {
+    const found = playlist();
+    return found?.turn === props.turn ? found : undefined;
+  });
+  /** This occurrence failed, and nothing else in the list could play. */
+  const blocked = createMemo(() => {
+    const found = queue();
+    return found !== undefined && stuck(found);
+  });
+  /** Other media goes on paused, unless what played stopped because it failed. */
+  const paused = () => !playing() && !blocked();
+  /** Where the item starts when the page opens, which nothing changes later. */
+  const opening = createMemo((before?: { at: number | undefined }) => {
+    if (before) return before;
+    if (queue()?.restart) return { at: 0 };
+    const start = props.version === undefined ? props.start : undefined;
+    return { at: start ?? playable().resume ?? undefined };
+  });
   /** Where the page's own playback starts again, after a version alone or a broadcast. */
   const [back, setBack] = createSignal<{ at: number; paused?: boolean }>();
   let controls: PlayerControls | undefined;
@@ -288,12 +303,11 @@ export function PlayerScreen(props: {
     props.source.savePosition(props.item, reported).catch(() => undefined);
   }
 
-  function moved(seconds: number, sought: boolean) {
+  function moved(seconds: number) {
     // A version played alone counts its own seconds, not the item's. A broadcast's say nothing
     // about where the recording has it.
     if (playingAlone || airing()) return;
     setPosition(seconds);
-    range.moved(seconds, sought);
     // Where the item was left is a place on its own clock.
     if (!playingLocal) return;
     reported = seconds;
@@ -316,7 +330,6 @@ export function PlayerScreen(props: {
 
   /** Goes back from a version that plays alone to the item at `seconds`. */
   function leaveAlone(seconds: number) {
-    range.startAt(seconds);
     setBack({ at: seconds });
     setAlone(undefined);
   }
@@ -426,8 +439,8 @@ export function PlayerScreen(props: {
   /** Goes on in the saved item from where the online video is. */
   function playSaved(saved: Playable) {
     const seconds = barSeconds(saved, position());
-    range.retryAt(seconds);
-    setBack({ at: seconds, paused: !playing() });
+    recheck(props.turn);
+    setBack({ at: seconds, paused: paused() });
     setProblem(undefined);
     setPlayable(saved);
     setHanded(true);
@@ -447,7 +460,7 @@ export function PlayerScreen(props: {
     setPosition(seconds);
     setBack({ at: seconds, paused: true });
     setProblem(undefined);
-    range.takeOver(seconds);
+    recheck(props.turn);
     setPlayable(saved.playable);
     setResaved(undefined);
     setUnseen(false);
@@ -539,32 +552,6 @@ export function PlayerScreen(props: {
   const tracks = createMemo(() =>
     alone() || airing() ? [] : tracksOf(setlists.view()?.tracks ?? []),
   );
-  /** What `filter` plays of the item. `undefined` for all of it, or while still unknown. */
-  function rangesOf(filter: Filter): Range[] | undefined {
-    if (filter === "all") return undefined;
-    if (setlists.unreadable()) return [];
-    const found = setlists.view();
-    return (
-      found &&
-      eligible(
-        filter,
-        tracksOf(found.tracks),
-        boundedRanges(found.analyzed),
-        boundedRanges(found.sung),
-      )
-    );
-  }
-  const range = createRangePlay({
-    turn: untrack(() => props.turn),
-    ranges: rangesOf,
-    apart: () => alone() !== undefined || airing(),
-    resume: () => itemStart() ?? playable().resume ?? undefined,
-    // Where playback left the page for a version alone, which this start replaces.
-    onOpen: () => setBack(undefined),
-    seek: (seconds) => controls?.seek(seconds, true),
-    pause: () => controls?.pause(),
-  });
-  const { state: queue, blocked } = range;
   /** The list the video plays in, which the page shows and goes through. */
   const shownList = createMemo(() => {
     const state = queue();
@@ -575,7 +562,7 @@ export function PlayerScreen(props: {
     if (!state) return undefined;
     const to = (step: -1 | 1) => {
       const at = neighbor(state, step);
-      return at === undefined ? undefined : () => stepTo(at);
+      return at === undefined ? undefined : () => switchTo(at);
     };
     return { previous: to(-1), next: to(1) };
   });
@@ -589,21 +576,10 @@ export function PlayerScreen(props: {
       if (items) arrange(items);
     },
   );
-  /** Whether the playing video has something for a filter, which holds until that is known. */
-  const offers = (filter: Filter) => rangesOf(filter)?.length !== 0;
-  const offersSongs = createMemo(() => offers("songs"));
-  const offersTalk = createMemo(() => offers("talk"));
-  /** The control acts on the playing video, and stays while a filter is on. */
-  const hasRanges = createMemo(
-    () =>
-      range.filter() !== "all" ||
-      (seekable() && tracks().length > 0 && (setlists.view()?.analyzed.length ?? 0) > 0),
-  );
-
   /** Moves on in a list. A video on its own keeps what still plays, such as its other files. */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
     setProblem({ title: message });
-    if (shownList() && skip(props.turn, "failed")) toast.error("재생하지 못해 건너뛰었어요.");
+    if (shownList() && skip(props.turn)) toast.error("재생하지 못해 건너뛰었어요.");
   }
 
   /** What the page plays now: a version alone, else the item as it plays. */
@@ -614,8 +590,7 @@ export function PlayerScreen(props: {
       const found = playback();
       return found?.on === "remote" ? found.media : undefined;
     }
-    // The play waits for where its filter starts it.
-    if (!range.opening() || blocked()) return undefined;
+    if (blocked()) return undefined;
     const found = playback();
     return found?.on === "outside" ? undefined : found?.media;
   };
@@ -697,7 +672,7 @@ export function PlayerScreen(props: {
   }
 
   /** The app has a player for the item, which could still have nothing to play. */
-  const hasPlayer = createMemo(() => !unseen() && (airing() || (inApp() && blocked() !== "empty")));
+  const hasPlayer = createMemo(() => !unseen() && (airing() || inApp()));
   const hasChat = createMemo(() => tabs()[0].value === "chat");
   const frame = createWatchFrame({ player: hasPlayer, chat: hasChat });
   /** Fullscreen has room beside the player for the chat alone. */
@@ -818,69 +793,57 @@ export function PlayerScreen(props: {
                 <UnseenBroadcast onBrowse={browse} />
               </Show>
               <Show
-                when={blocked() !== "empty" || airing()}
-                fallback={<NoRanges list={shownList() !== undefined} />}
+                when={inApp() && !(airing() && unseen())}
+                fallback={
+                  <Show when={!problem() && !airing()}>
+                    <PlaysOutside />
+                  </Show>
+                }
               >
-                <Show
-                  when={inApp() && !(airing() && unseen())}
-                  fallback={
-                    <Show when={!problem() && !airing()}>
-                      <PlaysOutside />
-                    </Show>
+                <Player
+                  media={media()}
+                  captions={airing() ? { cues: [] } : transcript.captions()}
+                  paused={!alone() && back()?.paused}
+                  start={alone()?.start ?? back()?.at ?? opening().at}
+                  gain={gain()}
+                  tracks={tracks()}
+                  activity={activity()}
+                  glow={glow()}
+                  notes
+                  videos={videos()}
+                  autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
+                  light={{ on: glows(), toggle: () => setGlows(!glows()) }}
+                  onEnded={() => {
+                    if (airing()) return;
+                    if (!playingAlone) finish(props.turn);
+                  }}
+                  onError={() => {
+                    if (airing()) return void setUnseen(true);
+                    const message = playsFile()
+                      ? "이 파일을 앱에서 재생할 수 없어요."
+                      : "이 영상을 재생할 수 없어요.";
+                    if (playingAlone) setProblem({ title: message });
+                    else skipFailed(message);
+                  }}
+                  onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}
+                  onPosition={moved}
+                  onPicture={setPicture}
+                  onFullscreen={frame.toggleFullscreen}
+                  panel={
+                    frame.canToggle()
+                      ? {
+                          open: frame.open(),
+                          label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
+                          toggle: frame.toggle,
+                        }
+                      : undefined
                   }
-                >
-                  <Player
-                    media={media()}
-                    captions={airing() ? { cues: [] } : transcript.captions()}
-                    paused={!alone() && back()?.paused}
-                    start={
-                      alone()?.start ??
-                      back()?.at ??
-                      range.opening()?.at ??
-                      itemStart() ??
-                      playable().resume ??
-                      undefined
-                    }
-                    gain={gain()}
-                    tracks={tracks()}
-                    activity={activity()}
-                    glow={glow()}
-                    notes
-                    videos={videos()}
-                    autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
-                    light={{ on: glows(), toggle: () => setGlows(!glows()) }}
-                    onEnded={() => {
-                      if (airing()) return;
-                      if (!playingAlone) finish(props.turn);
-                    }}
-                    onError={() => {
-                      if (airing()) return void setUnseen(true);
-                      const message = playsFile()
-                        ? "이 파일을 앱에서 재생할 수 없어요."
-                        : "이 영상을 재생할 수 없어요.";
-                      if (playingAlone) setProblem({ title: message });
-                      else skipFailed(message);
-                    }}
-                    onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}
-                    onPosition={moved}
-                    onPicture={setPicture}
-                    onFullscreen={frame.toggleFullscreen}
-                    panel={
-                      frame.canToggle()
-                        ? {
-                            open: frame.open(),
-                            label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
-                            toggle: frame.toggle,
-                          }
-                        : undefined
-                    }
-                    onLength={setDuration}
-                    onPlaying={setPlaying}
-                    onControls={(found) => {
-                      controls = found;
-                    }}
-                  />
-                </Show>
+                  onLength={setDuration}
+                  onPlaying={setPlaying}
+                  onControls={(found) => {
+                    controls = found;
+                  }}
+                />
               </Show>
             </WatchStage>
             <WatchDetails>
@@ -917,13 +880,12 @@ export function PlayerScreen(props: {
                     version={playable().version}
                   />
                 </div>
-                <Show when={hasRanges()}>
-                  <RangeControl value={range.filter()} songs={offersSongs()} talk={offersTalk()} />
+                <Show when={seekable() && !airing() && tracks().length > 0}>
+                  <Button icon="music" onClick={listen}>
+                    노래 모드
+                  </Button>
                 </Show>
                 <div class={styles.tools} role="toolbar" aria-label="영상 도구">
-                  <Show when={seekable() && !airing() && tracks().length > 0}>
-                    <IconButton icon="music" label="노래 모드" shape="tool" onClick={listen} />
-                  </Show>
                   <Show when={local() !== null}>
                     <ClipButton work={work} version={versionAt(position())} />
                   </Show>
