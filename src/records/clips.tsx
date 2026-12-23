@@ -257,6 +257,7 @@ export function Clips(props: {
         next={neighbor(1)}
         origin={() => list?.cardOf(viewed() ?? "")}
         menu={(found) => edits(found, () => void removeViewed(found))}
+        onDelete={(found) => void removeViewed(found)}
         onWatch={(found) => void watch(found)}
       />
       <RenameDialog

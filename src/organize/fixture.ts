@@ -91,6 +91,13 @@ function shotsOf(count: number): ScreenshotDto[] {
   });
 }
 
+/** Text as long as any, with no space to break at. */
+const longNamed = {
+  title:
+    "【深夜配信】月明かりの天文台から届ける星座案内と朗読と雑談の五時間耐久放送【#架空天文台放送局／#星見案内係／#初見歓迎】",
+  channelName: "架空天文台放送局・星見案内係ルナリアの公式チャンネル【天体観測と朗読と深夜の雑談】",
+};
+
 /** Notes of many lengths, for a wall of them. */
 const notes = [
   "다시 듣기",
@@ -174,6 +181,10 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
   const more = long ? longList.slice(items.length, items.length + 300) : [];
   for (const [index, { id }] of more.entries())
     work.set(id, { notes: notes[index % notes.length], tags: [], offered: [], clips: [] });
+  // One of them has a short note, and the other clips and pictures too.
+  const listed = long
+    ? items.map((item) => (item.id === "2" || item.id === "5" ? { ...item, ...longNamed } : item))
+    : items;
   const edited = Date.now();
   let collections: CollectionDto[] =
     records === "empty"
@@ -233,7 +244,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     records: async () => {
       await wait();
       return structuredClone({
-        items: [...items, ...more],
+        items: [...listed, ...more],
         screenshots: shots,
         work: [...work]
           .filter(([, found]) => found.clips.length > 0 || found.notes.trim())

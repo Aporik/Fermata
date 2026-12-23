@@ -136,7 +136,7 @@
 
 .whole {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   max-height: calc(100dvh - 48px);
 }
 

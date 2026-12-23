@@ -170,6 +170,10 @@ export function Notes(props: {
         open={open() && current() !== undefined}
         onOpenChange={setOpen}
         origin={() => list?.cardOf(viewed() ?? "")}
+        onDelete={() => {
+          const note = current();
+          if (note) void remove([note]);
+        }}
       >
         <Show when={current()}>
           {(note) => (

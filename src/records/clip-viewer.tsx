@@ -34,6 +34,7 @@ export function ClipViewer(props: {
   next?: () => void;
   origin: () => HTMLElement | undefined;
   menu: (found: ItemClip) => JSX.Element;
+  onDelete: (found: ItemClip) => void;
   onWatch: (found: ItemClip) => void;
 }) {
   return (
@@ -43,6 +44,7 @@ export function ClipViewer(props: {
       open={props.open}
       onOpenChange={props.onOpenChange}
       origin={props.origin}
+      onDelete={() => props.found && props.onDelete(props.found)}
     >
       <Show when={props.found}>
         {(found) => (

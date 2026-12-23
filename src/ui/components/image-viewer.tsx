@@ -3,6 +3,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent } from "@ui-sdk/soli
 import { createEffect, createMemo, createSignal, flush, onSettled, Show } from "solid-js";
 import { isNotch } from "../smooth-wheel";
 import { IconButton } from "./button";
+import { pressesDelete } from "./delete-key";
 import { Icon } from "./icon";
 import styles from "./image-viewer.module.css";
 import { closeUp, FIT, fit, hold, layOver, zoomAt } from "./image-zoom";
@@ -24,6 +25,8 @@ interface ViewerProps {
   images: ViewerImage[];
   index: number;
   onIndexChange: (index: number) => void;
+  /** What Delete does while the viewer is open. */
+  onDelete?: () => void;
   /**
    * What shows the picture at `index` on the page. The viewer grows from it, shrinks back into it
    * and gives it the focus.
@@ -282,6 +285,10 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
     const pan = (x: number, y: number) =>
       place(hold({ ...view, x: view.x + x, y: view.y + y }, fitted, room()), "none");
     function press(event: KeyboardEvent) {
+      if (props.onDelete && props.open && pressesDelete(event, viewer)) {
+        event.preventDefault();
+        return props.onDelete();
+      }
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       if (!props.open || !isOurs(event.target)) return;
       if (event.target instanceof Element && event.target.closest("input, textarea")) return;

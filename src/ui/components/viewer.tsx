@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { Dialog, DialogBackdrop, DialogContent } from "@ui-sdk/solid/dialog";
 import { createEffect, untrack } from "solid-js";
+import { pressesDelete } from "./delete-key";
 import dialog from "./dialog.module.css";
 import styles from "./viewer.module.css";
 
@@ -13,6 +14,8 @@ export function Viewer(props: {
   media?: boolean;
   /** The `[data-card]` that gets the focus back. The viewer grows from its `li` and returns there. */
   origin: () => HTMLElement | undefined;
+  /** What Delete does while the viewer is open. */
+  onDelete: () => void;
   children: JSX.Element;
 }) {
   let content: HTMLElement | undefined;
@@ -36,9 +39,21 @@ export function Viewer(props: {
     ];
     content.style.setProperty("--from", edges.map((edge) => `${edge}px`).join(" "));
   }
+  function press(event: KeyboardEvent) {
+    // Fullscreen shows only the picture, not what deletes it.
+    if (!content || document.fullscreenElement || !pressesDelete(event, content)) return;
+    event.preventDefault();
+    props.onDelete();
+  }
   createEffect(
     () => props.open,
-    () => aim(),
+    (open) => {
+      aim();
+      if (!open) return;
+      // On the window, since the player gives up the focus after a press on its sliders.
+      addEventListener("keydown", press);
+      return () => removeEventListener("keydown", press);
+    },
   );
   return (
     <Dialog open={props.open} onOpenChange={(open) => props.onOpenChange(open)}>
