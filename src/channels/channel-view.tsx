@@ -184,14 +184,6 @@ export function ChannelView(props: {
           {props.scan?.observed}개 확인
         </div>
       </Show>
-      <Show when={props.scan?.feedError}>
-        {(message) => (
-          <Alert tone="warning" title="RSS 피드를 읽지 못했어요">
-            {active() ? "채널 탭에서 계속 수집하고 있어요. " : ""}
-            <ErrorText error={message()} />
-          </Alert>
-        )}
-      </Show>
       <Show when={props.scan?.error}>
         {(message) => (
           <Alert tone="danger" title="채널을 갱신하지 못했어요">
