@@ -10,9 +10,13 @@
   margin-inline-start: var(--space-2);
 }
 
+/* Text, not a flex box, whose gap would also stand after the dot that a line puts before it. */
 .fact {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  gap: var(--space-4);
+
+  > [data-icon] {
+    display: inline-block;
+    vertical-align: -2px;
+    margin-inline-end: var(--space-4);
+  }
 }

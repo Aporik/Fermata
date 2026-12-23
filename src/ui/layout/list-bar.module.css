@@ -13,11 +13,17 @@
   height: 34px;
   margin-top: var(--space-14);
   /* The controls turn into glass while the bar floats over the grid. */
-  container-type: scroll-state;
+  container-type: inline-size scroll-state;
   pointer-events: none;
 
   > * {
     pointer-events: auto;
+  }
+
+  /* A long choice is cut before anything leaves the bar. */
+  > button:not([data-shape]) {
+    flex-shrink: 1;
+    min-width: 64px;
   }
 }
 
@@ -52,6 +58,19 @@
   height: 16px;
   margin-inline: var(--space-8);
   background: var(--border);
+}
+
+/* Beside a playlist's summary, what works on the chosen ones takes the place of what orders the list. */
+@container (width < 600px) {
+  .bar:has(.selection) > :not(.end) {
+    display: none;
+  }
+}
+
+@container (width < 440px) {
+  .word {
+    display: none;
+  }
 }
 
 @container scroll-state(stuck: top) {

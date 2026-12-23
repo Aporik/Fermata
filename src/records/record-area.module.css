@@ -9,6 +9,11 @@
   background: var(--active);
 }
 
+/* Stays whole, while the search and the channel give way. */
+.sort {
+  flex: none;
+}
+
 /* A long name is cut before the search gets too narrow to use. */
 .channel {
   display: flex;

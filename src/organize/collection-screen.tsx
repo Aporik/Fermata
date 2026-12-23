@@ -6,7 +6,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { DragHandle } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
-import { Menu, MenuItem, MenuRadio } from "../ui/components/menu";
+import { ChoiceMenu, Menu, MenuItem } from "../ui/components/menu";
 import { ListBar } from "../ui/layout/list-bar";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
@@ -125,7 +125,6 @@ function Collection(props: {
   return (
     <ListPage
       image={cover()}
-      kind={{ label: "재생목록", href: "#playlists" }}
       name={props.collection.name}
       rename={rename()}
       count={`영상 ${props.collection.items.length}개`}
@@ -217,19 +216,11 @@ function Collection(props: {
                   );
                 }}
               >
-                <Menu
-                  trigger={(trigger) => (
-                    <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
-                      {sorts.find((option) => option.value === sort())?.label}
-                    </Button>
-                  )}
-                >
-                  <MenuRadio
-                    value={sort()}
-                    options={sorts}
-                    onChange={(value) => props.organizer.setSort(id(), value)}
-                  />
-                </Menu>
+                <ChoiceMenu
+                  value={sort()}
+                  options={sorts}
+                  onChange={(value) => props.organizer.setSort(id(), value)}
+                />
               </ListBar>
               <SelectableList
                 class={styles.list}

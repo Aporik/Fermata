@@ -1,7 +1,8 @@
+import type { JSX } from "@solidjs/web";
 import { createMemo, Show, useContext } from "solid-js";
 import { formatPublished } from "../channels/date";
 import type { ItemId, Published } from "../desktop/bindings";
-import { Icon } from "../ui/components/icon";
+import { Icon, type IconName } from "../ui/components/icon";
 import { Tooltip } from "../ui/components/tooltip";
 import styles from "./published-date.module.css";
 import { Videos } from "./video-actions";
@@ -52,14 +53,21 @@ export function SavedMark(props: { saved: boolean }) {
   );
 }
 
+/** A fact with its icon, in the line of details below a title. */
+export function IconFact(props: { icon: IconName; children: JSX.Element }) {
+  return (
+    <span class={styles.fact}>
+      <Icon name={props.icon} size={13} />
+      {props.children}
+    </span>
+  );
+}
+
 /** Follows the date of a video that YouTube shows to members only. */
 export function MembersMark(props: { members: boolean }) {
   return (
     <Show when={props.members}>
-      <span class={styles.fact}>
-        <Icon name="members" size={13} />
-        회원 전용
-      </span>
+      <IconFact icon="members">회원 전용</IconFact>
     </Show>
   );
 }
@@ -69,10 +77,7 @@ export function HiddenMark(props: { item: ItemId }) {
   const { hidden } = useContext(Videos);
   return (
     <Show when={hidden.has(props.item)}>
-      <span class={styles.fact}>
-        <Icon name="hide" size={13} />
-        숨김
-      </span>
+      <IconFact icon="hide">숨김</IconFact>
     </Show>
   );
 }

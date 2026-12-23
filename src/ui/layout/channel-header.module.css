@@ -35,6 +35,20 @@
   margin-top: 15px;
 }
 
+@media (height < 640px) {
+  .header {
+    gap: var(--space-24);
+  }
+
+  .name {
+    font-size: var(--text-3xl);
+  }
+
+  .actions {
+    margin-top: 9px;
+  }
+}
+
 @container (width < 560px) {
   .header {
     flex-direction: column;

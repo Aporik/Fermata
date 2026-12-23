@@ -49,14 +49,14 @@ export function ChannelHeaderSkeleton(props: {
             when={props.name}
             fallback={
               <div class={[styles.name, skeleton.place]}>
-                <Bar width="220px" />
+                <Bar width="180px" />
               </div>
             }
           >
             {(name) => <h1 class={styles.name}>{name()}</h1>}
           </Show>
           <div class={[styles.meta, skeleton.place]}>
-            <Bar width="280px" />
+            <Bar width="128px" />
           </div>
           <div class={[styles.actions, skeleton.place]}>{props.actions}</div>
         </div>

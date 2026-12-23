@@ -14,12 +14,6 @@
   text-align: center;
 }
 
-.unavailable {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
 .publisher {
   display: inline-flex;
   align-items: center;
