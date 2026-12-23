@@ -152,7 +152,7 @@ export function SignInRow(props: {
           </span>
         </div>
         <div class={styles.text}>
-          <h3 class={styles.title}>로그인하면 이어서 저장해요</h3>
+          <h3 class={styles.title}>로그인하면 이어서 다운로드해요</h3>
           <div class={styles.meta}>
             <span class={styles.channel}>
               {props.entries.map(({ video }) => video.title).join(", ")}

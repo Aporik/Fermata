@@ -30,5 +30,5 @@ Preconditions:
 ## Gotchas
 
 - The question's safe button has the focus, so Enter cancels.
-- `저장` in the same menu downloads from YouTube. Without network it fails.
+- `다시 다운로드` in the same menu downloads from YouTube. Without network it fails.
 - Once its file is gone, the video's page switches to the YouTube player, which stays blank without network. One 404 from `media.localhost` and warnings about `youtube-nocookie.com` in the console come from that.

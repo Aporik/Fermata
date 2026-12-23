@@ -59,7 +59,7 @@ export function generationProgress(job: TranscriptJob | SummaryJob) {
         />
       );
     case "overview":
-      return <StatusChip status="collecting" label="한눈에 정리 중" />;
+      return <StatusChip status="collecting" label="요약 정리 중" />;
     case "running": {
       const seconds = stage.seconds ?? 0;
       return (

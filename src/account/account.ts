@@ -45,7 +45,7 @@ export function createAccount(source: () => AccountSource) {
     async signOut() {
       const agreed = await confirm({
         title: "로그아웃할까요?",
-        description: "멤버십 영상을 저장하려면 다시 로그인해야 해요.",
+        description: "멤버십 영상을 다운로드하려면 다시 로그인해야 해요.",
         confirmLabel: "로그아웃",
         danger: true,
       });

@@ -257,7 +257,7 @@ export function FirstRun(props: {
                       when={current().conflicts.some(({ kind }) => hiding.has(kind))}
                       fallback="YouTube 소스가 같은 기록은 모두 목록에 남아요."
                     >
-                      채널 ID나 항목 ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
+                      채널 ID나 영상 ID가 같은 폴더는 하나만 남겨야 목록에 나와요.
                     </Show>
                   </Alert>
                 </div>
@@ -307,7 +307,7 @@ const hiding: ReadonlySet<ConflictKind> = new Set(["channel", "item"]);
 
 const conflictLabels: Record<ConflictKind, string> = {
   channel: "채널 ID",
-  item: "항목 ID",
+  item: "영상 ID",
   channelSource: "YouTube 채널",
   itemSource: "YouTube 영상",
 };

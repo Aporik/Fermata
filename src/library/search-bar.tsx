@@ -92,16 +92,16 @@ export function SearchBar(props: {
               </MenuGroup>
               <MenuSeparator />
               <MenuGroup
-                label="보존"
+                label="저장"
                 onReset={saved() === "all" ? undefined : () => props.onChange({ filter: "all" })}
               >
                 <MenuCheckbox
-                  label="다운로드"
+                  label="저장됨"
                   checked={saved() === "saved"}
                   onChange={(checked) => props.onChange({ filter: checked ? "saved" : "all" })}
                 />
                 <MenuCheckbox
-                  label="미다운로드"
+                  label="저장 안 됨"
                   checked={saved() === "metadataOnly"}
                   onChange={(checked) =>
                     props.onChange({ filter: checked ? "metadataOnly" : "all" })

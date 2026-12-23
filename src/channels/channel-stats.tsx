@@ -17,7 +17,7 @@ import styles from "./channel-stats.module.css";
 
 type List = "songs" | "artists";
 const lists: { value: List; label: string }[] = [
-  { value: "songs", label: "노래" },
+  { value: "songs", label: "곡" },
   { value: "artists", label: "아티스트" },
 ];
 
@@ -72,11 +72,11 @@ function Stats(props: { stats: ChannelStats; library: LibrarySource }) {
       </Show>
       <Show
         when={props.stats.songs.length > 0}
-        fallback={<Empty icon="music" title="아직 부른 노래가 없어요" />}
+        fallback={<Empty icon="music" title="아직 부른 곡이 없어요" />}
       >
         <Show when={props.stats.trending.length > 0}>
-          <section aria-label="요즘 부른 노래">
-            <SectionHead note="최근 30일">요즘 부른 노래</SectionHead>
+          <section aria-label="요즘 부른 곡">
+            <SectionHead note="최근 30일">요즘 부른 곡</SectionHead>
             <ol class={styles.trending}>
               <For each={props.stats.trending}>
                 {(song, index) => (

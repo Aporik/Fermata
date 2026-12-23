@@ -15,8 +15,8 @@ const unlisted = "YouTube가 채널 목록을 주지 않았어요. 잠시 뒤 �
 const signedOut = "YouTube 로그인이 필요해요. 설정에서 다시 로그인하세요.";
 const unreadable = "YouTube의 응답을 알아보지 못했어요. 잠시 뒤 다시 시도하세요.";
 const noDrive = "드라이브에 연결할 수 없어요. 연결을 확인하고 다시 시도하세요.";
-const gone = "아카이브에 없는 항목이에요. 화면을 다시 열어 확인하세요.";
-const noMedia = "저장한 파일이 없어요. 영상을 먼저 저장하세요.";
+const gone = "아카이브에 없는 영상이에요. 화면을 다시 열어 확인하세요.";
+const noMedia = "저장한 파일이 없어요. 영상을 먼저 다운로드하세요.";
 const inside = "아카이브 안은 고를 수 없어요. 다른 위치를 고르세요.";
 const damaged = "아카이브의 기록 파일을 읽지 못했어요. 파일이 손상됐는지 확인하세요.";
 const index = "Fermata의 검색 정보를 읽지 못했어요. 앱을 다시 시작하세요.";
@@ -93,7 +93,7 @@ export const said: [string, string][] = [
   ["{path} cannot be read: {source}", damaged],
   ["{0} is not a Fermata Archive", "Fermata 아카이브 폴더가 아니에요. 다른 폴더를 고르세요."],
   ["{0} already contains files", "비어 있지 않은 폴더예요. 빈 폴더를 고르세요."],
-  ["channel {0} already exists", "이미 등록한 채널이에요."],
+  ["channel {0} already exists", "이미 추가한 채널이에요."],
   [
     "channel {0} is not in the Archive, or its record is ambiguous",
     "아카이브에 없는 채널이에요. 화면을 다시 열어 확인하세요.",
@@ -108,7 +108,7 @@ export const said: [string, string][] = [
   ["version {} is no longer in the item", "클립의 원본 파일이 없어져 내보낼 수 없어요."],
   ["the item has no media", noMedia],
   ["the item is being recorded", "녹화 중이에요. 녹화가 끝난 뒤 삭제하세요."],
-  ["the item is being saved", "저장 중이에요. 끝나거나 취소한 뒤 삭제하세요."],
+  ["the item is being saved", "다운로드 중이에요. 끝나거나 취소한 뒤 삭제하세요."],
   [
     "the versions of the item are being compared",
     "방송을 마무리하는 중이에요. 끝난 뒤 삭제하세요.",
@@ -198,7 +198,7 @@ export const said: [string, string][] = [
   ["yt-dlp {} is no longer there", "이전 버전의 파일이 없어 되돌릴 수 없어요."],
   [
     "another Fermata window manages yt-dlp, or its record could not be read",
-    "다른 Fermata가 yt-dlp를 관리하고 있어요. 그 창을 닫고 다시 시작하세요.",
+    "다른 Fermata가 다운로드 도구를 관리하고 있어요. 그 창을 닫고 다시 시작하세요.",
   ],
   ["the Workspace uses schema {0}, which this version cannot open", index],
   ["the Workspace does not index this Archive", index],

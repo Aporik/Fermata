@@ -76,8 +76,11 @@ export const qualities: { value: QualityChoice; label: string }[] = [
 ];
 
 export const actions: { value: ActionChoice; label: string }[] = [
-  ...qualities.map(({ value, label }) => ({ value, label: `${label}로 저장` })),
-  { value: "skip", label: "저장 안 함" },
+  ...qualities.map(({ value, label }) => ({
+    value,
+    label: value === "audio" ? `${label} 다운로드` : `${label}로 다운로드`,
+  })),
+  { value: "skip", label: "다운로드 안 함" },
 ];
 
 export function qualityOf(choice: QualityChoice): QualityDto {
@@ -116,8 +119,8 @@ export function actionChoice(action: ActionDto): ActionChoice {
 
 /** What a rule that takes only posts can do, since posts have no quality. */
 export const postActions: { value: ActionChoice; label: string }[] = [
-  { value: "best", label: "저장" },
-  { value: "skip", label: "저장 안 함" },
+  { value: "best", label: "다운로드" },
+  { value: "skip", label: "다운로드 안 함" },
 ];
 
 export function takesOnlyPosts(condition: ConditionDto) {
@@ -126,7 +129,7 @@ export function takesOnlyPosts(condition: ConditionDto) {
 
 export function actionLabel(action: ActionDto, condition: ConditionDto) {
   const choice = actionChoice(action);
-  if (takesOnlyPosts(condition)) return choice === "skip" ? "저장 안 함" : "저장";
+  if (takesOnlyPosts(condition)) return choice === "skip" ? "다운로드 안 함" : "다운로드";
   return actions.find((option) => option.value === choice)?.label ?? "";
 }
 

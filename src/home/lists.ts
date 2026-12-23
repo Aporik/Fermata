@@ -2,7 +2,7 @@ import type { HomeItem, HomeList } from "../desktop/bindings";
 
 export const homeLists = {
   unfinished: "이어보기",
-  new: "새 항목",
+  new: "새 영상",
   saved: "최근 저장",
 } satisfies Record<HomeList, string>;
 

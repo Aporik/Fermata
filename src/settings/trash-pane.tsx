@@ -64,7 +64,7 @@ function TrashRow(props: { trash: Trash; entry: TrashEntryDto }) {
   const others = () => ![undefined, props.entry.path].includes(props.trash.running());
   const facts = () => {
     const version = props.entry.version;
-    if (!version) return "항목에 속하지 않은 파일 · 직접 지울 때까지 보관";
+    if (!version) return "영상에 속하지 않은 파일 · 직접 지울 때까지 보관";
     return [
       origins[version.origin],
       trashReasons[version.reason],

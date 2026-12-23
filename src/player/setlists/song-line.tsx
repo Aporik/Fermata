@@ -93,7 +93,7 @@ function SongItems(props: {
                     if (props.track) extract()(row(), props.track);
                   }}
                 >
-                  이 곡 추출
+                  이 곡 내보내기
                 </MenuItem>
                 <MenuSeparator />
               </>

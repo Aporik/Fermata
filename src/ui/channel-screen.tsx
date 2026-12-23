@@ -51,7 +51,7 @@ function Channel(props: { channel: ChannelDetails }) {
     <>
       <ChannelHeader
         name={props.channel.name}
-        meta={`항목 ${props.channel.items.length}개`}
+        meta={`영상 ${props.channel.items.length}개`}
         actions={<ChannelDetailsDialog channel={props.channel} />}
       />
       <div class={styles.items}>

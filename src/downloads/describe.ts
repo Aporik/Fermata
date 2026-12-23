@@ -18,8 +18,8 @@ export const parts: Record<PartDto, string> = {
 /** What went wrong, and what the person can do about it where Fermata does not try again itself. */
 const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   missingTool: { cause: "앱에 포함된 다운로드 도구가 없어요" },
-  notYoutube: { cause: "YouTube 항목이 아니에요" },
-  alreadySaving: { cause: "이미 저장하고 있어요" },
+  notYoutube: { cause: "YouTube 영상이 아니에요" },
+  alreadySaving: { cause: "이미 다운로드하고 있어요" },
   notReady: { cause: "방송 중이거나 처리 중이에요", advice: "나중에 다시 시도하세요" },
   limited: { cause: "YouTube가 요청을 제한했어요", advice: "잠시 뒤 다시 시도하세요" },
   botCheck: { cause: "YouTube가 로봇 확인을 요구했어요", advice: "잠시 뒤 다시 시도하세요" },
@@ -34,21 +34,24 @@ const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   },
   mergeFailed: { cause: "영상과 소리를 합치지 못했어요" },
   transient: { cause: "다운로드하지 못했어요", advice: "다시 시도하세요" },
-  noMedia: { cause: "파일을 받지 못했어요" },
+  noMedia: { cause: "파일을 다운로드하지 못했어요" },
   storage: { cause: "아카이브에 저장하지 못했어요" },
-  missingAttachments: { cause: "자막이나 썸네일을 받지 못했어요" },
+  missingAttachments: { cause: "자막이나 썸네일을 다운로드하지 못했어요" },
   // A chat failure can follow a saved version, so these point to saving chat alone.
   noChatReplay: { cause: "채팅 다시보기가 없어요" },
   chatOff: { cause: "YouTube에서 이 영상의 채팅을 꺼 두었어요" },
   chatRejected: {
     cause: "YouTube가 채팅 요청을 거부했어요",
-    advice: "영상 메뉴에서 채팅을 저장하세요",
+    advice: "영상 메뉴에서 채팅을 다운로드하세요",
   },
   chatLimited: {
     cause: "YouTube가 채팅 요청을 제한했어요",
-    advice: "잠시 뒤 영상 메뉴에서 채팅을 저장하세요",
+    advice: "잠시 뒤 영상 메뉴에서 채팅을 다운로드하세요",
   },
-  chatNetwork: { cause: "채팅을 받지 못했어요", advice: "영상 메뉴에서 채팅을 저장하세요" },
+  chatNetwork: {
+    cause: "채팅을 다운로드하지 못했어요",
+    advice: "영상 메뉴에서 채팅을 다운로드하세요",
+  },
   chatChanged: { cause: "YouTube 채팅이 바뀌어 읽지 못했어요", advice: "앱을 업데이트하세요" },
 };
 
@@ -119,13 +122,13 @@ export function describeRetry(at: string | null) {
 export function describe(status: DownloadStatusDto): string {
   switch (status.state) {
     case "queued":
-      return "저장 대기 중";
+      return "다운로드 대기 중";
     case "blocked":
       return blockedCause(status.reason);
     case "retrying":
       return `${causeOf(status.reason, status.detail)} · ${describeRetry(status.at)}`;
     case "preparing":
-      return "저장 준비 중";
+      return "다운로드 준비 중";
     case "downloading": {
       const share = received(status);
       return `${parts[status.part]} ${share === null ? megabytes(status.received) : share + "%"}`;
@@ -135,7 +138,7 @@ export function describe(status: DownloadStatusDto): string {
     case "publishing":
       return "아카이브에 저장 중";
     case "chat":
-      return "채팅 저장 중";
+      return "채팅 다운로드 중";
     case "done":
       return "저장됨";
     case "cancelled":

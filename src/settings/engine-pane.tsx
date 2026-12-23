@@ -176,7 +176,7 @@ function EngineNote(props: { status: YtDlpStatus }) {
       <Match when={!props.status.current}>
         <span class={styles.outcome}>
           <StatusChip status="fileMissing" />
-          <span>· {failureOf(props.status) ?? "영상을 받지 못해요"}</span>
+          <span>· {failureOf(props.status) ?? "영상을 다운로드하지 못해요"}</span>
         </span>
       </Match>
     </Switch>

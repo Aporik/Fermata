@@ -70,7 +70,7 @@ export function RegisterChannelDialog(props: {
                 disabled={!setup.canFinish()}
                 onClick={() => void finish(channel().id)}
               >
-                완료
+                저장
               </Button>
             </>
           )}

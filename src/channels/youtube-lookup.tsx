@@ -82,7 +82,7 @@ export function YoutubeLookup(props: {
           }}
         />
         <Button type="submit" disabled={!input().trim() || busy() || props.disabled}>
-          {busy() ? "찾는 중" : "찾기"}
+          {busy() ? "검색 중" : "검색"}
         </Button>
       </form>
       <Show when={problem()}>

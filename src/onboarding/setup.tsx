@@ -192,7 +192,7 @@ function ChannelStep(props: {
               disabled={!setup.canRegister()}
               onClick={() => void register()}
             >
-              등록
+              추가
             </Button>
           </Foot>
         }
@@ -211,7 +211,7 @@ function ChannelStep(props: {
               disabled={!setup.canFinish()}
               onClick={() => void finish(channel().id)}
             >
-              완료
+              저장
             </Button>
           </Foot>
         )}

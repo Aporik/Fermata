@@ -75,7 +75,7 @@ export function SongExportDialog(props: {
   return (
     <Dialog
       open={props.song !== undefined}
-      title="이 곡 추출"
+      title="이 곡 내보내기"
       description={artist() ? `${title()} - ${artist()}` : title()}
       onOpenChange={(open) => !open && close()}
       actions={

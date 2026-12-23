@@ -46,7 +46,7 @@ const saving = { state: "saving", version: "post_live", status: downloading };
 test("one step follows a save from the press through its recording to the replay", () => {
   const recording = { state: "recording", delay: null, gaps: [], part: 1 };
   const press = stepOf({ save: { state: "queued" } });
-  assert.deepEqual([press.from, press.status, press.label], ["save", "queued", "저장 대기 중"]);
+  assert.deepEqual([press.from, press.status, press.label], ["save", "queued", "다운로드 대기 중"]);
   const captured = stepOf({
     recording,
     promotion: { state: "waiting" },

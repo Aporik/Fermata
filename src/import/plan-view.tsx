@@ -41,7 +41,7 @@ const facets: Facet[] = [
   { key: "cancelled", name: "취소됨", icon: "close" },
   { key: "unassigned", name: "채널 미지정", icon: "warning", tone: "warning" },
   { key: "ready", name: "저장 완료", icon: "saved", tone: "success" },
-  { key: "attach", name: "기존 항목 연결", icon: "link", tone: "info" },
+  { key: "attach", name: "기존 영상 연결", icon: "link", tone: "info" },
   { key: "skipped", name: "건너뜀", icon: "hide" },
   { key: "excluded", name: "제외됨", icon: "unlink" },
 ];

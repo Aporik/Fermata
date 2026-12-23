@@ -41,7 +41,7 @@ export function SongScreen(props: {
           <Page>
             <Alert
               tone="danger"
-              title="노래를 불러오지 못했어요"
+              title="곡을 불러오지 못했어요"
               action={<Button onClick={retry}>다시 시도</Button>}
             >
               <ErrorText error={error()} />
@@ -53,7 +53,7 @@ export function SongScreen(props: {
           on={props.songKey}
           fallback={
             <ListPageSkeleton
-              label="노래 불러오는 중"
+              label="곡 불러오는 중"
               kind={songList}
               meta={
                 <>
@@ -125,7 +125,7 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
       }
       setExtracting({ item, video: playable.video, song: { row, track } });
     } catch (error) {
-      toastError("추출을 준비하지 못했어요.", error);
+      toastError("내보내기를 준비하지 못했어요.", error);
     }
   }
 
@@ -328,7 +328,7 @@ function StreamRow(props: {
           />
           <PerformanceItems
             icon="download"
-            label="이 곡 추출"
+            label="이 곡 내보내기"
             performances={performances().filter((performance) => performance.play === "local")}
             time={several() ? clock : undefined}
             onSelect={props.onExtract}
@@ -338,7 +338,7 @@ function StreamRow(props: {
               <>
                 <MenuSeparator />
                 <MenuItem icon="film" onSelect={() => (location.hash = href().slice(1))}>
-                  원본 방송으로 보기
+                  원래 영상으로
                 </MenuItem>
               </>
             )}

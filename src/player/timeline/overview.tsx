@@ -7,7 +7,7 @@ import type { Talk } from "./talk";
 import styles from "./timeline.module.css";
 
 /**
- * `한눈에` with the saved overview and its topics, else the next run the timeline waits for:
+ * `요약` with the saved overview and its topics, else the next run the timeline waits for:
  * the transcript, then the summary.
  */
 export function Overview(props: {
@@ -30,9 +30,9 @@ export function Overview(props: {
       }
     >
       {(overview) => (
-        <section id="timeline-overview" class={styles.overview} aria-label="한눈에">
+        <section id="timeline-overview" class={styles.overview} aria-label="요약">
           <div class={styles.overviewHead}>
-            <h2 class={styles.label}>한눈에</h2>
+            <h2 class={styles.label}>요약</h2>
             <Show when={view()?.stale}>
               <StatusChip status="unchecked" label="스크립트 변경됨" pill />
             </Show>

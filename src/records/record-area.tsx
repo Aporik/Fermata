@@ -58,8 +58,8 @@ export function RecordArea<T, S extends string>(props: {
           >
             <div class={styles.search}>
               <SearchField
-                label="기록 찾기"
-                placeholder="기록, 영상, 채널 찾기"
+                label="기록 검색"
+                placeholder="기록, 영상, 채널 검색"
                 value={props.narrow.query}
                 onInput={(query) => narrow({ query })}
               />

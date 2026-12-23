@@ -43,7 +43,7 @@ export function SongRanks(props: { songs: SongRank[]; onPlay: (key: string) => v
       <div class={styles.tools}>
         <div class={styles.search}>
           <SearchField
-            label="노래 찾기"
+            label="곡 검색"
             value={query()}
             onInput={(value) => {
               setQuery(value);
@@ -53,7 +53,7 @@ export function SongRanks(props: { songs: SongRank[]; onPlay: (key: string) => v
         </div>
         <Segmented label="정렬" value={sort()} options={sorts} onChange={setSort} />
       </div>
-      <Show when={found().length > 0} fallback={<Empty icon="search" title="찾은 노래가 없어요" />}>
+      <Show when={found().length > 0} fallback={<Empty icon="search" title="찾은 곡이 없어요" />}>
         <ol class={styles.list}>
           <For each={found().slice(0, shown())}>
             {(song, index) => (
@@ -112,7 +112,7 @@ export function ArtistRanks(props: { artists: ArtistRank[] }) {
       <div class={styles.tools}>
         <div class={styles.search}>
           <SearchField
-            label="아티스트 찾기"
+            label="아티스트 검색"
             value={query()}
             onInput={(value) => {
               setQuery(value);

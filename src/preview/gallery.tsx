@@ -358,7 +358,7 @@ export function Gallery() {
           >
             저장 알림
           </Button>
-          <Button onClick={() => toast.error("영상을 받지 못했어요")}>오류 알림</Button>
+          <Button onClick={() => toast.error("영상을 다운로드하지 못했어요")}>오류 알림</Button>
         </Row>
         <Alert
           tone="warning"
@@ -368,7 +368,7 @@ export function Gallery() {
           회원 전용 영상 한 개를 기다리고 있어요.
         </Alert>
         <Alert tone="danger" title="저장 공간에 연결할 수 없어요">
-          디스크를 다시 연결하면 이어서 저장해요.
+          디스크를 다시 연결하면 이어서 다운로드해요.
         </Alert>
         <Alert tone="info" title="첫 목록을 모으고 있어요">
           최근 영상부터 차례로 나타나요.
@@ -378,7 +378,7 @@ export function Gallery() {
       <Group title="고르기">
         <Row>
           <Segmented label="형식" value={format()} options={[...formats]} onChange={setFormat} />
-          <Switch label="자동 보존" checked={automatic()} onChange={setAutomatic} />
+          <Switch label="자동 다운로드" checked={automatic()} onChange={setAutomatic} />
           <Switch label="고정" checked disabled onChange={() => {}} />
         </Row>
         <Tabs defaultValue="chat">
@@ -397,7 +397,7 @@ export function Gallery() {
 
       <Group title="설정 행">
         <SettingBox>
-          <SwitchRow name="자동 보존" checked={automatic()} onChange={setAutomatic} />
+          <SwitchRow name="자동 다운로드" checked={automatic()} onChange={setAutomatic} />
           <SettingRow name="보관함" note="E:\보관함">
             <Button size="sm">바꾸기</Button>
           </SettingRow>
@@ -407,7 +407,7 @@ export function Gallery() {
       <Group title="입력">
         <SearchField label="제목과 채널 검색" keys="Ctrl K" value={query()} onInput={setQuery} />
         <Combobox
-          label="정렬 찾기"
+          label="정렬 검색"
           query={found()}
           onQueryChange={setFound}
           options={sorts}
@@ -441,8 +441,8 @@ export function Gallery() {
       </Group>
 
       <Group title="진행과 재생">
-        <Progress label="영상 저장" value={42} />
-        <Progress label="채팅 저장" note="약 3분 남음" value={60} />
+        <Progress label="영상 다운로드" value={42} />
+        <Progress label="채팅 다운로드" note="약 3분 남음" value={60} />
         <Progress label="목록 확인" value={null} />
         <div class={styles.player}>
           <Slider

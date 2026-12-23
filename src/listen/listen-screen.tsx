@@ -60,8 +60,8 @@ export function ListenScreen(props: { source: PlayerSource }) {
         when={queue()}
         fallback={
           <div class={styles.empty}>
-            <Empty icon="music" title="재생할 노래가 없어요">
-              영상의 노래나 찾은 노래에서 노래 모드를 시작해요.
+            <Empty icon="music" title="재생할 곡이 없어요">
+              영상의 노래나 찾은 곡에서 노래 모드를 시작해요.
             </Empty>
           </div>
         }
@@ -170,7 +170,7 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
               fallback={
                 <WatchStage>
                   <WatchPlaceholder>
-                    <Empty icon="music" title="재생할 수 있는 노래가 없어요" />
+                    <Empty icon="music" title="재생할 수 있는 곡이 없어요" />
                   </WatchPlaceholder>
                 </WatchStage>
               }
@@ -291,7 +291,7 @@ function Song(props: {
             <div class={watch.tools}>
               <IconButton
                 icon="download"
-                label="이 곡 추출"
+                label="이 곡 내보내기"
                 shape="tool"
                 onClick={props.onExtract}
               />
@@ -301,7 +301,7 @@ function Song(props: {
         <div class={styles.stream}>
           <span class={styles.streamTitle}>{props.found.playable.title}</span>
           <Button size="sm" onClick={props.onOriginal}>
-            원본 방송으로 보기
+            원래 영상으로
           </Button>
         </div>
       </WatchDetails>
@@ -312,7 +312,7 @@ function Song(props: {
 function QueueList(props: { state: Queue }) {
   const count = () => props.state.order.length;
   return (
-    <section class={styles.queue} aria-label="노래 목록">
+    <section class={styles.queue} aria-label="곡 목록">
       <header class={styles.header}>
         <h2>노래 모드</h2>
         <span class={styles.count}>

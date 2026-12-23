@@ -295,7 +295,7 @@ function Finder(props: {
   return (
     <div class={styles.part}>
       <SearchField
-        label="연결할 곡 찾기"
+        label="연결할 곡 검색"
         placeholder="곡명"
         value={query()}
         onInput={(value) => {
@@ -482,7 +482,7 @@ export function SongAddBar(props: {
       />
       <Icon name="search" />
       <Combobox
-        label="곡명으로 찾아 추가"
+        label="곡명으로 검색해 추가"
         query={query()}
         onQueryChange={(value) => {
           if (value && fixedAt() === undefined) setFixedAt(at());

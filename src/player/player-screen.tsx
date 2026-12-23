@@ -128,7 +128,7 @@ export function PlayerScreen(props: {
    * also reveals the next row, which holds the rest of the hit.
    */
   transcript?: { source: string; joined: boolean };
-  /** Opens `타임라인` on `한눈에`, as Downloads asks for a finished summary. */
+  /** Opens `타임라인` on `요약`, as Downloads asks for a finished summary. */
   overview?: boolean;
   /** Opens `메모`, as `내 기록` does for a note. */
   notes?: boolean;

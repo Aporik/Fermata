@@ -50,11 +50,11 @@ impl Running {
         (!idle).then_some(running)
     }
 
-    /// How many recordings and saves run, such as `녹화 중 1 · 받는 중 5`. `None` without either.
+    /// How many recordings and saves run, such as `녹화 중 1 · 다운로드 중 5`. `None` without either.
     pub fn counts(&self) -> Option<String> {
         let counts = [
             ("녹화 중", self.recordings.len()),
-            ("받는 중", self.saves.len()),
+            ("다운로드 중", self.saves.len()),
         ];
         let shown: Vec<_> = (counts.iter())
             .filter(|(_, count)| *count > 0)
@@ -125,8 +125,8 @@ mod tests {
             saves: (0..saves).map(|_| item()).collect(),
             importing: true,
         };
-        assert_eq!(running(1, 5).counts().unwrap(), "녹화 중 1 · 받는 중 5");
-        assert_eq!(running(0, 2).counts().unwrap(), "받는 중 2");
+        assert_eq!(running(1, 5).counts().unwrap(), "녹화 중 1 · 다운로드 중 5");
+        assert_eq!(running(0, 2).counts().unwrap(), "다운로드 중 2");
         assert_eq!(running(0, 0).counts(), None);
     }
 }
