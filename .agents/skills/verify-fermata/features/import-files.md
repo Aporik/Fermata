@@ -22,7 +22,7 @@ Preconditions:
 
 - **Open.** `app ui $RUN click "getByRole('button', { name: '설정' })"`, which opens `다운로드 엔진` because an offline run has no yt-dlp. `app ui $RUN click "getByRole('tab', { name: '일반' })"`, then `app ui $RUN click "getByRole('button', { name: '가져오기', exact: true })"`. `app see $RUN "동영상과 오디오 가져오기"` finds the heading.
 - **Pick the folder.** `app pick $RUN`, then `app ui $RUN click "getByRole('button', { name: '폴더 선택' })"`. `app see $RUN "2개 가져오기"` finds the button with the count.
-- **Prove the review.** `app prove $RUN import-review`. Both videos stand under `검증 채널` with 3 related files each.
+- **Prove the review.** `app prove $RUN import-review`. Both videos stand under `검증 채널`.
 - **Save.** `app ui $RUN click "getByRole('button', { name: '2개 가져오기' })"`. `app see $RUN "저장 완료 2"` finds the result.
 - **Check the files.** `app files $RUN .mkv` lists 2 files under `channels\검증 채널\videos\`, each in a folder of its own name. `app files $RUN subtitles.ko.vtt` lists 2.
 - **Import again.** `app ui $RUN click "getByRole('button', { name: '다른 파일 가져오기' })"`, then `app ui $RUN click "getByRole('button', { name: '폴더 선택' })"`. `app see $RUN "건너뜀 2"` finds the count, and `app files $RUN .mkv` still lists 2.

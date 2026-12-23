@@ -31,8 +31,39 @@
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-10);
   border-radius: var(--radius-menu);
 
-  &:hover {
-    background: var(--hover);
+  /* A press anywhere on the row takes its summary's button. Its other button stays above that. */
+  &[data-press] {
+    position: relative;
+
+    &:hover {
+      background: var(--hover);
+    }
+
+    > .summary {
+      text-align: start;
+
+      &::after {
+        position: absolute;
+        content: "";
+        inset: 0;
+        border-radius: inherit;
+      }
+
+      &:focus-visible {
+        outline: none;
+
+        &::after {
+          border-radius: var(--radius-menu);
+          outline: 2px solid var(--accent);
+          outline-offset: -2px;
+        }
+      }
+    }
+
+    > button:not(.summary) {
+      position: relative;
+      z-index: 1;
+    }
   }
 }
 

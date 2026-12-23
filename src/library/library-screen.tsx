@@ -711,13 +711,6 @@ function PlaylistRow(props: {
     const cover = props.playlist.coverItem;
     return cover ? props.thumbnailUrl(cover) : undefined;
   };
-  const facts = () => {
-    const parts = [`영상 ${props.playlist.entryCount}개`];
-    if (props.playlist.unavailableCount > 0)
-      parts.push(`볼 수 없음 ${props.playlist.unavailableCount}개`);
-    if (props.playlist.removedCount > 0) parts.push(`빠짐 ${props.playlist.removedCount}개`);
-    return parts.join(" · ");
-  };
   return (
     <ResultRow
       title={<Marked text={props.playlist.name} needle={props.query} />}
@@ -734,7 +727,7 @@ function PlaylistRow(props: {
           </p>
         )}
       </Show>
-      <p class={styles.meta}>{facts()}</p>
+      <p class={styles.meta}>영상 {props.playlist.entryCount}개</p>
       <Show when={props.playlist.matchedEntry}>
         {(matched) => (
           <p class={styles.matched}>

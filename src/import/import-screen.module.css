@@ -22,8 +22,6 @@
 .steps li,
 .actions,
 .shortcut,
-.line,
-.archive,
 .history header,
 .record strong,
 .current {
@@ -91,7 +89,6 @@
   border-radius: var(--radius-panel);
 }
 .picker {
-  margin-bottom: var(--space-56);
   text-align: center;
   padding: var(--space-64) var(--space-20);
   color: var(--fg-2);
@@ -113,60 +110,6 @@
   margin-top: var(--space-28);
 }
 
-.archive,
-.library,
-.line {
-  font-size: var(--text-control);
-  color: var(--fg-2);
-  font-weight: 450;
-  overflow-wrap: anywhere;
-}
-.library {
-  border-top: 1px solid var(--border);
-  margin-top: var(--space-12);
-  padding-top: var(--space-12);
-}
-/* The app's own chevron stands for the browser's marker, and the content opens on a spring. */
-.library summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  cursor: pointer;
-  padding: var(--space-8);
-  list-style: none;
-
-  > [data-icon] {
-    transition: rotate var(--spring-pop);
-  }
-}
-.library details[open] > summary > [data-icon],
-.library[open] > summary > [data-icon] {
-  rotate: 90deg;
-}
-.library,
-.library details {
-  interpolate-size: allow-keywords;
-
-  &::details-content {
-    overflow: clip;
-    height: 0;
-    transition:
-      height var(--spring-snap),
-      content-visibility var(--spring-snap) allow-discrete;
-  }
-
-  &[open]::details-content {
-    height: auto;
-  }
-}
-.library summary:hover {
-  color: var(--fg);
-}
-.card,
-.line {
-  padding: var(--space-4) var(--space-12);
-}
-.line:hover,
 .record:hover {
   background: var(--hover);
   border-radius: var(--radius-lg);
