@@ -4,6 +4,7 @@ import {
   createMemo,
   createSignal,
   Errored,
+  For,
   Loading,
   onCleanup,
   onSettled,
@@ -103,12 +104,7 @@ const ACTIVITY_PARTS = 160;
 /** The panel tab last chosen, kept from one item to the next while the item has it. */
 const [chosenTab, setChosenTab] = createSignal<PanelTab>();
 
-/**
- * The watch page of one item, which plays its representative version, or a live item's bar of
- * broadcast time across its versions. While the item's broadcast is recorded it plays on YouTube
- * beside the chat collected so far, and turns into the saved item once the recording ends.
- */
-export function PlayerScreen(props: {
+interface Props {
   item: ItemId;
   /** The item's recording, while one is open or its outcome is still told. */
   capture?: RecordingStateDto;
@@ -137,10 +133,32 @@ export function PlayerScreen(props: {
   turn: number;
   source: PlayerSource;
   organizer: Organizer;
-}) {
+}
+
+/**
+ * The watch page of one item, which plays its representative version, or a live item's bar of
+ * broadcast time across its versions. While the item's broadcast is recorded it plays on YouTube
+ * beside the chat collected so far, and turns into the saved item once the recording ends.
+ */
+export function PlayerScreen(props: Props) {
+  const { deletion } = useContext(Videos);
+  /** The page could not read its item, and shows only why. */
+  let unread = false;
+  /** A restore from the trash starts such a page again, as opening it again would. */
+  const [reads, setReads] = createSignal(1);
+  createEffect(deletion.changed, (changed) => {
+    if (!unread || !changed?.has(props.item)) return;
+    unread = false;
+    setReads((count) => count + 1);
+  });
+  return <For each={[reads()]}>{() => <Watch {...props} onUnread={() => (unread = true)} />}</For>;
+}
+
+function Watch(props: Props & { onUnread: () => void }) {
   /** Read once, and again when a recording ended. */
   const [playable, setPlayable] = createSignal(() =>
     props.source.playable(props.item).catch((error: unknown) => {
+      props.onUnread();
       // An occurrence the Archive no longer plays moves on, as a failed start does.
       skipFailed();
       throw error;
@@ -181,7 +199,7 @@ export function PlayerScreen(props: {
       (error: unknown) => {
         if (!current) return;
         gone = true;
-        fail(error);
+        setProblem({ title: "이 영상을 재생할 수 없어요", error });
       },
     );
     return () => {

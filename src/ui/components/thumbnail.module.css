@@ -58,6 +58,15 @@
   opacity: 0.5;
 }
 
+/* Stands for a picture that did not load, such as that of a sound file without a cover. */
+.broken {
+  display: none;
+
+  .thumbnail:has(img[data-broken]) > & {
+    display: grid;
+  }
+}
+
 .upright {
   position: absolute;
   inset-block: 0;
