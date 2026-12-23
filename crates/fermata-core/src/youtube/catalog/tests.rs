@@ -582,6 +582,54 @@ fn a_fresh_workspace_restores_the_same_timeline_without_transport() {
     assert_eq!(timeline(&workspace), expected);
 }
 
+/// A tab page of a channel that YouTube calls `name`.
+fn named(tab: &str, name: &str, handle: &str) -> String {
+    let mut page: serde_json::Value = serde_json::from_str(tab).unwrap();
+    page["metadata"]["channelMetadataRenderer"] = serde_json::json!({
+        "title": name,
+        "vanityChannelUrl": format!("http://www.youtube.com/{handle}"),
+    });
+    page.to_string()
+}
+
+#[test]
+fn a_scan_names_its_source_and_one_without_metadata_keeps_the_name() {
+    let mut f = Fixture::new();
+    let source = SourceId::youtube(CHANNEL);
+    let shorts = Request::BrowseFirst {
+        channel: CHANNEL.into(),
+        tab: Tab::Shorts,
+    };
+    let known = |f: &Fixture| f.workspace.source_name(&source).unwrap();
+    let called = |name: &str, handle: Option<&str>| {
+        Some(SourceName {
+            name: name.into(),
+            handle: handle.map(str::to_owned),
+        })
+    };
+    f.scan(&mut Replay::upstream()).unwrap();
+    assert_eq!(known(&f), None);
+    for (name, handle, stored) in [
+        ("Creator", "@creator", called("Creator", Some("@creator"))),
+        (" Renamed ", "channel/UC-example", called("Renamed", None)),
+        (" ", "@creator", called("Renamed", None)),
+    ] {
+        let mut upstream = Replay::upstream();
+        let body = named(include_str!("fixtures/shorts.json"), name, handle);
+        upstream.responses.insert(shorts.clone(), body);
+        f.scan(&mut upstream).unwrap();
+        assert_eq!(known(&f), stored);
+    }
+    f.scan(&mut Replay::upstream()).unwrap();
+    assert_eq!(known(&f), called("Renamed", None));
+    let mut offline = Replay {
+        responses: HashMap::new(),
+        sent: Vec::new(),
+    };
+    assert!(f.scan(&mut offline).is_err());
+    assert_eq!(known(&f), called("Renamed", None));
+}
+
 #[test]
 fn duplicate_channel_stops_before_transport() {
     let mut f = Fixture::new();
@@ -769,6 +817,7 @@ fn an_empty_page_ends_a_playlist_only_after_a_short_first_page_or_at_its_count()
             next: next.map(|token| Token(token.to_owned())),
             total,
             absent: false,
+            name: None,
             avatar: None,
         };
     // A first page of `first`, then a full page, then an empty one.

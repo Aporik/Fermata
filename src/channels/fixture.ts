@@ -5,6 +5,7 @@ import type {
   EarlierDetails,
   HomeItem,
   HomeList,
+  LinkedSourceDto,
   ProgramDto,
   Published,
   ScanEventDto,
@@ -62,6 +63,13 @@ function artwork(index: number) {
 function youtube(handle: string): SourceId {
   return { provider: "youtube", id: "UC" + handle.padEnd(22, "_").slice(0, 22) };
 }
+/** Two channels of one name, and one whose name no scan has read yet. */
+const linked: LinkedSourceDto[] = [
+  { source: youtube("moonstudio"), name: "달빛 작업실", handle: "@moonstudio" },
+  { source: youtube("moonradio"), name: "달빛 라디오", handle: "@moonradio" },
+  { source: youtube("moonclips"), name: "달빛 라디오", handle: "@moonclips" },
+  { source: youtube("moonarchive"), name: null, handle: null },
+];
 const tagged: Record<string, string[]> = {
   0: ["singing", "chat"],
   1: ["cover"],
@@ -100,7 +108,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
     id: "studio",
     name: "달빛 작업실",
     subscribed: true,
-    sources: [youtube("moonstudio"), youtube("moonradio")],
+    sources: linked.map(({ source }) => source),
     items:
       mode === "long"
         ? Array.from({ length: 960 }, (_, i) => ({ ...sample(i % examples.length), id: String(i) }))
@@ -155,6 +163,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
+  const names = new Map(linked.map((link) => [link.source.id, link]));
   const find = (id: string) => {
     const channel = channels.find((c) => c.id === id);
     if (!channel) throw new Error("채널을 찾을 수 없어요.");
@@ -232,8 +241,10 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
         candidate("winterroomclips", `${input} 음악실 클립`, 4, 870),
       ];
     },
-    register: async (name, source) => {
+    register: async (name, link) => {
+      const source = link?.source;
       const kept = source && owner(source);
+      if (link?.name) names.set(link.source.id, link);
       if (kept?.subscribed) throw new Error("이미 연결된 채널이에요.");
       if (kept) {
         Object.assign(kept, { name, subscribed: true });
@@ -260,8 +271,10 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       channel.name = name;
       return summary(channel);
     },
-    linkSource: async (id, source) => {
+    linkSource: async (id, link) => {
+      const { source } = link;
       if (owner(source)) throw new Error("이미 연결된 채널이에요.");
+      names.set(source.id, link);
       const channel = find(id);
       channel.sources = [...channel.sources, source];
       channel.subscribed = true;
@@ -335,7 +348,11 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   };
   return {
     channels: source,
-    plans: plansFixture(() => channels, fixturePosts),
+    plans: plansFixture(
+      () => channels,
+      fixturePosts,
+      (source) => names.get(source.id) ?? { source, name: null, handle: null },
+    ),
     initialChannel: channels[0]?.id,
   };
 }

@@ -28,6 +28,7 @@ import {
   postActions,
   qualities,
   qualityOf,
+  sourceLabel,
   type ActionChoice,
   type PlansSource,
   type QualityChoice,
@@ -70,7 +71,8 @@ export function ConditionEditor(props: {
   const [picked, setPicked] = createSignal<string[] | null>(
     initial.sources?.map((source) => source.id) ?? null,
   );
-  const pickedIds = () => picked() ?? props.plan.sources.map((source) => source.id);
+  const linked = () => props.plan.sources.map(({ source }) => source);
+  const pickedIds = () => picked() ?? linked().map((source) => source.id);
   const [chosenKinds, setKinds] = createSignal<KindDto[]>(
     initial.kinds.length ? initial.kinds : itemKinds,
   );
@@ -79,7 +81,7 @@ export function ConditionEditor(props: {
   const [action, setAction] = createSignal<ActionChoice>(rule ? actionChoice(rule.action) : "best");
   const choices = createPlaylistChoices({
     source: () => props.source,
-    linked: () => props.plan.sources,
+    linked,
   });
   const [saving, setSaving] = createSignal(false);
   const [problem, setProblem] = createSignal<string>();
@@ -96,9 +98,7 @@ export function ConditionEditor(props: {
     const chosen = kinds.map((kind) => kind.value).filter((kind) => chosenKinds().includes(kind));
     const everyItem = itemKinds.every((kind) => chosen.includes(kind));
     return {
-      sources: everySource()
-        ? null
-        : props.plan.sources.filter((source) => pickedIds().includes(source.id)),
+      sources: everySource() ? null : linked().filter((source) => pickedIds().includes(source.id)),
       // Empty takes every item kind and never posts.
       kinds: everyItem && !chosen.includes("posts") ? [] : chosen,
       words: onlyPosts() ? [] : list,
@@ -190,9 +190,9 @@ export function ConditionEditor(props: {
                 />
                 <Show when={!everySource()}>
                   <For each={props.plan.sources}>
-                    {(source) => (
+                    {({ source }) => (
                       <Switch
-                        label={source.id}
+                        label={sourceLabel(source.id, props.plan.sources)}
                         checked={pickedIds().includes(source.id)}
                         onChange={(on) => setPicked(toggle(pickedIds(), source.id, on))}
                       />

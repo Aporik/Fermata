@@ -379,13 +379,15 @@ export const commands = {
 	/**  The channels that an address, handle, ID or name stands for. A name sends an anonymous search. */
 	findYoutubeChannels: (input: string) => __TAURI_INVOKE<ChannelLookupDto[]>("find_youtube_channels", { input }),
 	registerChannel: (name: string, source: {
-	provider: Provider,
-	id: string,
+	source: SourceId,
+	/**  `null` until linking or a scan told it. */
+	name: string | null,
+	handle: string | null,
 } | null) => __TAURI_INVOKE<ChannelSummary>("register_channel", { name, source }),
 	/**  Stops collecting a channel, and keeps everything that Fermata has of it. */
 	removeChannel: (id: ChannelId) => __TAURI_INVOKE<null>("remove_channel", { id }),
 	renameChannel: (id: ChannelId, name: string) => __TAURI_INVOKE<ChannelSummary>("rename_channel", { id, name }),
-	linkChannelSource: (id: ChannelId, source: SourceId) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
+	linkChannelSource: (id: ChannelId, source: LinkedSourceDto) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
 	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
 	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
 	/**  Turns background polling on or off, and returns the new state. A fresh Workspace starts off. */
@@ -842,7 +844,7 @@ export type ChannelPlanDto = ChannelPlanDto_Serialize | ChannelPlanDto_Deseriali
 export type ChannelPlanDto_Deserialize = {
 	id: ChannelId,
 	name: string,
-	sources: SourceId[],
+	sources: LinkedSourceDto[],
 	rules: RuleDto_Deserialize[],
 	/**  Newest first. */
 	batches: BatchDto_Deserialize[],
@@ -852,7 +854,7 @@ export type ChannelPlanDto_Deserialize = {
 export type ChannelPlanDto_Serialize = {
 	id: ChannelId,
 	name: string,
-	sources: SourceId[],
+	sources: LinkedSourceDto[],
 	rules: RuleDto_Serialize[],
 	/**  Newest first. */
 	batches: BatchDto_Serialize[],
@@ -1593,6 +1595,14 @@ export type LibraryResults = {
 
 /**  Where a link of a post leads. Opening it builds the YouTube address. */
 export type LinkDto = { kind: "video"; video: string } | { kind: "channel"; channel: string } | { kind: "hashtag"; hashtag: string } | { kind: "playlist"; playlist: string } | { kind: "post"; post: string } | { kind: "site"; url: string };
+
+/**  A YouTube channel that a Fermata channel links, and what YouTube calls it. */
+export type LinkedSourceDto = {
+	source: SourceId,
+	/**  `null` until linking or a scan told it. */
+	name: string | null,
+	handle: string | null,
+};
 
 /**  Chat in the order it arrived. */
 export type LiveChatPage = {

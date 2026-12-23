@@ -26,7 +26,7 @@ import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { ChannelHeader, ChannelHeaderSkeleton } from "../ui/layout/channel-header";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { Videos } from "../videos/video-actions";
-import type { ChannelsSource, Scan } from "./source";
+import { toLink, type ChannelsSource, type Scan } from "./source";
 import { ChannelAvatars } from "./channel-avatar";
 import { ChannelStatsTab, StatsSkeleton } from "./channel-stats";
 import { ChannelItems, ChannelItemsSkeleton } from "./channel-items";
@@ -78,8 +78,11 @@ export function ChannelView(props: {
   async function register() {
     const { id, name, sources } = props.channel;
     // The channel of an uploader goes by its ID until it is registered.
-    const found = name === sources[0].id ? await props.source.find(name) : [];
-    await props.source.register(found[0]?.name ?? name, sources[0]);
+    const [found] = name === sources[0].id ? await props.source.find(name) : [];
+    await props.source.register(
+      found?.name ?? name,
+      found ? toLink(found) : { source: sources[0], name: null, handle: null },
+    );
     visit(id);
   }
   /** Whether unsubscribing may delete rules, batches or saves. */

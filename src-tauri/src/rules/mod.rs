@@ -35,6 +35,7 @@ fn normalize(condition: &mut Condition) -> Result<(), String> {
     condition.playlists.dedup();
     Ok(())
 }
+use crate::channels::LinkedSourceDto;
 use crate::media::{Library, Opened, lock};
 use crate::youtube::download::{Downloads, QualityDto};
 
@@ -189,7 +190,7 @@ pub struct BatchDto {
 pub struct ChannelPlanDto {
     id: ChannelId,
     name: String,
-    sources: Vec<SourceId>,
+    sources: Vec<LinkedSourceDto>,
     rules: Vec<RuleDto>,
     /// Newest first.
     batches: Vec<BatchDto>,
@@ -241,7 +242,10 @@ fn plan(library: &Library, channel: ChannelId) -> Result<ChannelPlanDto, String>
     Ok(ChannelPlanDto {
         id: channel,
         name: record.name.clone(),
-        sources: record.sources().to_vec(),
+        sources: (record.sources().iter())
+            .map(|source| LinkedSourceDto::read(&workspace, source))
+            .collect::<Result<_, _>>()
+            .map_err(error)?,
         rules: rules
             .into_iter()
             .map(|rule| RuleDto {
@@ -541,10 +545,36 @@ mod tests {
     use std::iter;
 
     use fermata_core::diagnostics::{Event, PollOutcome, Source};
+    use fermata_core::index::SourceName;
     use fermata_core::youtube::account::SignedOut;
 
     use super::*;
     use crate::channels::tests::{MEMBERS_ONLY, Member, open, registered};
+
+    #[test]
+    fn a_plan_names_its_sources_once_the_workspace_knows_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let source = &summary.sources[0];
+        let named = || {
+            let plan = plan(&library, summary.id).unwrap();
+            serde_json::to_value(plan).unwrap()["sources"].clone()
+        };
+        assert_eq!(
+            named(),
+            serde_json::json!([{"source": source, "name": null, "handle": null}])
+        );
+        let called = SourceName {
+            name: "Creator".into(),
+            handle: Some("@creator".into()),
+        };
+        (lock(&library.workspace).name_source(source, &called)).unwrap();
+        assert_eq!(
+            named(),
+            serde_json::json!([{"source": source, "name": "Creator", "handle": "@creator"}])
+        );
+    }
 
     #[test]
     fn a_batch_lists_members_only_uploads_of_the_sources_it_takes() {

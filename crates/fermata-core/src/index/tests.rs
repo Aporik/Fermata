@@ -430,6 +430,32 @@ fn schema_15_gains_song_lines_and_keeps_setlist_checks() {
 }
 
 #[test]
+fn schema_28_gains_source_names_that_last_while_a_channel_links_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let w = Workspace::open(&path).unwrap();
+    w.db.execute_batch("DROP TABLE source_names; PRAGMA user_version=28;")
+        .unwrap();
+    drop(w);
+    let mut w = Workspace::open(&path).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let [linked, gone] = ["UC-linked", "UC-gone"].map(SourceId::youtube);
+    let channel = Channel::new("Creator", vec![linked.clone()]);
+    let _saved = archive.create_channel(&channel, &mut w).unwrap();
+    assert_eq!(w.source_name(&linked).unwrap(), None);
+    let named = SourceName {
+        name: "Creator".into(),
+        handle: Some("@creator".into()),
+    };
+    for source in [&linked, &gone] {
+        w.name_source(source, &named).unwrap();
+    }
+    w.rebuild(archive.id(), archive.catalog()).unwrap();
+    assert_eq!(w.source_name(&linked).unwrap(), Some(named));
+    assert_eq!(w.source_name(&gone).unwrap(), None);
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");

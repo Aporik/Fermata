@@ -21,7 +21,7 @@ use jiff::Timestamp;
 
 use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, SourceId};
 use crate::discovery::{Recorded, Sighting};
-use crate::index::{Seen, Workspace};
+use crate::index::{Seen, SourceName, Workspace};
 
 pub use http::Http;
 use merge::merge;
@@ -178,6 +178,8 @@ struct Listing {
     total: Option<usize>,
     /// The playlist showed only an error alert, as to an account that is not a member.
     absent: bool,
+    /// What YouTube calls the channel, on the first page of a tab.
+    name: Option<SourceName>,
     /// The channel's profile image, on the first page of a tab.
     avatar: Option<String>,
 }
@@ -579,6 +581,9 @@ impl FetchedStep {
         let changed = videos != channel.record.order(&target.source, tab);
         let mut page = target.save(&listing.observations, true, archive, workspace)?;
         page.avatar = listing.avatar;
+        if let Some(name) = &listing.name {
+            workspace.name_source(&target.source, name)?;
+        }
         if changed {
             let _saved = archive.update_channel(target.owner, workspace, |channel| {
                 channel.set_order(target.source.clone(), tab, videos);
