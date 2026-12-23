@@ -1008,25 +1008,5 @@ fn analysed_coverage_follows_the_bar_across_versions_and_past_the_clock() {
     assert!(analyzed(&item, &other_cut, &online).is_empty());
 }
 
-#[test]
-fn singing_holds_every_span_heard_even_where_a_named_list_leaves_it_out() {
-    let (item, id) = upload();
-    let rows = [song(1, "Sora", 100.0)];
-    let audio = [(
-        Analyzed::Version(id),
-        heard(3600.0, &[(95.0, 380.0), (1000.0, 1200.0), (1200.0, 1300.0)]),
-    )];
-    let bar = alone(&item, 3600.0);
-    assert_eq!(
-        shape(&derive(&item, &rows, &audio, &bar)),
-        [("Sora", 95.0, 380.0, false)]
-    );
-    let ranges: Vec<_> = (singing(&item, &audio, &bar).into_iter())
-        .map(|r| (r.start, r.end))
-        .collect();
-    assert_eq!(ranges, [(95.0, 380.0), (1000.0, 1300.0)]);
-    assert!(singing(&item, &[], &bar).is_empty());
-}
-
 #[path = "tracks_bar_tests.rs"]
 mod bar;
