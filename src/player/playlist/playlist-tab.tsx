@@ -1,22 +1,15 @@
 import { createEffect, createMemo, For, Show, untrack, type ComponentProps } from "solid-js";
 import type { Organizer } from "../../organize/organizer";
 import { IconButton } from "../../ui/components/button";
-import { Icon, type IconName } from "../../ui/components/icon";
+import { Icon } from "../../ui/components/icon";
 import { MenuItem } from "../../ui/components/menu";
 import { DragHandle, SortableList } from "../../ui/components/sortable-list";
 import { SidePanelTab } from "../../ui/layout/side-panel";
 import { VideoRow } from "../../ui/layout/video-row";
 import { createVirtualRows } from "../../ui/layout/virtual-rows";
 import { VideoMenuItems } from "../../videos/video-menu";
-import { cycleRepeat, switchTo, toggleShuffle, type Context, type Playlist } from "./playlist";
+import { cycleRepeat, switchTo, toggleShuffle, type Playlist } from "./playlist";
 import styles from "./playlist.module.css";
-
-const icons: Record<Context["kind"], IconName> = {
-  playlist: "playlist",
-  channel: "film",
-  search: "search",
-  video: "film",
-};
 
 const repeats = {
   off: { label: "반복 안 함", icon: "repeat" },
@@ -40,10 +33,10 @@ export function PlaylistTab(props: {
   return (
     <SidePanelTab value="playlist">
       <header class={styles.header}>
-        <Show when={props.state.href} fallback={<ListName state={props.state} />}>
+        <Show when={props.state.href} fallback={<h2>{props.state.name}</h2>}>
           {(href) => (
             <a class={styles.open} href={href()}>
-              <ListName state={props.state} />
+              <h2>{props.state.name}</h2>
             </a>
           )}
         </Show>
@@ -123,7 +116,7 @@ function Rows(props: ComponentProps<typeof PlaylistTab>) {
             <Show when={removable()}>
               {(item) => (
                 <MenuItem
-                  icon="close"
+                  icon="takeOut"
                   onSelect={() => props.organizer.put(props.state.own!.id, [item()], false)}
                 >
                   재생목록에서 제거
@@ -175,17 +168,5 @@ function Rows(props: ComponentProps<typeof PlaylistTab>) {
         }}
       </For>
     </SortableList>
-  );
-}
-
-function ListName(props: { state: Playlist }) {
-  return (
-    <>
-      <Icon name={icons[props.state.kind]} />
-      <h2>{props.state.name}</h2>
-      <span class={styles.count}>
-        {props.state.at + 1} / {props.state.order.length}
-      </span>
-    </>
   );
 }
