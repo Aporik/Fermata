@@ -481,6 +481,7 @@ fn a_replaced_list_drops_what_was_not_asked_yet() {
 #[test]
 fn a_thousand_lists_cost_only_the_last_and_never_wait() {
     let f = Fixture::new("line-held");
+    let start = Instant::now();
     f.run(|| {
         f.read(0, 1);
         until("the first request", || !f.asked().is_empty());
@@ -497,13 +498,13 @@ fn a_thousand_lists_cost_only_the_last_and_never_wait() {
                 },
             }));
         }
-        assert_eq!(f.asked().len(), 1, "the page never waits for an answer");
+        // A page that waits for the answer gets on only at the request's own limit.
+        assert!(start.elapsed() < f.server.runtime.limits.request);
         f.read(180, 183);
         f.server.release();
         f.turns(&[182, 181, 180]);
     });
-    let asked = f.asked();
-    assert!(asked.len() < 10, "{asked:?}");
+    assert_eq!(f.asked()[..4], [chat(0), chat(182), chat(181), chat(180)]);
 }
 
 #[test]
@@ -940,9 +941,7 @@ fn a_batch_that_nobody_wants_any_more_is_not_asked_for_line_by_line() {
     let dropped = Arc::new(AtomicBool::new(false));
     let answers = dropped.clone();
     let service = service(move |_| {
-        while !answers.load(Ordering::Relaxed) {
-            pause(10);
-        }
+        until("the dropped list", || answers.load(Ordering::Relaxed));
         Some(said("private-prose"))
     });
     f.connect(&service, None);
@@ -970,9 +969,7 @@ fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
         0 => said("좋아요"),
         1 => said("1: 번역이에요"),
         _ => {
-            while !answers.load(Ordering::Relaxed) {
-                pause(10);
-            }
+            until("the replaced list", || answers.load(Ordering::Relaxed));
             refuses(400, "private-reason")
         }
     });
@@ -991,8 +988,10 @@ fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
 fn a_refusal_ends_the_request_beside_it() {
     let f = Fixture::new("line");
     // The first request never gets an answer, so only the refusal of the other one can end it.
-    let service =
-        service(|call| Some((call > 0).then(|| refuses(401, "private-reason")).flatten()));
+    let service = service(|call| match call {
+        0 => Some(None),
+        _ => Some(refuses(401, "private-reason")),
+    });
     f.connect(&service, None);
     f.run(|| {
         f.read(0, 45);
