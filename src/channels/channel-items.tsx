@@ -124,12 +124,12 @@ export function ChannelItems(props: {
       }
     >
       <Match when={!items().length && props.collecting}>
-        <VideoGridSkeleton label="항목 수집 중" shape={shape()} />
+        <VideoGridSkeleton label="영상 불러오는 중" shape={shape()} />
       </Match>
       <Match when={!props.channel.items.length}>
         <Empty
           icon="film"
-          title="아직 항목이 없어요"
+          title="아직 영상이 없어요"
           action={
             <Show when={props.channel.sources.length}>
               <Button icon="refresh" onClick={() => props.onRefresh()}>
@@ -138,7 +138,7 @@ export function ChannelItems(props: {
             </Show>
           }
         >
-          {props.channel.sources.length ? undefined : "파일을 가져오면 여기에 표시돼요."}
+          {props.channel.sources.length ? undefined : "설정에서 파일을 가져오세요."}
         </Empty>
       </Match>
       <Match when={!items().length && inTab().length}>

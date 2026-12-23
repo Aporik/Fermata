@@ -23,8 +23,6 @@ import { PostsSkeleton } from "../posts/post-card";
 import { PostsTab } from "../posts/posts-tab";
 import { LineTabs } from "../ui/components/line-tabs";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
-import { Popover } from "../ui/components/popover";
-import { StatusChip } from "../ui/components/status";
 import { ChannelHeader, ChannelHeaderSkeleton } from "../ui/layout/channel-header";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import { Videos } from "../videos/video-actions";
@@ -34,7 +32,7 @@ import { ChannelStatsTab, StatsSkeleton } from "./channel-stats";
 import { ChannelItems, ChannelItemsSkeleton } from "./channel-items";
 import { RenameDialog } from "./rename-dialog";
 import { LinkSourceDialog } from "./link-source-dialog";
-import { channelHref, channelTabs, type ChannelTab } from "./route";
+import { channelHref, channelTabs, openTab, tabsOf, type ChannelTab } from "./route";
 import styles from "./channel-view.module.css";
 
 const itemTabs: Tab[] = ["videos", "live", "shorts"];
@@ -66,6 +64,7 @@ export function ChannelView(props: {
   const listed = createMemo(() => props.channel.items.filter((item) => !hidden.has(item.id)));
   const saved = createMemo(() => listed().filter((item) => item.hasMedia).length);
   const linked = () => props.channel.sources.length > 0;
+  const tab = createMemo(() => openTab(props.tab, !linked()));
   const active = () => !!props.scan?.active;
   function visit(id: ChannelId) {
     setDialog(undefined);
@@ -126,22 +125,9 @@ export function ChannelView(props: {
               <span>·</span>
               <span>보존 {saved()}개</span>
             </Show>
-            <span>·</span>
-            <Show when={linked()} fallback={<span>로컬 채널</span>}>
-              <Popover
-                title="연결된 YouTube 소스"
-                trigger={(trigger) => (
-                  <button {...trigger} type="button" class={styles.sourcesButton}>
-                    YouTube 소스 {props.channel.sources.length}개
-                  </button>
-                )}
-              >
-                <ul class={styles.sources}>
-                  <For each={props.channel.sources}>{(source) => <li>{source.id}</li>}</For>
-                </ul>
-              </Popover>
+            <Show when={!linked()}>
               <span>·</span>
-              <span>{props.channel.subscribed ? "구독 중" : "미등록"}</span>
+              <span>로컬 채널</span>
             </Show>
           </>
         }
@@ -159,7 +145,7 @@ export function ChannelView(props: {
                 aria-busy={active() ? "true" : undefined}
                 onClick={refresh}
               >
-                {active() ? "갱신 중" : "갱신"}
+                갱신
               </Button>
               <Button
                 icon="download"
@@ -180,14 +166,16 @@ export function ChannelView(props: {
                 이름 변경
               </MenuItem>
               <MenuItem icon="link" onSelect={() => setDialog("link")}>
-                YouTube 소스 연결
+                YouTube 채널 연결
               </MenuItem>
-              <MenuItem
-                icon="settings"
-                onSelect={() => settings.open(toControl("setting-automation"))}
-              >
-                자동 갱신 설정
-              </MenuItem>
+              <Show when={linked()}>
+                <MenuItem
+                  icon="settings"
+                  onSelect={() => settings.open(toControl("setting-automation"))}
+                >
+                  자동 갱신 설정
+                </MenuItem>
+              </Show>
               <Show when={linked() && props.channel.subscribed}>
                 <MenuSeparator />
                 <MenuItem icon="close" danger onSelect={() => void remove()}>
@@ -198,11 +186,6 @@ export function ChannelView(props: {
           </>
         }
       />
-      <Show when={active() && props.scan?.full && props.channel.items.length > 0}>
-        <div role="status">
-          <StatusChip status="collecting" />
-        </div>
-      </Show>
       <Show when={props.scan?.error}>
         {(message) => (
           <Alert tone="danger" title="채널을 갱신하지 못했어요">
@@ -217,14 +200,14 @@ export function ChannelView(props: {
           </Alert>
         )}
       </Show>
-      <ChannelTabs id={props.channel.id} tab={props.tab}>
+      <ChannelTabs id={props.channel.id} tab={tab()} tabs={tabsOf(!linked())}>
         <For each={itemTabs}>
-          {(tab) => (
-            <TabsPanel value={tab}>
-              <Show when={props.tab === tab}>
+          {(kind) => (
+            <TabsPanel value={kind}>
+              <Show when={tab() === kind}>
                 <ChannelItems
                   channel={props.channel}
-                  tab={tab}
+                  tab={kind}
                   source={props.source}
                   downloads={props.downloads}
                   live={props.live}
@@ -236,7 +219,7 @@ export function ChannelView(props: {
           )}
         </For>
         <TabsPanel value="playlists" class={styles.panel}>
-          <Show when={props.tab === "playlists"}>
+          <Show when={tab() === "playlists"}>
             <ChannelPlaylists
               channel={props.channel}
               library={props.library}
@@ -249,7 +232,7 @@ export function ChannelView(props: {
           </Show>
         </TabsPanel>
         <TabsPanel value="posts" class={styles.panel}>
-          <Show when={props.tab === "posts"}>
+          <Show when={tab() === "posts"}>
             <PostsTab
               channel={props.channel}
               source={props.source.posts}
@@ -262,7 +245,7 @@ export function ChannelView(props: {
           </Show>
         </TabsPanel>
         <TabsPanel value="statistics" class={styles.panel}>
-          <Show when={props.tab === "statistics"}>
+          <Show when={tab() === "statistics"}>
             <ChannelStatsTab channel={props.channel.id} library={props.library} />
           </Show>
         </TabsPanel>
@@ -301,7 +284,12 @@ export function ChannelView(props: {
   );
 }
 
-function ChannelTabs(props: { id: ChannelId; tab: ChannelTab; children: JSX.Element }) {
+function ChannelTabs(props: {
+  id: ChannelId;
+  tab: ChannelTab;
+  tabs: ReturnType<typeof tabsOf>;
+  children: JSX.Element;
+}) {
   return (
     <Tabs
       value={props.tab}
@@ -311,7 +299,7 @@ function ChannelTabs(props: { id: ChannelId; tab: ChannelTab; children: JSX.Elem
       }}
     >
       <div class={styles.tabs}>
-        <LineTabs label="채널 내용" tabs={[...channelTabs]} />
+        <LineTabs label="채널 내용" tabs={props.tabs} />
       </div>
       {props.children}
     </Tabs>
@@ -327,7 +315,10 @@ export function ChannelSkeleton(props: {
 }) {
   const avatars = useContext(ChannelAvatars);
   const linked = () => props.known?.sources.length !== 0;
-  const itemTab = () => itemTabs.find((tab) => tab === props.tab);
+  const tab = createMemo(() => openTab(props.tab, !linked()));
+  const itemTab = () => itemTabs.find((kind) => kind === tab());
+  /** Until the kind of channel is known, only the tabs that lead the row of both kinds. */
+  const tabs = () => (props.known ? tabsOf(!linked()) : channelTabs.slice(0, itemTabs.length));
   return (
     <div class={styles.view}>
       <ChannelHeaderSkeleton
@@ -346,26 +337,26 @@ export function ChannelSkeleton(props: {
           </>
         }
       />
-      <ChannelTabs id={props.id} tab={props.tab}>
+      <ChannelTabs id={props.id} tab={tab()} tabs={tabs()}>
         <Show
           when={itemTab()}
           fallback={
             <div class={styles.panel}>
               <Switch>
-                <Match when={props.tab === "playlists"}>
+                <Match when={tab() === "playlists"}>
                   <VideoGridSkeleton label="채널 불러오는 중" stack />
                 </Match>
-                <Match when={props.tab === "posts"}>
+                <Match when={tab() === "posts"}>
                   <PostsSkeleton label="채널 불러오는 중" />
                 </Match>
-                <Match when={props.tab === "statistics"}>
+                <Match when={tab() === "statistics"}>
                   <StatsSkeleton />
                 </Match>
               </Switch>
             </div>
           }
         >
-          {(tab) => <ChannelItemsSkeleton tab={tab()} />}
+          {(kind) => <ChannelItemsSkeleton tab={kind()} />}
         </Show>
       </ChannelTabs>
     </div>

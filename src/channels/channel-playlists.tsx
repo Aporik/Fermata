@@ -48,13 +48,11 @@ export function ChannelPlaylists(props: {
           fallback={
             <Empty
               icon="playlist"
-              title="받은 재생목록이 없어요"
+              title="재생목록이 없어요"
               action={
-                <Show when={props.channel.sources.length}>
-                  <Button icon="download" onClick={() => props.onCollect()}>
-                    다운로드
-                  </Button>
-                </Show>
+                <Button icon="download" onClick={() => props.onCollect()}>
+                  재생목록 다운로드
+                </Button>
               }
             />
           }

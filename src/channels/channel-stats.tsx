@@ -67,14 +67,12 @@ function Stats(props: { stats: ChannelStats; library: LibrarySource }) {
   const play = (key: string) => void playSong(props.library, key);
   return (
     <div class={styles.stats}>
-      <SingingTiles singing={props.stats.singing} />
+      <Show when={props.stats.songs.length > 0 || props.stats.singing.analyzed}>
+        <SingingTiles singing={props.stats.singing} />
+      </Show>
       <Show
         when={props.stats.songs.length > 0}
-        fallback={
-          <Empty icon="music" title="아직 부른 노래가 없어요">
-            세트리스트가 모이면 여기에 나타나요.
-          </Empty>
-        }
+        fallback={<Empty icon="music" title="아직 부른 노래가 없어요" />}
       >
         <Show when={props.stats.trending.length > 0}>
           <section aria-label="요즘 부른 노래">
@@ -93,11 +91,11 @@ function Stats(props: { stats: ChannelStats; library: LibrarySource }) {
             </ol>
           </section>
         </Show>
-        <section aria-label="순위">
+        <section aria-label="레퍼토리">
           <SectionHead
             action={<Segmented label="순위" value={list()} options={lists} onChange={setList} />}
           >
-            {list() === "songs" ? "레퍼토리" : "아티스트"}
+            레퍼토리
           </SectionHead>
           <div class={styles.ranks}>
             <Switch>

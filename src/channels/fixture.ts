@@ -244,7 +244,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
     },
     register: async (name, source) => {
       const kept = source && owner(source);
-      if (kept?.subscribed) throw new Error("이미 연결된 소스예요.");
+      if (kept?.subscribed) throw new Error("이미 연결된 채널이에요.");
       if (kept) {
         Object.assign(kept, { name, subscribed: true });
         scan(kept, true);
@@ -271,7 +271,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       return summary(channel);
     },
     linkSource: async (id, source) => {
-      if (owner(source)) throw new Error("이미 연결된 소스예요.");
+      if (owner(source)) throw new Error("이미 연결된 채널이에요.");
       const channel = find(id);
       channel.sources = [...channel.sources, source];
       channel.subscribed = true;

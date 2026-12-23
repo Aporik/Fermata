@@ -1,7 +1,6 @@
 .posts {
   display: grid;
   gap: var(--space-14);
-  max-width: 800px;
 }
 
 .post {
@@ -170,10 +169,6 @@
   background: var(--active);
 }
 
-.attachment {
-  max-width: 520px;
-}
-
 .poll {
   display: grid;
   gap: var(--space-8);
@@ -186,8 +181,8 @@
     padding: var(--space-4) var(--space-14) var(--space-4) var(--space-4);
     border-radius: var(--radius-lg);
     font-size: var(--text-control);
-    background: linear-gradient(var(--active), var(--active)) no-repeat 0 0 / var(--part) 100%;
-    box-shadow: inset 0 0 0 1px var(--border);
+    background: linear-gradient(var(--active), var(--active)) no-repeat 0 0 / var(--part) 100%
+      var(--hover);
   }
 }
 
@@ -234,11 +229,11 @@
   border-radius: var(--radius-lg);
   font-size: var(--text-control);
   text-align: start;
-  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--hover);
   transition: background var(--dur-fast);
 
   &:hover:not(:disabled) {
-    background: var(--hover);
+    background: var(--active);
   }
 
   &:disabled {
@@ -259,13 +254,12 @@
   gap: var(--space-8);
   padding: var(--space-10) var(--space-14) var(--space-12);
   border-radius: var(--radius-lg);
-  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--hover);
 }
 
 .unknown {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-6);
   justify-self: start;
   height: 26px;
   padding-inline: var(--space-10);

@@ -20,6 +20,17 @@ export const channelTabs = [
 
 export type ChannelTab = (typeof channelTabs)[number]["value"];
 
+/** The tabs of a channel. A local one has no playlists or posts, since those come from YouTube. */
+export function tabsOf(local: boolean) {
+  return channelTabs.filter(({ value }) => !local || (value !== "playlists" && value !== "posts"));
+}
+
+/** The tab that opens for `asked`: the first one where the channel lacks it. */
+export function openTab(asked: ChannelTab, local: boolean): ChannelTab {
+  const tabs = tabsOf(local);
+  return (tabs.find(({ value }) => value === asked) ?? tabs[0]).value;
+}
+
 export function channelHref(id: ChannelId, tab: ChannelTab): string {
   return tab === "videos" ? `#channel/${id}` : `#channel/${id}/${tab}`;
 }

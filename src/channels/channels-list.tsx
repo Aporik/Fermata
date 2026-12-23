@@ -26,7 +26,7 @@ export function ChannelsList(props: {
       when={props.channels.length}
       fallback={
         <Empty
-          title="등록한 채널이 없어요"
+          title="추가한 채널이 없어요"
           icon="people"
           action={<AddButton onAdd={props.onAdd} />}
         />
@@ -55,7 +55,7 @@ function Section(props: {
   return (
     <Show when={props.channels.length}>
       <section class={styles.section}>
-        <SectionHead count={props.channels.length}>{props.title}</SectionHead>
+        <SectionHead>{props.title}</SectionHead>
         <ul class={styles.grid}>
           <For each={props.channels} keyed={(channel) => channel.id}>
             {(channel) => (
@@ -64,9 +64,9 @@ function Section(props: {
                   <ChannelAvatar channel={channel().id} name={channel().name} size="lg" />
                   <div class={styles.text}>
                     <h2>{channel().name}</h2>
-                    <p>
-                      {channel().sources.length ? "" : "로컬 채널 · "}보존 {channel().savedCount}개
-                    </p>
+                    <Show when={!channel().sources.length}>
+                      <p>로컬 채널</p>
+                    </Show>
                   </div>
                   <Show when={props.scans[channel().id]?.active}>
                     <StatusChip status="collecting" />
@@ -97,9 +97,6 @@ export function ChannelsSkeleton(props: { onAdd: () => void }) {
                   <h2>
                     <Bar width="60%" />
                   </h2>
-                  <p>
-                    <Bar width="80%" />
-                  </p>
                 </div>
               </div>
             )}

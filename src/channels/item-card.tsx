@@ -8,7 +8,7 @@ import type { Live } from "../live/live";
 import { channelPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
 import { shortHref } from "../shorts/channel-shorts";
-import type { Status } from "../ui/components/status";
+import { statuses, type Status } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { VideoCard } from "../ui/layout/video-card";
 import { HiddenMark, MembersMark, PublishedDate, SavedMark } from "../videos/published-date";
@@ -40,6 +40,12 @@ export function ItemCard(props: {
   const videos = useContext(Videos);
   const hidden = () => videos.hidden.has(props.item.id);
   const step = () => itemStep(props.downloads, props.live, props.item.id);
+  /** The state, where it says more than its badge. */
+  const said = () => {
+    const current = step();
+    if (!current || current.status === "recordWaiting") return undefined;
+    return current.label === statuses[current.status].label ? undefined : current;
+  };
   // The chat replay runs after the save ended, so it leaves the card saved.
   const chat = () => props.downloads.chat(props.item.id);
   const recording = () => props.live.recording(props.item.id);
@@ -98,9 +104,9 @@ export function ItemCard(props: {
         )
       }
       detail={
-        step() || chat() ? (
+        said() || chat() ? (
           <Switch>
-            <Match when={step()}>
+            <Match when={said()}>
               {(current) => (
                 <span role="status" title={current().detail}>
                   {current().label}

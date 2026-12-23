@@ -32,7 +32,7 @@ export function LinkSourceDialog(props: {
   return (
     <Dialog
       open
-      title="YouTube 소스 연결"
+      title="YouTube 채널 연결"
       onOpenChange={(open) => {
         if (!open && !busy()) props.onClose();
       }}
@@ -58,7 +58,7 @@ export function LinkSourceDialog(props: {
         />
         <Show when={problem()}>
           {(message) => (
-            <Alert tone="danger" title="소스를 연결하지 못했어요">
+            <Alert tone="danger" title="채널을 연결하지 못했어요">
               <ErrorText error={message()} />
             </Alert>
           )}

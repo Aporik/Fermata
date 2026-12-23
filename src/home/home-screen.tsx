@@ -177,11 +177,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
   const subscribed = () => props.channels.some((channel) => channel.subscribed);
   /** Without automation nothing new would appear. */
   const idle = () => subscribed() && props.automation === false;
-  const Automate = () => (
-    <Button icon="play" onClick={() => props.onAutomation()}>
-      자동 갱신 켜기
-    </Button>
-  );
+  const Automate = () => <Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>;
   return (
     <>
       <GridColumns onChange={setColumns} />
@@ -219,9 +215,6 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
                     onClick={() => setAllAiring(!allAiring())}
                   >
                     {allAiring() ? "접기" : "모두 보기"}
-                    <Show when={!allAiring()}>
-                      <span>{airing().length}</span>
-                    </Show>
                     <Icon name="chevronDown" />
                   </button>
                 </Show>
