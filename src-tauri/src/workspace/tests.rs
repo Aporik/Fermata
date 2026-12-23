@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{Origin, SourceId};
@@ -321,79 +322,65 @@ fn tree(root: &Path) -> Vec<(PathBuf, Contents)> {
     found
 }
 
-fn leftovers(library: &Library) -> Vec<(String, u64)> {
-    let ArchiveStatus::Open { staging, .. } = open_status(library) else {
-        panic!("the Archive is open");
-    };
-    let Staging::Read { leftovers } = staging else {
-        panic!("staging is readable");
-    };
-    leftovers
-        .into_iter()
-        .map(|leftover| (leftover.name, leftover.size))
-        .collect()
+/// A finished download and yt-dlp's folder of another save, as a crash leaves them.
+fn crash(root: &Path) {
+    let staging = root.join("staging");
+    let folder = staging.join("5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("media.f137.mp4.part"), "partial").unwrap();
+    let media = "0b9f6c1e-3f0c-4f43-9a51-6a2f0d3c8e11.mkv";
+    fs::write(staging.join(media), "media bytes").unwrap();
 }
 
-/// A finished download and yt-dlp's folder of another save, as a crash leaves them.
-fn crash(root: &Path) -> Vec<(String, u64)> {
-    let staging = root.join("staging");
-    let folder = "5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f";
-    let media = "0b9f6c1e-3f0c-4f43-9a51-6a2f0d3c8e11.mkv";
-    fs::create_dir_all(staging.join(folder)).unwrap();
-    fs::write(staging.join(media), "media bytes").unwrap();
-    fs::write(staging.join(folder).join("media.f137.mp4.part"), "partial").unwrap();
-    vec![(media.to_owned(), 11), (folder.to_owned(), 7)]
+/// Waits until the thread that clears `staging/` leaves `count` entries there.
+fn wait_for_staged(root: &Path, count: usize) {
+    let start = Instant::now();
+    while fs::read_dir(root.join("staging")).unwrap().count() != count {
+        assert!(start.elapsed() < Duration::from_secs(10), "leftovers stay");
+        thread::yield_now();
+    }
 }
 
 #[test]
-fn reopening_reports_staging_leftovers_and_empties_only_workspace_scratch() {
+fn reopening_empties_staging_and_workspace_scratch_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("archive");
     fs::create_dir(&root).unwrap();
     let home = release(dir.path());
     let id = lock(&home.choose(&root, ArchiveIntent::Create).unwrap().archive).id();
-    let expected = crash(&root);
+    fs::create_dir(root.join("staging")).unwrap();
+    let before = tree(&root);
+    crash(&root);
     let scratch = dir.path().join(format!("workspaces/{id}.temp"));
     fs::create_dir_all(scratch.join("5d2c9a7e-8b1f-4c3d-9e6a-1f2b3c4d5e6f/_MEIfake")).unwrap();
-    let before = tree(&root);
 
     let library = home.reopen().unwrap().unwrap();
-    assert_eq!(leftovers(&library), expected);
+    wait_for_staged(&root, 0);
     assert!(!scratch.exists());
     drop(library);
     assert_eq!(tree(&root), before);
 }
 
 #[test]
-fn clearing_staging_keeps_what_a_running_save_holds() {
+fn a_returned_archive_drops_leftovers_and_keeps_what_a_running_save_holds() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("archive");
     fs::create_dir(&root).unwrap();
     let library = home(dir.path(), "workspaces", &root)
         .choose(&root, ArchiveIntent::Create)
         .unwrap();
-    let crashed = crash(&root);
     let running = lock(&library.archive)
         .stage_media(MediaKind::Video, Origin::Download)
         .unwrap();
     fs::write(running.path(), "downloaded").unwrap();
-    assert_eq!(leftovers(&library), crashed);
+    crash(&root);
 
-    let file_name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
-    let mut names: Vec<_> = crashed.into_iter().map(|(name, _)| name).collect();
-    names.push(file_name(running.path()));
-    let status = clear_staging_of(&library, &names).unwrap();
-    let ArchiveStatus::Open {
-        staging: Staging::Read { leftovers: after },
-        ..
-    } = status
-    else {
-        panic!("the Archive is open and staging is readable");
-    };
-    assert!(after.is_empty());
+    // The marker goes away, as with an unplugged drive.
+    let (marker, away) = (root.join("archive.json"), root.join("away.json"));
+    fs::rename(&marker, &away).unwrap();
+    assert!(!library.refresh_connection());
+    fs::rename(&away, &marker).unwrap();
+    assert!(library.refresh_connection());
+    wait_for_staged(&root, 1);
     assert_eq!(fs::read(running.path()).unwrap(), b"downloaded");
-
-    let path = running.path().to_owned();
-    drop(running);
-    assert_eq!(leftovers(&library), [(file_name(&path), 10)]);
 }

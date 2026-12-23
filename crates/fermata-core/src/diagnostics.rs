@@ -68,6 +68,15 @@ pub enum App {
     Automation {
         on: bool,
     },
+    /// Opening the Archive deleted `items` entries that a crash left in `staging/`, and left
+    /// `kept` entries that it could not delete.
+    Leftovers {
+        items: usize,
+        bytes: u64,
+        kept: usize,
+        /// The first error, or why `staging/` could not be read.
+        failure: Option<String>,
+    },
 }
 
 /// What a poll or a sweep page read.

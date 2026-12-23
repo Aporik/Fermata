@@ -13,6 +13,4 @@ export interface ArchiveSource {
   connection(): Promise<Connection>;
   /** Opens the Archive at `folder` in place of the disconnected one. The app restarts. */
   relocate(folder: string): Promise<void>;
-  /** Deletes the named leftovers in `staging/` and resolves to the status after. */
-  clear(names: string[]): Promise<ArchiveStatus>;
 }

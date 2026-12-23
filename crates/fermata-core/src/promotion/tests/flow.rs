@@ -1458,10 +1458,8 @@ impl Fixture {
             .collect()
     }
 
-    fn leftovers(&self) -> Vec<String> {
-        (lock(&self.archive).leftovers().unwrap().into_iter())
-            .map(|leftover| leftover.name)
-            .collect()
+    fn staged(&self) -> usize {
+        fs::read_dir(lock(&self.archive).root().join("staging")).map_or(0, Iterator::count)
     }
 }
 
@@ -1529,7 +1527,7 @@ fn a_vod_processed_during_the_replays_save_is_saved_in_its_place() {
     assert_eq!(progress.failures.post_live, 0);
     assert_eq!(progress.save, None);
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
-    assert!(fixture.leftovers().is_empty());
+    assert_eq!(fixture.staged(), 0);
     fixture.assert_nothing_lost();
 }
 
@@ -1597,7 +1595,7 @@ fn a_rate_limited_replay_save_backs_off_before_the_queued_vod() {
 }
 
 #[test]
-fn a_crash_while_switching_saves_only_the_vod_and_reports_the_replays_folder() {
+fn a_crash_while_switching_saves_only_the_vod_and_drops_the_replays_folder() {
     let whole = [Take(0.0, 320.0)];
     let mut fixture = Fixture::new(&whole);
     fixture.later(Stage::PostLive, &whole, REPLAY);
@@ -1610,6 +1608,9 @@ fn a_crash_while_switching_saves_only_the_vod_and_reports_the_replays_folder() {
     let work = staging.join("replay-work");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("media.f399.mp4.part"), b"partial").unwrap();
+    // The next launch opens the Archive.
+    let cleared = lock(&fixture.archive).leftovers().unwrap().clear();
+    assert_eq!(cleared.entries, 1);
     let mut workspace = lock(&fixture.workspace);
     let mut job = (workspace.job(fixture.item, Purpose::Promote))
         .unwrap()
@@ -1633,8 +1634,7 @@ fn a_crash_while_switching_saves_only_the_vod_and_reports_the_replays_folder() {
     assert_eq!(fixture.checked_stages(), [Stage::Vod]);
     assert_eq!(fixture.origins(), [Origin::Vod]);
     assert_eq!(fixture.settled(), SettleReason::VodCompared);
-    // Staging holds only what Fermata can fetch again, so the folder waits for the person.
-    assert_eq!(fixture.leftovers(), ["replay-work"]);
+    assert_eq!(fixture.staged(), 0);
     fixture.assert_nothing_lost();
 }
 
