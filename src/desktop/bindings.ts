@@ -43,6 +43,8 @@ export const commands = {
 	 *  whether the Workspace now links the file to that moment. The file stays either way.
 	 */
 	saveScreenshot: (item: ItemId, version: string | null, seconds: number | null, png: string) => __TAURI_INVOKE<boolean>("save_screenshot", { item, version, seconds, png }),
+	/**  Shows the PNGs of the screenshots `ids` in the file manager. */
+	revealScreenshots: (ids: string[]) => __TAURI_INVOKE<null>("reveal_screenshots", { ids }),
 	/**  Whether the item has chat, and the clock of `version`. Answers from the catalog only. */
 	openItemChat: (item: ItemId, version: VersionId) => __TAURI_INVOKE<{
 	/**
@@ -1392,6 +1394,8 @@ export type ItemId = string;
 
 export type ItemRecordsDto = {
 	item: ItemId,
+	/**  When the person last changed them, in UTC. */
+	edited: string,
 	/**  The item has a picture, so its clips export with one. */
 	video: boolean,
 	/**  Plain text. */
@@ -2101,8 +2105,10 @@ export type ScreenshotDto = {
 	 */
 	version: VersionId | null,
 	seconds: number | null,
-	/**  The PNG is where it was saved. */
-	saved: boolean,
+	/**  The PNG's size. `None` where it is not where it was saved. */
+	picture: Size | null,
+	/**  When the PNG was written, in UTC. `None` where it is not where it was saved. */
+	taken: string | null,
 	/**  The moment still plays from saved media. */
 	playable: boolean,
 };
@@ -2189,6 +2195,12 @@ export type SingingJobs = {
 };
 
 export type SingingStage = { state: "queued" } | { state: "model"; percent: number | null } | { state: "preparing" } | { state: "fetching"; fraction: number | null } | { state: "running"; seconds: number | null } | { state: "done"; songs: number } | { state: "failed"; failure: DetectionFailure } | { state: "cancelled" };
+
+/**  Pixels of a picture. */
+export type Size = {
+	width: number,
+	height: number,
+};
 
 export type Song = {
 	title: string,

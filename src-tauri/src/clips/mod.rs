@@ -7,6 +7,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
+use fermata_core::MediaKind;
 use fermata_core::archive::{Clip, ClipId, Item, ItemId, VersionId};
 use fermata_core::clips::{self, Cut, Export, ExportError, Part, Piece, Placed, Source, Stretch};
 use fermata_core::files;
@@ -17,6 +18,7 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::channels::thumbnail;
 use crate::media::{Library, Opened, blocking, lock};
 use crate::promotion::{self, ProgramDto};
 
@@ -210,6 +212,33 @@ fn clip(library: &Library, item: ItemId, clip: ClipId) -> Result<Writing, String
         stretches: stretches(&found.record, &found.folder, &parts)?,
         name: format!("{} {}", found.record.title, found.clip.name),
         tags: Vec::new(),
+    })
+}
+
+/// A frame of the clip as a JPEG, which the Workspace's cache keeps while the clip plays from the
+/// same place. `None` for a clip that plays no picture.
+pub(crate) fn still(
+    library: &Library,
+    item: ItemId,
+    clip: ClipId,
+) -> Option<(Vec<u8>, &'static str)> {
+    let found = find(library, item, clip).ok()?;
+    let part = match plan(library, &found).ok()? {
+        Plan::Bar(pieces) => clips::on_bar(&pieces, found.clip.start, found.clip.end)
+            .into_iter()
+            .next()?,
+        Plan::Alone(placed) => placed.part(),
+    };
+    let Cut { version, at } = part.picture;
+    let version = (found.record.versions().iter()).find(|listed| listed.id == version)?;
+    if version.kind != MediaKind::Video {
+        return None;
+    }
+    let file = found.folder.join(version.file_name());
+    let millis = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let key = format!("clip-{}-{}-{}", version.id, millis(at), millis(part.length));
+    thumbnail::made(library, &key, |tool| {
+        tool.clip_still(&file, at, part.length)
     })
 }
 

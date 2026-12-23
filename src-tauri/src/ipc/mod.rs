@@ -21,6 +21,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::playback::save_position,
             media::playback::version_gain,
             media::screenshots::save_screenshot,
+            media::screenshots::reveal_screenshots,
             chat::open_item_chat,
             chat::item_chat_window,
             chat::item_chat_lines,

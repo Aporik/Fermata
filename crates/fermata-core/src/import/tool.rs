@@ -174,38 +174,46 @@ impl MediaTool {
     /// One JPEG frame of the first video stream of `source`, 640 pixels wide, from 5 seconds in
     /// or, in a shorter video, its first frame. `None` for a file without video.
     pub fn still(&self, source: &Path) -> Option<Vec<u8>> {
-        ["5", "0"].into_iter().find_map(|seek| {
-            let mut still = command(&self.ffmpeg);
-            still
-                .args([
-                    "-nostdin",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-ss",
-                    seek,
-                    "-i",
-                ])
-                .arg(source)
-                .args([
-                    "-map",
-                    "0:v:0",
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    "scale=640:-2",
-                    "-c:v",
-                    "mjpeg",
-                    "-f",
-                    "image2pipe",
-                    "-",
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-            let output = Process::output(still).ok()?;
-            (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
-        })
+        ["5", "0"]
+            .into_iter()
+            .find_map(|seek| self.jpeg(source, &["-ss", seek], "scale=640:-2"))
+    }
+
+    /// A JPEG that stands for the `length` seconds of `source` from `start`, 640 pixels wide: the
+    /// most usual frame of 2 seconds a little in, so that neither a cut nor a fade stands for it.
+    /// Its first frame where that finds none. `None` for a file without video.
+    pub fn clip_still(&self, source: &Path, start: f64, length: f64) -> Option<Vec<u8>> {
+        let lead = (length * 0.1).min(1.0);
+        let from = format!("{:.3}", start + lead);
+        let look = format!("{:.3}", (length - lead).clamp(0.1, 2.0));
+        self.jpeg(
+            source,
+            &["-ss", &from, "-t", &look],
+            "fps=4,thumbnail=8,scale=640:-2",
+        )
+        .or_else(|| self.jpeg(source, &["-ss", &format!("{start:.3}")], "scale=640:-2"))
+    }
+
+    /// The picture file `source` as a JPEG at most `height` pixels tall.
+    pub fn small(&self, source: &Path, height: u32) -> Option<Vec<u8>> {
+        self.jpeg(source, &[], &format!("scale=-2:'min({height},ih)'"))
+    }
+
+    /// The first frame that `filter` gives of the first video stream of `source`, which `input`
+    /// says where to read.
+    fn jpeg(&self, source: &Path, input: &[&str], filter: &str) -> Option<Vec<u8>> {
+        let mut jpeg = command(&self.ffmpeg);
+        jpeg.args(["-nostdin", "-hide_banner", "-loglevel", "error"])
+            .args(input)
+            .arg("-i")
+            .arg(source)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-vf", filter])
+            .args(["-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let output = Process::output(jpeg).ok()?;
+        (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
     }
 }
 
