@@ -1,4 +1,5 @@
 import type { ContentDto, PostDto, Published, RunDto } from "../desktop/bindings";
+import { artwork } from "../preview/artwork";
 import type { PostsSource } from "./source";
 
 const observed = "2026-12-16T12:15:00Z";
@@ -163,15 +164,28 @@ const posts: PostDto[] = [
   }),
 ];
 
+/** The shapes of the pictures, by the number in their names. The rest are 1280 by 720. */
+const shapes: Record<number, { width: number; height: number }> = {
+  1: { width: 3840, height: 2160 },
+  3: { width: 1080, height: 1920 },
+  4: { width: 2400, height: 800 },
+  7: { width: 900, height: 1200 },
+  8: { width: 320, height: 320 },
+  9: { width: 1500, height: 1500 },
+};
+
 /** Posts of the channel `studio`. Others have none. */
-export function postsFixture(artwork: (index: number) => string): PostsSource {
+export function postsFixture(): PostsSource {
   return {
     list: async (channel, limit) => {
       await new Promise((resolve) => setTimeout(resolve, 700));
       const found = channel === "studio" ? posts : [];
       return { posts: structuredClone(found.slice(0, limit)), more: found.length > limit };
     },
-    imageUrl: (_, file) => artwork(Number.parseInt(file, 16) + 3),
+    imageUrl: (_, file) => {
+      const number = Number.parseInt(file, 16);
+      return artwork(number + 3, shapes[number] ?? { width: 1280, height: 720 });
+    },
     openImage: async () => {
       throw new Error("미리보기에서는 실제 파일을 열 수 없어요.");
     },
