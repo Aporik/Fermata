@@ -91,7 +91,11 @@ export function AccountControls(props: {
               note={
                 <>
                   <Show when={props.waiting}>영상 {props.waiting}개를 받지 못하고 있어요. </Show>
-                  <AccountNote account={props.account} current={current()} />
+                  <AccountNote
+                    account={props.account}
+                    current={current()}
+                    waiting={props.waiting}
+                  />
                 </>
               }
             >
@@ -134,11 +138,11 @@ export function AccountControls(props: {
   );
 }
 
-function AccountNote(props: { account: Account; current: AccountDto }) {
+function AccountNote(props: { account: Account; current: AccountDto; waiting?: number }) {
   return (
     <Switch>
       <Match when={props.account.running() === "signIn"}>열린 창에서 로그인하세요.</Match>
-      <Match when={props.current.status === "signedOut"}>
+      <Match when={props.current.status === "signedOut" && !props.waiting}>
         멤버십 영상과 연령 제한 영상을 저장하려면 로그인하세요.
       </Match>
       <Match when={props.current.status === "expired"}>
