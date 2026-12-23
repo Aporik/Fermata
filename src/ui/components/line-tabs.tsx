@@ -11,13 +11,13 @@ export function LineTabs(props: {
 }) {
   return (
     <TabsList class={styles.list} aria-label={props.label}>
-      <For each={props.tabs}>
+      <For each={props.tabs} keyed={(tab) => tab.value}>
         {(tab) => (
-          <TabsTab class={styles.tab} value={tab.value}>
-            {tab.label}
-            <Show when={tab.count !== undefined}>
-              <span class={[styles.count, { [skeleton.place]: tab.count === null }]}>
-                {tab.count ?? <Bar width="1ch" />}
+          <TabsTab class={styles.tab} value={tab().value}>
+            {tab().label}
+            <Show when={tab().count !== undefined}>
+              <span class={[styles.count, { [skeleton.place]: tab().count === null }]}>
+                {tab().count ?? <Bar width="1ch" />}
               </span>
             </Show>
           </TabsTab>

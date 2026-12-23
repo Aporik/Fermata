@@ -20,3 +20,11 @@ export const isPlainKey = (event: KeyboardEvent) =>
 
 export const columnsOf = (list: HTMLElement) =>
   getComputedStyle(list).gridTemplateColumns.split(" ").length;
+
+/** What the page around a list that renders only what is near its view works it with. */
+export interface ListControls {
+  /** Scrolls the item with this key into the view. */
+  reveal: (key: string) => void;
+  /** The `[data-card]` of the item with this key, while it is rendered. */
+  cardOf: (key: string) => HTMLElement | undefined;
+}

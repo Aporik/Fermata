@@ -104,3 +104,9 @@
   margin: var(--space-6) var(--space-10);
   background: var(--border);
 }
+
+.chosen {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}

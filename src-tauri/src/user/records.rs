@@ -7,11 +7,13 @@ use std::path::Path;
 use fermata_core::MediaKind;
 use fermata_core::archive::{Clip, ItemId, VersionId};
 use fermata_core::library::{self, LibraryItem, MediaState};
+use jiff::Timestamp;
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, State};
 
-use crate::media::{Library, Opened, blocking, lock, screenshots};
+use crate::media::screenshots::{self, Size};
+use crate::media::{Library, Opened, blocking, lock};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -35,8 +37,11 @@ pub struct ScreenshotDto {
     /// item's clock.
     version: Option<VersionId>,
     seconds: f64,
-    /// The PNG is where it was saved.
-    saved: bool,
+    /// The PNG's size. `None` where it is not where it was saved.
+    picture: Option<Size>,
+    /// When the PNG was written, in UTC. `None` where it is not where it was saved.
+    #[specta(type = Option<String>)]
+    taken: Option<Timestamp>,
     /// The moment still plays from saved media.
     playable: bool,
 }
@@ -45,6 +50,9 @@ pub struct ScreenshotDto {
 #[serde(rename_all = "camelCase")]
 pub struct ItemRecordsDto {
     item: ItemId,
+    /// When the person last changed them, in UTC.
+    #[specta(type = String)]
+    edited: Timestamp,
     /// The item has a picture, so its clips export with one.
     video: bool,
     /// Plain text.
@@ -78,6 +86,7 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
                 let shown = entry.and_then(|entry| entry.record.representative());
                 ItemRecordsDto {
                     item: work.item(),
+                    edited: work.edited(),
                     video: shown.is_some_and(|version| version.kind == MediaKind::Video),
                     notes: work.notes.clone(),
                     clips: work.clips().to_vec(),
@@ -108,19 +117,28 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
 
     // A name freed by the person can name a later PNG, which then shows only its own moment.
     let mut names = HashSet::new();
+    let own: Vec<_> = (taken.iter())
+        .filter(|shot| names.insert(shot.file.to_lowercase()))
+        .map(|shot| (shot.id.as_str(), shot.file.as_str()))
+        .collect();
+    let pictures = screenshots::pictures(library, folder, &own);
     let screenshots = taken
         .into_iter()
-        .map(|shot| ScreenshotDto {
-            saved: names.insert(shot.file.to_lowercase()) && folder.join(&shot.file).is_file(),
-            playable: match shot.moment.version {
-                Some(version) => listed.contains(&version),
-                None => saved.contains(&shot.moment.item),
-            },
-            id: shot.id,
-            file: shot.file,
-            item: shot.moment.item,
-            version: shot.moment.version,
-            seconds: shot.moment.seconds,
+        .map(|shot| {
+            let picture = pictures.get(&shot.id);
+            ScreenshotDto {
+                picture: picture.map(|picture| picture.size),
+                taken: picture.map(|picture| picture.taken),
+                playable: match shot.moment.version {
+                    Some(version) => listed.contains(&version),
+                    None => saved.contains(&shot.moment.item),
+                },
+                id: shot.id,
+                file: shot.file,
+                item: shot.moment.item,
+                version: shot.moment.version,
+                seconds: shot.moment.seconds,
+            }
         })
         .collect();
     Ok(RecordsDto {
@@ -136,7 +154,6 @@ mod tests {
 
     use fermata_core::archive::{Item, Origin};
     use fermata_core::index::Moment;
-    use jiff::Timestamp;
 
     use super::*;
     use crate::channels::tests::{open, registered};
@@ -184,7 +201,11 @@ mod tests {
     }
 
     fn shoot(library: &Library, folder: &Path, moment: Moment, picture: &[u8]) {
-        let png = [b"\x89PNG\r\n\x1a\n", picture].concat();
+        let png = [
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x09",
+            picture,
+        ]
+        .concat();
         assert_eq!(screenshots::save(library, folder, moment, &png), Ok(true));
     }
 
@@ -234,14 +255,15 @@ mod tests {
         shoot(&library, &folder, on_item(first, 5.0), b"first");
         fs::remove_file(folder.join("Same 0-00-05.png")).unwrap();
         let found = records(&library, &folder).unwrap();
-        assert!(!found.screenshots[0].saved);
+        assert_eq!(found.screenshots[0].picture, None);
+        assert_eq!(found.screenshots[0].taken, None);
         assert!(found.screenshots[0].playable);
 
         // The freed name goes to another item's picture.
         shoot(&library, &folder, on_item(second, 5.0), b"second");
         let found = records(&library, &folder).unwrap();
         let shown: Vec<_> = (found.screenshots.iter())
-            .map(|one| (one.item, one.saved, one.playable))
+            .map(|one| (one.item, one.picture.is_some(), one.playable))
             .collect();
         assert_eq!(shown, [(second, true, true), (first, false, true)]);
     }
@@ -299,18 +321,21 @@ mod tests {
         shoot(&library, &folder, on_item(clipped, 1.5), b"frame");
         let before = records(&library, &folder).unwrap();
         assert_eq!(before.screenshots.len(), 1);
+        assert!(before.work[0].edited >= before.work[1].edited);
         // Last edited first.
         assert_eq!(
             before.work,
             [
                 ItemRecordsDto {
                     item: noted,
+                    edited: before.work[0].edited,
                     video: false,
                     notes: "0:42 opening\n1:02:10 last song".into(),
                     clips: vec![],
                 },
                 ItemRecordsDto {
                     item: clipped,
+                    edited: before.work[1].edited,
                     video: true,
                     notes: String::new(),
                     clips: vec![clip],

@@ -1,0 +1,9 @@
+.tabs {
+  margin-top: var(--space-14);
+  border-bottom: 1px solid var(--border);
+}
+
+/* The panel a person leaves stays while something in it moves, and would push the next one down. */
+.panel:not([data-selected]) {
+  display: none;
+}

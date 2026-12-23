@@ -4,6 +4,7 @@ import { ChannelAvatar } from "../channels/channel-avatar";
 import type { PictureSize } from "../player/engine";
 import { exportTo } from "../player/clips/export";
 import { SongExportDialog, type Performance } from "../player/clips/song-export";
+import { createGain } from "../player/gain";
 import { Player, type PlayerControls, type Step } from "../player/player";
 import type { PlayerSource } from "../player/source";
 import { artistsOf } from "../player/tracks";
@@ -92,7 +93,6 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   const [position, setPosition] = createSignal(0);
   const [length, setLength] = createSignal(0);
   const [controls, setControls] = createSignal<PlayerControls>();
-  const [gain, setGain] = createSignal(1);
   /** The performance whose export is being set up, and the play it is in. */
   const [extracting, setExtracting] = createSignal<{ found: Found; song: Performance }>();
 
@@ -119,26 +119,13 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
   };
 
   // The saved version's loudness, as the watch page plays it.
-  createEffect(
+  const gain = createGain(
+    () => props.source,
     () => {
       const found = shown();
       return found?.playback.on === "item"
         ? { item: found.entry.item, version: found.playback.version }
         : undefined;
-    },
-    (saved) => {
-      setGain(1);
-      if (!saved) return;
-      let live = true;
-      void props.source
-        .gain(saved.item, saved.version)
-        .catch(() => null)
-        .then((level) => {
-          if (live) setGain(level ?? 1);
-        });
-      return () => {
-        live = false;
-      };
     },
   );
 

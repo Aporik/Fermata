@@ -14,6 +14,8 @@ interface ViewerImage {
   /** The picture's own size, which holds its place until it is there. */
   width?: number;
   height?: number;
+  /** A small copy that the page shows already, which stands there until the picture has loaded. */
+  preview?: string;
 }
 
 interface ViewerProps {
@@ -111,6 +113,10 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
     if (performance.now() - asked > LATE_MS) setLate(true);
     setLoaded({ width: image.naturalWidth, height: image.naturalHeight });
   }
+  const preview = () => {
+    const address = image()?.preview;
+    return address && !loaded() ? `url(${JSON.stringify(address)})` : undefined;
+  };
   const picture = createMemo(
     (): Size | undefined => {
       const size = loaded();
@@ -346,6 +352,7 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
           ref={(element) => (box = element)}
           class={styles.box}
           data-empty={picture() ? undefined : ""}
+          style={{ "background-image": preview() }}
           data-zoomed={zoomed() ? "" : undefined}
           onPointerDown={grab}
           onPointerMove={drag}

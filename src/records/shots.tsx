@@ -1,0 +1,418 @@
+import { createMemo, createSignal, Match, Repeat, Show, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { SaveToCollection } from "../organize/new-collection";
+import { screenshotHref } from "../organize/moments";
+import { fail, type Organizer } from "../organize/organizer";
+import { Button, IconButton } from "../ui/components/button";
+import { Empty } from "../ui/components/empty";
+import { ImageViewer } from "../ui/components/image-viewer";
+import { ContextMenu, MenuItem, MenuSeparator } from "../ui/components/menu";
+import { SelectMark } from "../ui/components/select-mark";
+import skeleton from "../ui/components/skeleton.module.css";
+import { Thumbnail } from "../ui/components/thumbnail";
+import { formatClock } from "../ui/format";
+import { createKept } from "../ui/layout/kept-scroll";
+import { BAR_COVERS } from "../ui/layout/list-bar";
+import type { ListControls } from "../ui/layout/grid-keys";
+import { justified } from "../ui/layout/placed";
+import { PlacedList } from "../ui/layout/placed-list";
+import { formatMoment } from "../channels/date";
+import type { RowSelection } from "../ui/layout/row-selection";
+import { copyPicture } from "./copy-picture";
+import { RecordArea, RecordAreaSkeleton, type Narrow } from "./record-area";
+import styles from "./shots.module.css";
+import { groupShots, type Shot, type ShotSort } from "./view";
+
+const sorts: { value: ShotSort; label: string }[] = [
+  { value: "newest", label: "최신순" },
+  { value: "oldest", label: "오래된순" },
+  { value: "video", label: "영상별" },
+];
+
+/** What stands for a picture whose shape nothing tells any more. */
+const WIDE = 16 / 9;
+
+const ratioOf = ({ shot: { picture } }: Shot) => (picture ? picture.width / picture.height : WIDE);
+
+/** How tall rows are before they are stretched, taller in a wide window. */
+const rowHeight = (width: number) => Math.min(Math.max(width / 7, 140), 200);
+
+const keyOf = (shot: Shot) => shot.shot.id;
+const momentOf = ({ shot }: Shot) => formatClock(shot.seconds ?? 0);
+
+/** The person's screenshots as a wall of pictures, by when they were taken. */
+export function Shots(props: {
+  /** What the search and the channel leave. */
+  shots: Shot[];
+  /** How many there are without them. */
+  total: number;
+  narrow: Narrow;
+  organizer: Organizer;
+}) {
+  const [sort, setSort] = createKept<ShotSort>("records shots sort", "newest");
+  const [open, setOpen] = createSignal(false);
+  const [viewed, setViewed] = createSignal<string>();
+  let list: ListControls | undefined;
+
+  const groups = createMemo(() => groupShots(props.shots, sort(), new Date()));
+  const byKey = createMemo(() => new Map(groups().map((group) => [group.key, group])));
+  const shown = createMemo(() => groups().flatMap(({ shots }) => shots));
+  /** What the viewer steps through, which has nothing to show of a missing PNG. */
+  const pictures = createMemo(() => shown().filter(({ shot }) => shot.picture));
+  const index = () =>
+    Math.max(
+      pictures().findIndex((shot) => keyOf(shot) === viewed()),
+      0,
+    );
+  const current = () => pictures()[index()];
+  const urlOf = (shot: Shot, size?: "small") =>
+    props.organizer.source().screenshotUrl(shot.shot.id, size);
+  const reveal = (shots: Shot[]) =>
+    props.organizer
+      .source()
+      .revealScreenshots(shots.map(keyOf))
+      .catch((error: unknown) => fail(error, "폴더를 열지 못했어요."));
+
+  function view(shot: Shot) {
+    setViewed(keyOf(shot));
+    setOpen(true);
+  }
+
+  return (
+    <Show
+      when={props.total > 0}
+      fallback={
+        <Empty icon="capture" title="스크린샷이 없어요">
+          플레이어에서 찍으면 여기에 모여요.
+        </Empty>
+      }
+    >
+      <RecordArea
+        narrow={props.narrow}
+        sort={sort()}
+        sorts={sorts}
+        onSort={setSort}
+        items={shown()}
+        key={keyOf}
+        actions={(shots, end) => {
+          const there = () => shots().filter(({ shot }) => shot.picture);
+          const items = () => [...new Set(shots().flatMap(({ item }) => (item ? [item.id] : [])))];
+          return (
+            <>
+              <IconButton
+                icon="folder"
+                label="폴더에서 보기"
+                size="sm"
+                disabled={!there().length}
+                onClick={() => {
+                  void reveal(there());
+                  end();
+                }}
+              />
+              <SaveToCollection
+                organizer={props.organizer}
+                items={items()}
+                onSaved={end}
+                trigger={(trigger) => (
+                  <IconButton
+                    {...trigger}
+                    icon="playlistAdd"
+                    label="영상을 재생목록에 저장"
+                    size="sm"
+                    disabled={!items().length}
+                  />
+                )}
+              />
+            </>
+          );
+        }}
+      >
+        {(selection) => (
+          <PlacedList
+            ref={(controls) => (list = controls)}
+            label="스크린샷"
+            items={shown()}
+            key={keyOf}
+            place={(width) =>
+              justified(
+                groups().map(({ key, shots }) => ({ key, ratios: shots.map(ratioOf) })),
+                { width, target: rowHeight(width), gap: 8 },
+              )
+            }
+            heading={(key) => <GroupHeading group={byKey().get(key())} selection={selection} />}
+            covered={BAR_COVERS}
+            chosen={selection.chosen()}
+            onChoose={selection.setChosen}
+          >
+            {(shot, style) => (
+              <ShotTile
+                shot={shot()}
+                style={style()}
+                image={urlOf(shot(), "small")}
+                selection={selection.of(keyOf(shot()))}
+                onOpen={() => view(shot())}
+                onReveal={() => void reveal([shot()])}
+                onCopy={() => void copyPicture(urlOf(shot()))}
+              />
+            )}
+          </PlacedList>
+        )}
+      </RecordArea>
+      <ImageViewer
+        open={open()}
+        onOpenChange={setOpen}
+        images={pictures().map((shot) => ({
+          src: urlOf(shot),
+          preview: urlOf(shot, "small"),
+          alt: `${shot.title} ${momentOf(shot)}`,
+          width: shot.shot.picture?.width,
+          height: shot.shot.picture?.height,
+        }))}
+        index={index()}
+        onIndexChange={(to) => {
+          const key = keyOf(pictures()[to]);
+          // The list follows, so the viewer closes into the picture that it shows.
+          list?.reveal(key);
+          setViewed(key);
+        }}
+        origin={(to) => {
+          const shot = pictures()[to];
+          return shot && list?.cardOf(keyOf(shot));
+        }}
+        details={
+          <Show when={current()}>
+            {(shot) => (
+              <div class={styles.details}>
+                <h2>{shot().title}</h2>
+                <p>
+                  <Show when={shot().item}>{(item) => <span>{item().channelName}</span>}</Show>
+                  <span>{momentOf(shot())}</span>
+                  <Show when={shot().shot.taken}>
+                    {(taken) => <span>{formatMoment(taken())}</span>}
+                  </Show>
+                </p>
+              </div>
+            )}
+          </Show>
+        }
+        actions={
+          <Show when={current()}>
+            {(shot) => (
+              <>
+                <Button
+                  icon="film"
+                  variant="glass"
+                  size="lg"
+                  disabled={!shot().shot.playable}
+                  onClick={() => watch(shot())}
+                >
+                  원본 영상에서 보기
+                </Button>
+                <IconButton
+                  icon="copy"
+                  label="이미지 복사"
+                  variant="glass"
+                  size="lg"
+                  onClick={() => void copyPicture(urlOf(shot()))}
+                />
+                <IconButton
+                  icon="folder"
+                  label="폴더에서 보기"
+                  variant="glass"
+                  size="lg"
+                  onClick={() => void reveal([shot()])}
+                />
+              </>
+            )}
+          </Show>
+        }
+      />
+    </Show>
+  );
+}
+
+/** Opens Watch at the moment. */
+function watch(shot: Shot) {
+  const href = screenshotHref(shot.shot);
+  if (href) location.hash = href;
+}
+
+/** Names a group. In selection mode it selects all of it. */
+function GroupHeading(props: {
+  group: { label: string; shots: Shot[] } | undefined;
+  selection: RowSelection;
+}) {
+  const keys = () => props.group?.shots.map(keyOf) ?? [];
+  const chosen = () => props.selection.chosen();
+  const all = () => keys().every((key) => chosen()?.has(key));
+  function toggle() {
+    const next = new Set(chosen());
+    const drop = all();
+    for (const key of keys()) {
+      if (drop) next.delete(key);
+      else next.add(key);
+    }
+    props.selection.setChosen(next);
+  }
+  return (
+    <h2 class={styles.heading} title={props.group?.label}>
+      <Show when={chosen()} fallback={props.group?.label}>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={all() ? "true" : "false"}
+          class={styles.whole}
+          onClick={toggle}
+        >
+          <span class={styles.tick}>
+            <SelectMark plain selected={all()} />
+          </span>
+          <span class={styles.label}>{props.group?.label}</span>
+        </button>
+      </Show>
+    </h2>
+  );
+}
+
+function ShotTile(props: {
+  shot: Shot;
+  style: JSX.CSSProperties;
+  image: string;
+  selection: { selected: boolean; onToggle?: () => void } | undefined;
+  onOpen: () => void;
+  onReveal: () => void;
+  onCopy: () => void;
+}) {
+  const there = () => props.shot.shot.picture !== null;
+  const label = () => `${props.shot.title} ${momentOf(props.shot)}${there() ? "" : ", 파일 없음"}`;
+  const href = () => screenshotHref(props.shot.shot);
+  const caption = () => (
+    <span class={styles.caption} aria-hidden="true">
+      <span class={styles.title}>{props.shot.title}</span>
+      <span>{momentOf(props.shot)}</span>
+    </span>
+  );
+  return (
+    <ContextMenu
+      disabled={props.selection !== undefined}
+      menu={
+        <>
+          <MenuItem icon="film" disabled={!href()} onSelect={() => watch(props.shot)}>
+            원본 영상에서 보기
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem icon="copy" disabled={!there()} onSelect={props.onCopy}>
+            이미지 복사
+          </MenuItem>
+          <MenuItem icon="folder" disabled={!there()} onSelect={props.onReveal}>
+            폴더에서 보기
+          </MenuItem>
+        </>
+      }
+      render={(trigger, content) => (
+        <li
+          {...trigger}
+          class={styles.tile}
+          style={props.style}
+          data-selected={props.selection?.selected ? "" : undefined}
+        >
+          <div class={styles.picture}>
+            <Thumbnail
+              shape="fill"
+              icon="capture"
+              image={there() ? props.image : undefined}
+              status={there() ? undefined : "fileMissing"}
+            />
+            <Show when={props.selection}>
+              {(selection) => <SelectMark plain={!there()} selected={selection().selected} />}
+            </Show>
+          </div>
+          <Switch
+            fallback={
+              <span data-card="" class={styles.target} tabindex={-1} aria-label={label()}>
+                {caption()}
+              </span>
+            }
+          >
+            <Match when={props.selection}>
+              {(selection) => (
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={selection().selected ? "true" : "false"}
+                  aria-label={label()}
+                  data-card=""
+                  class={styles.target}
+                  onClick={() => selection().onToggle?.()}
+                >
+                  {caption()}
+                </button>
+              )}
+            </Match>
+            <Match when={there()}>
+              <button
+                type="button"
+                aria-label={label()}
+                data-card=""
+                class={styles.target}
+                onClick={props.onOpen}
+              >
+                {caption()}
+              </button>
+            </Match>
+            {/* Without its picture, the moment itself is what is left to see. */}
+            <Match when={href()}>
+              {(to) => (
+                <a
+                  data-card=""
+                  class={styles.target}
+                  href={to()}
+                  draggable="false"
+                  aria-label={label()}
+                >
+                  {caption()}
+                </a>
+              )}
+            </Match>
+          </Switch>
+          {content}
+        </li>
+      )}
+    />
+  );
+}
+
+/** Shapes of the pictures to come, in rows that fill the width. */
+const places = [
+  [WIDE, WIDE, 9 / 16, WIDE],
+  [WIDE, 1, WIDE, WIDE],
+  [4 / 3, WIDE, WIDE, 9 / 16, 1],
+];
+
+export function ShotsSkeleton(props: { label: string }) {
+  return (
+    <RecordAreaSkeleton>
+      <div class={[styles.places, skeleton.place]} role="status" aria-label={props.label}>
+        <Repeat count={places.length}>
+          {(row) => (
+            <div class={styles.places}>
+              <Show when={row !== 1}>
+                <span class={styles.headingPlace} />
+              </Show>
+              <div class={styles.row}>
+                <Repeat count={places[row].length}>
+                  {(at) => (
+                    <span
+                      class={styles.place}
+                      style={{ flex: String(places[row][at]), "aspect-ratio": places[row][at] }}
+                    />
+                  )}
+                </Repeat>
+              </div>
+            </div>
+          )}
+        </Repeat>
+      </div>
+    </RecordAreaSkeleton>
+  );
+}

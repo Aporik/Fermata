@@ -266,7 +266,14 @@ const organize: OrganizeSource = {
     await commands.hideItems(items, hidden);
   },
   records: commands.myRecords,
-  screenshotUrl: (id) => `${convertFileSrc("screenshot", "thumb")}/${id}`,
+  screenshotUrl: (id, size) =>
+    `${convertFileSrc("screenshot", "thumb")}/${id}${size === "small" ? "/small" : ""}`,
+  revealScreenshots: async (ids) => {
+    await commands.revealScreenshots(ids);
+  },
+  // The range is only there to ask again once the clip moved.
+  clipUrl: (item, { id, start, end }) =>
+    `${convertFileSrc("clip", "thumb")}/${item}/${id}?at=${start}-${end}`,
   tags: commands.libraryTags,
   items: commands.libraryItems,
   collections: commands.listCollections,

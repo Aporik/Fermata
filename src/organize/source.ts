@@ -1,4 +1,5 @@
 import type {
+  Clip,
   ClipId,
   ClipInput,
   CollectionDto,
@@ -24,8 +25,12 @@ export interface OrganizeSource {
   hide(items: ItemId[], hidden: boolean): Promise<void>;
   /** Screenshots taken with this install, and every item's clips and notes. */
   records(): Promise<RecordsDto>;
-  /** The PNG of a screenshot. */
-  screenshotUrl(id: string): string;
+  /** The PNG of a screenshot, or a small picture of it for lists. */
+  screenshotUrl(id: string, size?: "small"): string;
+  /** Shows the PNGs of screenshots in the file manager. */
+  revealScreenshots(ids: string[]): Promise<void>;
+  /** A frame of a clip. */
+  clipUrl(item: ItemId, clip: Clip): string;
   /** Every tag of the person's own on an item, once each. */
   tags(): Promise<string[]>;
   /** In the order asked. An item the Archive no longer holds is left out. */

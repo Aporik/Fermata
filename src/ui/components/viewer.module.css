@@ -1,0 +1,69 @@
+/*
+ * A plate grows out of the card that opened the viewer and goes back into it. What stands on the
+ * plate keeps its place and shows as far as the plate reaches, so no words move.
+ */
+.viewer {
+  position: fixed;
+  inset: 0;
+  width: var(--viewer-width);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  color: var(--fg);
+  background: none;
+  --viewer-width: min(680px, 100vw - 48px);
+  transition: opacity var(--dur-fast) var(--ease-out);
+
+  /* As wide as the video is once what stands below it has its room. */
+  &[data-media] {
+    --viewer-width: min(1080px, 100vw - 48px, (100dvh - 136px) * 16 / 9);
+  }
+
+  /* It takes the focus only for the keys that work in it. */
+  &:focus-visible {
+    outline: none;
+  }
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-dialog);
+    background: var(--float-solid);
+    box-shadow: var(--shadow-float);
+    transition: inset var(--spring-snap);
+  }
+
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+
+    &::before {
+      inset: var(--from, var(--plate-enter-large));
+    }
+
+    > .content {
+      clip-path: inset(var(--from, var(--plate-enter-large)) round var(--radius-dialog));
+    }
+  }
+
+  &[data-ending-style] {
+    transition: opacity var(--dur-base) var(--ease-exit);
+
+    &::before {
+      transition: inset var(--dur-base) var(--ease-move);
+    }
+
+    > .content {
+      transition: clip-path var(--dur-base) var(--ease-move);
+    }
+  }
+}
+
+.content {
+  position: relative;
+  clip-path: inset(0 round var(--radius-dialog));
+  transition: clip-path var(--spring-snap);
+}

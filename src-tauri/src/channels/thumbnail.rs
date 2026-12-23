@@ -1,19 +1,15 @@
-use std::fs;
-use std::io;
-use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
 use fermata_core::channels::{
-    detect_image_mime, fetch_youtube_image, local_thumbnail_file, preferred_thumbnail,
-    url_cache_key,
+    fetch_youtube_image, local_thumbnail_file, preferred_thumbnail, url_cache_key,
 };
 use tauri::http::{Request, Response};
 use tauri::{Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::media::{Library, Opened, lock, screenshots};
+use crate::clips;
+use crate::media::{Library, Opened, cache, lock, screenshots};
 
 #[cfg_attr(test, expect(dead_code, reason = "only registered by the app"))]
 pub fn handle(
@@ -23,33 +19,38 @@ pub fn handle(
 ) {
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let shot = request.uri().path().strip_prefix("/screenshot/");
         let image = app.try_state::<Opened>().and_then(|opened| {
             let library = opened.as_deref().ok()?;
-            let path = request.uri().path();
-            match path.strip_prefix("/screenshot/") {
-                Some(id) => screenshots::image(library, &screenshots::folder(&app).ok()?, id),
-                None => resolve(library, path),
+            let Some(shot) = shot else {
+                return resolve(library, request.uri().path());
+            };
+            let folder = screenshots::folder(&app).ok()?;
+            match shot.strip_suffix("/small") {
+                Some(id) => screenshots::small(library, &folder, id),
+                None => screenshots::image(library, &folder, shot),
             }
         });
+        let mut response = Response::builder();
+        if shot.is_some() {
+            // The page copies one to the clipboard through a canvas, which has to read it.
+            response = response.header("Access-Control-Allow-Origin", "*");
+        }
         let response = match image {
-            Some((bytes, mime)) => Response::builder()
+            Some((bytes, mime)) => response
                 .header("Content-Type", mime)
                 .header("Cache-Control", "public, max-age=86400")
                 .body(bytes),
-            None => Response::builder().status(404).body(Vec::new()),
+            None => response.status(404).body(Vec::new()),
         };
         responder.respond(response.expect("valid thumbnail response"));
     });
 }
 
-fn read_image(path: &Path) -> Option<(Vec<u8>, &'static str)> {
-    let bytes = fs::read(path).ok()?;
-    let mime = detect_image_mime(&bytes)?;
-    Some((bytes, mime))
-}
-
-/// A post image under `/post/`, a channel's avatar under `/channel/`, or a picture of its chat under `/chat/`. Else an item's own thumbnail, else its cached or fetched YouTube
-/// one, else a frame of its representative video, which only the Workspace cache keeps.
+/// A post image under `/post/`, a channel's avatar under `/channel/`, a picture of its chat under
+/// `/chat/`, or a frame of a clip under `/clip/`. Else an item's own thumbnail, else its cached or
+/// fetched YouTube one, else a frame of its representative video, which only the Workspace cache
+/// keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(post) = path.strip_prefix("/post/") {
         return super::posts::image(library, post);
@@ -62,12 +63,16 @@ fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
             let folder = archive.root().join(&entry.folder);
             folder.join(&entry.avatar.as_ref()?.file)
         };
-        return read_image(&path);
+        return cache::read_image(&path);
     }
     if let Some(picture) = path.strip_prefix("/chat/") {
         let (channel, file) = picture.split_once('/')?;
         let path = lock(&library.archive).chat_picture_file(channel.parse().ok()?, file)?;
-        return read_image(&path);
+        return cache::read_image(&path);
+    }
+    if let Some(clip) = path.strip_prefix("/clip/") {
+        let (item, clip) = clip.split_once('/')?;
+        return clips::still(library, item.parse().ok()?, clip.parse().ok()?);
     }
     let id = path.strip_prefix('/')?.parse::<ItemId>().ok()?;
     let (local, url, video) = {
@@ -84,34 +89,26 @@ fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
             video,
         )
     };
-    if let Some(image) = local.as_deref().and_then(read_image) {
+    if let Some(image) = local.as_deref().and_then(cache::read_image) {
         return Some(image);
     }
     if let Some(image) = url.and_then(|url| cached(library, &url_cache_key(&url), &url)) {
         return Some(image);
     }
     let (version, file) = video?;
-    let cache = library
-        .cache_dir
-        .join("thumbnails")
-        .join(format!("frame-{version}"));
-    if let Some(image) = read_image(&cache) {
-        return Some(image);
-    }
-    let still = library.importer.as_ref().ok()?.tool().still(&file)?;
-    let image = (detect_image_mime(&still)?, still);
-    let _ = cache_image(&cache, &image.1);
-    Some((image.1, image.0))
+    cache::made(library, &format!("frame-{version}"), |tool| {
+        tool.still(&file)
+    })
 }
 
 /// The image of `url` from the Workspace's cache under `key`, or fetched into it.
 pub(super) fn cached(library: &Library, key: &str, url: &str) -> Option<(Vec<u8>, &'static str)> {
-    let cache = library.cache_dir.join("thumbnails").join(key);
-    if let Some(image) = read_image(&cache) {
+    let cache = cache::image_file(library, key);
+    if let Some(image) = cache::read_image(&cache) {
         return Some(image);
     }
     let image = fetch(url)?;
-    let _ = cache_image(&cache, &image.0);
+    let _ = cache::write(&cache, &image.0);
     Some(image)
 }
 
@@ -134,25 +131,10 @@ fn fetch(url: &str) -> Option<(Vec<u8>, &'static str)> {
         .ok()
 }
 
-fn cache_image(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    fs::create_dir_all(path.parent().unwrap())?;
-    let temp = path.with_extension(format!(
-        "{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    if let Err(err) = fs::write(&temp, bytes).and_then(|()| fs::rename(&temp, path)) {
-        let _ = fs::remove_file(temp);
-        if err.kind() != io::ErrorKind::AlreadyExists {
-            return Err(err);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::channels::tests::{open, registered};
     use fermata_core::archive::{Attachment, AttachmentKind, Item};
@@ -190,11 +172,8 @@ mod tests {
                 .join(&archive.catalog().items[&item.id()].folder)
                 .join("thumbnail.png")
         };
-        let cache = library
-            .cache_dir
-            .join("thumbnails")
-            .join(url_cache_key(url));
-        cache_image(&cache, b"\xff\xd8\xffcached").unwrap();
+        let cache = cache::image_file(&library, &url_cache_key(url));
+        cache::write(&cache, b"\xff\xd8\xffcached").unwrap();
         let id = item.id();
         assert_eq!(
             resolve(&library, &path),

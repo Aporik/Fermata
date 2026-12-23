@@ -34,35 +34,71 @@ const items: LibraryItem[] = titles.map((title, index) => ({
 /** As long as a long list in real use, such as `?variant=records-long#collection/c3`. */
 const longList = Array.from({ length: 600 }, (_, index) => {
   const item = items[index % items.length];
-  return { ...item, id: String(index), title: `${item.title} ${index + 1}` };
+  const other = index % 3 === 0 && { channel: "sora", channelName: "Sora Ch. 하늘색 작업실" };
+  return { ...item, ...other, id: String(index), title: `${item.title} ${index + 1}` };
 });
 
 const broadcast = builtInTags.slice(0, 4);
 
-/** A screenshot of each kind: beside a twin title, alone, without its PNG, and without its media. */
-const taken: ScreenshotDto[] = [
-  ["5", null, 754.2, true, true],
-  ["1", null, 62.9, true, true],
-  ["1", "alone", 12.5, true, true],
-  ["6", null, 3725, false, true],
-  ["4", null, 90, true, false],
-  ["gone", null, 8, true, false],
-].map(([item, version, seconds, saved, playable], index) => ({
-  id: `shot${index}`,
-  file: `${items.find((found) => found.id === item)?.title ?? "지운 공연"} 0-01-02.png`,
-  item: String(item),
-  version: version === null ? null : String(version),
-  seconds: Number(seconds),
-  saved: saved === true,
-  playable: playable === true,
-}));
+const HOUR = 3_600_000;
+const wide = { width: 1920, height: 1080 };
+/** What a picture may look like: of a stream, a phone, a square, a film and an old broadcast. */
+const shapes = [
+  wide,
+  wide,
+  { width: 1080, height: 1920 },
+  wide,
+  { width: 1080, height: 1080 },
+  { width: 2560, height: 1080 },
+  { width: 1440, height: 1080 },
+  { width: 1080, height: 1350 },
+];
+
+/** Beside a twin title, alone, without its PNG, and without its media. */
+const moments = [
+  { item: "5", version: null, seconds: 754.2, playable: true },
+  { item: "1", version: null, seconds: 62.9, playable: true },
+  { item: "1", version: "alone", seconds: 12.5, playable: true },
+  { item: "6", version: null, seconds: 3725, playable: true, lost: true },
+  { item: "4", version: null, seconds: 90, playable: false },
+  { item: "gone", version: null, seconds: 8, playable: false },
+];
+
+/** `count` screenshots, most of them recent. */
+function shotsOf(count: number): ScreenshotDto[] {
+  let taken = Date.now();
+  return Array.from({ length: count }, (_, index) => {
+    const { lost, ...moment } = moments[index % moments.length];
+    // A few in a row, then a pause that grows as the list goes back.
+    taken -= index % 5 === 0 ? (6 + index * 3) * HOUR : HOUR / 20;
+    return {
+      ...moment,
+      id: `shot${index}`,
+      file: `${items.find(({ id }) => id === moment.item)?.title ?? "지운 공연"} 0-01-02.png`,
+      seconds: moment.seconds + Math.floor(index / moments.length) * 37,
+      picture: lost ? null : shapes[(index * 5) % shapes.length],
+      taken: lost ? null : new Date(taken).toISOString(),
+    };
+  });
+}
+
+/** Notes of many lengths, for a wall of them. */
+const notes = [
+  "다시 듣기",
+  "3:20 후렴에서 화음이 바뀌는 부분. 피아노 왼손이 한 옥타브 내려간다.",
+  "0:42 오프닝\n5:10 마이크 교체\n12:34 첫 사연\n28:00 휴식\n41:15 신청곡 시작",
+  "셋리스트 정리는 댓글에 있음. 앙코르만 따로 클립으로 만들기.",
+  Array.from({ length: 24 }, (_, index) => `${index + 1}:00 ${index + 1}번째로 적은 줄`).join("\n"),
+  "가사 받아 적기\n\n눈이 내리던 밤에\n작은 불빛 하나\n창가에 앉아 너를 기다려",
+];
 
 /**
  * Lists, tags, notes and screenshots kept in memory. Edits wait a little, as
  * saving does. `records` picks how much there is.
  */
 export function organizeFixture(records: "some" | "long" | "empty" = "some"): OrganizeSource {
-  const held = records === "long" ? longList : items;
+  const long = records === "long";
+  const held = long ? longList : items;
   const work = new Map<string, UserWorkDto>([
     [
       "5",
@@ -96,8 +132,16 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       clips: [{ id: "clip4", name: "무대 인사", version: "preview", start: 0, end: 30 }],
     });
     work.set("2", { notes: "다음에 다시 듣기", tags: [], offered: broadcast, clips: [] });
+    // A sound file, which has no picture to show.
+    work.get("1")?.clips.push({
+      id: "clip5",
+      name: "연습 한 토막",
+      version: "preview",
+      start: 5,
+      end: 9.4,
+    });
   }
-  if (records === "long")
+  if (long)
     work.get("5")?.clips.push(
       ...Array.from({ length: 400 }, (_, index) => ({
         id: `long${index}`,
@@ -107,15 +151,11 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
         end: index * 20 + 15,
       })),
     );
-  const shots =
-    records === "empty"
-      ? []
-      : records === "some"
-        ? taken
-        : Array.from({ length: 600 }, (_, index) => ({
-            ...taken[index % taken.length],
-            id: `shot${index}`,
-          }));
+  const shots = records === "empty" ? [] : shotsOf(long ? 3000 : 26);
+  const more = long ? longList.slice(items.length, items.length + 300) : [];
+  for (const [index, { id }] of more.entries())
+    work.set(id, { notes: notes[index % notes.length], tags: [], offered: [], clips: [] });
+  const edited = Date.now();
   let collections: CollectionDto[] =
     records === "empty"
       ? []
@@ -128,7 +168,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
           },
           { id: "c2", name: "다시 볼 공연", items: ["6"], added: {} },
         ];
-  if (records === "long")
+  if (long)
     collections.push({
       id: "c3",
       name: "긴 재생목록",
@@ -173,14 +213,25 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     records: async () => {
       await wait();
       return structuredClone({
-        items,
+        items: [...items, ...more],
         screenshots: shots,
         work: [...work]
           .filter(([, found]) => found.clips.length > 0 || found.notes.trim())
-          .map(([item, { notes, clips }]) => ({ item, video: true, notes, clips })),
+          .map(([item, { notes, clips }], index) => ({
+            item,
+            edited: new Date(edited - index * 17 * HOUR).toISOString(),
+            video: item !== "1",
+            notes,
+            clips,
+          })),
       });
     },
-    screenshotUrl: (id) => artwork(Number(id.slice(4)) + 20),
+    screenshotUrl: (id) => {
+      const index = Number(id.slice(4));
+      return artwork(index + 20, shots[index]?.picture ?? undefined);
+    },
+    revealScreenshots: async () => {},
+    clipUrl: (_, clip) => artwork(Number(clip.id.replace(/\D/g, "")) + 40),
     tags: async () =>
       [...new Set([...work.values()].flatMap((found) => found.tags))]
         .filter((tag) => !builtInTags.includes(tag))

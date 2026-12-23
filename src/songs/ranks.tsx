@@ -1,6 +1,6 @@
 import { createMemo, For, Repeat, Show } from "solid-js";
 import type { ArtistRank, SongRank } from "../desktop/bindings";
-import { fold } from "../organize/fold";
+import { matches, wordsOf } from "../organize/fold";
 import { IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { SearchField } from "../ui/components/field";
@@ -24,15 +24,6 @@ const sorts: { value: Sort; label: string }[] = [
 ];
 
 const names = new Intl.Collator("ko-KR");
-
-function matches(words: string[], ...texts: (string | null)[]) {
-  const hay = fold(texts.filter(Boolean).join("\n"));
-  return words.every((word) => hay.includes(word));
-}
-
-function wordsOf(query: string) {
-  return fold(query).split(/\s+/).filter(Boolean);
-}
 
 /** A song ranking the person can search and sort. */
 export function SongRanks(props: { songs: SongRank[]; onPlay: (key: string) => void }) {

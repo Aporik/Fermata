@@ -44,7 +44,10 @@ export function RenameDialog(props: {
           value={draft() ?? props.name ?? ""}
           onValueChange={setDraft}
           onKeyDown={(event: KeyboardEvent) => {
-            if (event.key === "Enter" && !event.isComposing) save();
+            if (event.key !== "Enter" || event.isComposing) return;
+            // The focus moves as the dialog closes, and the key would press what gets it.
+            event.preventDefault();
+            save();
           }}
         />
       </div>

@@ -1,11 +1,11 @@
 import type { ComponentProps } from "solid-js";
 import { createSignal, onSettled } from "solid-js";
 import { SortableList } from "../components/sortable-list";
-import { dragSelect } from "./drag-select";
+import { dragSelect, keysBetween } from "./drag-select";
 
 export type RowSelection = ReturnType<typeof createRowSelection>;
 
-/** Selection mode for a list of `VideoRow`s, one for each of `keys` in order. */
+/** Selection mode for a list of rows or cards, one for each of `keys` in order. */
 export function createRowSelection(options: {
   keys: () => string[];
   /** Whether a row can be selected. */
@@ -27,7 +27,7 @@ export function createRowSelection(options: {
     /** The keys of the chosen rows, or `undefined` outside selection mode. */
     chosen,
     setChosen,
-    /** What a `VideoRow` needs of it. */
+    /** What a row or a card needs of it. */
     of: (key: string) => {
       const now = chosen();
       if (!now) return undefined;
@@ -45,11 +45,7 @@ export function createRowSelection(options: {
         onChange: setChosen,
         holds,
         keyOf: (row) => keys()[[...list.children].indexOf(row)],
-        between: (from, to) => {
-          const all = keys();
-          const [first, last] = [all.indexOf(from), all.indexOf(to)].sort((a, b) => a - b);
-          return first < 0 ? [] : all.slice(first, last + 1).filter(selectable);
-        },
+        between: (from, to) => keysBetween(keys(), from, to).filter(selectable),
       });
     },
   };

@@ -135,7 +135,9 @@ export function ChoiceMenu<T extends string>(props: {
     <Menu
       trigger={(trigger) => (
         <Button {...trigger} variant="float" size="lg" trailingIcon="chevronDown">
-          {props.options.find((option) => option.value === props.value)?.label}
+          <span class={styles.chosen}>
+            {props.options.find((option) => option.value === props.value)?.label}
+          </span>
         </Button>
       )}
     >

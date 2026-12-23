@@ -1,0 +1,46 @@
+.stage {
+  display: grid;
+  height: calc(var(--viewer-width) * 9 / 16);
+  /* It is dark in both themes, as the player in it is. */
+  color-scheme: dark;
+  color: var(--fg);
+  background: var(--media-bg);
+  --player-height: 100%;
+  --player-radius: 0;
+
+  > :not(section) {
+    align-self: center;
+  }
+}
+
+.details {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-14) var(--space-14) var(--space-14) var(--space-20);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  margin-inline-end: var(--space-12);
+}
+
+.name,
+.source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-size: var(--text-section);
+  font-weight: 600;
+  user-select: text;
+}
+
+.source {
+  margin-top: var(--space-2);
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}

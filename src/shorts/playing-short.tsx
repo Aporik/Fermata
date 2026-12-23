@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { ItemId, Playable } from "../desktop/bindings";
+import { createGain } from "../player/gain";
 import { Glow, glows, setGlows } from "../player/glow";
 import { heardLength } from "../player/online/heard";
 import type { Playback } from "../player/playback";
@@ -20,23 +21,16 @@ export function PlayingShort(props: {
   onError: () => void;
 }) {
   const [length, setLength] = createSignal(0);
-  const [gain, setGain] = createSignal(1);
   const version = createMemo(() =>
     props.playback.on === "item" ? props.playback.version : undefined,
   );
-  createEffect(version, (saved) => {
-    if (saved === undefined) return;
-    let current = true;
-    void props.source
-      .gain(props.item, saved)
-      .catch(() => null)
-      .then((found) => {
-        if (current) setGain(found ?? 1);
-      });
-    return () => {
-      current = false;
-    };
-  });
+  const gain = createGain(
+    () => props.source,
+    () => {
+      const saved = version();
+      return saved === undefined ? undefined : { item: props.item, version: saved };
+    },
+  );
 
   const clock = createMemo(
     (): Clock =>

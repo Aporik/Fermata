@@ -52,6 +52,7 @@ import { exportTo } from "./clips/export";
 import { SongExportDialog, type Performance } from "./clips/song-export";
 import { Collaborators } from "./collaborators";
 import { EarlierDetailsDialog, EarlierDetailsItem } from "./earlier-details";
+import { createGain } from "./gain";
 import type { PictureSize } from "./engine";
 import { Glow, glows, setGlows } from "./glow";
 import { LinkedText } from "./linked-text";
@@ -252,7 +253,6 @@ export function PlayerScreen(props: {
   /** The performance whose export is being set up. */
   const [extracting, setExtracting] = createSignal<Performance>();
   const [earlier, setEarlier] = createSignal<EarlierDetails[]>();
-  const [gain, setGain] = createSignal(1);
   /** Another version that plays alone, in its own seconds, as the route or a citation asks. */
   const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined =>
     props.version === undefined ? undefined : { version: props.version, start: props.start ?? 0 },
@@ -357,23 +357,11 @@ export function PlayerScreen(props: {
 
   // The representative's loudness sets the whole item's, so a program keeps one level across its
   // files. Until it is measured the item plays as it is.
-  createEffect(
-    () => local(),
-    (version) => {
-      if (version === null) {
-        setGain(1);
-        return;
-      }
-      let current = true;
-      void props.source
-        .gain(props.item, version)
-        .catch(() => null)
-        .then((found) => {
-          if (current) setGain(found ?? 1);
-        });
-      return () => {
-        current = false;
-      };
+  const gain = createGain(
+    () => props.source,
+    () => {
+      const version = local();
+      return version === null ? undefined : { item: props.item, version };
     },
   );
 

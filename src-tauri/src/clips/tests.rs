@@ -43,14 +43,22 @@ fn scene(target: &Path, seconds: u32, broadcast: &str) {
     assert!(status.success());
 }
 
-/// Which broadcast second shows at `at` seconds into `file`.
+/// Which broadcast second shows at `at` seconds into `file`, a video or, at 0, a picture.
 fn second_at(file: &Path, at: f64) -> i32 {
-    let output = Command::new(ffmpeg())
-        .args(["-v", "error", "-ss", &format!("{at}"), "-i"])
+    let mut command = Command::new(ffmpeg());
+    command.args(["-v", "error"]);
+    // A seek finds nothing in a single picture.
+    if at > 0.0 {
+        command.args(["-ss", &format!("{at}")]);
+    }
+    let output = command
+        .arg("-i")
         .arg(file)
         .args([
             "-frames:v",
             "1",
+            "-vf",
+            "scale=64:48:out_range=tv",
             "-f",
             "rawvideo",
             "-pix_fmt",
@@ -387,6 +395,40 @@ fn a_clip_of_a_placed_redownload_plays_on_the_bar() {
     assert_eq!(place(&library, item.id(), clip), Ok(on_clock(15.5, 18.5)));
     let file = exported(&library, item.id(), clip, &dir.path().join("out"));
     assert_eq!(second_at(&file, 0.0), 15);
+}
+
+#[test]
+fn a_frame_a_little_in_stands_for_a_clip_until_it_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = open(&dir);
+    let item = live_item(&library);
+    let recording = add(
+        &library,
+        &item,
+        made(Origin::Recording, 12, "T", vec![span(0.0, 0.0, 12.0)]),
+    );
+    let clip = mark(&library, item.id(), Clip::new("Song", recording, 2.9, 9.0));
+    let shown = |library: &Library, clip| {
+        let (still, mime) = super::still(library, item.id(), clip)?;
+        assert_eq!(mime, "image/jpeg");
+        let file = dir.path().join("still.jpg");
+        std::fs::write(&file, still).unwrap();
+        Some(second_at(&file, 0.0))
+    };
+    // Neither the last frames of the scene before it nor one past the 2 seconds it looks at.
+    let second = shown(&library, clip).unwrap();
+    assert!((3..=5).contains(&second), "{second}");
+
+    let path = {
+        let archive = lock(&library.archive);
+        let entry = &archive.catalog().items[&item.id()];
+        let version = &entry.record.versions()[0];
+        archive.root().join(&entry.folder).join(version.file_name())
+    };
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(shown(&library, clip), Some(second));
+    let moved = mark(&library, item.id(), Clip::new("Next", recording, 4.0, 9.0));
+    assert_eq!(shown(&library, moved), None);
 }
 
 #[test]
