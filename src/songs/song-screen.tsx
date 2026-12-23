@@ -148,7 +148,7 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
               </span>
             )}
           </Show>
-          <ul class={styles.channels} aria-label="채널별 횟수">
+          <ul class={styles.channels} aria-label="채널">
             <For each={props.page.channels}>
               {(count) => (
                 <li>
