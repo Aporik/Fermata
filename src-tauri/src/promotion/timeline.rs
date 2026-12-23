@@ -543,6 +543,17 @@ mod tests {
     }
 
     #[test]
+    fn a_post_live_replay_counts_as_a_recording() {
+        let listed = [
+            version(1, Origin::Recording, &[(0.0, 50.0), (60.0, 100.0)]),
+            version(2, Origin::PostLive, &[(40.0, 100.0)]),
+        ];
+        let checks = [check(2, 1, Verdict::Equivalent, &[])];
+        let program = program_of(&listed, 2, &[], &checks);
+        assert_eq!(sources(&program), [(Recording, 0.0, 100.0)]);
+    }
+
+    #[test]
     fn a_vod_excerpt_fills_a_late_recording_start() {
         let mut vod_check = check(2, 1, Verdict::Defects, &[]);
         vod_check.outcome = Some(Outcome::Excerpted {
