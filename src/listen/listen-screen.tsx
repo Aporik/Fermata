@@ -170,9 +170,7 @@ function Listening(props: { state: Queue; source: PlayerSource }) {
               fallback={
                 <WatchStage>
                   <WatchPlaceholder>
-                    <Empty icon="music" title="재생할 수 있는 노래가 없어요">
-                      목록에서 다른 노래를 골라 보세요.
-                    </Empty>
+                    <Empty icon="music" title="재생할 수 있는 노래가 없어요" />
                   </WatchPlaceholder>
                 </WatchStage>
               }

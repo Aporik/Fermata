@@ -53,14 +53,7 @@ export function SongRanks(props: { songs: SongRank[]; onPlay: (key: string) => v
         </div>
         <Segmented label="정렬" value={sort()} options={sorts} onChange={setSort} />
       </div>
-      <Show
-        when={found().length > 0}
-        fallback={
-          <Empty icon="search" title="찾은 노래가 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        }
-      >
+      <Show when={found().length > 0} fallback={<Empty icon="search" title="찾은 노래가 없어요" />}>
         <ol class={styles.list}>
           <For each={found().slice(0, shown())}>
             {(song, index) => (
@@ -130,11 +123,7 @@ export function ArtistRanks(props: { artists: ArtistRank[] }) {
       </div>
       <Show
         when={found().length > 0}
-        fallback={
-          <Empty icon="search" title="찾은 아티스트가 없어요">
-            다른 말로 찾거나 글자를 줄여 보세요.
-          </Empty>
-        }
+        fallback={<Empty icon="search" title="찾은 아티스트가 없어요" />}
       >
         <ol class={styles.list}>
           <For each={found().slice(0, shown())}>

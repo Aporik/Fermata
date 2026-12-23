@@ -75,9 +75,7 @@ export function PostsTab(props: {
                 </Show>
               }
             >
-              {linked()
-                ? "저장한 게시글이 여기에 나타나요."
-                : "YouTube 채널을 연결하면 게시글을 저장할 수 있어요."}
+              {linked() ? undefined : "YouTube 채널을 연결하면 게시글을 저장할 수 있어요."}
             </Empty>
           }
         >

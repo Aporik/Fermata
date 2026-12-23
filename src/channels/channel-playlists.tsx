@@ -56,9 +56,7 @@ export function ChannelPlaylists(props: {
                   </Button>
                 </Show>
               }
-            >
-              이 채널이 만든 재생목록을 받으면 여기에 나타나요.
-            </Empty>
+            />
           }
         >
           <VideoGrid>

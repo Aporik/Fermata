@@ -38,7 +38,7 @@ export function createCandidates(setlists: Setlists) {
         description:
           asked.label.kind === "authored"
             ? `직접 적은 ${asked.rows}줄이 모두 사라지고 되돌릴 수 없어요.`
-            : "목록에 다시 나타나지 않고 되돌릴 수 없어요.",
+            : "되돌릴 수 없어요.",
         confirmLabel: "삭제",
         danger: true,
       });

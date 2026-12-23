@@ -202,13 +202,7 @@ export function PlanView(props: {
               size={28}
             />
           </div>
-          <div>
-            <h2>{outcome()}</h2>
-            <p>
-              저장 {counts().ready} · 연결 {counts().attach} · 실패 {counts().failed} · 취소{" "}
-              {counts().cancelled} · 건너뜀 {counts().skipped} · 제외 {counts().excluded}
-            </p>
-          </div>
+          <h2>{outcome()}</h2>
           <Show when={counts().failed}>
             <Button
               variant="outline"
@@ -411,9 +405,7 @@ export function PlanView(props: {
               onOpen={props.result?.onOpen}
             />
             <Show when={!shown().length && !props.scanning}>
-              <Empty icon="search" title="표시할 파일이 없어요">
-                다른 파일이나 채널을 찾아보세요.
-              </Empty>
+              <Empty icon="search" title="표시할 파일이 없어요" />
             </Show>
           </div>
         </section>
@@ -423,10 +415,6 @@ export function PlanView(props: {
               when={props.result}
               fallback={
                 <>
-                  <span>
-                    새로 저장 {counts().ready} · 기존 연결 {counts().attach} · 건너뜀{" "}
-                    {counts().skipped}
-                  </span>
                   <Show when={counts().unassigned}>
                     <Button
                       variant="ghost"

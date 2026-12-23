@@ -15,7 +15,7 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 
 - Show that an action is unavailable by disabling it, not by explaining it. Put what an icon does in its tooltip.
 - An error says in one Korean sentence what happened and what the person can do, never the raw text. Use `ErrorText` or `toastError`, which keep the raw text for copying, and add a row to `src/ui/error-text.ts` for a new cause.
-- An empty state has an icon, a title, and one sentence. Add a button only when there is one obvious next step that is not already underway.
+- An empty state has an icon and a title. Add one sentence only when the title and the button do not say how to fill it. Add a button only when there is one obvious next step that is not already underway.
 - While a first load runs, show skeletons in the places the items will take, never an empty state. Whatever is known already, such as a title or its tabs, shows at once. `skeleton.place` keeps the room from the start and fades in after 120 ms, so a fast read never flashes. A refresh shows progress on its own button only.
 
 ## Popover or dialog

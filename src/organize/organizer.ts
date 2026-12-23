@@ -162,7 +162,7 @@ export function createOrganizer(options: { source: () => OrganizeSource }) {
       if (!collection) return false;
       const agreed = await confirm({
         title: `'${collection.name}' 재생목록을 삭제할까요?`,
-        description: "재생목록만 지워요. 영상은 그대로 남아요.",
+        description: "영상은 그대로 남아요.",
         confirmLabel: "삭제",
         danger: true,
       });

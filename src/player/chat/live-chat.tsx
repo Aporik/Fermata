@@ -209,11 +209,7 @@ export function LiveChatTab(props: {
       ready={ready()}
       messages={messages()}
       korean={korean.of}
-      empty={
-        <Empty icon="talk" title="아직 채팅이 없어요">
-          채팅이 올라오면 여기에 보여요.
-        </Empty>
-      }
+      empty={<Empty icon="talk" title="아직 채팅이 없어요" />}
       latest="최신 채팅으로"
       onLatest={showLatest}
     />

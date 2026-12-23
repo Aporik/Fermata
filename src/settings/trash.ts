@@ -54,7 +54,7 @@ export function createTrash(options: {
     async empty(found: TrashDto) {
       const agreed = await confirm({
         title: "휴지통을 비울까요?",
-        description: "휴지통의 파일을 지금 지워요. 지운 파일은 복원할 수 없어요.",
+        description: "지운 파일은 복원할 수 없어요.",
         detail: describeTrash(found),
         confirmLabel: "비우기",
         danger: true,

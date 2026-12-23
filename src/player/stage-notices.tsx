@@ -25,7 +25,7 @@ export function PlaysOutside() {
   return (
     <WatchPlaceholder>
       <Empty icon="play" title="기본 플레이어에서 열었어요">
-        이 파일은 시간 정보가 어긋나 앱에서 정확히 이동할 수 없어요.
+        앱에서 정확히 이동할 수 없는 파일이에요.
       </Empty>
     </WatchPlaceholder>
   );

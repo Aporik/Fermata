@@ -169,9 +169,7 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
     const elsewhere = targetsOf(waiting()).some(({ step }) => !isQueued(step));
     const agreed = await confirm({
       title: `대기 중인 작업 ${formatWhole(asked.length)}개를 취소할까요?`,
-      description: elsewhere
-        ? "진행 중인 작업, 녹화 예약과 다시보기 대기는 그대로 둬요."
-        : "진행 중인 작업은 그대로 둬요.",
+      description: elsewhere ? "녹화 예약과 다시보기 대기는 그대로 둬요." : undefined,
       confirmLabel: "대기열 비우기",
       danger: true,
     });
@@ -195,9 +193,7 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
               다시 읽기
             </Button>
           }
-        >
-          다른 작업은 계속 보여요.
-        </Alert>
+        />
       </Show>
       <Show
         when={
@@ -206,9 +202,7 @@ function WorkList(props: { work: Work; thumbnailUrl: (video: LibraryItem) => str
           !props.work.lost().length
         }
       >
-        <Empty icon="download" title="진행 중인 작업이 없어요">
-          영상을 저장하거나 분석하면 여기에서 진행 상황을 볼 수 있어요.
-        </Empty>
+        <Empty icon="download" title="진행 중인 작업이 없어요" />
       </Show>
       <Section
         phase="problem"

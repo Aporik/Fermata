@@ -19,7 +19,6 @@ import type { Status } from "../ui/components/status";
 import { formatClock, formatWhen, formatWhole } from "../ui/format";
 import { apiProblems } from "./api-problems";
 import {
-  blockedCause,
   causeOf,
   describe,
   describeRetry,
@@ -71,7 +70,7 @@ export type Fix = Extract<ControlId, "setting-sign-in" | "setting-summary-model"
 
 type State =
   /** Still in the queue, and goes on by itself once the person fixed it. */
-  | { phase: "problem"; state: "blocked"; reason: string; fix: Fix; stop: Stop }
+  | { phase: "problem"; state: "blocked"; fix: Fix; stop: Stop }
   | {
       phase: "problem";
       state: "failed";
@@ -86,11 +85,11 @@ type State =
       phase: "running";
       state: "recording";
       started: string;
-      /** How late it began. */
+      /** How late it began, where it did. */
       delay?: string;
       /** The ranges of the broadcast that it lacks. */
       gaps: string[];
-      reconnects: number;
+
       stop: Stop;
     }
   | { phase: "running"; state: "working"; meter: Meter; stop?: Stop }
@@ -154,7 +153,7 @@ const analysisFailures: Record<DetectionFailure, string> = {
   download: "오디오를 받지 못했어요",
   decode: "파일의 소리를 읽지 못했어요",
   model: "모델이 작업을 끝내지 못했어요",
-  storage: "Archive에서 읽거나 쓰지 못했어요",
+  storage: "아카이브에서 읽거나 쓰지 못했어요",
 };
 
 const units = [
@@ -291,9 +290,9 @@ function recordingStep(
         phase: "running",
         state: "recording",
         started: recording.started,
-        delay: recording.delay === null ? undefined : describeDelay(recording.delay),
+        delay: describeDelay(recording.delay),
         gaps: recording.gaps.map(describeGap),
-        reconnects: recording.part - 1,
+
         stop,
       };
     }
@@ -324,7 +323,6 @@ function promotionStep(promotion: OpenPromotion): WorkStep {
       status: "queued",
       phase: "waiting",
       for: "replay",
-      reason: "YouTube에 다시보기가 올라오면 저장해요",
     };
   return {
     ...facts,
@@ -374,7 +372,7 @@ export function downloadStep(
           : { status: "signInNeeded", label: "로그인 필요" }),
         phase: "problem",
         state: "blocked",
-        reason: blockedCause(status.reason),
+
         fix: "setting-sign-in",
         stop: cancel,
       };

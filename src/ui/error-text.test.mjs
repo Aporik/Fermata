@@ -21,5 +21,5 @@ test("an error says its cause before what the cause made fail", () => {
 test("an unknown error keeps what it said for copying", () => {
   const { text, detail } = errorText(new TypeError("boom"));
   assert.equal(detail, "boom");
-  assert.match(text, /예상하지 못한/);
+  assert.match(text, /^오류가 생겼어요/);
 });

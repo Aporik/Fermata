@@ -31,8 +31,8 @@ const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   outdated: { cause: "yt-dlp가 오래되었어요", advice: "설정에서 yt-dlp를 확인하세요" },
   mergeFailed: { cause: "영상과 소리를 합치지 못했어요" },
   transient: { cause: "다운로드하지 못했어요", advice: "다시 시도하세요" },
-  noMedia: { cause: "yt-dlp가 파일을 남기지 않았어요" },
-  storage: { cause: "Archive에 저장하지 못했어요" },
+  noMedia: { cause: "파일을 받지 못했어요" },
+  storage: { cause: "아카이브에 저장하지 못했어요" },
   missingAttachments: { cause: "자막이나 썸네일을 받지 못했어요" },
   // A chat failure can follow a saved version, so these point to saving chat alone.
   noChatReplay: { cause: "채팅 다시보기가 없어요" },
@@ -105,7 +105,7 @@ export function describePromotion(promotion: OpenPromotion) {
 }
 
 /** Why a save waits for a sign-in. */
-export const blockedCause = (reason: FailureReason) =>
+const blockedCause = (reason: FailureReason) =>
   reason === "signInRequired" ? "로그인해야 볼 수 있는 영상이에요" : causeOf(reason);
 
 /** When a save that failed tries again. */
@@ -119,7 +119,7 @@ export function describe(status: DownloadStatusDto): string {
     case "queued":
       return "저장 대기 중";
     case "blocked":
-      return `${blockedCause(status.reason)} · 로그인하면 다시 시도`;
+      return blockedCause(status.reason);
     case "retrying":
       return `${causeOf(status.reason, status.detail)} · ${describeRetry(status.at)}`;
     case "preparing":
@@ -131,7 +131,7 @@ export function describe(status: DownloadStatusDto): string {
     case "processing":
       return "파일 처리 중";
     case "publishing":
-      return "Archive에 저장 중";
+      return "아카이브에 저장 중";
     case "chat":
       return "채팅 저장 중";
     case "done":

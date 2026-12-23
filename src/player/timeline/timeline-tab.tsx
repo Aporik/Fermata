@@ -468,9 +468,7 @@ export function TimelineTab(props: {
                         </Button>
                       </Show>
                     }
-                  >
-                    노래와 이야기를 시간 순서로 찾아갈 수 있어요.
-                  </Empty>
+                  />
                 }
               >
                 <ol

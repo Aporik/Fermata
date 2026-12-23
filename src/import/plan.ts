@@ -131,7 +131,7 @@ export function setExcluded(plan: ImportPlan, ids: EntryId[], excluded: boolean)
 
 export const failures: Record<ImportFailure, string> = {
   unassignedEntries: "채널을 지정하지 않은 영상이 있어요.",
-  missingTool: "ffmpeg 또는 ffprobe를 찾지 못했어요.",
+  missingTool: "앱에 포함된 도구가 없어요.",
   unreadable: "파일을 읽을 수 없어요.",
   unsupported: "오디오나 영상이 없는 파일이에요.",
   alreadyImporting: "이 파일을 이미 가져오고 있어요.",

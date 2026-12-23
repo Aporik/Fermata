@@ -120,9 +120,7 @@ export function ChannelItems(props: {
           action={
             <Button onClick={() => change({ ...unfiltered, tag: undefined })}>필터 지우기</Button>
           }
-        >
-          필터를 바꾸면 다른 영상이 보여요.
-        </Empty>
+        />
       }
     >
       <Match when={!items().length && props.collecting}>
@@ -140,9 +138,7 @@ export function ChannelItems(props: {
             </Show>
           }
         >
-          {props.channel.sources.length
-            ? "채널을 갱신해 새 항목을 확인해 보세요."
-            : "파일을 가져오면 여기에 표시돼요."}
+          {props.channel.sources.length ? undefined : "파일을 가져오면 여기에 표시돼요."}
         </Empty>
       </Match>
       <Match when={!items().length && inTab().length}>
@@ -150,14 +146,10 @@ export function ChannelItems(props: {
           icon="hide"
           title="모두 숨긴 영상이에요"
           action={<Button onClick={() => change({ hidden: true })}>숨긴 영상 보기</Button>}
-        >
-          필터에서 다시 볼 수 있어요.
-        </Empty>
+        />
       </Match>
       <Match when={!items().length}>
-        <Empty icon="play" title={nothing[props.tab]}>
-          이 채널이 올리면 여기에 나타나요.
-        </Empty>
+        <Empty icon="play" title={nothing[props.tab]} />
       </Match>
     </Switch>
   );
