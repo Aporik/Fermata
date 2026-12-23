@@ -3,7 +3,8 @@ use ort::environment::{Environment, GlobalThreadPoolOptions, ThreadManager};
 use std::{path::Path, thread};
 
 pub(crate) fn lower_priority() {
-    #[cfg(windows)]
+    // Tests wait for their workers, which a busy PC would starve.
+    #[cfg(all(windows, not(test)))]
     {
         use windows::Win32::System::Threading::{
             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,

@@ -529,10 +529,9 @@ fn a_run_keeps_the_model_it_opened_until_it_ends() {
     // One whole look, whatever the worker does meanwhile.
     f.step();
     assert!(second.gguf.exists());
-    let old = second.gguf.clone();
     drop(second);
-    until("cleanup", || !old.exists());
-    assert_eq!(f.folders(), ["large.gguf-1"]);
+    // The file goes before its folder.
+    until("cleanup", || f.folders() == ["large.gguf-1"]);
 }
 
 #[test]
