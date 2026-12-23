@@ -89,9 +89,7 @@ export function RecordArea<T, S extends string>(props: {
                   action={
                     <Button onClick={() => narrow({ query: "", channel: "" })}>모두 보기</Button>
                   }
-                >
-                  찾는 말이나 채널을 바꿔 보세요.
-                </Empty>
+                />
               }
             >
               {props.children(selection)}

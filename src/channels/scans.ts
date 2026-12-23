@@ -3,7 +3,7 @@ import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import type { Scan } from "./source";
 
 function started(full = true): Scan {
-  return { active: true, full, pages: 0, observed: 0, created: 0, error: null };
+  return { active: true, full, pages: 0, created: 0, error: null };
 }
 
 type ChannelScans = { continuing: boolean; sources: Record<string, Scan> };
@@ -14,7 +14,6 @@ function aggregate(channel: ChannelScans): Scan {
     active: channel.continuing || sources.some((scan) => scan.active),
     full: sources.some((scan) => scan.full),
     pages: sources.reduce((sum, scan) => sum + scan.pages, 0),
-    observed: sources.reduce((sum, scan) => sum + scan.observed, 0),
     created: sources.reduce((sum, scan) => sum + scan.created, 0),
     error:
       sources
@@ -57,7 +56,6 @@ export function createScans() {
           channel.continuing = false;
           scan.active = true;
           scan.pages = event.pages;
-          scan.observed += event.observed;
           scan.created += event.created;
         } else {
           channel.continuing = event.continuing;

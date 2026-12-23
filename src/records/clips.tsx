@@ -94,7 +94,7 @@ export function Clips(props: {
    */
   async function remove(clips: ItemClip[], onGone?: () => void) {
     const names = clips.map(({ clip }) => clip.name);
-    if (!(await askToDelete("클립", names, "삭제한 클립은 되돌릴 수 없어요."))) return false;
+    if (!(await askToDelete("클립", names, "되돌릴 수 없어요."))) return false;
     try {
       for (const { id, clip } of clips) {
         const saved = await props.organizer.enqueue(() =>

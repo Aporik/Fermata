@@ -96,7 +96,7 @@ function EngineRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
             yt-dlp <span class={styles.version}>{props.status.current?.version}</span>
           </>
         }
-        note={<EngineNote status={props.status} />}
+        note={stuck() && !props.status.checking ? undefined : <EngineNote status={props.status} />}
       >
         <Show
           when={props.status.current}
@@ -169,7 +169,6 @@ function EngineNote(props: { status: YtDlpStatus }) {
           <span>· {failureOf(props.status) ?? "영상을 받지 못해요"}</span>
         </span>
       </Match>
-      <Match when={props.status.channel === "bundled"}>앱에 포함된 버전을 써요</Match>
       <Match when={!props.status.lastCheck}>아직 확인하지 않았어요</Match>
       <Match when={failureOf(props.status)}>
         {(failure) => (

@@ -34,16 +34,16 @@ function short(date: Date, precision: "day" | "month" = "day") {
   return parts.join(" ");
 }
 
-const unknown = { label: "날짜 미상", tooltip: "게시 날짜 정보가 없어요." };
+const unknown = { label: "날짜 미상" };
 
 /**
  * A date in short, with the time of an exact one when `timed`, and in the tooltip its time or how
- * it was estimated.
+ * it was estimated. An unknown date has no tooltip.
  */
 export function formatPublished(
   published: Published | null,
   timed = false,
-): { label: string; tooltip: string } {
+): { label: string; tooltip?: string } {
   if (!published) return unknown;
   if (published.precision === "day") {
     const [year, month, day] = published.on.split("-").map(Number);

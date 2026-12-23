@@ -182,7 +182,6 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
         ...base,
         state: "progress",
         pages: partial ? 4 : 1,
-        observed: channel.items.length,
         created,
         updated: 0,
         skipped: 0,

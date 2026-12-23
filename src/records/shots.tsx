@@ -141,7 +141,7 @@ export function Shots(props: {
         when={props.total > 0}
         fallback={
           <Empty icon="capture" title="스크린샷이 없어요">
-            플레이어에서 찍으면 여기에 모여요.
+            플레이어에서 찍을 수 있어요.
           </Empty>
         }
       >

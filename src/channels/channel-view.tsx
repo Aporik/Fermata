@@ -83,12 +83,32 @@ export function ChannelView(props: {
     await props.source.register(found[0]?.name ?? name, sources[0]);
     visit(id);
   }
+  /** Whether unsubscribing may delete rules, batches or saves. */
+  async function hasPlans() {
+    const { id, items } = props.channel;
+    // A save can wait after its rule is gone. Whether a person asked for it is not known here.
+    const waits = items.some(
+      (item) =>
+        ["queued", "blocked", "retrying"].includes(props.downloads.status(item.id)?.state ?? "") ||
+        props.live.recording(item.id)?.state === "waiting",
+    );
+    if (waits) return true;
+    try {
+      const plan = (await props.plans.list()).find((plan) => plan.id === id);
+      return !!plan && plan.rules.length + plan.batches.length > 0;
+    } catch {
+      return true;
+    }
+  }
   async function remove() {
-    const { id, name } = props.channel;
+    const { id, name, items } = props.channel;
+    const effects = [
+      (await hasPlans()) && "자동 다운로드 규칙과 그 대기열도 지워요.",
+      items.length > 0 && "저장한 파일과 기록은 남아요.",
+    ];
     const agreed = await confirm({
       title: `${name} 채널을 등록 해제할까요?`,
-      description: "새 영상을 더 찾지 않고, 이 채널의 자동 다운로드 규칙과 그 대기열을 지워요.",
-      detail: "저장한 파일과 기록은 그대로 남아요.",
+      description: effects.filter(Boolean).join(" "),
       confirmLabel: "등록 해제",
       danger: true,
     });
@@ -179,9 +199,8 @@ export function ChannelView(props: {
         }
       />
       <Show when={active() && props.scan?.full && props.channel.items.length > 0}>
-        <div class={styles.progress} role="status">
-          <StatusChip status="collecting" /> · 페이지 {props.scan?.pages} · 항목{" "}
-          {props.scan?.observed}개 확인
+        <div role="status">
+          <StatusChip status="collecting" />
         </div>
       </Show>
       <Show when={props.scan?.error}>
