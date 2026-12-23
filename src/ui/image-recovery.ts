@@ -4,8 +4,8 @@ const DELAY_MS = 1000;
 
 /**
  * Loads an image again when it fails, twice on its own, and whenever the window gets the focus or
- * the network back. The image stays hidden and has `data-broken` while it is broken. Pass it an `img` as a `ref`, and
- * call `dispose` when the image goes away.
+ * the network back. The image stays hidden and has `data-broken` while it is broken. Pass it an
+ * `img` as a `ref`, and call `dispose` when the image goes away.
  */
 export function createImageRecovery() {
   let image: HTMLImageElement | undefined;
