@@ -49,7 +49,6 @@ pub struct Trend {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SongPage {
-    pub key: String,
     pub title: String,
     pub artist: Option<String>,
     /// Seconds of the original recording, where the catalog knows it.
@@ -352,7 +351,6 @@ pub fn song_page(
         (Reverse(a.count), &a.channel.name).cmp(&(Reverse(b.count), &b.channel.name))
     });
     Ok(Some(SongPage {
-        key: key.to_owned(),
         title: song.title.clone(),
         artist: song.artist.clone(),
         length: length(catalog, key, &links)?,

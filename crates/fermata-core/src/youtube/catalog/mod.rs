@@ -19,7 +19,7 @@ use std::mem;
 
 use jiff::Timestamp;
 
-use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, Saved, SourceId};
+use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, SourceId};
 use crate::discovery::{Recorded, Sighting};
 use crate::index::{Seen, Workspace};
 
@@ -190,8 +190,6 @@ pub struct Page {
     pub updated: usize,
     /// Known by its source ID, but its record or owner is ambiguous on disk.
     pub skipped: usize,
-    /// The records are saved. The next save or [`Archive::reindex`] repairs the index.
-    pub index_stale: bool,
     /// Why a feed or the members listing that only adds to the tabs could not be read. The scan
     /// goes on without it.
     pub skipped_error: Option<String>,
@@ -582,10 +580,9 @@ impl FetchedStep {
         let mut page = target.save(&listing.observations, true, archive, workspace)?;
         page.avatar = listing.avatar;
         if changed {
-            let saved = archive.update_channel(target.owner, workspace, |channel| {
+            let _saved = archive.update_channel(target.owner, workspace, |channel| {
                 channel.set_order(target.source.clone(), tab, videos);
             })?;
-            page.index_stale = matches!(saved, Saved::IndexStale(_));
         }
         let state = match listing.next {
             Some(token) if !listing.observations.is_empty() => Some(State::BrowseNext {
@@ -637,8 +634,7 @@ impl Target {
                     let mut item = Item::new("", Some(seen.video.clone()));
                     merge(&mut item, seen);
                     page.created += 1;
-                    let saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
-                    page.index_stale = matches!(saved, Saved::IndexStale(_));
+                    let _saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
                     (item.id(), item.title, true)
                 }
                 Some(id) => match archive.catalog().items.get(&id) {
@@ -652,9 +648,8 @@ impl Target {
                         let changed = candidate != entry.record;
                         if changed {
                             page.updated += 1;
-                            let saved = archive
+                            let _saved = archive
                                 .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
-                            page.index_stale = matches!(saved, Saved::IndexStale(_));
                         }
                         (id, candidate.title, changed)
                     }

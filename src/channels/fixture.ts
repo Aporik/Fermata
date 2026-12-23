@@ -91,16 +91,8 @@ function sample(index: number): ChannelItemView {
 }
 const avatars: Record<string, string> = { studio: "4", walk: "2" };
 function summary(channel: ChannelDetail): ChannelSummary {
-  const { id, name, sources, subscribed, items } = channel;
-  return {
-    id,
-    name,
-    sources,
-    subscribed,
-    avatar: avatars[id] ?? null,
-    itemCount: items.length,
-    savedCount: items.filter((item) => item.hasMedia).length,
-  };
+  const { id, name, sources, subscribed } = channel;
+  return { id, name, sources, subscribed, avatar: avatars[id] ?? null };
 }
 function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   const transcripts = transcriptFixture();
@@ -184,8 +176,6 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
         pages: partial ? 4 : 1,
         created,
         updated: 0,
-        skipped: 0,
-        indexStale: false,
       });
     if (partial) {
       progress(0);

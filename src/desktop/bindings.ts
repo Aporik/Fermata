@@ -6,7 +6,7 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 export const commands = {
 	/**  The sample channel the UI preview also shows. */
 	sampleChannel: () => __TAURI_INVOKE<ChannelDetails>("sample_channel"),
-	/**  The open Archive and the channels that can receive an import. */
+	/**  The channels that can receive an import, by name. */
 	importLibrary: () => __TAURI_INVOKE<ImportLibrary>("import_library"),
 	/**  Asks for files, or for one folder, to import. Empty when the person closes the dialog. */
 	pickImportSources: (folder: boolean) => __TAURI_INVOKE<string[]>("pick_import_sources", { folder }),
@@ -325,7 +325,6 @@ export const commands = {
 	searchSongLines: (scope: SearchScope) => __TAURI_INVOKE<SongResults>("search_song_lines", { scope }),
 	/**  Every performance of the song `key`, or `null` when the Archive holds none. */
 	songPage: (key: string, offset: number) => __TAURI_INVOKE<{
-	key: string,
 	title: string,
 	artist: string | null,
 	/**  Seconds of the original recording, where the catalog knows it. */
@@ -657,7 +656,6 @@ export type BatchDto_Deserialize = {
 	id: BatchId,
 	condition: ConditionDto_Deserialize,
 	quality: QualityDto,
-	created: string,
 	total: number,
 	done: number,
 	/**  Ended or cancelled. */
@@ -670,7 +668,6 @@ export type BatchDto_Serialize = {
 	id: BatchId,
 	condition: ConditionDto_Serialize,
 	quality: QualityDto,
-	created: string,
 	total: number,
 	done: number,
 	/**  Ended or cancelled. */
@@ -890,9 +887,6 @@ export type ChannelSummary = {
 	subscribed: boolean,
 	/**  Names the profile image that the channel has, and changes with it. */
 	avatar: string | null,
-	/**  Without what the person hid, as `saved_count` is. */
-	itemCount: number,
-	savedCount: number,
 };
 
 /**
@@ -1366,14 +1360,11 @@ export type IdentityConflict = {
 export type ImportChannel = {
 	id: ChannelId,
 	name: string,
-	/**  Sorted by title. */
-	items: ImportedItem[],
 };
 
 export type ImportFailure = "unassignedEntries" | "missingTool" | "unreadable" | "unsupported" | "alreadyImporting" | "insideArchive" | "invalidYoutubeId" | "duplicate" | "alreadyImported" | "copy" | "archive";
 
 export type ImportLibrary = {
-	archive: string,
 	channels: ImportChannel[],
 	/**  Why imports cannot run, when ffmpeg or ffprobe is missing. */
 	missingTool: string | null,
@@ -1390,15 +1381,6 @@ export type ImportPlan = {
 export type ImportStatus = { state: "queued" } | { state: "probing" } | 
 /**  Milliseconds of the source copied so far. */
 { state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: ItemId } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
-
-export type ImportedItem = {
-	id: ItemId,
-	title: string,
-	/**  The kind of the representative version. `None` for an item known only by its metadata. */
-	media: Media | null,
-	/**  The representative file is not in the item folder. */
-	missing: boolean,
-};
 
 export type ItemId = string;
 
@@ -1522,12 +1504,9 @@ export type LibraryPlaylist = {
 	id: PlaylistId,
 	name: string,
 	source: SourceId,
-	publisher: string | null,
 	publisherChannel: ChannelId | null,
 	publisherName: string | null,
-	observed: string | null,
 	entryCount: number,
-	availableCount: number,
 	unavailableCount: number,
 	removedCount: number,
 	/**  First entry in the saved order that Fermata holds with a thumbnail or saved media. */
@@ -1549,7 +1528,6 @@ export type LibraryPost = {
 	video: LibraryPostVideo | null,
 	repost: LibraryPostRepost | null,
 	edited: boolean,
-	revisionCount: number,
 };
 
 export type LibraryPostPoll = {
@@ -1643,8 +1621,6 @@ export type Manual =
  *  ended, until the next check by hand.
  */
 { state: "failed"; failure: Failure; retrying: boolean };
-
-export type Media = "video" | "audio";
 
 export type MediaState = "metadataOnly" | 
 /**  The representative version is in the item folder. */
@@ -1839,8 +1815,6 @@ export type PlaylistId = string;
 export type PlaylistItemEntry = {
 	video: string,
 	title: string | null,
-	uploader: string | null,
-	uploaderChannel: ChannelId | null,
 	uploaderName: string | null,
 	availability: PlaylistAvailability,
 	item: LibraryItem | null,
@@ -1850,8 +1824,6 @@ export type PlaylistRemovedEntry = {
 	video: string,
 	occurrence: number,
 	title: string | null,
-	uploader: string | null,
-	uploaderChannel: ChannelId | null,
 	uploaderName: string | null,
 	seen: string,
 	item: LibraryItem | null,
@@ -2113,7 +2085,7 @@ export type RunningWorkDto = {
 	importing: boolean,
 };
 
-export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; created: number; updated: number; skipped: number; indexStale: boolean } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
+export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; created: number; updated: number } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
 /**
  *  The background added or changed items of the channel or read more of them, or its avatar
  *  changed.
@@ -2251,7 +2223,6 @@ export type SongLink_Serialize = {
 };
 
 export type SongPage = {
-	key: string,
 	title: string,
 	artist: string | null,
 	/**  Seconds of the original recording, where the catalog knows it. */

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::*;
-use crate::archive::{Channel, ItemEntry, ItemId, TimeUnit};
+use crate::archive::{Channel, ItemEntry, ItemId, Saved, TimeUnit};
 use crate::channels::kind_of;
 use crate::discovery::Class;
 

@@ -40,13 +40,9 @@ pub struct LibraryPlaylist {
     pub id: PlaylistId,
     pub name: String,
     pub source: SourceId,
-    pub publisher: Option<String>,
     pub publisher_channel: Option<ChannelId>,
     pub publisher_name: Option<String>,
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
-    pub observed: Option<Timestamp>,
     pub entry_count: u32,
-    pub available_count: u32,
     pub unavailable_count: u32,
     pub removed_count: u32,
     /// First entry in the saved order that Fermata holds with a thumbnail or saved media.
@@ -61,8 +57,6 @@ pub struct LibraryPlaylist {
 pub struct PlaylistItemEntry {
     pub video: String,
     pub title: Option<String>,
-    pub uploader: Option<String>,
-    pub uploader_channel: Option<ChannelId>,
     pub uploader_name: Option<String>,
     pub availability: PlaylistAvailability,
     pub item: Option<LibraryItem>,
@@ -75,8 +69,6 @@ pub struct PlaylistRemovedEntry {
     pub video: String,
     pub occurrence: u32,
     pub title: Option<String>,
-    pub uploader: Option<String>,
-    pub uploader_channel: Option<ChannelId>,
     pub uploader_name: Option<String>,
     #[cfg_attr(feature = "specta", specta(type = String))]
     pub seen: Timestamp,
@@ -138,13 +130,10 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
         .iter()
         .map(|item| {
             let resolved_item = resolve_item(&item.video, &channels, &by_video, &facts);
-            let (uploader_channel, uploader_name) =
-                resolve_uploader(item.uploader.as_deref(), &by_channel);
+            let (_, uploader_name) = resolve_uploader(item.uploader.as_deref(), &by_channel);
             PlaylistItemEntry {
                 video: item.video.clone(),
                 title: item.title.clone(),
-                uploader: item.uploader.clone(),
-                uploader_channel,
                 uploader_name,
                 availability: item.availability.into(),
                 item: resolved_item,
@@ -156,14 +145,11 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
         .iter()
         .map(|item| {
             let resolved_item = resolve_item(&item.video, &channels, &by_video, &facts);
-            let (uploader_channel, uploader_name) =
-                resolve_uploader(item.uploader.as_deref(), &by_channel);
+            let (_, uploader_name) = resolve_uploader(item.uploader.as_deref(), &by_channel);
             PlaylistRemovedEntry {
                 video: item.video.clone(),
                 occurrence: item.occurrence,
                 title: item.title.clone(),
-                uploader: item.uploader.clone(),
-                uploader_channel,
                 uploader_name,
                 seen: item.seen,
                 item: resolved_item,
@@ -313,12 +299,9 @@ fn summarize(
 ) -> LibraryPlaylist {
     let (publisher_channel, publisher_name) =
         resolve_uploader(record.publisher.as_deref(), youtube_channels);
-    let available = record
-        .entries()
-        .iter()
-        .filter(|entry| entry.availability == Availability::Available)
+    let unavailable = (record.entries().iter())
+        .filter(|entry| entry.availability == Availability::Unavailable)
         .count();
-    let unavailable = record.entries().len().saturating_sub(available);
     let cover_item = record
         .entries()
         .iter()
@@ -336,12 +319,9 @@ fn summarize(
         id: record.id(),
         name: record.name.clone(),
         source: record.source().clone(),
-        publisher: record.publisher.clone(),
         publisher_channel,
         publisher_name,
-        observed: record.observed(),
         entry_count: u32::try_from(record.entries().len()).unwrap_or(u32::MAX),
-        available_count: u32::try_from(available).unwrap_or(u32::MAX),
         unavailable_count: u32::try_from(unavailable).unwrap_or(u32::MAX),
         removed_count: u32::try_from(record.removed().len()).unwrap_or(u32::MAX),
         cover_item,

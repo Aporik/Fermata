@@ -559,7 +559,6 @@ fn searches_posts_from_workspace_index_even_with_archive_gone() {
     assert_eq!(all.posts[0].repost.as_ref().map(|r| r.image_count), Some(1));
     assert_eq!(all.posts[1].source.id, "UgpostOlder");
     assert!(all.posts[1].edited);
-    assert_eq!(all.posts[1].revision_count, 1);
     assert_eq!(all.posts[1].image_count, 1);
     assert_eq!(all.posts[1].poll.as_ref().map(|p| p.choices.len()), Some(2));
 
@@ -766,7 +765,6 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     assert_eq!(listed[1].name, "겨울 선곡 모음");
     assert_eq!(listed[1].publisher_name.as_deref(), Some("달빛 작업실"));
     assert_eq!(listed[1].entry_count, 3);
-    assert_eq!(listed[1].available_count, 2);
     assert_eq!(listed[1].unavailable_count, 1);
     assert_eq!(listed[1].removed_count, 2);
     // Cover picks first entry with saved media or thumbnail (bbbbbbbbbbb is metadataOnly without thumbnail, so aaaaaaaaaaa wins).

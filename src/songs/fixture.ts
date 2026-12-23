@@ -168,7 +168,6 @@ export function songStats(
       }
       const dated = streams.filter((stream) => stream.item.published !== null);
       return {
-        key,
         title: song.title,
         artist: song.artist,
         length: key.startsWith("text:") ? null : 254,

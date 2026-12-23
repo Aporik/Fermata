@@ -99,7 +99,6 @@ export function plansFixture(
           id: next++,
           condition,
           quality,
-          created: new Date().toISOString(),
           total,
           done: 0,
           // The preview cannot write an Archive, so every save fails.

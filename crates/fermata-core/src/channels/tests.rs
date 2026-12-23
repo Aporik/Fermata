@@ -308,7 +308,6 @@ fn linked_scans_share_one_renamed_channel_and_browse_offline() {
     assert_eq!(detail.items.len(), counts[1]);
     let summaries = list_channels(&a, &w).unwrap();
     assert_eq!(summaries[0].id, local);
-    assert_eq!(summaries[1].item_count, u32::try_from(counts[1]).unwrap());
     assert_eq!(channel_summary(&a, &w, id).unwrap(), summaries[1]);
 }
 
