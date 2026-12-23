@@ -147,6 +147,8 @@ export function DownloadDialog(props: {
                         <ol class={styles.rows}>
                           <For each={current().rules} keyed={(rule) => rule.id}>
                             {(rule, index) => {
+                              const condition = () =>
+                                describeCondition(rule().condition, current().sources);
                               const edit = () =>
                                 setEditing({
                                   rule: { index: index(), rule: rule() },
@@ -160,10 +162,11 @@ export function DownloadDialog(props: {
                                   <button
                                     type="button"
                                     class={[styles.summary, styles.edit]}
-                                    aria-label={`${describeCondition(rule().condition, current().sources)} 편집`}
+                                    aria-label={`${condition()} 편집`}
+                                    title={condition()}
                                     onClick={edit}
                                   >
-                                    {describeCondition(rule().condition, current().sources)}
+                                    <span class={styles.condition}>{condition()}</span>
                                   </button>
                                   <span
                                     class={styles.action}
@@ -332,6 +335,12 @@ function BatchRow(props: {
   onRemove: () => void;
 }) {
   const finished = () => props.batch.open === 0;
+  const summary = () => {
+    const { condition, quality } = props.batch;
+    const parts = [describeCondition(condition, props.linked)];
+    if (!takesOnlyPosts(condition)) parts.push(qualityLabel(quality));
+    return parts.join(" · ");
+  };
   const status = () => {
     const { done, failed, total } = props.batch;
     const parts = [`${done}/${total}`];
@@ -341,12 +350,8 @@ function BatchRow(props: {
   return (
     <li class={styles.row}>
       <div class={styles.batch}>
-        <span class={styles.summary}>
-          {describeCondition(props.batch.condition, props.linked)}
-          <Show when={!takesOnlyPosts(props.batch.condition)}>
-            {" · "}
-            {qualityLabel(props.batch.quality)}
-          </Show>
+        <span class={[styles.summary, styles.condition]} title={summary()}>
+          {summary()}
         </span>
         <Show when={!finished()} fallback={<span class={styles.meta}>{status()}</span>}>
           <Progress

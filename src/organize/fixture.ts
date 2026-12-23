@@ -31,10 +31,19 @@ const items: LibraryItem[] = titles.map((title, index) => ({
   watched: null,
 }));
 
+const others = [
+  { channel: "sora", channelName: "Sora Ch. 하늘색 작업실" },
+  {
+    channel: "long",
+    channelName: "별하늘 가상극장 공식 채널 ／ Starlit Virtual Theater Ch.【5기생 합동 라이브】",
+  },
+  { channel: "j", channelName: "J" },
+];
+
 /** As long as a long list in real use, such as `?variant=records-long#collection/c3`. */
 const longList = Array.from({ length: 600 }, (_, index) => {
   const item = items[index % items.length];
-  const other = index % 3 === 0 && { channel: "sora", channelName: "Sora Ch. 하늘색 작업실" };
+  const other = others[index % 4];
   return { ...item, ...other, id: String(index), title: `${item.title} ${index + 1}` };
 });
 

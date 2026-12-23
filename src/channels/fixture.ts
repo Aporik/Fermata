@@ -11,7 +11,7 @@ import type {
   ScanEventDto,
   SourceId,
 } from "../desktop/bindings";
-import { plansFixture } from "../downloads/plans-fixture";
+import { longPlans, plansFixture } from "../downloads/plans-fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { setlistFixture } from "../player/setlists/fixture";
 import { transcriptFixture } from "../player/transcripts/fixture";
@@ -70,6 +70,14 @@ const linked: LinkedSourceDto[] = [
   { source: youtube("moonclips"), name: "달빛 라디오", handle: "@moonclips" },
   { source: youtube("moonarchive"), name: null, handle: null },
 ];
+const longTitle =
+  "【 歌枠 ｜ KARAOKE 】신청곡으로 이어 부르는 겨울밤 라이브 전곡 다시보기 (Winter Acoustic Relay) #달빛작업실";
+/** Longer than a row of the download dialog. */
+const longNamed: LinkedSourceDto = {
+  source: youtube("moonlong"),
+  name: "달빛 작업실 다시보기 저장소 ／ Moonlight Studio Archive Ch.【별하늘 가상극장 5기생 공식 채널】",
+  handle: "@moonlong",
+};
 const tagged: Record<string, string[]> = {
   0: ["singing", "chat"],
   1: ["cover"],
@@ -103,15 +111,20 @@ function summary(channel: ChannelDetail): ChannelSummary {
   return { id, name, sources, subscribed, avatar: avatars[id] ?? null };
 }
 function fixture(mode: "inline" | "scanning" | "empty" | "long") {
+  const links = mode === "long" ? [...linked, longNamed] : linked;
   const transcripts = transcriptFixture();
   const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
     subscribed: true,
-    sources: linked.map(({ source }) => source),
+    sources: links.map(({ source }) => source),
     items:
       mode === "long"
-        ? Array.from({ length: 960 }, (_, i) => ({ ...sample(i % examples.length), id: String(i) }))
+        ? Array.from({ length: 960 }, (_, i) => ({
+            ...sample(i % examples.length),
+            ...(i === 4 && { title: longTitle }),
+            id: String(i),
+          }))
         : examples.map((_, i) => sample(i)),
     tags: tagged,
   };
@@ -163,7 +176,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
-  const names = new Map(linked.map((link) => [link.source.id, link]));
+  const names = new Map(links.map((link) => [link.source.id, link]));
   const find = (id: string) => {
     const channel = channels.find((c) => c.id === id);
     if (!channel) throw new Error("채널을 찾을 수 없어요.");
@@ -352,6 +365,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       () => channels,
       fixturePosts,
       (source) => names.get(source.id) ?? { source, name: null, handle: null },
+      mode === "long" ? [longPlans(primary.id, longNamed.source)] : [],
     ),
     initialChannel: channels[0]?.id,
   };

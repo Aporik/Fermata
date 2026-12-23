@@ -1,6 +1,7 @@
 .search {
   flex: 0 1 260px;
-  min-width: 120px;
+  /* Its placeholder stays whole. */
+  min-width: 160px;
   border-radius: var(--radius-full);
 }
 
@@ -14,11 +15,11 @@
   flex: none;
 }
 
-/* A long name is cut before the search gets too narrow to use. */
+/* A long name is cut before the search gives way, but `모든 채널` always fits. */
 .channel {
   display: flex;
   flex-shrink: 99;
-  min-width: 64px;
+  min-width: 102px;
 
   > button {
     flex: 0 1 auto;

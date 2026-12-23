@@ -1,3 +1,14 @@
+/* A long text gives way to the controls beside it. */
+.list,
+.rows,
+.batch,
+.editor,
+.group,
+.matches,
+.chosen {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .notice {
   margin-top: var(--space-16);
 }
@@ -78,10 +89,15 @@
 .summary {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   font-size: var(--text-control);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.condition {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .action {

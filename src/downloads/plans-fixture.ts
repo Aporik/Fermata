@@ -15,6 +15,11 @@ import { takesPosts, type PlansSource } from "./plans";
 const playlists: { id: string; name: string; items: string[] | null }[] = [
   { id: "PLfixturesongs", name: "작업실 노래 모음", items: ["1", "2", "4"] },
   { id: "PLfixturelive", name: "라이브 다시 보기", items: ["0", "3", "5", "6"] },
+  {
+    id: "PLfixturelong",
+    name: "달빛 작업실 겨울 합동 공연 전체 다시보기 ／ Moonlight Studio Winter Relay Complete Archive 2026",
+    items: ["1"],
+  },
   { id: "PLfixturecover", name: "커버곡", items: null },
 ];
 
@@ -25,10 +30,12 @@ export function plansFixture(
   posts: (channel: string) => number = () => 0,
   /** A source with what YouTube calls it. */
   link: (source: SourceId) => LinkedSourceDto = (source) => ({ source, name: null, handle: null }),
+  /** Rules and batches that a channel starts with. */
+  start: { channel: string; rules: RuleDto[]; batches: BatchDto[] }[] = [],
 ): PlansSource {
-  const rules = new Map<string, RuleDto[]>();
-  const batches = new Map<string, BatchDto[]>();
-  let next = 1;
+  const rules = new Map(start.map(({ channel, rules }) => [channel, rules]));
+  const batches = new Map(start.map(({ channel, batches }) => [channel, batches]));
+  let next = 100;
   const kind = (item: ChannelItemView): KindDto => item.tab;
   const matches = (condition: ConditionDto, item: ChannelItemView) =>
     (!condition.kinds.length || condition.kinds.includes(kind(item))) &&
@@ -134,5 +141,41 @@ export function plansFixture(
         }
       throw new Error("일괄 다운로드가 없어요.");
     },
+  };
+}
+
+const words = [
+  "노래방송",
+  "karaoke",
+  "앙코르 라이브",
+  "신곡 발표회 무대 뒤 이야기",
+  "커버곡",
+  "Midnight Acoustic Session",
+  "생일 기념 라이브",
+  "합동 공연",
+];
+
+/** Conditions from the longest to the shortest. The first two take only items of `source`. */
+export function longPlans(channel: string, source: SourceId) {
+  const best = { kind: "best" } as const;
+  const conditions: ConditionDto[] = [
+    { sources: [source], kinds: ["videos", "shorts", "live", "posts"], words },
+    { sources: [source], kinds: ["live"], words: words.slice(0, 1) },
+    // One word that nothing can break.
+    { sources: null, kinds: ["live"], words: ["TheMidnightGlassworksKaraokeArchive".repeat(3)] },
+    { sources: null, kinds: ["posts"], words: [] },
+  ];
+  return {
+    channel,
+    rules: conditions.map((condition, index): RuleDto => ({
+      id: index + 1,
+      condition,
+      action: index === 1 ? { kind: "skip" } : { kind: "save", quality: best },
+    })),
+    batches: [
+      { id: 11, condition: conditions[0], total: 1284, done: 311, failed: 27, open: 946 },
+      { id: 12, condition: conditions[0], total: 1284, done: 1257, failed: 27, open: 0 },
+      { id: 13, condition: conditions[3], total: 1, done: 1, failed: 0, open: 0 },
+    ].map((batch): BatchDto => ({ ...batch, quality: best })),
   };
 }
