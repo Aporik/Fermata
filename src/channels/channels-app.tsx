@@ -192,7 +192,6 @@ export function ChannelsApp(props: {
       setSaves((count) => count + 1);
       live.leaveToSave(item);
       reload();
-      live.reload();
     },
     // A save by hand shows a hidden item again.
     onAsked: (item) => hidden.set([item], false),
@@ -249,7 +248,7 @@ export function ChannelsApp(props: {
   const hidden = createHidden({ source: () => props.organize, onChanged: () => reload() });
   const deletion = createDeletion({
     source: () => props.live,
-    onChanged: mediaMoved,
+    onChanged: () => reload(),
   });
   const videos: VideoActions = {
     downloads,
@@ -278,11 +277,6 @@ export function ChannelsApp(props: {
     void refresh(list);
     setChanges((count) => count + 1);
     if (current() && (!id || current() === id)) void refresh(detail);
-  }
-  /** Media went to the trash or came back. */
-  function mediaMoved() {
-    reload();
-    live.reload();
   }
   function visit(id: ChannelId) {
     setRegistering(false);
@@ -328,7 +322,6 @@ export function ChannelsApp(props: {
         setRoute(next);
         setHeading(undefined);
         setRegistering(false);
-        live.reload();
         flush();
       }, fade);
     }

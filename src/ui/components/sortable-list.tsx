@@ -284,8 +284,8 @@ function sortByDragging(
     if (event.button !== 0 || !onMove() || !(target instanceof Element)) return;
     const handle = handleAt(target);
     if (event.pointerType === "touch" && !handle) return;
-    // The row's menu, which opens inside the row, and its button keep their own presses.
-    if (target.closest("[aria-haspopup], [role='menu']")) return;
+    // The row's menu, which opens inside the row, keeps its own presses.
+    if (target.closest("[role='menu']")) return;
     const row = target.closest("li");
     if (row?.parentElement !== list) return;
     press = { row, pointer: event.pointerId, y: event.clientY };

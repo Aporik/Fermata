@@ -100,7 +100,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     if (event.button !== 0 || !(event.target instanceof Element)) return;
     // An open menu is inside its card.
     if (event.target.closest("[role='menu']")) return;
-    // The menu button lies over the card and keeps its own press. The date passes its press on.
+    // A link or button over the card keeps its own press. The date passes its press on.
     const control = event.target.closest("a, button");
     const card = !control || control.matches("[data-card]") ? cardAt(event.target) : undefined;
     if (!card) return;

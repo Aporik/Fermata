@@ -1,9 +1,6 @@
 .card {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-4);
-  align-content: start;
+  min-width: 0;
 
   /* A plate under the pointer and under a chosen card. It reaches into the gap, so the card keeps
      its place, and the gap stays the list's. */
@@ -21,7 +18,7 @@
   }
 
   /* A placeholder has nothing to open. */
-  &:is(:hover:has([data-card]), :has(:focus-visible, [aria-expanded="true"]))::before {
+  &:is(:hover:has([data-card]), :has(:focus-visible), [data-open])::before {
     opacity: 1;
   }
 
@@ -75,7 +72,6 @@
 
 .thumbnail {
   position: relative;
-  grid-column: 1 / -1;
   /* Springs back when a hold or a selection lets it go. */
   transition: scale var(--spring-pop);
 }
@@ -149,11 +145,6 @@
   color: var(--fg-3);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.menu {
-  position: relative;
-  margin: 7px -4px 0 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

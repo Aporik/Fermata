@@ -1,17 +1,14 @@
 import { createSignal, createStore, onSettled } from "solid-js";
-import type { BarDto, ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
+import type { ItemId, RecordingDto, RecordingStateDto } from "../desktop/bindings";
 import { once, type Listed } from "../downloads/downloads";
 import { isOpen } from "./describe";
 import type { LiveSource } from "./source";
 
 export type Live = ReturnType<typeof createLive>;
 
-/** A promotion can settle or drop a version without an event, so the bars are read again this often. */
-const TIMELINES_EVERY_MS = 60_000;
-
 /**
- * Follows recordings and live items' versions on broadcast time. An open recording keeps its last state. One that
- * ended well or was cancelled is dropped, and one that missed or broke stays until the next.
+ * Follows recordings. An open recording keeps its last state. One that ended well or was cancelled
+ * is dropped, and one that missed or broke stays until the next.
  */
 export function createLive(options: {
   source: () => LiveSource;
@@ -28,14 +25,6 @@ export function createLive(options: {
 }) {
   const [recordings, setRecordings] = createStore<Record<ItemId, RecordingStateDto>>({});
   const [listed, setListed] = createSignal<Listed>("reading");
-  const [timelines, setTimelines] = createSignal<Map<ItemId, BarDto>>(new Map());
-  let reading = 0;
-  async function reload() {
-    const read = ++reading;
-    const list = await options.source().timelines();
-    // A slower earlier read never replaces a newer one.
-    if (read === reading) setTimelines(new Map(list.map((entry) => [entry.item, entry.bar])));
-  }
   /** `listed` marks a state read with the open recordings at launch, not a change. */
   function receive(event: RecordingDto, { listed }: { listed: boolean }) {
     const { item, state } = event;
@@ -52,10 +41,9 @@ export function createLive(options: {
       else delete draft[item];
     });
     options.onRecording(item);
-    if (state.state === "ended" || state.state === "missed") {
+    if (state.state === "ended" || state.state === "missed")
       options.onEnded(item, state.state === "ended" && !kept && state.versions > 0);
-      void reload().catch(options.onError);
-    } else if (planned && !listed) options.onPlanned(item);
+    else if (planned && !listed) options.onPlanned(item);
   }
   let disposed = false;
   /** Items that an event told of, which is newer than a list that is read later. */
@@ -80,14 +68,8 @@ export function createLive(options: {
   }
   onSettled(() => {
     void list();
-    void reload().catch(options.onError);
-    const timer = window.setInterval(
-      () => void reload().catch(options.onError),
-      TIMELINES_EVERY_MS,
-    );
     return () => {
       disposed = true;
-      window.clearInterval(timer);
     };
   });
   return {
@@ -99,7 +81,6 @@ export function createLive(options: {
     /** Follows and reads the open recordings again after that failed. */
     list,
     recording: (item: ItemId): RecordingStateDto | undefined => recordings[item],
-    timeline: (item: ItemId): BarDto | undefined => timelines().get(item),
     /**
      * Drops a missed or broken recording of `item`, whose replay a save waits for or has brought.
      * Parts that could not become versions still show.
@@ -110,9 +91,6 @@ export function createLive(options: {
         if (state?.state === "missed" || (state?.state === "ended" && !state.unfinalized))
           delete draft[item];
       });
-    },
-    reload() {
-      void reload().catch(options.onError);
     },
   };
 }

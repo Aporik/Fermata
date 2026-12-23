@@ -3,7 +3,6 @@ import type { ChannelId, ChannelItemView, DownloadStatusDto } from "../desktop/b
 import { describe } from "../downloads/describe";
 import type { Downloads } from "../downloads/downloads";
 import { itemStep } from "../downloads/step";
-import { BroadcastBar } from "../live/broadcast-bar";
 import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import { channelPlay } from "../player/playlist/entries";
@@ -99,7 +98,7 @@ export function ItemCard(props: {
         )
       }
       detail={
-        step() || chat() || props.live.timeline(props.item.id) ? (
+        step() || chat() ? (
           <Switch>
             <Match when={step()}>
               {(current) => (
@@ -114,9 +113,6 @@ export function ItemCard(props: {
                   {describe(current())}
                 </span>
               )}
-            </Match>
-            <Match when={props.live.timeline(props.item.id)}>
-              {(bar) => <BroadcastBar bar={bar()} />}
             </Match>
           </Switch>
         ) : undefined
