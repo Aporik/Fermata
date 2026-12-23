@@ -1,13 +1,14 @@
-import { createContext, createMemo, Errored, Loading, Show, useContext } from "solid-js";
+import { createContext, Show, useContext } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
 import type { ItemId, SummaryJob, TranscriptJob } from "../desktop/bindings";
 import { MenuItem } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
+import { AgainLabel } from "./again-label";
 import type { DownloadsSource } from "./source";
 
-/** The source that item menus transcribe with. */
+/** The source that item menus read results from and transcribe with. */
 export const Transcripts = createContext<DownloadsSource>();
 
 async function transcribe(source: DownloadsSource, item: ItemId) {
@@ -19,21 +20,13 @@ async function transcribe(source: DownloadsSource, item: ItemId) {
   }
 }
 
-/** `스크립트 생성`, or `스크립트 다시 생성` once a run succeeded. */
-export function TranscriptMenuItem(props: { item: ItemId }) {
+/** `generated` once a run succeeded. */
+export function TranscriptMenuItem(props: { item: ItemId; generated: boolean | undefined }) {
   const source = useContext(Transcripts);
-  const generated = createMemo(() => source?.transcriptGenerated(props.item) ?? false);
-  const item = (label: string) => (
-    <MenuItem icon="captions" onSelect={() => source && void transcribe(source, props.item)}>
-      {label}
-    </MenuItem>
-  );
   return (
-    <Errored fallback={item("스크립트 생성")}>
-      <Loading fallback={item("스크립트 생성")}>
-        {item(generated() ? "스크립트 다시 생성" : "스크립트 생성")}
-      </Loading>
-    </Errored>
+    <MenuItem icon="captions" onSelect={() => source && void transcribe(source, props.item)}>
+      <AgainLabel done={props.generated} first="스크립트 생성" again="스크립트 다시 생성" />
+    </MenuItem>
   );
 }
 

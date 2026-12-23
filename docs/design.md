@@ -27,7 +27,9 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 
 ## Order
 
-- Menus of a video keep one order. First getting it (multiview, playlist, download), then data of the current screen, then opening it elsewhere, then the list itself (collaborators, hide, remove, delete). Separate the groups with a line and skip empty ones. Every item has an icon.
+- Menus of a video keep one order. First getting it (multiview, playlist, download, chat), then its data (`분석`, what only the current screen offers) and `다른 곳에서 열기`, then the list itself (collaborators, hide, remove), then delete. Separate the groups with a line and skip empty ones. Every item has an icon.
+- A menu keeps at the top what a person uses most. Rare actions of one kind share a submenu, which holds two items or more and opens without a delay. What deletes or removes for good comes last, after a line.
+- An action that has run before says so in its name, such as `다시 다운로드` or `스크립트 다시 생성`. Trying again after a failure is `다시 시도`.
 - In the watch panel, floating buttons on top switch the view. Buttons at the bottom work on the content, such as adding, editing, or choosing its source.
 - The row under the watch title stays on one line. The range control drops its text first, then the channel name gets an ellipsis. Only under 400 px does the channel take its own line.
 - A right click on a video opens the same menu as its button. It never has an item of its own.

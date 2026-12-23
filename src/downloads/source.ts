@@ -2,6 +2,7 @@ import type {
   ApiCheck,
   DownloadEventDto,
   ItemId,
+  ItemResults,
   LanguageModels,
   ModelPurpose,
   QualityDto,
@@ -15,6 +16,8 @@ import type {
 
 /** Saves YouTube items with the bundled yt-dlp. */
 export interface DownloadsSource {
+  /** What the item already has, so its menu says what would run again. */
+  itemResults(item: ItemId): Promise<ItemResults>;
   singingInputs(item: ItemId): Promise<SingingInput[]>;
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
   singingJobs(): Promise<SingingJobs>;
@@ -23,8 +26,6 @@ export interface DownloadsSource {
   dismissSinging(items: ItemId[]): Promise<void>;
   automaticDetection(): Promise<boolean>;
   setAutomaticDetection(on: boolean): Promise<void>;
-  /** Whether a run succeeded, so the menu offers `다시 생성`. */
-  transcriptGenerated(item: ItemId): Promise<boolean>;
   transcribe(item: ItemId): Promise<void>;
   transcriptJobs(): Promise<TranscriptJob[]>;
   cancelTranscript(item: ItemId): Promise<void>;

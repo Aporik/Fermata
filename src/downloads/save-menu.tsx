@@ -2,6 +2,7 @@ import { For, Show } from "solid-js";
 import type { DownloadStatusDto, FailureReason, QualityDto } from "../desktop/bindings";
 import type { IconName } from "../ui/components/icon";
 import { MenuItem, MenuSub } from "../ui/components/menu";
+import { AgainLabel } from "./again-label";
 
 const qualities: { label: string; icon: IconName; quality: QualityDto }[] = [
   { label: "최고 화질", icon: "download", quality: { kind: "best" } },
@@ -53,23 +54,33 @@ export function offersChat(broadcast: boolean, status: DownloadStatusDto | undef
 /** Saving a video or its chat, or cancelling the save that runs. */
 export function SaveMenuItems(props: {
   status: DownloadStatusDto | undefined;
+  /** The item has media, so a save is another one. */
+  saved: boolean;
   /** Offers saving the full chat. See {@link offersChat}. */
   chat: boolean;
+  /** The item has a chat file. */
+  chatSaved: boolean | undefined;
   /** The item's replay is being saved, which saving by hand would not change. */
   promoting?: boolean;
   onSave: (quality: QualityDto) => void;
   onSaveChat: () => void;
+  /** What cancelling stops. */
+  cancelLabel: string;
   onCancel: () => void;
 }) {
   const saves = () => (
     <>
-      <MenuSub icon="download" label="저장" disabled={props.promoting}>
+      <MenuSub
+        icon="download"
+        label={props.saved ? "다시 다운로드" : "다운로드"}
+        disabled={props.promoting}
+      >
         <QualityItems onSave={(quality) => props.onSave(quality)} />
       </MenuSub>
       <Show when={props.chat}>
         {/* Keeps every earlier chat file, including the Top chat that R1 saved. */}
         <MenuItem icon="comment" onSelect={() => props.onSaveChat()}>
-          전체 채팅 저장
+          <AgainLabel done={props.chatSaved} first="채팅 저장" again="채팅 다시 저장" />
         </MenuItem>
       </Show>
     </>
@@ -84,7 +95,7 @@ export function SaveMenuItems(props: {
         disabled={props.status?.state === "publishing"}
         onSelect={() => props.onCancel()}
       >
-        저장 취소
+        {props.cancelLabel}
       </MenuItem>
     </Show>
   );

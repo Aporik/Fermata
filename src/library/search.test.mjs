@@ -19,7 +19,7 @@ test("a plain search has a short address", () => {
   const plain = {
     query: "",
     tab: undefined,
-    sort: "relevance",
+    sort: "newest",
     channel: undefined,
     kind: undefined,
     filter: "all",
@@ -27,6 +27,7 @@ test("a plain search has a short address", () => {
   };
   assert.equal(searchHref(plain), "#search");
   assert.deepEqual(searchFromHash("#search"), plain);
+  assert.equal(searchHref({ ...plain, sort: "oldest" }), "#search?sort=oldest");
   assert.deepEqual(
     searchFromHash("#search?tab=unknown&sort=unknown&kind=unknown&filter=unknown"),
     plain,

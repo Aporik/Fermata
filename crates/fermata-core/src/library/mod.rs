@@ -58,12 +58,12 @@ pub struct SearchScope {
 }
 
 impl SearchScope {
-    /// The first 200 results of every channel, by relevance.
+    /// The first 200 results of every channel, newest first.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
             channel: None,
-            sort: SearchSort::Relevance,
+            sort: SearchSort::Newest,
             limit: 200,
         }
     }
@@ -88,18 +88,16 @@ impl SearchScope {
     ) -> (bool, Reverse<Option<Timestamp>>, Option<Timestamp>) {
         match self.sort {
             SearchSort::Oldest => (at.is_none(), Reverse(None), at),
-            SearchSort::Relevance | SearchSort::Newest => (at.is_none(), Reverse(at), None),
+            SearchSort::Newest => (at.is_none(), Reverse(at), None),
         }
     }
 }
 
-/// Followed playlists always list by relevance. Song lines and transcripts have no relevance, so
-/// it lists them newest first.
+/// By date. Followed playlists have none, so they always list by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum SearchSort {
-    Relevance,
     Newest,
     Oldest,
 }
@@ -148,9 +146,7 @@ pub enum LibraryFilter {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryResults {
-    /// By relevance, items whose titles match come first, then items matched through their channel
-    /// name or tags, then through a song line. Each group lists channels by name and items newest
-    /// first.
+    /// Items that match by title, channel name, tag or song line, by date.
     pub items: Vec<LibraryItem>,
     /// The first matching song line of each of `items` that only a line matched.
     pub lines: BTreeMap<ItemId, SungLine>,
@@ -158,14 +154,13 @@ pub struct LibraryResults {
     pub item_channels: BTreeSet<ChannelId>,
     /// Matches of the text under each filter, before the limit.
     pub counts: LibraryCounts,
-    /// By relevance, posts whose body or attachments match come first, then channel-name matches,
-    /// newest first.
+    /// Posts that match by body, attachments or channel name, by date.
     pub posts: Vec<LibraryPost>,
     /// Total matching posts, before the limit.
     pub post_count: u32,
     /// The channels of every post that matches when the scope names no channel.
     pub post_channels: BTreeSet<ChannelId>,
-    /// Followed playlists whose names match come first, then publisher and entry matches.
+    /// Followed playlists that match by name, publisher or entry, by name.
     pub playlists: Vec<LibraryPlaylist>,
     /// Total matching followed playlists, before the limit.
     pub playlist_count: u32,
@@ -244,22 +239,6 @@ impl LibraryFilter {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum MatchedBy {
-    Title,
-    ChannelOrTag,
-    SongLine,
-}
-
-/// Lists matches by what matched, then channels by name.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Group<'a> {
-    by: MatchedBy,
-    folded_name: String,
-    name: &'a str,
-    owner: ChannelId,
-}
-
 pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<LibraryResults> {
     let channels = workspace.channels()?;
     let items = workspace.items()?;
@@ -287,11 +266,10 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let facts = workspace.item_facts()?;
     let mut counts = LibraryCounts::default();
     let mut item_channels = BTreeSet::new();
-    let mut matches: BTreeMap<Group, Vec<&ItemEntry>> = BTreeMap::new();
+    let mut matches: BTreeMap<ChannelId, Vec<&ItemEntry>> = BTreeMap::new();
+    let mut by_line = BTreeSet::new();
     for entry in items.values() {
-        let (Some(channel), Some(folded_name)) =
-            (channels.get(&entry.owner), names.get(&entry.owner))
-        else {
+        let Some(folded_name) = names.get(&entry.owner) else {
             continue;
         };
         let title = fold(&entry.record.title);
@@ -300,7 +278,6 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                 .record
                 .source()
                 .is_some_and(|source| source.id == video);
-        let mut by = MatchedBy::Title;
         if !by_title || narrowed.is_some() || query.kind.is_some() {
             let airing = airings.get(&entry.record.id()).copied();
             let said = facts.marks(entry.record.id()).tab;
@@ -320,15 +297,12 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
                             .any(|tag| tag.contains(word))
                 })
             };
-            by = if by_title {
-                MatchedBy::Title
-            } else if by_name() {
-                MatchedBy::ChannelOrTag
-            } else if song_lines.contains_key(&entry.record.id()) {
-                MatchedBy::SongLine
-            } else {
-                continue;
-            };
+            if !by_title && !by_name() {
+                if !song_lines.contains_key(&entry.record.id()) {
+                    continue;
+                }
+                by_line.insert(entry.record.id());
+            }
         }
         let media = MediaState::of(entry);
         let hidden = (work.get(&entry.record.id())).is_some_and(|work| work.hidden);
@@ -344,43 +318,21 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         counts.metadata_only += count(LibraryFilter::MetadataOnly);
         counts.hidden += count(LibraryFilter::Hidden);
         if query.filter.admits(media, hidden) {
-            let group = Group {
-                by,
-                folded_name: folded_name.clone(),
-                name: &channel.record.name,
-                owner: entry.owner,
-            };
-            matches.entry(group).or_default().push(entry);
+            matches.entry(entry.owner).or_default().push(entry);
         }
     }
-    let mut found: Vec<(MatchedBy, &ItemEntry)> = Vec::new();
-    let mut by_owner: BTreeMap<ChannelId, Vec<(MatchedBy, &ItemEntry)>> = BTreeMap::new();
-    for (Group { by, owner, .. }, mut entries) in matches {
-        if scope.sort != SearchSort::Relevance {
-            (by_owner.entry(owner).or_default()).extend(entries.iter().map(|entry| (by, *entry)));
-            continue;
-        }
-        if found.len() >= scope.limit() {
-            break;
-        }
-        let channel = &channels[&owner].record;
-        order::sort_newest_first(channel, &mut entries, |e| &e.record, &facts.dates);
-        found.extend(entries.into_iter().map(|entry| (by, entry)));
-    }
-    if scope.sort != SearchSort::Relevance {
-        found = interleave(scope, by_owner, &channels, &facts);
-    }
+    let mut found = interleave(scope, matches, &channels, &facts);
     found.truncate(scope.limit());
     let lines = (found.iter())
-        .filter(|(by, _)| *by == MatchedBy::SongLine)
-        .filter_map(|(_, entry)| {
+        .filter(|entry| by_line.contains(&entry.record.id()))
+        .filter_map(|entry| {
             let id = entry.record.id();
             let line = song_lines.remove(&id)?.into_iter().next()?;
             Some((id, SungLine::new(entry, line)))
         })
         .collect();
     let found = (found.into_iter())
-        .map(|(_, entry)| library_item(entry, &channels[&entry.owner].record, &facts))
+        .map(|entry| library_item(entry, &channels[&entry.owner].record, &facts))
         .collect();
     let found_posts = posts::search_posts(
         scope,
@@ -413,25 +365,25 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     })
 }
 
-/// Every channel's matches by date as `scope` sorts. Each channel keeps its own order, which its
+/// The matches of every channel by date as `scope` sorts. Each channel keeps its own order, which its
 /// listings settle where dates do not, and only channels interleave by time.
 fn interleave<'a>(
     scope: &SearchScope,
-    by_owner: BTreeMap<ChannelId, Vec<(MatchedBy, &'a ItemEntry)>>,
+    matches: BTreeMap<ChannelId, Vec<&'a ItemEntry>>,
     channels: &BTreeMap<ChannelId, ChannelEntry>,
     facts: &ItemFacts,
-) -> Vec<(MatchedBy, &'a ItemEntry)> {
+) -> Vec<&'a ItemEntry> {
     let mut keyed = Vec::new();
-    for (owner, mut entries) in by_owner {
+    for (owner, mut entries) in matches {
         let channel = &channels[&owner].record;
-        order::sort_newest_first(channel, &mut entries, |(_, e)| &e.record, &facts.dates);
+        order::sort_newest_first(channel, &mut entries, |e| &e.record, &facts.dates);
         // A vague or missing date is no older than what the channel lists below it.
         let mut below = None;
         for (place, found) in entries.into_iter().enumerate().rev() {
-            below = below.max(facts.at(&found.1.record));
+            below = below.max(facts.at(&found.record));
             let place = match scope.sort {
                 SearchSort::Oldest => (Reverse(place), 0),
-                SearchSort::Relevance | SearchSort::Newest => (Reverse(0), place),
+                SearchSort::Newest => (Reverse(0), place),
             };
             keyed.push(((scope.by_date(below), owner, place), found));
         }
