@@ -203,8 +203,11 @@ fn a_copy_of_another_picked_file_is_not_imported() {
     let folder = fixture.sources();
     let original = fixture.clip(&folder.join("home video.mp4"), 300);
     fs::copy(&original, folder.join("home video (1).mp4")).unwrap();
-    // The same length, so the same size, with another sound.
-    fixture.clip(&folder.join("other video.mp4"), 400);
+    // The same size with another sound.
+    let mut other = fs::read(&original).unwrap();
+    let middle = other.len() / 2;
+    other[middle] ^= 0xff;
+    fs::write(folder.join("other video.mp4"), other).unwrap();
 
     let plan = fixture.plan(&[&folder]);
     let first = entry(&plan, "home video.mp4");
@@ -229,6 +232,30 @@ fn a_copy_of_another_picked_file_is_not_imported() {
     assert_eq!(batch.jobs().count(), 2);
     fixture.run(&batch);
     assert_eq!(fixture.item_count(), 2);
+}
+
+#[test]
+fn a_file_is_a_duplicate_only_of_an_entry_that_is_imported() {
+    let fixture = Fixture::new();
+    let folder = fixture.sources();
+    let plain = fixture.clip(&folder.join("plain.mp4"), 300);
+    fs::copy(&plain, folder.join("Copy [abcdefghijk].mp4")).unwrap();
+    fixture.clip(&folder.join("Other [abcdefghijk].mp4"), 400);
+
+    // Whichever order the files are inspected in.
+    for _ in 0..8 {
+        let plan = fixture.plan(&[&folder]);
+        for entry in plan.entries() {
+            if let Verdict::DuplicateInBatch { first } = entry.verdict {
+                let first = plan.entries().find(|other| other.id == first).unwrap();
+                assert!(first.verdict.imports(), "{entry:?} after {first:?}");
+            }
+        }
+        assert!(
+            plan.entries()
+                .any(|entry| entry.youtube_id.is_some() && entry.verdict.imports())
+        );
+    }
 }
 
 #[test]

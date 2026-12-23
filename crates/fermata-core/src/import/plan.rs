@@ -451,20 +451,23 @@ impl Decisions {
             (None, None, _) => Verdict::Ready,
         };
         if verdict.imports() {
-            let first =
-                (video.as_ref()).map(|video| *self.first.entry(video.clone()).or_insert(id));
-            // Two files of one video can both be missing.
-            let first = match refill {
-                Some(known) => Some(*self.refills.entry(known.version).or_insert(id)),
-                None => first,
-            };
-            let twins = self.sizes.entry(candidate.size).or_default();
-            let same = |twin: &&Twin| sha256.is_some() && twin.sha256 == sha256;
-            let twin = twins.iter().find(same).map(|twin| twin.id);
-            if let Some(first) = first.filter(|first| *first != id).or(twin) {
+            let twin = (self.sizes.get(&candidate.size).into_iter().flatten())
+                .find(|twin| sha256.is_some() && twin.sha256 == sha256)
+                .map(|twin| twin.id);
+            // A copy of an earlier entry is not the first of its video.
+            let first = twin.or_else(|| {
+                let first =
+                    (video.as_ref()).map(|video| *self.first.entry(video.clone()).or_insert(id));
+                // Two files of one video can both be missing.
+                match refill {
+                    Some(known) => Some(*self.refills.entry(known.version).or_insert(id)),
+                    None => first,
+                }
+            });
+            if let Some(first) = first.filter(|first| *first != id) {
                 verdict = Verdict::DuplicateInBatch { first };
             } else {
-                twins.push(Twin {
+                self.sizes.entry(candidate.size).or_default().push(Twin {
                     id,
                     media: candidate.media.clone(),
                     sha256,
