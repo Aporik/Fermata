@@ -145,62 +145,70 @@ export function DownloadDialog(props: {
                         </Show>
                         <ol class={styles.rows}>
                           <For each={current().rules} keyed={(rule) => rule.id}>
-                            {(rule, index) => (
-                              <li class={styles.row}>
-                                <Show when={current().rules.length > 1}>
-                                  <span class={styles.order}>{index() + 1}</span>
-                                </Show>
-                                <span class={styles.summary}>
-                                  {describeCondition(rule().condition)}
-                                </span>
-                                <span
-                                  class={styles.action}
-                                  data-skip={rule().action.kind === "skip" ? "" : undefined}
-                                >
-                                  {actionLabel(rule().action, rule().condition)}
-                                </span>
-                                <Menu
-                                  align="end"
-                                  trigger={(button) => (
-                                    <IconButton {...button} icon="moreVertical" label="규칙 메뉴" />
-                                  )}
-                                >
-                                  <MenuItem
-                                    icon="edit"
-                                    onSelect={() =>
-                                      setEditing({
-                                        rule: { index: index(), rule: rule() },
-                                        condition: rule().condition,
-                                      })
-                                    }
+                            {(rule, index) => {
+                              const edit = () =>
+                                setEditing({
+                                  rule: { index: index(), rule: rule() },
+                                  condition: rule().condition,
+                                });
+                              return (
+                                <li class={styles.row} data-press="">
+                                  <Show when={current().rules.length > 1}>
+                                    <span class={styles.order}>{index() + 1}</span>
+                                  </Show>
+                                  <button
+                                    type="button"
+                                    class={[styles.summary, styles.edit]}
+                                    aria-label={`${describeCondition(rule().condition)} 편집`}
+                                    onClick={edit}
                                   >
-                                    편집
-                                  </MenuItem>
-                                  <MenuItem
-                                    icon="arrowUp"
-                                    disabled={index() === 0}
-                                    onSelect={() => move(current(), index(), -1)}
+                                    {describeCondition(rule().condition)}
+                                  </button>
+                                  <span
+                                    class={styles.action}
+                                    data-skip={rule().action.kind === "skip" ? "" : undefined}
                                   >
-                                    위로
-                                  </MenuItem>
-                                  <MenuItem
-                                    icon="arrowDown"
-                                    disabled={index() === current().rules.length - 1}
-                                    onSelect={() => move(current(), index(), 1)}
+                                    {actionLabel(rule().action, rule().condition)}
+                                  </span>
+                                  <Menu
+                                    align="end"
+                                    trigger={(button) => (
+                                      <IconButton
+                                        {...button}
+                                        icon="moreVertical"
+                                        label="규칙 메뉴"
+                                      />
+                                    )}
                                   >
-                                    아래로
-                                  </MenuItem>
-                                  <MenuSeparator />
-                                  <MenuItem
-                                    icon="trash"
-                                    danger
-                                    onSelect={() => remove(current(), index())}
-                                  >
-                                    삭제
-                                  </MenuItem>
-                                </Menu>
-                              </li>
-                            )}
+                                    <MenuItem icon="edit" onSelect={edit}>
+                                      편집
+                                    </MenuItem>
+                                    <MenuItem
+                                      icon="arrowUp"
+                                      disabled={index() === 0}
+                                      onSelect={() => move(current(), index(), -1)}
+                                    >
+                                      위로
+                                    </MenuItem>
+                                    <MenuItem
+                                      icon="arrowDown"
+                                      disabled={index() === current().rules.length - 1}
+                                      onSelect={() => move(current(), index(), 1)}
+                                    >
+                                      아래로
+                                    </MenuItem>
+                                    <MenuSeparator />
+                                    <MenuItem
+                                      icon="trash"
+                                      danger
+                                      onSelect={() => remove(current(), index())}
+                                    >
+                                      삭제
+                                    </MenuItem>
+                                  </Menu>
+                                </li>
+                              );
+                            }}
                           </For>
                         </ol>
                       </section>

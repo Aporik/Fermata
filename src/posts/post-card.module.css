@@ -54,6 +54,7 @@
 }
 
 .text {
+  max-width: 60em;
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

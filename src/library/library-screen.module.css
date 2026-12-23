@@ -59,7 +59,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
-  max-width: 800px;
   margin-top: var(--space-16);
 
   > li {
@@ -130,6 +129,7 @@
 }
 
 .postText {
+  max-width: 60em;
   margin-top: var(--space-6);
   font-size: var(--text-sm);
   line-height: 1.65;
@@ -226,6 +226,7 @@
 }
 
 .repostText {
+  max-width: 60em;
   margin-top: var(--space-4);
   font-size: var(--text-control);
   line-height: 1.55;

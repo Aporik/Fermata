@@ -33,7 +33,7 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 - A control sits next to what it changes, and a whole row is its click target.
 - The gap between two groups is larger than any gap inside them.
 - Controls side by side have one height, and what is stacked shares one left edge.
-- Text uses the width there is before it wraps or is cut. Give it no maximum width of its own.
+- Text uses the width there is before it wraps or is cut. Give it no maximum width of its own, except the body of a post, whose lines stop at `60em`.
 - Hover, selection and loading take no other space, so nothing shifts.
 - Check a screen at the smallest window `src-tauri/tauri.conf.json` allows and at 1280 by 800. The first item of its main content shows whole without scrolling.
 

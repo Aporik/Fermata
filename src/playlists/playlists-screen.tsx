@@ -69,13 +69,6 @@ export function PlaylistCard(props: { playlist: LibraryPlaylist; library: Librar
     const item = props.playlist.coverItem;
     return item ? props.library.thumbnailUrl(item) : undefined;
   };
-  const notes = () => {
-    const parts: string[] = [];
-    if (props.playlist.unavailableCount > 0)
-      parts.push(`볼 수 없음 ${props.playlist.unavailableCount}개`);
-    if (props.playlist.removedCount > 0) parts.push(`빠짐 ${props.playlist.removedCount}개`);
-    return parts.join(" · ");
-  };
   return (
     <VideoCard
       title={props.playlist.name}
@@ -87,7 +80,6 @@ export function PlaylistCard(props: { playlist: LibraryPlaylist; library: Librar
           <span>영상 {props.playlist.entryCount}개</span>
         </>
       }
-      detail={notes() ? <span>{notes()}</span> : undefined}
       stack
     />
   );
