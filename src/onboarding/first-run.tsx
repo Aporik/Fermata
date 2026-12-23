@@ -306,16 +306,18 @@ function Choice(props: {
 const hiding: ReadonlySet<ConflictKind> = new Set(["channel", "item"]);
 
 const conflictLabels: Record<ConflictKind, string> = {
-  channel: "같은 채널 ID",
-  item: "같은 항목 ID",
-  channelSource: "같은 YouTube 채널",
-  itemSource: "같은 YouTube 영상",
+  channel: "채널 ID",
+  item: "항목 ID",
+  channelSource: "YouTube 채널",
+  itemSource: "YouTube 영상",
 };
 
 function Conflict(props: { conflict: IdentityConflict }) {
   return (
     <li class={styles.row}>
-      <p>{conflictLabels[props.conflict.kind]}</p>
+      <p>
+        {conflictLabels[props.conflict.kind]} <code>{props.conflict.id}</code>
+      </p>
       <ul>
         <For each={props.conflict.folders}>{(folder) => <li>{folder}</li>}</For>
       </ul>
