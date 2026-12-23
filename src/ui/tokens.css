@@ -86,6 +86,8 @@
   --media-shade: rgb(0 0 0 / 55%);
   --media-plate: rgb(0 0 0 / 70%);
   --media-caption: rgb(0 0 0 / 80%);
+  /* The window behind a picture on its own. */
+  --media-scrim: rgb(0 0 0 / 82%);
   /* Chat saved without its colors. */
   --chat-paid: light-dark(oklch(0.93 0.05 80), oklch(0.36 0.05 70));
   --chat-member: #0a8043;

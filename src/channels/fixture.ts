@@ -343,7 +343,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
         browse: async () => {},
       },
     },
-    posts: postsFixture(artwork),
+    posts: postsFixture(),
   };
   return {
     channels: source,

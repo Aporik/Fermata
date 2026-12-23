@@ -13,6 +13,7 @@ import { Empty } from "../ui/components/empty";
 import { Field, SearchField } from "../ui/components/field";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Icon, icons, type IconName } from "../ui/components/icon";
+import { ImageViewer } from "../ui/components/image-viewer";
 import { Kbd } from "../ui/components/kbd";
 import { LineTabs } from "../ui/components/line-tabs";
 import {
@@ -68,6 +69,16 @@ const tabs = [
   { value: "songs", label: "세트리스트" },
   { value: "memo", label: "메모" },
 ];
+
+/** The last one fails to load. */
+const pictures = [
+  { width: 1920, height: 1080, alt: "가로 사진" },
+  { width: 900, height: 5400, alt: "아주 긴 사진" },
+  { width: 6000, height: 700, alt: "아주 넓은 사진" },
+  { width: 240, height: 240, alt: "작은 사진" },
+  { width: 1200, height: 1600, alt: "세로 사진" },
+].map((picture, index) => ({ ...picture, src: artwork(index + 6, picture) }));
+const broken = { src: "/no-such-picture.png", alt: "없는 사진" };
 
 export function Gallery() {
   const [sort, setSort] = createSignal("newest");
@@ -502,6 +513,10 @@ export function Gallery() {
         </Row>
       </Group>
 
+      <Group title="이미지 뷰어">
+        <PictureRow />
+      </Group>
+
       <Group title="빈 상태">
         <Empty
           icon="playlist"
@@ -523,6 +538,43 @@ export function Gallery() {
       <ConfirmDialog />
       <ToastHost />
     </main>
+  );
+}
+
+function PictureRow() {
+  const [open, setOpen] = createSignal(false);
+  const [index, setIndex] = createSignal(0);
+  const images = [...pictures, broken];
+  const buttons: HTMLButtonElement[] = [];
+  return (
+    <Row>
+      <For each={images}>
+        {(image, at) => (
+          <button
+            ref={(button) => (buttons[at()] = button)}
+            type="button"
+            class={styles.picture}
+            aria-label={`${image.alt} 크게 보기`}
+            onClick={() => {
+              setIndex(at());
+              setOpen(true);
+            }}
+          >
+            <img src={image.src} alt="" draggable="false" />
+          </button>
+        )}
+      </For>
+      <ImageViewer
+        open={open()}
+        onOpenChange={setOpen}
+        images={images}
+        index={index()}
+        onIndexChange={setIndex}
+        origin={(at) => buttons[at]}
+        details={images[index()].alt}
+        actions={<IconButton icon="copy" label="복사" variant="glass" size="lg" />}
+      />
+    </Row>
   );
 }
 

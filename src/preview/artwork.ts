@@ -1,9 +1,12 @@
-/** A made-up picture for fixtures. The same seed gives the same picture. */
-export function artwork(seed: number) {
+/** A made-up picture for fixtures. The same seed gives the same picture, cut to `size`. */
+export function artwork(seed: number, size?: { width: number; height: number }) {
   const hue = (seed * 67) % 360;
   const x = 60 + ((seed * 97) % 200);
   const radius = 30 + ((seed * 31) % 40);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  const own = size
+    ? `width="${size.width}" height="${size.height}" preserveAspectRatio="xMidYMid slice"`
+    : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" ${own} viewBox="0 0 320 180">
     <defs><linearGradient id="sky" x2="0" y2="1">
       <stop stop-color="oklch(0.42 0.07 ${hue})"/>
       <stop offset="1" stop-color="oklch(0.74 0.08 ${(hue + 50) % 360})"/>

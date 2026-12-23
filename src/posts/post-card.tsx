@@ -1,5 +1,15 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, flush, For, Match, Repeat, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  Match,
+  Repeat,
+  Show,
+  Switch,
+} from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
@@ -9,6 +19,7 @@ import { playHref } from "../player/playlist/playlist";
 import { AvatarPlace } from "../ui/components/avatar";
 import { Button, IconButton } from "../ui/components/button";
 import { Icon } from "../ui/components/icon";
+import { ImageViewer } from "../ui/components/image-viewer";
 import { Menu, MenuGroup, MenuItem, MenuRadio } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
@@ -172,74 +183,152 @@ function Attachments(props: { attachments: AttachmentDto[]; files: Files }) {
  */
 function Pictures(props: { images: Image[]; files: Files }) {
   const [chosen, setChosen] = createSignal(0);
+  const [open, setOpen] = createSignal(false);
   let group: HTMLDivElement | undefined;
+  const buttons: (HTMLButtonElement | undefined)[] = [];
   const last = () => props.images.length - 1;
   /** An earlier revision may hold fewer. */
   const at = () => Math.min(chosen(), last());
   function go(to: number) {
     if (to < 0 || to > last()) return;
+    const onPicture = document.activeElement === buttons[at()];
     setChosen(to);
     flush();
     // Each picture has arrows of its own, so the pressed one is gone.
-    if (document.activeElement === document.body) group?.focus({ preventScroll: true });
+    if (onPicture) {
+      // A picture that failed to load took its button with it.
+      const next = buttons[to]?.isConnected ? buttons[to] : group;
+      next?.focus({ preventScroll: true });
+    } else if (document.activeElement === document.body) group?.focus({ preventScroll: true });
   }
+  const picture = (image: () => Image, index: number) => (
+    <PostImage
+      ref={(button) => (buttons[index] = button)}
+      file={image().file}
+      files={props.files}
+      onOpen={() => setOpen(true)}
+    />
+  );
   return (
-    <Show
-      when={last() > 0}
-      fallback={
-        <div class={styles.pictures}>
-          <PostImage file={props.images[0]?.file ?? null} files={props.files} />
-        </div>
-      }
-    >
-      <div
-        ref={(element) => (group = element)}
-        class={styles.pictures}
-        role="group"
-        aria-roledescription="carousel"
-        aria-label={`이미지 ${at() + 1} / ${last() + 1}`}
-        tabindex="0"
-        onKeyDown={(event) => {
-          const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-          if (!step) return;
-          event.preventDefault();
-          go(at() + step);
-        }}
+    <>
+      <Show
+        when={last() > 0}
+        fallback={
+          <div class={styles.pictures}>
+            <Show when={props.images[0]}>{(image) => picture(image, 0)}</Show>
+          </div>
+        }
       >
-        <For each={props.images} keyed={false}>
-          {(image, index) => (
-            <div class={styles.picture} data-hidden={index === at() ? undefined : ""}>
-              <PostImage file={image().file} files={props.files} />
-              <Show when={index === at()}>
-                <span class={styles.position} aria-hidden="true">
-                  {index + 1}/{last() + 1}
-                </span>
-                <Show when={index > 0}>
-                  <span class={styles.previous}>
-                    <IconButton
-                      icon="chevronLeft"
-                      label="이전 이미지"
-                      variant="glass"
-                      onClick={() => go(index - 1)}
-                    />
+        <div
+          ref={(element) => (group = element)}
+          class={styles.pictures}
+          role="group"
+          aria-roledescription="carousel"
+          aria-label={`이미지 ${at() + 1} / ${last() + 1}`}
+          tabindex="-1"
+          onKeyDown={(event) => {
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+            if (!step) return;
+            event.preventDefault();
+            go(at() + step);
+          }}
+        >
+          <For each={props.images} keyed={false}>
+            {(image, index) => (
+              <div class={styles.picture} data-hidden={index === at() ? undefined : ""}>
+                {picture(image, index)}
+                <Show when={index === at()}>
+                  <span class={styles.position} aria-hidden="true">
+                    {index + 1}/{last() + 1}
                   </span>
+                  <Show when={index > 0}>
+                    <span class={styles.previous}>
+                      <IconButton
+                        icon="chevronLeft"
+                        label="이전 이미지"
+                        variant="glass"
+                        onClick={() => go(index - 1)}
+                      />
+                    </span>
+                  </Show>
+                  <Show when={index < last()}>
+                    <span class={styles.next}>
+                      <IconButton
+                        icon="chevronRight"
+                        label="다음 이미지"
+                        variant="glass"
+                        onClick={() => go(index + 1)}
+                      />
+                    </span>
+                  </Show>
                 </Show>
-                <Show when={index < last()}>
-                  <span class={styles.next}>
-                    <IconButton
-                      icon="chevronRight"
-                      label="다음 이미지"
-                      variant="glass"
-                      onClick={() => go(index + 1)}
-                    />
-                  </span>
-                </Show>
-              </Show>
-            </div>
-          )}
-        </For>
-      </div>
-    </Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+      <PostViewer
+        open={open()}
+        onOpenChange={setOpen}
+        pictures={props.images}
+        at={at()}
+        onMove={setChosen}
+        origin={(index) => buttons[index]}
+        files={props.files}
+      />
+    </>
+  );
+}
+
+/** Shows the pictures of one place large, by their places there. It passes over those not saved. */
+function PostViewer(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  pictures: { file: string | null; text?: string }[];
+  at: number;
+  onMove: (at: number) => void;
+  origin: (at: number) => HTMLElement | undefined;
+  files: Files;
+}) {
+  const saved = createMemo(() =>
+    props.pictures.flatMap(({ file, text }, at) =>
+      file && !props.files.missing(file) ? [{ at, file, text }] : [],
+    ),
+  );
+  const images = createMemo(() =>
+    saved().map(({ file, text }) => ({ src: props.files.url(file), alt: text || "게시글 이미지" })),
+  );
+  const index = () =>
+    Math.max(
+      0,
+      saved().findIndex(({ at }) => at === props.at),
+    );
+  // The files may go while the viewer shows them.
+  createEffect(
+    () => saved().length === 0,
+    (empty) => {
+      if (empty) props.onOpenChange(false);
+    },
+  );
+  return (
+    <ImageViewer
+      open={props.open}
+      onOpenChange={props.onOpenChange}
+      images={images()}
+      index={index()}
+      onIndexChange={(to) => props.onMove(saved()[to].at)}
+      origin={(to) => props.origin(saved()[to]?.at)}
+      details={saved()[index()]?.text}
+      actions={
+        <IconButton
+          icon="external"
+          label="기본 앱으로 열기"
+          variant="glass"
+          size="lg"
+          onClick={() => props.files.openImage(saved()[index()].file)}
+        />
+      }
+    />
   );
 }
 
@@ -247,30 +336,7 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
   return (
     <Switch>
       <Match when={props.attachment.kind === "poll" && props.attachment}>
-        {(poll) => (
-          <div class={styles.attachment}>
-            <ul class={styles.poll}>
-              <For each={poll().choices} keyed={false}>
-                {(choice) => (
-                  <li style={{ "--part": share(choice().percentage) }}>
-                    <Show when={poll().images}>
-                      <span class={styles.choiceImage}>
-                        <PostImage file={choice().image} files={props.files} />
-                      </span>
-                    </Show>
-                    <span class={styles.choice}>{choice().text}</span>
-                    <Show when={choice().percentage}>
-                      {(percentage) => <span class={styles.share}>{percentage()}</span>}
-                    </Show>
-                  </li>
-                )}
-              </For>
-            </ul>
-            <Show when={poll().total}>
-              {(total) => <p class={styles.total}>{formatVotes(total())}</p>}
-            </Show>
-          </div>
-        )}
+        {(poll) => <Poll poll={poll()} files={props.files} />}
       </Match>
       <Match when={props.attachment.kind === "video" && props.attachment}>
         {(video) => (
@@ -320,13 +386,70 @@ function Attachment(props: { attachment: AttachmentDto; files: Files }) {
   );
 }
 
+function Poll(props: { poll: Extract<AttachmentDto, { kind: "poll" }>; files: Files }) {
+  const [open, setOpen] = createSignal(false);
+  const [chosen, setChosen] = createSignal(0);
+  const buttons: (HTMLButtonElement | undefined)[] = [];
+  return (
+    <div class={styles.attachment}>
+      <ul class={styles.poll}>
+        <For each={props.poll.choices} keyed={false}>
+          {(choice, index) => (
+            <li style={{ "--part": share(choice().percentage) }}>
+              <Show when={props.poll.images}>
+                <span class={styles.choiceImage}>
+                  <PostImage
+                    ref={(button) => (buttons[index] = button)}
+                    file={choice().image}
+                    text={choice().text}
+                    files={props.files}
+                    onOpen={() => {
+                      setChosen(index);
+                      setOpen(true);
+                    }}
+                  />
+                </span>
+              </Show>
+              <span class={styles.choice}>{choice().text}</span>
+              <Show when={choice().percentage}>
+                {(percentage) => <span class={styles.share}>{percentage()}</span>}
+              </Show>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={props.poll.total}>
+        {(total) => <p class={styles.total}>{formatVotes(total())}</p>}
+      </Show>
+      <Show when={props.poll.images}>
+        <PostViewer
+          open={open()}
+          onOpenChange={setOpen}
+          pictures={props.poll.choices.map(({ image, text }) => ({ file: image, text }))}
+          at={chosen()}
+          onMove={setChosen}
+          origin={(index) => buttons[index]}
+          files={props.files}
+        />
+      </Show>
+    </div>
+  );
+}
+
 /** A share as served, such as `22%`, for the bar behind a poll choice. */
 function share(percentage: string | null) {
   const value = Number.parseFloat(percentage ?? "");
   return Number.isFinite(value) ? `${Math.min(Math.max(value, 0), 100)}%` : "0%";
 }
 
-function PostImage(props: { file: string | null; files: Files }) {
+function PostImage(props: {
+  ref: (button: HTMLButtonElement) => void;
+  file: string | null;
+  /** What the picture stands for, where it has words of its own. */
+  text?: string;
+  files: Files;
+  onOpen: () => void;
+}) {
   const [failed, setFailed] = createSignal(false);
   const state = () => {
     if (!props.file) return "pending";
@@ -352,15 +475,22 @@ function PostImage(props: { file: string | null; files: Files }) {
       }
     >
       {(file) => (
-        <img
-          class={styles.image}
-          src={props.files.url(file())}
-          alt=""
-          loading="lazy"
-          draggable="false"
-          onDblClick={() => props.files.openImage(file())}
-          onError={() => setFailed(true)}
-        />
+        <button
+          ref={props.ref}
+          type="button"
+          class={styles.open}
+          aria-label={`${props.text || "이미지"} 크게 보기`}
+          onClick={() => props.onOpen()}
+        >
+          <img
+            class={styles.image}
+            src={props.files.url(file())}
+            alt=""
+            loading="lazy"
+            draggable="false"
+            onError={() => setFailed(true)}
+          />
+        </button>
       )}
     </Show>
   );

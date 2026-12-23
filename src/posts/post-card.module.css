@@ -147,6 +147,13 @@
   left: 100%;
 }
 
+.open {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+  cursor: zoom-in;
+}
+
 .image {
   display: block;
   max-width: 100%;
@@ -194,7 +201,7 @@
   flex: none;
   width: 56px;
 
-  > * {
+  & :is(.open, .image, .placeholder) {
     width: 100%;
     min-height: 0;
     aspect-ratio: 1;
