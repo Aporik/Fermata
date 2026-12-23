@@ -7,13 +7,9 @@
   --surface-enter: 0px;
   --surface-fade: 0s;
 
-  /* A submenu also goes at once, unless the whole menu goes with it. */
+  /* A submenu also goes at once, so it never lies over the next one. */
   & .menu {
     --surface-leave: 0s;
-  }
-
-  &[data-ending-style] .menu {
-    --surface-leave: var(--dur-fast);
   }
 }
 

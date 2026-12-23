@@ -23,7 +23,8 @@
   border-radius: var(--radius-menu);
   translate: var(--toast-swipe-x, 0)
     calc(var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px);
-  /* It appears in its place. The ones above it make room without passing theirs. */
+  /* It only fades in, in its place. The ones above it make room without passing theirs. */
+  --surface-enter: 0px;
   --surface-slide: var(--spring-snap);
 
   &[data-swiping] {

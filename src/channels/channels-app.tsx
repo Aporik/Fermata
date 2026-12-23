@@ -310,15 +310,18 @@ export function ChannelsApp(props: {
     }
     let shown = pageOf(route());
     function navigate() {
-      const next = routeFromHash(location.hash, props.initialChannel);
-      const page = pageOf(next);
-      const fade = page !== shown;
+      const asked = routeFromHash(location.hash, props.initialChannel);
+      const page = pageOf(asked);
+      // A playlist that moves on by itself has already changed the page.
+      const fade = page !== shown && !(asked.kind === "play" && asked.item === watching()?.item);
       shown = page;
       if (fade) {
-        setHeading(next);
+        setHeading(asked);
         flush();
       }
       changePage(() => {
+        // A fade applies later, and the address may have moved on by then.
+        const next = routeFromHash(location.hash, props.initialChannel);
         // A playlist that moves on by itself has already changed what plays.
         if (next.kind !== "play" || next.item !== watching()?.item) settings.close();
         arriveAt(next);
