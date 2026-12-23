@@ -127,6 +127,9 @@
   &:focus-visible {
     outline: none;
     background: var(--hover);
+  }
+
+  :where([data-keyboard]) &:focus-visible {
     box-shadow: inset 0 0 0 1.5px var(--fg-3);
   }
 }
@@ -163,7 +166,7 @@
     outline: none;
   }
 
-  &:has(> input:focus-visible) {
+  :where([data-keyboard]) &:has(> input:focus-visible) {
     box-shadow:
       var(--shadow-tabs),
       inset 0 0 0 1.5px var(--fg-3);

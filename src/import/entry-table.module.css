@@ -149,7 +149,7 @@
   font-size: var(--text-control);
   width: clamp(210px, 22vw, 296px);
 }
-.search:focus-within {
+:where([data-keyboard]) .search:focus-within {
   border-color: var(--fg-3);
 }
 .search input {
