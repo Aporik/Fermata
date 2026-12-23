@@ -46,10 +46,10 @@
   margin-top: var(--space-8);
 }
 
-/* Takes the width that the other facts leave and wraps in it, so the channel stays whole. */
+/* Wraps in the width that the other facts leave. A long channel is cut before two times stand apart. */
 .list .times {
   flex: 1 1 0;
-  min-width: min-content;
+  min-width: 100px;
   margin-block: -2px;
   white-space: normal;
 }
@@ -57,6 +57,7 @@
 .time {
   margin: var(--space-2) var(--space-4) var(--space-2) 0;
   padding: 0 var(--space-6);
+  white-space: nowrap;
   border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);

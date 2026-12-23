@@ -64,11 +64,13 @@ export function RecordArea<T, S extends string>(props: {
                 onInput={(query) => narrow({ query })}
               />
             </div>
-            <ChoiceMenu
-              value={props.sort}
-              options={props.sorts}
-              onChange={(sort) => keepBar(() => props.onSort(sort))}
-            />
+            <div class={styles.sort}>
+              <ChoiceMenu
+                value={props.sort}
+                options={props.sorts}
+                onChange={(sort) => keepBar(() => props.onSort(sort))}
+              />
+            </div>
             <Show when={props.narrow.channels.length > 1}>
               <div class={styles.channel}>
                 <ChoiceMenu
