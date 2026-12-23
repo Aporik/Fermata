@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fermata_core::archive::{Channel, Item, ItemId, PlaylistId, SourceId};
+use fermata_core::archive::{AttachmentKind, Channel, Item, ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
     PlaylistDetail, SearchScope, TranscriptResults,
 };
+use serde::Serialize;
+use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock};
@@ -74,6 +76,32 @@ pub async fn item_collaborators(
     blocking(opened, move |library| {
         let (folder, record, owner) = item_record(&library, item)?;
         library::collaborators(&folder, &record, &owner).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// What an item already has, so its menu says which of its actions would run again.
+#[derive(Serialize, Type)]
+pub struct ItemResults {
+    /// A chat file, from a recording, a save or an import.
+    chat: bool,
+    /// A transcript from a successful run.
+    transcript: bool,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn item_results(item: ItemId, opened: State<'_, Opened>) -> Result<ItemResults, String> {
+    blocking(opened, move |library| {
+        let archive = lock(&library.archive);
+        let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
+        Ok(ItemResults {
+            chat: (entry.record.attachments().iter())
+                .any(|attachment| attachment.kind == AttachmentKind::LiveChat),
+            transcript: lock(&library.workspace)
+                .has_generated_transcript(item)
+                .map_err(|error| error.to_string())?,
+        })
     })
     .await
 }

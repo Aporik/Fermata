@@ -166,7 +166,7 @@ function ResultsSkeleton(props: { tab: SearchTab; onChange: (change: Partial<Sea
       <Show when={props.tab !== "playlists"}>
         <ControlBarSkeleton>
           <ButtonPlace icon="chevronDown" size="lg">
-            관련도순
+            최신순
           </ButtonPlace>
           <Show when={props.tab === "items"}>
             <ButtonPlace icon="filter" size="lg" />
@@ -359,7 +359,6 @@ function SearchResults(props: {
                 search={props.search}
                 channels={props.channels}
                 found={props.songs.channels}
-                dated
                 end={
                   <Show when={props.songs.lines.length > 0}>
                     <Button variant="float" size="lg" icon="play" onClick={() => play()}>
@@ -398,7 +397,6 @@ function SearchResults(props: {
                 search={props.search}
                 channels={props.channels}
                 found={props.transcripts.channels}
-                dated
               />
             </Show>
           )}
@@ -800,6 +798,7 @@ function SongRow(props: {
           <MenuItem icon="music" onSelect={props.onListen}>
             노래 모드로 재생
           </MenuItem>
+          <SongPageItems songs={props.hit.songs} />
           <MenuItem
             icon="copy"
             onSelect={() => {
@@ -809,7 +808,6 @@ function SongRow(props: {
           >
             곡명 복사
           </MenuItem>
-          <SongPageItems songs={props.hit.songs} />
         </>
       )}
     >

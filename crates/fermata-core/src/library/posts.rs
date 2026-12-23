@@ -113,8 +113,7 @@ pub(super) fn search_posts(
             youtube_items,
         ));
         let exact_id = !scope.id().is_empty() && post_has_id(entry, scope.id());
-        let by_content = exact_id || words.iter().all(|word| content.contains(word));
-        if !by_content
+        if !exact_id
             && !words
                 .iter()
                 .all(|word| content.contains(word) || folded_channel.contains(word))
@@ -123,20 +122,18 @@ pub(super) fn search_posts(
         }
         found_channels.insert(entry.owner);
         if scope.holds(entry.owner) {
-            matched.push((!by_content, entry, channel.record.name.as_str()));
+            matched.push((entry, channel.record.name.as_str()));
         }
     }
     let count = u32::try_from(matched.len()).unwrap_or(u32::MAX);
-    match scope.sort {
-        // Stable grouping preserves the Workspace chronology within each match class.
-        SearchSort::Relevance => matched.sort_by_key(|(beyond_content, _, _)| *beyond_content),
-        SearchSort::Newest => {}
-        SearchSort::Oldest => matched.reverse(),
+    // The Workspace lists them newest first.
+    if scope.sort == SearchSort::Oldest {
+        matched.reverse();
     }
     let posts = matched
         .into_iter()
         .take(scope.limit())
-        .map(|(_, entry, channel_name)| {
+        .map(|(entry, channel_name)| {
             library_post(entry, channel_name, youtube_channels, youtube_items)
         })
         .collect();

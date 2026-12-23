@@ -9,7 +9,7 @@ import {
   useContext,
 } from "solid-js";
 import { toast } from "@ui-sdk/solid/toast";
-import type { ItemId, VersionId } from "../desktop/bindings";
+import type { ItemId, SingingInput, VersionId } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button, ButtonPlace } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
@@ -17,6 +17,7 @@ import { MenuItem } from "../ui/components/menu";
 import { Select, SelectPlace } from "../ui/components/select";
 import skeleton from "../ui/components/skeleton.module.css";
 import { formatClock } from "../ui/format";
+import { AgainLabel } from "./again-label";
 import type { DownloadsSource } from "./source";
 import styles from "./singing.module.css";
 
@@ -27,7 +28,17 @@ export interface Request {
 }
 export const Singing = createContext<(request: Request) => void>();
 
-export function SingingMenuItem(props: Request) {
+/** What a request for `version` analyzes, else the representative. */
+export function singingInput(inputs: SingingInput[], version: Request["version"]) {
+  return (
+    inputs.find((input) => input.version === version) ??
+    inputs.find((input) => input.primary) ??
+    inputs.at(0)
+  );
+}
+
+/** `analyzed` once what it opens on has a result. */
+export function SingingMenuItem(props: Request & { analyzed: boolean | undefined }) {
   const open = useContext(Singing);
   return (
     <Show when={open}>
@@ -35,7 +46,7 @@ export function SingingMenuItem(props: Request) {
         icon="music"
         onSelect={() => open?.({ item: props.item, title: props.title, version: props.version })}
       >
-        노래 구간 분석
+        <AgainLabel done={props.analyzed} first="노래 구간 분석" again="노래 구간 다시 분석" />
       </MenuItem>
     </Show>
   );
@@ -47,16 +58,9 @@ export function SingingDialog(props: {
   close: () => void;
 }) {
   const inputs = createMemo(() => props.source.singingInputs(props.request.item));
-  const [choice, setChoice] = createSignal<string>();
-  const chosen = createMemo(
-    () =>
-      inputs().find(
-        (t) =>
-          (t.version ?? "remote") ===
-          (choice() ?? (props.request.version === null ? "remote" : props.request.version)),
-      ) ??
-      inputs().find((t) => t.primary) ??
-      inputs()[0],
+  const [choice, setChoice] = createSignal<VersionId | null>();
+  const chosen = createMemo(() =>
+    singingInput(inputs(), choice() === undefined ? props.request.version : choice()),
   );
   const options = createMemo(() =>
     inputs().map((t, i) => ({
@@ -106,7 +110,7 @@ export function SingingDialog(props: {
                     label="분석 대상"
                     options={options()}
                     value={input().version ?? "remote"}
-                    onChange={setChoice}
+                    onChange={(value) => setChoice(value === "remote" ? null : value)}
                   />
                   <Show when={input().result}>
                     {(result) => (

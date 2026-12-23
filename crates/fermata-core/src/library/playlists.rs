@@ -197,9 +197,7 @@ pub(super) fn search_playlists(
             .or(record.publisher.as_deref())
             .map(fold)
             .unwrap_or_default();
-        let by_name = (!scope.id().is_empty() && record.source().id == scope.id())
-            || words.iter().all(|word| folded_name.contains(word));
-        let by_header = by_name
+        let by_header = (!scope.id().is_empty() && record.source().id == scope.id())
             || words
                 .iter()
                 .all(|word| folded_name.contains(word) || folded_publisher.contains(word));
@@ -220,11 +218,7 @@ pub(super) fn search_playlists(
             };
             Some(found)
         };
-        matched.push((
-            (!by_name, !by_header, folded_name, record.id()),
-            record,
-            matched_entry,
-        ));
+        matched.push(((folded_name, record.id()), record, matched_entry));
     }
     let total = u32::try_from(matched.len()).unwrap_or(u32::MAX);
     matched.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
