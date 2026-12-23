@@ -14,6 +14,7 @@ import { Button, IconButton } from "../../ui/components/button";
 import { ErrorText } from "../../ui/components/error-text";
 import { Icon } from "../../ui/components/icon";
 import { Slider } from "../../ui/components/slider";
+import { Tooltip } from "../../ui/components/tooltip";
 import { formatClock } from "../../ui/format";
 import type { Engine, EngineEvents } from "../engine";
 import { Embed } from "../online/embed";
@@ -306,30 +307,27 @@ function Screen(props: {
                 shape="player"
                 onClick={toggle}
               />
-              <span class={styles.volume}>
-                <IconButton
-                  icon={props.muted ? "muted" : "volume"}
-                  label={props.muted ? "음소거 해제" : "음소거"}
-                  shape="player"
-                  onClick={() => props.onToggleSound()}
-                />
-                <span class={styles.level}>
-                  <Slider
-                    kind="volume"
-                    label={`${props.title} 음량`}
-                    value={props.muted ? 0 : props.volume}
-                    max={100}
-                    format={(value) => `${value}%`}
-                    onChange={(value) => {
-                      if (props.muted) props.onToggleSound();
-                      props.onVolume(value);
-                    }}
-                  />
-                </span>
-              </span>
               <span class={styles.time}>
                 {props.live ? "라이브" : `${formatClock(position())} / ${formatClock(duration())}`}
               </span>
+              <Tooltip
+                label="음량"
+                render={(trigger) => (
+                  <span {...trigger} class={styles.volume}>
+                    <Slider
+                      kind="volume"
+                      label={`${props.title} 음량`}
+                      value={props.muted ? 0 : props.volume}
+                      max={100}
+                      format={(value) => `${value}%`}
+                      onChange={(value) => {
+                        if (props.muted) props.onToggleSound();
+                        props.onVolume(value);
+                      }}
+                    />
+                  </span>
+                )}
+              />
             </div>
           </div>
         </Match>

@@ -52,17 +52,10 @@
   font-size: var(--text-control);
 
   > h2 {
-    margin-inline-end: var(--space-6);
+    margin-inline-end: auto;
     font-weight: 600;
     white-space: nowrap;
   }
-}
-
-.count {
-  margin-inline-end: auto;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--fg-3);
 }
 
 .rows {

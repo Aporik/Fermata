@@ -81,6 +81,16 @@
   height: 22px;
   margin-bottom: var(--space-4);
   font-weight: 600;
+
+  > * {
+    flex: none;
+  }
+
+  /* The tags take the width that is left, then get an ellipsis. */
+  > button {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
 }
 
 .quality {

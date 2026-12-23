@@ -8,33 +8,23 @@
   color: var(--fg-2);
 }
 
-/* The name and the place, up to the buttons. */
-.open {
-  display: flex;
-  align-items: center;
+/* The name, up to the buttons. */
+.header > :first-child {
   min-width: 0;
   margin-inline-end: auto;
+}
+
+.open {
   border-radius: var(--radius-full);
 }
 
 .header h2 {
   overflow: hidden;
-  margin-inline: var(--space-6);
+  padding-inline: var(--space-6);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
-}
-
-.count {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  color: var(--fg-3);
-}
-
-.header > .count {
-  margin-inline-end: auto;
 }
 
 .rows {
