@@ -32,3 +32,11 @@ export function markKeyboardFocus() {
     keyed = document.activeElement instanceof HTMLIFrameElement;
   });
 }
+
+/** Hands the focus on to `element`. No key moved it there, so the focus mark stays shown or hidden. */
+export function passFocus(element: HTMLElement) {
+  const root = document.documentElement;
+  const marked = "keyboard" in root.dataset;
+  element.focus({ preventScroll: true });
+  if (!marked) delete root.dataset.keyboard;
+}

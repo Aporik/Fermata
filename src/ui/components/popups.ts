@@ -6,7 +6,12 @@ interface Change {
 }
 
 /** Matches what a menu, select, popover or dialog opens. */
-export const POPUP = ":is([role='menu'], [role='listbox'], [role='dialog'])";
+export const POPUP = ":is([role='menu'], [role='listbox'], [role='dialog'], [role='alertdialog'])";
+
+export const openPopups = () => [...document.querySelectorAll(`${POPUP}:popover-open`)];
+
+/** Matches what a person types in, which keeps the keys. */
+export const TYPED_IN = "input:not([type='range']), textarea, [contenteditable]";
 
 /**
  * Keeps a tooltip away while a popup is open beside its trigger. The UI SDK stacks the tooltip on
@@ -15,9 +20,7 @@ export const POPUP = ":is([role='menu'], [role='listbox'], [role='dialog'])";
 export function yieldToPopup(open: boolean, details: Change) {
   if (!open) return;
   const at = details.event?.target;
-  const beside = [...document.querySelectorAll(`${POPUP}:popover-open`)].some(
-    (popup) => !(at instanceof Node && popup.contains(at)),
-  );
+  const beside = openPopups().some((popup) => !(at instanceof Node && popup.contains(at)));
   if (beside) details.cancel();
 }
 

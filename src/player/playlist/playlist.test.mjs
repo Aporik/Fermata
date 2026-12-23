@@ -250,6 +250,32 @@ test("a channel's airing or recording stream does not play online", () => {
   );
 });
 
+test("a card opens a broadcast that its list skips", () => {
+  const item = {
+    id: "a",
+    source: { provider: "youtube", id: "v" },
+    hasMedia: false,
+    missingMedia: false,
+    airing: null,
+  };
+  const live = { ...item, airing: "live" };
+  const online = { item: "a", online: true };
+  assert.deepEqual(entries.broadcastPlay(live), online);
+  assert.deepEqual(entries.broadcastPlay({ ...item, airing: "upcoming" }), online);
+  assert.deepEqual(entries.broadcastPlay(item, { state: "waiting" }), online);
+  assert.deepEqual(entries.broadcastPlay(item, { state: "finalizing" }), online);
+  // The page follows what is recorded so far.
+  assert.deepEqual(entries.broadcastPlay(live, { state: "recording" }), {
+    item: "a",
+    online: false,
+  });
+  // The rest opens within its list, or not at all.
+  assert.equal(entries.broadcastPlay(item), null);
+  assert.equal(entries.broadcastPlay(item, { state: "ended" }), null);
+  assert.equal(entries.broadcastPlay({ ...live, source: null }), null);
+  assert.equal(entries.broadcastPlay({ ...live, hasMedia: true, missingMedia: true }), null);
+});
+
 test("Watch keeps the context only from a list's click until it leaves", () => {
   const list = () => context([entry("a"), entry("a"), entry("b")]);
   // A direct open plays alone.

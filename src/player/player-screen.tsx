@@ -258,6 +258,12 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** What the page says in place of a player, or a request that failed. */
   const [problem, setProblem] = createSignal<{ title: string; error?: unknown }>();
   const fail = (error: unknown) => setProblem({ title: "요청을 처리하지 못했어요", error });
+  // The broadcast is something new to play, so what stopped the online video no longer counts.
+  createEffect(airing, (now) => {
+    if (!now) return;
+    recheck(props.turn);
+    setProblem(undefined);
+  });
   const [picture, setPicture] = createSignal<PictureSize>();
   /** In the item's clock: seconds on a live item's bar, else the file's seconds. */
   const [position, setPosition] = createSignal(0);

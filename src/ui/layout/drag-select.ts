@@ -27,6 +27,8 @@ interface Drag {
   /** What the drag does to the cards it covers, the opposite of what the first one was. */
   choose: boolean;
   before: ReadonlySet<string>;
+  /** What the drag last chose. Any other selection was made elsewhere, which ends the drag. */
+  wrote: ReadonlySet<string>;
   last: string;
   moved: boolean;
   x: number;
@@ -47,8 +49,23 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     const card = target?.closest<HTMLElement>("li");
     return card?.parentElement === list && card.querySelector("[data-card]") ? card : undefined;
   };
-  const start = (anchor: string, choose: boolean, before: ReadonlySet<string>, at: PointerEvent) =>
-    (drag = { anchor, choose, before, last: anchor, moved: false, x: at.clientX, y: at.clientY });
+  const start = (
+    anchor: string,
+    choose: boolean,
+    before: ReadonlySet<string>,
+    wrote: ReadonlySet<string>,
+    at: PointerEvent,
+  ) =>
+    (drag = {
+      anchor,
+      choose,
+      before,
+      wrote,
+      last: anchor,
+      moved: false,
+      x: at.clientX,
+      y: at.clientY,
+    });
 
   function release() {
     if (!hold) return;
@@ -64,6 +81,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
       else chosen.delete(key);
     }
     current.last = to;
+    current.wrote = chosen;
     selecting.onChange(chosen);
   }
 
@@ -77,6 +95,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
 
   function scroll() {
     if (!drag) return;
+    if (selecting.chosen() !== drag.wrote) return stop();
     const view = scroller.getBoundingClientRect();
     const over =
       Math.min(0, drag.y - (view.top + EDGE)) + Math.max(0, drag.y - (view.bottom - EDGE));
@@ -108,7 +127,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     if (key === undefined) return;
     const chosen = selecting.chosen();
     if (chosen) {
-      start(key, !chosen.has(key), chosen, event);
+      start(key, !chosen.has(key), chosen, chosen, event);
       return;
     }
     if (selecting.holds?.() === false) return;
@@ -116,8 +135,9 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     const timer = window.setTimeout(() => {
       release();
       eatClick = true;
-      selecting.onChange(new Set([key]));
-      start(key, true, new Set(), event);
+      const first = new Set([key]);
+      selecting.onChange(first);
+      start(key, true, new Set(), first, event);
     }, HOLD);
     hold = { card, timer, x: event.clientX, y: event.clientY };
   }
@@ -125,8 +145,8 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
   function move(event: PointerEvent) {
     if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > SLACK) release();
     if (!drag) return;
-    // Released where the list did not hear of it.
-    if (event.buttons === 0) return stop();
+    // Released where the list did not hear of it, or a key changed the selection.
+    if (event.buttons === 0 || selecting.chosen() !== drag.wrote) return stop();
     drag.x = event.clientX;
     drag.y = event.clientY;
     if (!reach(drag) || drag.moved) return;

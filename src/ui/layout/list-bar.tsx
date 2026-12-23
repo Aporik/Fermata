@@ -1,7 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, flush, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createSignal, flush, onSettled, Show, untrack } from "solid-js";
 import { Button, ButtonPlace, IconButton } from "../components/button";
+import { openPopups, TYPED_IN } from "../components/popups";
 import skeleton from "../components/skeleton.module.css";
+import { passFocus } from "../focus-mark";
+import { isPlainKey } from "./grid-keys";
 import styles from "./list-bar.module.css";
 
 /** What the bar covers of the view's top while it sticks, with the same space on both sides. */
@@ -47,7 +50,10 @@ export function ControlBarSkeleton(props: {
 /** The keys of the chosen ones, or `undefined` outside selection mode. */
 type Chosen = ReadonlySet<string> | undefined;
 
-/** A `ControlBar` with a button that starts selection mode. */
+/**
+ * A `ControlBar` with a button that starts selection mode. In the mode, Esc ends it and Ctrl+A
+ * chooses everything.
+ */
 export function ListBar(props: {
   ref?: (element: HTMLDivElement) => void;
   chosen: Chosen;
@@ -59,12 +65,38 @@ export function ListBar(props: {
   children?: JSX.Element;
 }) {
   let end: HTMLDivElement | undefined;
-  /** The pressed button goes away, so its successor takes the focus. */
+  /** A focused card or button that goes away hands the focus to its successor. */
   function switchMode(next: Chosen) {
+    const focused = document.activeElement;
+    const row = focused?.closest("li");
     props.onChoose(next);
     flush();
-    end?.querySelector("button")?.focus();
+    if (!focused || focused.isConnected) return;
+    const card = row?.isConnected && row.querySelector<HTMLElement>("[data-card]");
+    const successor = card || end?.querySelector("button");
+    if (successor) passFocus(successor);
   }
+  function press(event: KeyboardEvent) {
+    const leaves = event.key === "Escape" && isPlainKey(event) && !event.repeat;
+    const choosesAll =
+      event.code === "KeyA" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+    if (!leaves && !choosesAll) return;
+    if (event.defaultPrevented || event.isComposing || !end?.checkVisibility()) return;
+    if (event.target instanceof Element && event.target.closest(TYPED_IN)) return;
+    if (openPopups().length) return;
+    event.preventDefault();
+    if (leaves) switchMode(undefined);
+    else props.onChoose(new Set(props.all));
+  }
+  createEffect(
+    () => props.chosen !== undefined,
+    (selecting) => {
+      if (!selecting) return;
+      // Before the UI SDK closes a popup with the same Esc, which would then look closed already.
+      addEventListener("keydown", press, { capture: true });
+      return () => removeEventListener("keydown", press, { capture: true });
+    },
+  );
   return (
     <ControlBar
       ref={props.ref}
