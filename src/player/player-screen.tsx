@@ -172,7 +172,7 @@ export function PlayerScreen(props: {
         gone = false;
         const at = saved ? barSeconds(found, untrack(position)) : untrack(position);
         recheck(props.turn);
-        setBack({ at, paused: !untrack(playing) });
+        setBack({ at, paused: untrack(paused) });
         setProblem(undefined);
         setAlone(undefined);
         setPlayable(found);
@@ -273,6 +273,8 @@ export function PlayerScreen(props: {
     const found = queue();
     return found !== undefined && stuck(found);
   });
+  /** Other media goes on paused, unless what played stopped because it failed. */
+  const paused = () => !playing() && !blocked();
   /** Where the item starts when the page opens, which nothing changes later. */
   const opening = createMemo((before?: { at: number | undefined }) => {
     if (before) return before;
@@ -437,9 +439,8 @@ export function PlayerScreen(props: {
   /** Goes on in the saved item from where the online video is. */
   function playSaved(saved: Playable) {
     const seconds = barSeconds(saved, position());
-    // One that failed did not stop because the person paused it.
-    setBack({ at: seconds, paused: !playing() && !blocked() });
     recheck(props.turn);
+    setBack({ at: seconds, paused: paused() });
     setProblem(undefined);
     setPlayable(saved);
     setHanded(true);
