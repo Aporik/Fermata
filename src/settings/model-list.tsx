@@ -201,7 +201,7 @@ function Choice(props: {
   );
 }
 
-/** What the change costs, before it is made. Only a model that is not here yet has a cost. */
+/** What the change costs, before it is made. A model that is here already costs nothing. */
 function Question(props: {
   /** `undefined` for the API. */
   model?: LanguageModel;
@@ -210,7 +210,8 @@ function Question(props: {
 }) {
   const cost = () => {
     const model = props.model;
-    if (!model || model.installed) return undefined;
+    if (!model) return "이 PC 대신 API로 처리해요.";
+    if (model.installed) return undefined;
     const size = modelSize(model.size);
     const replaced = props.installed.map(({ name }) => name).join(", ");
     return replaced

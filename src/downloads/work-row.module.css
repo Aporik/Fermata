@@ -37,7 +37,9 @@
   inset: 0;
 }
 
-:is(.line, .step) button:not([data-row]) {
+/* A disabled button takes no pointer, so what holds the buttons stays above as well. */
+:is(.line, .step) button:not([data-row]),
+.actions > * {
   position: relative;
   z-index: 1;
 }

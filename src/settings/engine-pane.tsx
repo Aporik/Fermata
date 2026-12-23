@@ -9,6 +9,7 @@ import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Read } from "../ui/components/read";
+import { formatWhen } from "../ui/format";
 import styles from "./panes.module.css";
 import type { SettingsState } from "./state";
 import type { ControlId } from "./target";
@@ -81,11 +82,8 @@ function EngineRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
   /** The bundled yt-dlp is never checked, so another channel is what brings a newer one. */
   const stuck = () => !updates() && props.status.current !== null;
   const quiet = () => {
-    const { current, previous, checking, lastCheck } = props.status;
-    if (!current || checking) return false;
-    if (!updates() || !lastCheck) return true;
-    // The last check says nothing of an older version that the person went back to.
-    return !failureOf(props.status) && previous !== null && previous > (current.version ?? "");
+    const { current, checking, lastCheck } = props.status;
+    return current !== null && !checking && (!updates() || !lastCheck);
   };
   const checking = () => props.ytDlp.running() === "check";
   return (
@@ -152,11 +150,22 @@ function EngineRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
   );
 }
 
+/**
+ * A check without a failure shows when it ran, not that this is the newest version: the person may
+ * have gone back or changed the channel since.
+ */
 function EngineNote(props: { status: YtDlpStatus }) {
   return (
     <Switch
       fallback={
-        <Show when={failureOf(props.status)} fallback="최신 버전이에요">
+        <Show
+          when={failureOf(props.status)}
+          fallback={
+            <Show when={props.status.lastCheck}>
+              {(check) => <>마지막 확인 {formatWhen(check().at)}</>}
+            </Show>
+          }
+        >
           {(failure) => <StatusChip status="failed" label={failure()} />}
         </Show>
       }
