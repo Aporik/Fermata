@@ -91,6 +91,36 @@ fn custom_name_and_linked_sources_survive_reindex() {
 }
 
 #[test]
+fn registering_and_linking_keep_what_youtube_calls_each_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = open(&dir);
+    let linked = |id: &str, name: Option<&str>, handle: Option<&str>| LinkedSourceDto {
+        source: SourceId::youtube(id),
+        name: name.map(str::to_owned),
+        handle: handle.map(str::to_owned),
+    };
+    let (first, second) = ("UC0123456789abcdefghij_1", "UC0123456789abcdefghij_2");
+    let named = |id: &str| {
+        let name = lock(&library.workspace).source_name(&SourceId::youtube(id));
+        name.unwrap().map(|known| (known.name, known.handle))
+    };
+    let creator = Some(("Creator".to_owned(), Some("@creator".to_owned())));
+
+    let found = linked(first, Some("Creator"), Some("@creator"));
+    let id = register(&library, "Mine", found).unwrap().id;
+    assert_eq!(named(first), creator);
+    assert_eq!(detail(&library, id).unwrap().name, "Mine");
+
+    link(&library, id, linked(second, Some("Second"), None)).unwrap();
+    assert_eq!(named(second), Some(("Second".to_owned(), None)));
+
+    // A kept channel registers again without a lookup.
+    lock(&library.workspace).unsubscribe(id).unwrap();
+    register(&library, "Mine", linked(first, None, None)).unwrap();
+    assert_eq!(named(first), creator);
+}
+
+#[test]
 fn avatar_data_urls_handle_padding_and_binary_bytes() {
     assert_eq!(
         avatar_data_url(b"f", "image/png"),

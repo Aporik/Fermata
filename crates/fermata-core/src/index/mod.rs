@@ -2,7 +2,7 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
-//! analyses, and derived song lines survive index rebuilds. Cached transcript segments and caption
+//! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached transcript segments and caption
 //! cues survive while their stamps do. Saved translations stay until newer ones replace them.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces.
@@ -26,6 +26,7 @@ pub(crate) use infos::Info;
 pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
+mod source_names;
 mod summary_jobs;
 #[cfg(test)]
 mod tests;
@@ -45,6 +46,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 pub use songs::SongLine;
+pub use source_names::SourceName;
 pub use transcripts::CachedTranscript;
 pub(crate) use transcripts::{SearchRow, Source, TranscriptHead};
 
@@ -53,7 +55,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 28;
+const SCHEMA_VERSION: i64 = 29;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -230,6 +232,9 @@ impl Workspace {
             // Rows of Archive format 1 have no file names. The next opening indexes them again.
             tx.execute("DELETE FROM indexed_archive", [])?;
         }
+        if version < 29 {
+            tx.execute_batch(source_names::SCHEMA)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -394,6 +399,7 @@ impl Workspace {
         }
         infos::rebuild(&tx)?;
         marks::rebuild(&tx)?;
+        source_names::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }

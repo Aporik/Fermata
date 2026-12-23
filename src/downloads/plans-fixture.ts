@@ -5,7 +5,9 @@ import type {
   ChannelPlanDto,
   ConditionDto,
   KindDto,
+  LinkedSourceDto,
   RuleDto,
+  SourceId,
 } from "../desktop/bindings";
 import { takesPosts, type PlansSource } from "./plans";
 
@@ -21,6 +23,8 @@ export function plansFixture(
   channels: () => ChannelDetail[],
   /** Saved posts of a channel. */
   posts: (channel: string) => number = () => 0,
+  /** A source with what YouTube calls it. */
+  link: (source: SourceId) => LinkedSourceDto = (source) => ({ source, name: null, handle: null }),
 ): PlansSource {
   const rules = new Map<string, RuleDto[]>();
   const batches = new Map<string, BatchDto[]>();
@@ -50,7 +54,7 @@ export function plansFixture(
   const plan = (channel: ChannelDetail): ChannelPlanDto => ({
     id: channel.id,
     name: channel.name,
-    sources: channel.sources,
+    sources: channel.sources.map(link),
     rules: structuredClone(rules.get(channel.id) ?? []),
     batches: structuredClone(batches.get(channel.id) ?? []),
   });

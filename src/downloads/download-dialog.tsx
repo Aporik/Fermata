@@ -14,6 +14,7 @@ import type {
   ChannelId,
   ChannelPlanDto,
   ConditionDto,
+  LinkedSourceDto,
   RuleInputDto,
 } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
@@ -159,10 +160,10 @@ export function DownloadDialog(props: {
                                   <button
                                     type="button"
                                     class={[styles.summary, styles.edit]}
-                                    aria-label={`${describeCondition(rule().condition)} 편집`}
+                                    aria-label={`${describeCondition(rule().condition, current().sources)} 편집`}
                                     onClick={edit}
                                   >
-                                    {describeCondition(rule().condition)}
+                                    {describeCondition(rule().condition, current().sources)}
                                   </button>
                                   <span
                                     class={styles.action}
@@ -221,6 +222,7 @@ export function DownloadDialog(props: {
                             {(batch) => (
                               <BatchRow
                                 batch={batch()}
+                                linked={current().sources}
                                 onStop={() => void change(() => props.source.stopBatch(batch().id))}
                                 onRemove={() =>
                                   void change(() => props.source.removeBatch(batch().id))
@@ -323,7 +325,12 @@ function EditorSkeleton() {
   );
 }
 
-function BatchRow(props: { batch: BatchDto; onStop: () => void; onRemove: () => void }) {
+function BatchRow(props: {
+  batch: BatchDto;
+  linked: LinkedSourceDto[];
+  onStop: () => void;
+  onRemove: () => void;
+}) {
   const finished = () => props.batch.open === 0;
   const status = () => {
     const { done, failed, total } = props.batch;
@@ -335,7 +342,7 @@ function BatchRow(props: { batch: BatchDto; onStop: () => void; onRemove: () => 
     <li class={styles.row}>
       <div class={styles.batch}>
         <span class={styles.summary}>
-          {describeCondition(props.batch.condition)}
+          {describeCondition(props.batch.condition, props.linked)}
           <Show when={!takesOnlyPosts(props.batch.condition)}>
             {" · "}
             {qualityLabel(props.batch.quality)}

@@ -13,8 +13,8 @@ use fermata_core::channels::{
     self, ChannelDetail, ChannelError, ChannelSummary, Home, HomeItem, HomeList, HttpLookup,
     ResolvedChannel,
 };
-use fermata_core::index::Workspace;
-use serde::Serialize;
+use fermata_core::index::{SourceName, Workspace};
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{State, ipc::Channel as Events};
 
@@ -36,6 +36,42 @@ pub struct ChannelLookupDto {
     subscribers: Option<u32>,
     avatar_data_url: Option<String>,
     owner: Option<OwnerDto>,
+}
+
+/// A YouTube channel that a Fermata channel links, and what YouTube calls it.
+#[derive(Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedSourceDto {
+    source: SourceId,
+    /// `null` until linking or a scan told it.
+    name: Option<String>,
+    handle: Option<String>,
+}
+
+impl LinkedSourceDto {
+    pub(crate) fn read(
+        workspace: &Workspace,
+        source: &SourceId,
+    ) -> fermata_core::index::Result<Self> {
+        let (name, handle) = match workspace.source_name(source)? {
+            Some(SourceName { name, handle }) => (Some(name), handle),
+            None => (None, None),
+        };
+        Ok(Self {
+            source: source.clone(),
+            name,
+            handle,
+        })
+    }
+
+    /// Keeps the name, if this has one.
+    fn save(self, workspace: &mut Workspace) -> fermata_core::index::Result<()> {
+        let Some(name) = self.name else {
+            return Ok(());
+        };
+        let handle = self.handle;
+        workspace.name_source(&self.source, &SourceName { name, handle })
+    }
 }
 
 /// The channel that a found one already belongs to.
@@ -200,11 +236,37 @@ fn change(
     channels::channel_summary(&archive, &workspace, id).map_err(error)
 }
 
+fn register(
+    library: &Library,
+    name: &str,
+    linked: LinkedSourceDto,
+) -> Result<ChannelSummary, String> {
+    change(library, |a, w| {
+        let source = linked.source.clone();
+        let id = channels::register_youtube_channel(a, w, source, name, channels::now())?;
+        linked.save(w)?;
+        Ok(id)
+    })
+}
+
+fn link(
+    library: &Library,
+    id: ChannelId,
+    linked: LinkedSourceDto,
+) -> Result<ChannelSummary, String> {
+    change(library, |a, w| {
+        let source = linked.source.clone();
+        channels::link_youtube_source(a, w, id, source, channels::now())?;
+        linked.save(w)?;
+        Ok(id)
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn register_channel(
     name: String,
-    source: Option<SourceId>,
+    source: Option<LinkedSourceDto>,
     opened: State<'_, Opened>,
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
@@ -218,9 +280,7 @@ pub async fn register_channel(
                 channels::register_local_channel(a, w, &name)
             });
         };
-        let summary = change(&library, |a, w| {
-            channels::register_youtube_channel(a, w, source, &name, channels::now())
-        })?;
+        let summary = register(&library, &name, source)?;
         runtime.spawn_first_scan(library, summary.id, summary.sources.clone());
         background.wake();
         Ok(summary)
@@ -286,7 +346,7 @@ pub async fn rename_channel(
 #[specta::specta]
 pub async fn link_channel_source(
     id: ChannelId,
-    source: SourceId,
+    source: LinkedSourceDto,
     opened: State<'_, Opened>,
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
@@ -295,16 +355,14 @@ pub async fn link_channel_source(
     let runtime = runtime.inner().clone();
     let background = background.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let summary = change(&library, |a, w| {
-            channels::link_youtube_source(a, w, id, source.clone(), channels::now())?;
-            Ok(id)
-        })?;
+        let linked = source.source.clone();
+        let summary = link(&library, id, source)?;
         // A removed channel comes back with its earlier sources, which start over too.
         let unscanned = {
             let workspace = lock(&library.workspace);
             (summary.sources.iter())
                 .filter(|known| {
-                    **known == source || !workspace.is_source_scanned(known).unwrap_or(true)
+                    **known == linked || !workspace.is_source_scanned(known).unwrap_or(true)
                 })
                 .cloned()
                 .collect()

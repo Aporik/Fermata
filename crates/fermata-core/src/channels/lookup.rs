@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use super::url::{ChannelInput, is_address, is_channel_id, parse_channel_input};
 use crate::archive::SourceId;
+use crate::index::SourceName;
 use crate::youtube::catalog::{Http, TransportError, browse};
 use serde_json::{Value, json};
 
@@ -106,16 +107,7 @@ fn metadata(body: &str, id: &str) -> Result<ResolvedChannel, LookupError> {
     if channel["externalId"] != id {
         return Err(LookupError::InvalidResponse);
     }
-    let name = channel["title"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or(LookupError::InvalidResponse)?;
-    let handle = channel["vanityChannelUrl"]
-        .as_str()
-        .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
-        .filter(|s| s.starts_with('@') && s.len() > 1)
-        .map(str::to_owned);
+    let SourceName { name, handle } = browse::name(&value).ok_or(LookupError::InvalidResponse)?;
     let avatar_url = browse::avatar(&value).map(str::to_owned);
     let header = &value["header"]["pageHeaderRenderer"]["content"]["pageHeaderViewModel"];
     let subscribers = header["metadata"]["contentMetadataViewModel"]["metadataRows"]
@@ -127,7 +119,7 @@ fn metadata(body: &str, id: &str) -> Result<ResolvedChannel, LookupError> {
         .find_map(|part| subscribers(part["text"]["content"].as_str()?));
     Ok(ResolvedChannel {
         source: SourceId::youtube(id),
-        name: name.into(),
+        name,
         handle,
         avatar_url,
         subscribers,

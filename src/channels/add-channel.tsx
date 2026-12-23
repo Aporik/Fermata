@@ -11,7 +11,7 @@ import { ErrorText } from "../ui/components/error-text";
 import { Field } from "../ui/components/field";
 import { Progress } from "../ui/components/progress";
 import { Segmented } from "../ui/components/segmented";
-import type { ChannelsSource, Scan } from "./source";
+import { toLink, type ChannelsSource, type Scan } from "./source";
 import { YoutubeLookup } from "./youtube-lookup";
 import styles from "./channels-app.module.css";
 
@@ -84,7 +84,10 @@ export function createAddChannel(options: {
     /** Resolves to the channel. One with a YouTube source goes on to the second step. */
     register: () =>
       attempt(async () => {
-        const added = await options.source().register(name().trim(), found()?.source ?? null);
+        const picked = found();
+        const added = await options
+          .source()
+          .register(name().trim(), picked ? toLink(picked) : null);
         if (added.sources.length) setChannel(added);
         return added;
       }),

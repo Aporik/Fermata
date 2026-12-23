@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{Broadcast, Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
-use crate::index::Seen;
+use crate::index::{Seen, SourceName};
 
 pub(super) fn following(tab: Tab) -> Option<Tab> {
     match tab {
@@ -27,8 +27,23 @@ fn path(tab: Tab) -> &'static str {
 pub(super) fn first(body: &str, tab: Tab, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
     Ok(Listing {
+        name: name(&response),
         avatar: avatar(&response).map(str::to_owned),
         ..selected(&response, tab, seen)?
+    })
+}
+
+/// What YouTube calls the channel, which every page of the channel tells.
+pub(crate) fn name(response: &Value) -> Option<SourceName> {
+    let channel = response.pointer("/metadata/channelMetadataRenderer")?;
+    let name = channel["title"].as_str()?.trim();
+    let handle = channel["vanityChannelUrl"]
+        .as_str()
+        .and_then(|url| url.trim_end_matches('/').rsplit('/').next())
+        .filter(|s| s.starts_with('@') && s.len() > 1);
+    (!name.is_empty()).then(|| SourceName {
+        name: name.to_owned(),
+        handle: handle.map(str::to_owned),
     })
 }
 

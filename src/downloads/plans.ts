@@ -6,6 +6,7 @@ import type {
   ChannelPlanDto,
   ConditionDto,
   KindDto,
+  LinkedSourceDto,
   PreviewDto,
   QualityDto,
   RuleInputDto,
@@ -138,8 +139,22 @@ export function qualityLabel(quality: QualityDto) {
   return qualities.find((option) => option.value === choice)?.label ?? "";
 }
 
-/** One line that says which items a condition takes. */
-export function describeCondition(condition: ConditionDto) {
+/**
+ * The name of a channel's YouTube channel, or its ID while the name is unknown. No two of `linked`
+ * read the same.
+ */
+export function sourceLabel(id: string, linked: LinkedSourceDto[]) {
+  const known = linked.find(({ source }) => source.id === id);
+  if (!known?.name) return id;
+  const { name, handle } = known;
+  const twins = linked.filter((other) => other !== known && other.name === name);
+  if (!twins.length) return name;
+  const own = handle && twins.every((twin) => twin.handle !== handle);
+  return `${name} (${own ? handle : id})`;
+}
+
+/** One line that says which items a condition of a channel that links `linked` takes. */
+export function describeCondition(condition: ConditionDto, linked: LinkedSourceDto[]) {
   const parts: string[] = [];
   const playlists = condition.playlists?.length ?? 0;
   const taken = condition.kinds.length ? condition.kinds : itemKinds;
@@ -156,7 +171,7 @@ export function describeCondition(condition: ConditionDto) {
   if (condition.sources && !playlists)
     parts.push(
       condition.sources.length === 1
-        ? condition.sources[0].id
+        ? sourceLabel(condition.sources[0].id, linked)
         : `채널 ${condition.sources.length}개`,
     );
   return parts.join(" · ");

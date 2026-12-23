@@ -4,7 +4,7 @@ import { Dialog, CancelButton } from "../ui/components/dialog";
 import { Button } from "../ui/components/button";
 import { Alert } from "../ui/components/alert";
 import { YoutubeLookup } from "./youtube-lookup";
-import type { ChannelsSource } from "./source";
+import { toLink, type ChannelsSource } from "./source";
 import { ErrorText } from "../ui/components/error-text";
 import styles from "./channels-app.module.css";
 
@@ -22,7 +22,7 @@ export function LinkSourceDialog(props: {
     if (!result || busy()) return;
     setBusy(true);
     try {
-      await props.source.linkSource(props.id, result.source);
+      await props.source.linkSource(props.id, toLink(result));
       props.onVisit(props.id);
     } catch (error) {
       setProblem(String(error));

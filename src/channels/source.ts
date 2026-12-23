@@ -9,9 +9,9 @@ import type {
   Home,
   HomeItem,
   HomeList,
+  LinkedSourceDto,
   RefreshStatusDto,
   ScanEventDto,
-  SourceId,
 } from "../desktop/bindings";
 
 export interface ChannelsSource {
@@ -23,11 +23,11 @@ export interface ChannelsSource {
   homeList(list: HomeList): Promise<HomeItem[]>;
   /** The channels that an address, handle, ID or name stands for. A name searches YouTube. */
   find(input: string): Promise<ChannelLookupDto[]>;
-  register(name: string, source: SourceId | null): Promise<ChannelSummary>;
+  register(name: string, source: LinkedSourceDto | null): Promise<ChannelSummary>;
   /** Stops collecting the channel. Its files, records and place in the Archive stay. */
   remove(id: ChannelId): Promise<void>;
   rename(id: ChannelId, name: string): Promise<ChannelSummary>;
-  linkSource(id: ChannelId, source: SourceId): Promise<ChannelSummary>;
+  linkSource(id: ChannelId, source: LinkedSourceDto): Promise<ChannelSummary>;
   refresh(id: ChannelId, full: boolean): Promise<void>;
   /** Turns background polling on or off. A fresh Workspace starts with it off. */
   setAutomation(on: boolean): Promise<boolean>;
@@ -37,6 +37,11 @@ export interface ChannelsSource {
   avatarUrl(channel: ChannelSummary): string | undefined;
   player: PlayerSource;
   posts: PostsSource;
+}
+
+/** A found channel as a source to link, with the name and handle that YouTube gave it. */
+export function toLink({ source, name, handle }: ChannelLookupDto): LinkedSourceDto {
+  return { source, name, handle };
 }
 
 export interface Scan {
