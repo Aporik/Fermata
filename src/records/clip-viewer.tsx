@@ -157,9 +157,7 @@ function ClipPlayer(props: {
           icon="fileMissing"
           title={failed() ? "재생하지 못했어요" : "앱에서 재생할 수 없어요"}
           action={<Button onClick={open}>기본 플레이어로 열기</Button>}
-        >
-          {failed() ? "파일을 읽지 못했어요." : "앱에서 정확히 이동할 수 없는 파일이에요."}
-        </Empty>
+        />
       }
     >
       {(playing) => (

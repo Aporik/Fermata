@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { CollectionDto, ItemId } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { Empty } from "../ui/components/empty";
-import { Icon } from "../ui/components/icon";
 import { VideoCard } from "../ui/layout/video-card";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 import { CollectionMenuItems } from "./menu-items";
@@ -47,9 +46,7 @@ export function CollectionGrid(props: { organizer: Organizer; library: LibrarySo
           when={props.organizer.loaded()}
           fallback={<VideoGridSkeleton label="재생목록 불러오는 중" stack count={3} />}
         >
-          <Empty icon="playlistAdd" title="재생목록이 없어요">
-            영상 메뉴에서 저장해 만들 수 있어요.
-          </Empty>
+          <Empty icon="playlistAdd" title="재생목록이 없어요" />
         </Show>
       }
     >
@@ -83,12 +80,6 @@ function CollectionCard(props: {
       rename={rename()}
       href={`#collection/${props.collection.id}`}
       image={props.image}
-      badge={
-        <>
-          <Icon name="playlist" size={13} />
-          {props.collection.items.length}개
-        </>
-      }
       meta={<span>영상 {props.collection.items.length}개</span>}
       stack
       menu={() => (
