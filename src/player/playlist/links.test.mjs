@@ -123,7 +123,7 @@ test("a saved search result links to Watch and carries the results' order", asyn
   t.after(() => delete globalThis.window);
   const source = libraryFixtures.library();
   const { items } = await source.search({
-    scope: { text: "", channel: null, sort: "relevance", limit: 200 },
+    scope: { text: "", channel: null, sort: "newest", limit: 200 },
     filter: "all",
     kind: null,
     tag: null,
@@ -131,7 +131,7 @@ test("a saved search result links to Watch and carries the results' order", asyn
   const html = await render(LibraryScreen, {
     source,
     channels: [],
-    search: { query: "", sort: "relevance", filter: "all" },
+    search: { query: "", sort: "newest", filter: "all" },
     onChange: () => {},
   });
   const context = entries.searchContext("", items, () => undefined);

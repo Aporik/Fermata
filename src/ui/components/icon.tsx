@@ -23,6 +23,7 @@ import position from "remixicon/icons/Map/map-pin-time-line.svg?raw";
 import youtube from "remixicon/icons/Logos/youtube-line.svg?raw";
 import capture from "remixicon/icons/Media/camera-line.svg?raw";
 import captions from "remixicon/icons/Media/closed-captioning-fill.svg?raw";
+import analysis from "remixicon/icons/Media/voiceprint-line.svg?raw";
 import fullscreen from "remixicon/icons/Media/fullscreen-line.svg?raw";
 import fullscreenExit from "remixicon/icons/Media/fullscreen-exit-line.svg?raw";
 import music from "remixicon/icons/Media/music-2-line.svg?raw";
@@ -54,6 +55,7 @@ import download from "remixicon/icons/System/download-2-line.svg?raw";
 import error from "remixicon/icons/System/error-warning-line.svg?raw";
 import hide from "remixicon/icons/System/eye-off-line.svg?raw";
 import show from "remixicon/icons/System/eye-line.svg?raw";
+import external from "remixicon/icons/System/external-link-line.svg?raw";
 import filter from "remixicon/icons/System/filter-3-line.svg?raw";
 import info from "remixicon/icons/System/information-line.svg?raw";
 import loading from "remixicon/icons/System/loader-4-line.svg?raw";
@@ -94,6 +96,7 @@ import skeleton from "./skeleton.module.css";
 
 export const icons = {
   add,
+  analysis,
   arrowDown,
   arrowUp,
   autoplay,
@@ -119,6 +122,7 @@ export const icons = {
   enter,
   eraser,
   error,
+  external,
   fileMissing,
   fileText,
   film,

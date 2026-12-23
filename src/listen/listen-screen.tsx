@@ -12,7 +12,7 @@ import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
-import { SongPageItems } from "../songs/menu-items";
+import { SongPageList } from "../songs/menu-items";
 import { Panel } from "../ui/layout/panel";
 import { VideoRow } from "../ui/layout/video-row";
 import {
@@ -374,7 +374,7 @@ function QueueList(props: { state: Queue }) {
               onOpen={props.state.failed.includes(index) ? undefined : () => playPlace(place())}
               menu={
                 props.state.entries[index].songs.length > 0
-                  ? () => <SongPageItems songs={props.state.entries[index].songs} />
+                  ? () => <SongPageList songs={props.state.entries[index].songs} />
                   : undefined
               }
             />

@@ -13,18 +13,6 @@ fn error(e: impl ToString) -> String {
     e.to_string()
 }
 
-/// Whether the item has a transcript from a successful run, for `다시 생성`.
-#[tauri::command]
-#[specta::specta]
-pub async fn transcript_generated(item: ItemId, opened: State<'_, Opened>) -> Result<bool, String> {
-    blocking(opened, move |library| {
-        lock(&library.workspace)
-            .has_generated_transcript(item)
-            .map_err(error)
-    })
-    .await
-}
-
 /// `스크립트 생성` or `다시 생성` for the item's representative.
 #[tauri::command]
 #[specta::specta]

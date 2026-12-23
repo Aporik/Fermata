@@ -14,8 +14,8 @@ import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { ErrorText, toastError } from "../ui/components/error-text";
-import { Icon } from "../ui/components/icon";
-import { MenuItem, MenuSeparator } from "../ui/components/menu";
+import { Icon, type IconName } from "../ui/components/icon";
+import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
 import { formatClock } from "../ui/format";
 import { ListPage, ListPageSkeleton } from "../ui/layout/list-page";
@@ -212,6 +212,45 @@ function Song(props: { page: SongPage; library: LibrarySource; player: PlayerSou
   );
 }
 
+const clock = (performance: Performance | undefined) => {
+  const time = performance ? lineTime(performance) : null;
+  return time === null ? undefined : formatClock(time);
+};
+
+/** Does `label` to one of `performances`. Several share one submenu, by their time. */
+function PerformanceItems(props: {
+  icon: IconName;
+  label: string;
+  performances: Performance[];
+  /** Says which one it is, where the stream has several. */
+  time?: (performance: Performance) => string | undefined;
+  onSelect: (performance: Performance) => void;
+}) {
+  const items = (name: (time: string | undefined) => string) => (
+    <For each={props.performances}>
+      {(performance) => (
+        <MenuItem
+          icon={props.icon}
+          disabled={performance.play === null}
+          onSelect={() => props.onSelect(performance)}
+        >
+          {name(props.time?.(performance))}
+        </MenuItem>
+      )}
+    </For>
+  );
+  return (
+    <Show
+      when={props.performances.length > 1}
+      fallback={items((time) => (time ? `${props.label} ${time}` : props.label))}
+    >
+      <MenuSub icon={props.icon} label={props.label}>
+        {items((time) => time ?? "시간 없음")}
+      </MenuSub>
+    </Show>
+  );
+}
+
 /** A stream and its performances of the song, by start. */
 function StreamRow(props: {
   stream: SongStream;
@@ -223,14 +262,6 @@ function StreamRow(props: {
   const item = () => props.stream.item;
   const performances = () => props.stream.performances;
   const playable = () => performances().filter((performance) => performance.play !== null);
-  const clock = (performance: Performance | undefined) => {
-    const time = performance ? lineTime(performance) : null;
-    return time === null ? undefined : formatClock(time);
-  };
-  const at = (performance: Performance) => {
-    const time = clock(performance);
-    return time === undefined ? "" : ` ${time}`;
-  };
   const watch = () => watchHref(item(), performances()[0]);
   const several = () => performances().length > 1;
   const videos = useContext(Videos);
@@ -279,24 +310,20 @@ function StreamRow(props: {
       }
       menu={() => (
         <>
-          <For each={performances()}>
-            {(performance) => (
-              <MenuItem
-                icon="music"
-                disabled={performance.play === null}
-                onSelect={() => props.onPlay(performance)}
-              >
-                노래 모드로 재생{several() ? at(performance) : ""}
-              </MenuItem>
-            )}
-          </For>
-          <For each={performances().filter((performance) => performance.play === "local")}>
-            {(performance) => (
-              <MenuItem icon="download" onSelect={() => props.onExtract(performance)}>
-                이 곡 추출{several() ? at(performance) : ""}
-              </MenuItem>
-            )}
-          </For>
+          <PerformanceItems
+            icon="music"
+            label="노래 모드로 재생"
+            performances={performances()}
+            time={several() ? clock : undefined}
+            onSelect={props.onPlay}
+          />
+          <PerformanceItems
+            icon="download"
+            label="이 곡 추출"
+            performances={performances().filter((performance) => performance.play === "local")}
+            time={several() ? clock : undefined}
+            onSelect={props.onExtract}
+          />
           <Show when={watch()}>
             {(href) => (
               <>

@@ -376,19 +376,20 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
                                 <VideoMenuItems
                                   video={playableVideo(found().item, found().playable)}
                                   withoutPlaylists
-                                >
-                                  <MenuItem
-                                    icon="panelRight"
-                                    onSelect={() =>
-                                      (location.hash = playHref({
-                                        item: found().item,
-                                        online: found().playable.version === null,
-                                      }))
-                                    }
-                                  >
-                                    시청 화면에서 열기
-                                  </MenuItem>
-                                </VideoMenuItems>
+                                  own={
+                                    <MenuItem
+                                      icon="panelRight"
+                                      onSelect={() =>
+                                        (location.hash = playHref({
+                                          item: found().item,
+                                          online: found().playable.version === null,
+                                        }))
+                                      }
+                                    >
+                                      시청 화면에서 열기
+                                    </MenuItem>
+                                  }
+                                />
                               </Menu>
                             </>
                           )}

@@ -39,13 +39,13 @@ const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   chatOff: { cause: "YouTube에서 이 영상의 채팅을 꺼 두었어요" },
   chatRejected: {
     cause: "YouTube가 채팅 요청을 거부했어요",
-    advice: "전체 채팅 저장으로 다시 받으세요",
+    advice: "영상 메뉴에서 채팅을 저장하세요",
   },
   chatLimited: {
     cause: "YouTube가 채팅 요청을 제한했어요",
-    advice: "잠시 뒤 전체 채팅 저장으로 다시 받으세요",
+    advice: "잠시 뒤 영상 메뉴에서 채팅을 저장하세요",
   },
-  chatNetwork: { cause: "채팅을 받지 못했어요", advice: "전체 채팅 저장으로 다시 받으세요" },
+  chatNetwork: { cause: "채팅을 받지 못했어요", advice: "영상 메뉴에서 채팅을 저장하세요" },
   chatChanged: { cause: "YouTube 채팅이 바뀌어 읽지 못했어요", advice: "앱을 업데이트하세요" },
 };
 

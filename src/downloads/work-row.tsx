@@ -23,16 +23,8 @@ import {
   gapsOf,
   type Entry,
 } from "./work";
-import { type Fix, kinds, type Kind, type WorkStep } from "./work-step";
+import { type Fix, kinds, type WorkStep } from "./work-step";
 import styles from "./work-row.module.css";
-
-const retries: Record<Kind, string> = {
-  save: "다시 저장",
-  chat: "다시 저장",
-  singing: "다시 분석",
-  transcript: "다시 시도",
-  summary: "다시 시도",
-};
 
 const places: Record<Fix, string> = {
   "setting-sign-in": "로그인",
@@ -422,7 +414,7 @@ function StepActions(props: {
             primary: true,
           };
     if ((now.phase === "problem" || now.phase === "done") && "again" in now && now.again)
-      return { label: retries[now.kind], run: () => props.work.again([props.target]) };
+      return { label: "다시 시도", run: () => props.work.again([props.target]) };
     const result = now.phase === "done" ? now.result : undefined;
     if (!result) return undefined;
     const show =

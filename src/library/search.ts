@@ -15,7 +15,7 @@ export interface Search {
   tag?: string;
 }
 
-const sorts: SearchSort[] = ["relevance", "newest", "oldest"];
+const sorts: SearchSort[] = ["newest", "oldest"];
 const kinds: Tab[] = ["videos", "live", "shorts"];
 const filters: LibraryFilter[] = ["all", "saved", "metadataOnly", "hidden"];
 
@@ -24,7 +24,7 @@ export function searchHref(search: Partial<Search>) {
   const params = new URLSearchParams();
   if (search.query) params.set("q", search.query);
   if (search.tab) params.set("tab", search.tab);
-  if (search.sort && search.sort !== "relevance") params.set("sort", search.sort);
+  if (search.sort && search.sort !== "newest") params.set("sort", search.sort);
   if (search.channel) params.set("channel", search.channel);
   if (search.kind) params.set("kind", search.kind);
   if (search.filter && search.filter !== "all") params.set("filter", search.filter);
@@ -43,7 +43,7 @@ export function searchFromHash(hash: string): Search | undefined {
   return {
     query: params.get("q") ?? "",
     tab: one("tab", searchTabs),
-    sort: one("sort", sorts) ?? "relevance",
+    sort: one("sort", sorts) ?? "newest",
     channel: params.get("channel")?.match(/^[\w-]+$/)?.[0],
     kind: one("kind", kinds),
     filter: one("filter", filters) ?? "all",

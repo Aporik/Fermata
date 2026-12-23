@@ -24,9 +24,12 @@ import { passToTrigger } from "./popups";
 
 export type Trigger = ComponentProps<typeof MenuTrigger>["render"];
 
+/** A submenu opens the moment the pointer is on it. */
+const SUB_DELAY = 0;
+
 export function Menu(props: { trigger: Trigger; align?: "start" | "end"; children: JSX.Element }) {
   return (
-    <MenuRoot onOpenChange={passToTrigger}>
+    <MenuRoot delay={SUB_DELAY} onOpenChange={passToTrigger}>
       <MenuTrigger render={props.trigger} />
       <MenuContent class={styles.menu} align={props.align ?? "start"} sideOffset={4}>
         <div class={styles.list}>{props.children}</div>
@@ -47,7 +50,7 @@ export function ContextMenu(props: {
     </MenuContent>
   );
   return (
-    <MenuRoot onOpenChange={passToTrigger}>
+    <MenuRoot delay={SUB_DELAY} onOpenChange={passToTrigger}>
       <MenuContextTrigger
         disabled={props.disabled}
         render={(trigger) => props.render(trigger, content())}
@@ -86,7 +89,7 @@ export function MenuSub(props: {
   children: JSX.Element;
 }) {
   return (
-    <BaseSub>
+    <BaseSub delay={SUB_DELAY}>
       <MenuSubTrigger class={styles.item} disabled={props.disabled}>
         <Show when={props.icon}>{(icon) => <Icon name={icon()} />}</Show>
         {props.label}

@@ -9,11 +9,10 @@ import { ControlBar } from "../ui/layout/list-bar";
 import { Videos } from "../videos/video-actions";
 import type { Search } from "./search";
 
-const byDate: { value: SearchSort; label: string }[] = [
+const sorts: { value: SearchSort; label: string }[] = [
   { value: "newest", label: "최신순" },
   { value: "oldest", label: "오래된순" },
 ];
-const sorts: typeof byDate = [{ value: "relevance", label: "관련도순" }, ...byDate];
 
 const kinds: { value: Tab; label: string }[] = [
   { value: "videos", label: "동영상" },
@@ -26,8 +25,6 @@ export function SearchBar(props: {
   ref: (element: HTMLDivElement) => void;
   search: Search;
   onChange: (change: Partial<Search>) => void;
-  /** Lines have no relevance. */
-  dated?: boolean;
   /** Every channel of the Archive. */
   channels: { id: ChannelId; name: string }[];
   /** The ones with results. */
@@ -55,8 +52,8 @@ export function SearchBar(props: {
   return (
     <ControlBar ref={props.ref} end={props.end}>
       <ChoiceMenu
-        value={props.dated && props.search.sort !== "oldest" ? "newest" : props.search.sort}
-        options={props.dated ? byDate : sorts}
+        value={props.search.sort}
+        options={sorts}
         onChange={(sort) => props.onChange({ sort })}
       />
       <Show when={props.search.channel || props.found.length > 1}>

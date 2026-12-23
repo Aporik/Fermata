@@ -49,7 +49,7 @@ Covers public replays, and members-only and age-restricted replays signed in thr
 - [x] Fetch the full replay instead of yt-dlp's Top chat. Never save Top chat as a complete replay. [`chat::fetch`](../crates/fermata-core/src/youtube/chat/mod.rs), [`--sub-langs all,-live_chat`](../crates/fermata-core/src/youtube/download/ytdlp.rs)
 - [x] Pace pages at least 2 seconds apart, and keep every message kind, including deletions. Settle the `live_chat.json` format and update the `Attachments` row. [`Pace`](../crates/fermata-core/src/youtube/chat/mod.rs), `live_chat` with `chat` details in the [`Item record` and `Attachments` rows](roadmap.md#product-decisions)
 - [x] Classify a rejected continuation as its own failure, not a network timeout. [`chat::Failure::Rejected`](../crates/fermata-core/src/youtube/chat/mod.rs)
-- [x] Refetch chat for items saved in R1 while the replay still exists, and keep the earlier file. "전체 채팅 저장" in the [save menu](../src/downloads/save-menu.tsx) runs [`Job::Chat`](../crates/fermata-core/src/youtube/download/mod.rs).
+- [x] Refetch chat for items saved in R1 while the replay still exists, and keep the earlier file. `채팅 저장` in the [save menu](../src/downloads/save-menu.tsx) runs [`Job::Chat`](../crates/fermata-core/src/youtube/download/mod.rs).
 - [x] Unit check against recorded synthetic pages, and live check against one public replay. Compare message counts with Top chat. [Synthetic pages](../crates/fermata-core/src/youtube/chat/tests.rs), [`mise run check:chat`](../tools/chat-check/main.rs)
 - [x] Fetch members-only chat signed in once P11's account exists, and wait for a sign-in without one. [`Http::signed_in`](../crates/fermata-core/src/youtube/chat/http.rs), [`Backed`](../crates/fermata-core/src/youtube/chat/mod.rs)
 

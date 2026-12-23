@@ -455,6 +455,7 @@ function source(
           });
         }
       }
+      foundPlaylists.sort((a, b) => a.name.localeCompare(b.name));
       return {
         items: shown.shown,
         lines,

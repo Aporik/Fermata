@@ -162,12 +162,7 @@ fn an_item_found_only_by_a_song_carries_its_first_matching_line() {
         search(&f.workspace, &query).unwrap()
     };
     let ids = |edit| -> Vec<ItemId> { ask(edit).items.iter().map(|item| item.id).collect() };
-    // All three match by a line, so channels go by name.
     assert_eq!(ids(|_| {}), [last, sung, named]);
-    assert_eq!(
-        ids(|q| q.scope.sort = SearchSort::Newest),
-        [last, sung, named]
-    );
     assert_eq!(
         ids(|q| q.scope.sort = SearchSort::Oldest),
         [named, sung, last]
@@ -177,11 +172,11 @@ fn an_item_found_only_by_a_song_carries_its_first_matching_line() {
     assert_eq!(found.lines[&sung].remote, Some(180.0));
     assert_eq!(found.item_channels, [creator, other.id()].into());
 
-    // A title match comes first and shows no line.
+    // A title match shows no line, and goes by date among the ones that do.
     let query = LibraryQuery::new("sora");
     let titled = search(&f.workspace, &query).unwrap();
-    assert_eq!(titled.items[0].id, named);
-    assert!(!titled.lines.contains_key(&named));
+    assert_eq!(titled.items[2].id, named);
+    assert!(titled.lines.contains_key(&sung) && !titled.lines.contains_key(&named));
 
     let mut query = LibraryQuery::new("sora");
     query.scope.channel = Some(creator);
