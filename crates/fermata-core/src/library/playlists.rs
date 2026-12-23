@@ -57,7 +57,6 @@ pub struct LibraryPlaylist {
 pub struct PlaylistItemEntry {
     pub video: String,
     pub title: Option<String>,
-    pub uploader: Option<String>,
     pub uploader_name: Option<String>,
     pub availability: PlaylistAvailability,
     pub item: Option<LibraryItem>,
@@ -70,7 +69,6 @@ pub struct PlaylistRemovedEntry {
     pub video: String,
     pub occurrence: u32,
     pub title: Option<String>,
-    pub uploader: Option<String>,
     pub uploader_name: Option<String>,
     #[cfg_attr(feature = "specta", specta(type = String))]
     pub seen: Timestamp,
@@ -136,7 +134,6 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
             PlaylistItemEntry {
                 video: item.video.clone(),
                 title: item.title.clone(),
-                uploader: item.uploader.clone(),
                 uploader_name,
                 availability: item.availability.into(),
                 item: resolved_item,
@@ -153,7 +150,6 @@ pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<P
                 video: item.video.clone(),
                 occurrence: item.occurrence,
                 title: item.title.clone(),
-                uploader: item.uploader.clone(),
                 uploader_name,
                 seen: item.seen,
                 item: resolved_item,

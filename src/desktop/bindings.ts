@@ -1815,7 +1815,6 @@ export type PlaylistId = string;
 export type PlaylistItemEntry = {
 	video: string,
 	title: string | null,
-	uploader: string | null,
 	uploaderName: string | null,
 	availability: PlaylistAvailability,
 	item: LibraryItem | null,
@@ -1825,7 +1824,6 @@ export type PlaylistRemovedEntry = {
 	video: string,
 	occurrence: number,
 	title: string | null,
-	uploader: string | null,
 	uploaderName: string | null,
 	seen: string,
 	item: LibraryItem | null,

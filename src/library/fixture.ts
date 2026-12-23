@@ -167,7 +167,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "video0_____",
         title: items[0].title,
-        uploader: "UCmoonstudio__________",
         uploaderName: "달빛 작업실",
         availability: "available",
         item: items[0],
@@ -175,7 +174,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "video0_____",
         title: items[0].title,
-        uploader: "UCmoonstudio__________",
         uploaderName: "달빛 작업실",
         availability: "available",
         item: items[0],
@@ -183,7 +181,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "video1_____",
         title: items[1].title,
-        uploader: "UCmoonstudio__________",
         uploaderName: "달빛 작업실",
         availability: "available",
         item: items[1],
@@ -191,7 +188,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "video2_____",
         title: "비공개로 바뀐 소극장 리허설 (마지막 확인 제목)",
-        uploader: "UCmoonstudio__________",
         uploaderName: "달빛 작업실",
         availability: "unavailable",
         item: items[2],
@@ -199,7 +195,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "gonevideo01",
         title: "삭제된 게스트 합주 클립",
-        uploader: "UCguestduo____________",
         uploaderName: null,
         availability: "unavailable",
         item: null,
@@ -207,7 +202,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "untracked01",
         title: "아직 저장하지 않은 앙코르 영상",
-        uploader: "UCwalk________________",
         uploaderName: "산책하는 오후",
         availability: "available",
         item: null,
@@ -218,7 +212,6 @@ const playlistDetails: PlaylistDetail[] = [
         video: "video0_____",
         occurrence: 2,
         title: items[0].title,
-        uploader: "UCmoonstudio__________",
         uploaderName: "달빛 작업실",
         seen: "2026-12-14T08:00:00Z",
         item: items[0],
@@ -227,7 +220,6 @@ const playlistDetails: PlaylistDetail[] = [
         video: "removed0001",
         title: "목록에서 빠진 작년 겨울 앙코르",
         occurrence: 1,
-        uploader: null,
         uploaderName: null,
         seen: "2026-12-09T08:00:00Z",
         item: null,
@@ -251,7 +243,6 @@ const playlistDetails: PlaylistDetail[] = [
       {
         video: "video3_____",
         title: items[3].title,
-        uploader: "UCwalk________________",
         uploaderName: "산책하는 오후",
         availability: "available",
         item: items[3],
