@@ -167,8 +167,8 @@ export function ConditionEditor(props: {
           label="대상"
           value={scope()}
           options={[
-            { value: "channel", label: "채널", icon: "film" },
-            { value: "playlists", label: "재생목록", icon: "playlist" },
+            { value: "channel", label: "채널" },
+            { value: "playlists", label: "재생목록" },
           ]}
           onChange={setScope}
         />

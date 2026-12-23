@@ -248,7 +248,7 @@ function Collection(props: {
                     );
                     const takeOut = () => (
                       <MenuItem
-                        icon="close"
+                        icon="takeOut"
                         onSelect={() => props.organizer.put(id(), [item], false)}
                       >
                         재생목록에서 제거

@@ -1,5 +1,4 @@
 import { For, Show, Switch, Match } from "solid-js";
-import attachment from "remixicon/icons/Editor/attachment-2.svg?raw";
 import lock from "remixicon/icons/System/lock-line.svg?raw";
 import type { ImportStatus } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
@@ -59,7 +58,6 @@ export function EntryTable(props: {
     <For each={props.rows} keyed={(row) => row.key}>
       {(row) => {
         const entry = () => row().entry;
-        const files = () => entry()?.sidecars ?? [];
         const meta = () => {
           const e = entry();
           return e
@@ -106,27 +104,6 @@ export function EntryTable(props: {
                 <small>{meta()}</small>
               </div>
             </div>
-            <Show when={!props.onOpen}>
-              <div class={styles.files}>
-                <Show when={files().length} fallback="—">
-                  <Tooltip
-                    label={files()
-                      .map((f) => fileName(f.path))
-                      .join(" · ")}
-                    render={(trigger) => (
-                      <span
-                        {...trigger}
-                        aria-label={"관련 파일 " + files().length + "개"}
-                        tabindex="0"
-                      >
-                        <span class={styles.glyph} innerHTML={attachment} />
-                        {files().length}개
-                      </span>
-                    )}
-                  />
-                </Show>
-              </div>
-            </Show>
             <div class={styles.channel}>
               <Switch
                 fallback={

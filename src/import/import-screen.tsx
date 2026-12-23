@@ -1,6 +1,4 @@
 import {
-  affects,
-  isPending,
   createEffect,
   createMemo,
   createSignal,
@@ -13,15 +11,13 @@ import {
   Show,
   refresh,
 } from "solid-js";
-import type { EntryId, ImportLibrary, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
+import type { EntryId, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Kbd } from "../ui/components/kbd";
 import { Popover } from "../ui/components/popover";
-import { SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
-import { StatusChip } from "../ui/components/status";
 import { Panel } from "../ui/layout/panel";
 import { BatchProgress, type Batch } from "./batch-progress";
 import type { ImportSource } from "./import-source";
@@ -151,6 +147,8 @@ function Importer(props: ImportProps) {
       const preview = scanPreview(scanning);
       try {
         const plan = await props.source.plan(paths, (found) => preview.found(found));
+        // The plan can name a channel that is newer than this screen.
+        await refresh(library);
         setStage({ kind: "review", plan });
       } catch (error) {
         setStage(previous);
@@ -269,16 +267,6 @@ function Importer(props: ImportProps) {
                 </Button>
               </div>
             </div>
-
-            <Library
-              library={library()}
-              onOpen={open}
-              refreshing={isPending(() => library())}
-              onRefresh={() => {
-                affects(library);
-                void refresh(library);
-              }}
-            />
           </section>
         </Match>
         <Match when={plan()}>
@@ -380,76 +368,5 @@ function Steps(props: { step: number }) {
         </Popover>
       </Show>
     </header>
-  );
-}
-
-function Library(props: {
-  library: ImportLibrary;
-  refreshing: boolean;
-  onRefresh: () => void;
-  onOpen: (item: string) => void;
-}) {
-  return (
-    <section class={styles.stack}>
-      <SectionHead
-        action={
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="refresh"
-            aria-busy={props.refreshing ? "true" : undefined}
-            disabled={props.refreshing}
-            onClick={() => props.onRefresh()}
-          >
-            새로고침
-          </Button>
-        }
-      >
-        <span class={styles.archive}>
-          <Icon name="folder" /> {props.library.archive}
-        </span>
-      </SectionHead>
-      <Show when={props.library.channels.length}>
-        <details class={styles.library}>
-          <summary>
-            <Icon name="chevronRight" size={14} />
-            아카이브의 채널 {props.library.channels.length}개
-          </summary>
-          <For each={props.library.channels} keyed={(channel) => channel.id}>
-            {(channel) => (
-              <details class={styles.card} open={props.library.channels.length === 1}>
-                <summary>
-                  <Icon name="chevronRight" size={14} />
-                  {channel().name} · {channel().items.length}개
-                </summary>
-                <ul>
-                  <For each={channel().items} keyed={(item) => item.id}>
-                    {(item) => (
-                      <li class={styles.line}>
-                        <Icon name={item().media === "audio" ? "music" : "film"} />
-                        <span class={styles.title}>{item().title}</span>
-                        <Show when={item().missing}>
-                          <StatusChip status="fileMissing" />
-                        </Show>
-                        <Show when={item().media !== null && !item().missing}>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            icon="play"
-                            onClick={() => props.onOpen(item().id)}
-                          >
-                            열기
-                          </Button>
-                        </Show>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </details>
-            )}
-          </For>
-        </details>
-      </Show>
-    </section>
   );
 }

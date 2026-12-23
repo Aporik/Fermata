@@ -310,14 +310,10 @@ function Song(props: {
 }
 
 function QueueList(props: { state: Queue }) {
-  const count = () => props.state.order.length;
   return (
     <section class={styles.queue} aria-label="곡 목록">
       <header class={styles.header}>
         <h2>노래 모드</h2>
-        <span class={styles.count}>
-          {props.state.at + 1} / {count()}
-        </span>
         <IconButton
           icon={repeats[props.state.repeat].icon}
           label={repeats[props.state.repeat].label}
