@@ -17,8 +17,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
-use super::{Library, Opened, blocking, lock};
-use crate::channels::thumbnail;
+use super::{Library, Opened, blocking, cache, lock};
 
 /// The folder under the person's Pictures that screenshots go to.
 const FOLDER: &str = "Fermata";
@@ -98,7 +97,7 @@ pub(crate) fn small(library: &Library, folder: &Path, id: &str) -> Option<(Vec<u
     let png = file(library, folder, id)?;
     let (_, changed) = times(&fs::metadata(&png).ok()?)?;
     let key = format!("screenshot-{id}-{changed}");
-    thumbnail::made(library, &key, |tool| tool.small(&png, SMALL))
+    cache::made(library, &key, |tool| tool.small(&png, SMALL))
 }
 
 fn file(library: &Library, folder: &Path, id: &str) -> Option<PathBuf> {
@@ -167,13 +166,12 @@ pub(crate) fn pictures(
             Some((entry.file_name().to_string_lossy().to_lowercase(), about))
         })
         .collect();
-    let cache = library.cache_dir.join("screenshots.json");
-    let known: HashMap<String, Measured> = (fs::read(&cache).ok())
+    let sizes = library.cache_dir.join("screenshots.json");
+    let known: HashMap<String, Measured> = (fs::read(&sizes).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
 
-    let mut found = HashMap::new();
-    let mut sizes = HashMap::new();
+    let mut there = Vec::new();
     let mut unread = Vec::new();
     for &(id, file) in shots {
         let Some((taken, changed)) = held.remove(&file.to_lowercase()).as_ref().and_then(times)
@@ -181,47 +179,37 @@ pub(crate) fn pictures(
             continue;
         };
         match known.get(id).filter(|known| known.changed == changed) {
-            Some(&measured) => {
-                sizes.insert(id.to_owned(), measured);
-                found.insert(
-                    id.to_owned(),
-                    Picture {
-                        size: measured.size,
-                        taken,
-                    },
-                );
-            }
+            Some(&measured) => there.push((id, measured, taken)),
             None => unread.push((id, folder.join(file), taken, changed)),
         }
     }
-    if unread.is_empty() {
-        return found;
-    }
-    let share = unread.len().div_ceil(READERS);
-    let read: Vec<_> = thread::scope(|scope| {
+    let fresh = !unread.is_empty();
+    let share = unread.len().div_ceil(READERS).max(1);
+    thread::scope(|scope| {
         let readers: Vec<_> = (unread.chunks(share))
             .map(|share| {
                 scope.spawn(move || {
-                    (share.iter())
-                        .filter_map(|(id, file, taken, changed)| {
-                            Some((*id, size(file)?, *taken, *changed))
-                        })
-                        .collect::<Vec<_>>()
+                    let measured = share.iter().filter_map(|&(id, ref file, taken, changed)| {
+                        let size = size(file)?;
+                        Some((id, Measured { changed, size }, taken))
+                    });
+                    measured.collect::<Vec<_>>()
                 })
             })
             .collect();
-        (readers.into_iter())
-            .flat_map(|reader| reader.join().unwrap_or_default())
-            .collect()
+        for reader in readers {
+            there.extend(reader.join().unwrap_or_default());
+        }
     });
-    for (id, size, taken, changed) in read {
-        sizes.insert(id.to_owned(), Measured { changed, size });
-        found.insert(id.to_owned(), Picture { size, taken });
+    if fresh {
+        let measured: HashMap<_, _> = there.iter().map(|&(id, known, _)| (id, known)).collect();
+        if let Ok(bytes) = serde_json::to_vec(&measured) {
+            let _ = cache::write(&sizes, &bytes);
+        }
     }
-    if let Ok(bytes) = serde_json::to_vec(&sizes) {
-        let _ = thumbnail::write(&cache, &bytes);
-    }
-    found
+    let picture =
+        |(id, Measured { size, .. }, taken): (&str, _, _)| (id.to_owned(), Picture { size, taken });
+    there.into_iter().map(picture).collect()
 }
 
 /// When a PNG was written, and when it last changed in milliseconds. A copy keeps the time of its

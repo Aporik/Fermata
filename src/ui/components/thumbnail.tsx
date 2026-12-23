@@ -1,18 +1,28 @@
 import type { JSX } from "@solidjs/web";
 import { onCleanup, Show } from "solid-js";
 import { createImageRecovery } from "../image-recovery";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { statuses, type Status } from "./status";
 import styles from "./thumbnail.module.css";
 
-type Shape = "card" | "row" | "compact" | "hero" | "short";
+/** `fill` takes the height of its wrapper too. */
+type Shape = "card" | "row" | "compact" | "hero" | "short" | "fill";
 
 /** The size of the icon that stands for a missing picture. */
-const missing: Record<Shape, number> = { card: 28, row: 20, compact: 15, hero: 36, short: 28 };
+const missing: Record<Shape, number> = {
+  card: 28,
+  row: 20,
+  compact: 15,
+  hero: 36,
+  short: 28,
+  fill: 24,
+};
 
 /** Fills the width of its wrapper. */
 export function Thumbnail(props: {
   image?: string;
+  /** Stands where there is no picture. */
+  icon?: IconName;
   shape?: Shape;
   /** Holds the place of a picture while a first load runs. */
   place?: boolean;
@@ -31,7 +41,7 @@ export function Thumbnail(props: {
         fallback={
           <Show when={!props.place}>
             <span class={styles.missing}>
-              <Icon name="film" size={missing[props.shape ?? "card"]} />
+              <Icon name={props.icon ?? "film"} size={missing[props.shape ?? "card"]} />
             </span>
           </Show>
         }

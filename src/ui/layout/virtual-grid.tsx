@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, untrack } from "solid-js";
-import { dragSelect } from "./drag-select";
-import { columnsOf, gridStep, isPlainKey } from "./grid-keys";
+import { dragSelect, keysBetween } from "./drag-select";
+import { columnsOf, gridStep, isPlainKey, type ListControls } from "./grid-keys";
 import { isGliding, shiftScroll } from "../smooth-wheel";
 import { claimScroll } from "./kept-scroll";
 import { topOf, windowOf, type Rows, type Window } from "./rows";
@@ -39,6 +39,7 @@ export function VirtualGrid<T>(props: {
   /** The cards chosen by key, or `undefined` outside selection mode. */
   chosen: ReadonlySet<string> | undefined;
   onChoose: (chosen: ReadonlySet<string>) => void;
+  ref?: (controls: ListControls) => void;
   children: (item: () => T, index: () => number) => JSX.Element;
 }) {
   let list: HTMLUListElement | undefined;
@@ -201,15 +202,27 @@ export function VirtualGrid<T>(props: {
     const next = gridStep(event.key, from, columns, all().length);
     if (next === undefined || !scroller) return;
     event.preventDefault();
-    const row = Math.floor(next / columns);
+    show(next);
+    cardAt(next)?.focus({ preventScroll: true });
+  }
+
+  /** Scrolls the item at `index` into the view. */
+  function show(index: number) {
+    if (index < 0 || !scroller) return;
+    const row = Math.floor(index / columns);
     const above = top() + topOf(rows(), row);
     const lowest = scroller.clientHeight - rows().height(row) - gap;
-    if (above < props.covered) scrollTo(row, props.covered);
-    else if (above > lowest) scrollTo(row, Math.max(props.covered, lowest));
-    cards()
-      [next - start()]?.querySelector<HTMLElement>("[data-card]")
-      ?.focus({ preventScroll: true });
+    const covered = untrack(() => props.covered);
+    if (above < covered) scrollTo(row, covered);
+    else if (above > lowest) scrollTo(row, Math.max(covered, lowest));
   }
+  const cardAt = (index: number) =>
+    cards()[index - start()]?.querySelector<HTMLElement>("[data-card]") ?? undefined;
+
+  untrack(() => props.ref)?.({
+    reveal: (key) => show(placeOf(key)),
+    cardOf: (key) => cardAt(placeOf(key)),
+  });
 
   onSettled(() => {
     if (list) list.tabIndex = -1;
@@ -237,14 +250,12 @@ export function VirtualGrid<T>(props: {
       chosen: () => props.chosen,
       onChange: (chosen) => props.onChoose(chosen),
       keyOf,
-      between: (from, to) => {
-        const [first, last] = [placeOf(from), placeOf(to)].sort((a, b) => a - b);
-        return first < 0
-          ? []
-          : all()
-              .slice(first, last + 1)
-              .map((item) => props.key(item));
-      },
+      between: (from, to) =>
+        keysBetween(
+          all().map((item) => props.key(item)),
+          from,
+          to,
+        ),
     });
     return () => {
       sizes.disconnect();

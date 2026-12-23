@@ -4,6 +4,12 @@ const SLACK = 8;
 /** How near the pointer comes to the end of the view before the view scrolls. */
 const EDGE = 56;
 
+/** `keys` from one to the other, in either order. None once either left the list. */
+export function keysBetween(keys: string[], from: string, to: string) {
+  const [first, last] = [keys.indexOf(from), keys.indexOf(to)].sort((a, b) => a - b);
+  return first < 0 ? [] : keys.slice(first, last + 1);
+}
+
 /** What `dragSelect` needs to know of the grid. */
 export interface Selecting {
   /** `undefined` outside selection mode. */
@@ -12,7 +18,7 @@ export interface Selecting {
   /** Whether holding a card starts selection mode. It does by default. */
   holds?: () => boolean;
   keyOf: (card: Element) => string | undefined;
-  /** The keys from one card to the other, in either order. None once either left the list. */
+  /** What a drag from one card to the other covers. See `keysBetween`. */
   between: (from: string, to: string) => string[];
 }
 

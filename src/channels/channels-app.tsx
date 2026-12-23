@@ -43,7 +43,7 @@ import { createYtDlp } from "../settings/yt-dlp";
 import { CollectionScreen } from "../organize/collection-screen";
 import { NewCollectionDialog } from "../organize/new-collection";
 import { createOrganizer, Organize, type Organizer } from "../organize/organizer";
-import { RecordsScreen } from "../organize/records-screen";
+import { RecordsScreen } from "../records/records-screen";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";

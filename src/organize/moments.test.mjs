@@ -35,15 +35,13 @@ function item(media, provider) {
 }
 
 test("a screenshot opens its item at its time, and one of a version alone opens that version", () => {
-  const shot = { item: ITEM, version: null, seconds: 62.916_667, saved: true, playable: true };
+  const shot = { item: ITEM, version: null, seconds: 62.916_667, playable: true };
   assert.deepEqual(opened(screenshotHref(shot)), { ...onItem, start: 62.916_667 });
   assert.deepEqual(opened(screenshotHref({ ...shot, version: VERSION, seconds: 3.5 })), {
     ...onItem,
     version: VERSION,
     start: 3.5,
   });
-  // The PNG may be gone while the moment still plays.
-  assert.deepEqual(opened(screenshotHref({ ...shot, saved: false })).start, 62.916_667);
   assert.equal(screenshotHref({ ...shot, playable: false }), undefined);
 });
 

@@ -18,8 +18,7 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::channels::thumbnail;
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, cache, lock};
 use crate::promotion::{self, ProgramDto};
 
 /// Where a clip plays now.
@@ -237,7 +236,7 @@ pub(crate) fn still(
     let file = found.folder.join(version.file_name());
     let millis = |seconds: f64| (seconds * 1000.0).round() as i64;
     let key = format!("clip-{}-{}-{}", version.id, millis(at), millis(part.length));
-    thumbnail::made(library, &key, |tool| {
+    cache::made(library, &key, |tool| {
         tool.clip_still(&file, at, part.length)
     })
 }

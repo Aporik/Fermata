@@ -69,6 +69,13 @@ export interface Step {
   video?: () => void;
 }
 
+export interface Steps {
+  previous: Step;
+  next: Step;
+  /** What they step by, songs by default. */
+  unit?: string;
+}
+
 /** A stretch of `pieces` from `range.start` to `range.end`, each piece cut to fit. */
 function within(pieces: Piece[], range: Range): Piece[] {
   return pieces.flatMap((piece) => {
@@ -122,7 +129,7 @@ export function Player(props: {
   /** The size of the picture shown, or `undefined` where nothing tells it. */
   onPicture?: (size: PictureSize | undefined) => void;
   /** What Previous and Next do in place of moving between `tracks`. */
-  steps?: { previous: Step; next: Step };
+  steps?: Steps;
   /** The videos beside this one in the list that Watch plays. */
   videos?: { previous?: () => void; next?: () => void };
   /** Whether Watch goes on through a channel's or a search's list, which the settings switch. */
@@ -488,8 +495,9 @@ export function Player(props: {
   /** A slider takes the focus on its own when pressed. */
   function leaveSlider() {
     const slider = document.activeElement;
-    if (!(slider instanceof HTMLInputElement) || slider.closest("[popover]")) return;
-    if (player?.contains(slider)) slider.blur();
+    if (!(slider instanceof HTMLInputElement) || !player?.contains(slider)) return;
+    // One in the settings keeps the focus, but the player may be in a dialog itself.
+    if (slider.closest("[popover]")?.contains(player) !== false) slider.blur();
   }
 
   /** The engine's own position, since the shown one lags behind keys pressed in a row. */
@@ -522,7 +530,7 @@ export function Player(props: {
   /** Previous and Next move between songs, not between videos. */
   const bySong = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
   /** What they step by: the songs of a queue, the ranges of a video's bar, or videos. */
-  const unit = () => (props.steps ? "곡" : bySong() ? "구간" : "영상");
+  const unit = () => (props.steps ? (props.steps.unit ?? "곡") : bySong() ? "구간" : "영상");
   const stepping = () => bySong() || props.videos !== undefined;
   const previous = createMemo(
     (): Step =>
@@ -616,8 +624,11 @@ export function Player(props: {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       if (!(event.target instanceof Element)) return;
       const target = event.target;
-      if (target.closest("input, textarea, dialog, [role='dialog'], [role='menu'], [popover]"))
-        return;
+      const holder = target.closest(
+        "input, textarea, dialog, [role='dialog'], [role='menu'], [popover]",
+      );
+      // The dialog that the player itself is in leaves it the keys.
+      if (holder && !(player && holder.contains(player))) return;
       // A focused control keeps the keys that work it.
       if (event.code === "Space" && target.closest("button, a, [role='tab']")) return;
       if (event.code.startsWith("Arrow") && target.closest("[role='slider']")) return;

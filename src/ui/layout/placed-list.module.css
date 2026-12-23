@@ -1,0 +1,20 @@
+.area {
+  position: relative;
+}
+
+.list {
+  position: absolute;
+  inset: 0;
+  /* The list holds the view still itself, since every item of it may move at once. */
+  overflow-anchor: none;
+
+  > li {
+    position: absolute;
+  }
+}
+
+/* Over the list, which covers the room between its items too. */
+.heading {
+  position: absolute;
+  z-index: 1;
+}

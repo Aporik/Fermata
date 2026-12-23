@@ -1,9 +1,9 @@
 import type { JSX } from "@solidjs/web";
 import { Match, Switch, Show, type ComponentProps } from "solid-js";
 import { IconButton } from "../components/button";
-import { Icon } from "../components/icon";
 import { NameInput, type Rename } from "../components/name-input";
 import { ContextMenu, Menu } from "../components/menu";
+import { SelectMark } from "../components/select-mark";
 import { Bar } from "../components/skeleton";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-card.module.css";
@@ -22,6 +22,8 @@ export function VideoCard(
     href?: string;
     /** Runs as the link is followed, before the route changes. */
     onFollow?: () => void;
+    /** Opens something over the page, in place of `href`. */
+    onOpen?: () => void;
     /** Opens from a button and on a right click. A short card has no room for the button. */
     menu?: () => JSX.Element;
     dim?: boolean;
@@ -30,7 +32,7 @@ export function VideoCard(
     /** Names the menu button. */
     menuLabel?: string;
     /** Set while the grid selects. A click then selects the card instead of opening it. */
-    selection?: { selected: boolean; onToggle: () => void };
+    selection?: { selected: boolean; onToggle?: () => void };
   },
 ) {
   return (
@@ -48,6 +50,7 @@ export function VideoCard(
           <div class={styles.thumbnail}>
             <Thumbnail
               image={props.image}
+              icon={props.icon}
               shape={props.shape}
               upright={props.upright}
               status={props.status}
@@ -55,13 +58,7 @@ export function VideoCard(
               watched={props.watched}
             />
             <Show when={props.selection}>
-              {(selection) => (
-                <span class={styles.mark}>
-                  <Show when={selection().selected}>
-                    <Icon name="check" />
-                  </Show>
-                </span>
-              )}
+              {(selection) => <SelectMark selected={selection().selected} />}
             </Show>
           </div>
           <div class={styles.text}>
@@ -86,11 +83,21 @@ export function VideoCard(
                       aria-checked={selection().selected ? "true" : "false"}
                       data-card=""
                       class={styles.target}
-                      onClick={() => selection().onToggle()}
+                      onClick={() => selection().onToggle?.()}
                     >
                       <span class={styles.name}>{props.title}</span>
                     </button>
                   )}
+                </Match>
+                <Match when={props.onOpen}>
+                  <button
+                    type="button"
+                    data-card=""
+                    class={styles.target}
+                    onClick={() => props.onOpen?.()}
+                  >
+                    <span class={styles.name}>{props.title}</span>
+                  </button>
                 </Match>
                 <Match when={props.href}>
                   {(href) => (
