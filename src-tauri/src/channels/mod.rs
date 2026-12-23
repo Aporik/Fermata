@@ -64,13 +64,14 @@ impl LinkedSourceDto {
         })
     }
 
-    /// Keeps the name, if this has one.
-    fn save(self, workspace: &mut Workspace) -> fermata_core::index::Result<()> {
-        let Some(name) = self.name else {
-            return Ok(());
-        };
+    /// Keeps the name, if this has one. The source is linked by now, so a failure only leaves the
+    /// name to the next scan.
+    fn save(self, workspace: &mut Workspace) {
+        let Some(name) = self.name else { return };
         let handle = self.handle;
-        workspace.name_source(&self.source, &SourceName { name, handle })
+        if let Err(error) = workspace.name_source(&self.source, &SourceName { name, handle }) {
+            eprintln!("source name: {error}");
+        }
     }
 }
 
@@ -244,7 +245,7 @@ fn register(
     change(library, |a, w| {
         let source = linked.source.clone();
         let id = channels::register_youtube_channel(a, w, source, name, channels::now())?;
-        linked.save(w)?;
+        linked.save(w);
         Ok(id)
     })
 }
@@ -257,7 +258,7 @@ fn link(
     change(library, |a, w| {
         let source = linked.source.clone();
         channels::link_youtube_source(a, w, id, source, channels::now())?;
-        linked.save(w)?;
+        linked.save(w);
         Ok(id)
     })
 }
