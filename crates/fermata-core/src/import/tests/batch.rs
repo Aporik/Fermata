@@ -181,15 +181,54 @@ fn rerunning_a_folder_imports_nothing_again() {
 
     let copy = fixture.dir.path().join("renamed copy.mp4");
     let plan = fixture.plan(&[&copy]);
-    assert_eq!(plan.entries().next().unwrap().verdict, Verdict::Ready);
-    let states = fixture.run(&everything(plan));
-    let last = states.values().next().unwrap().last().unwrap();
+    let item = items["home video"];
     assert_eq!(
-        last,
-        &format!("Failed(AlreadyImported({:?}))", items["home video"])
+        plan.entries().next().unwrap().verdict,
+        Verdict::AlreadyImported { item }
+    );
+    assert_eq!(everything(plan).jobs().count(), 0);
+    // An import that no plan looked at is refused when it is published.
+    let error = failed(fixture.import(&copy, None));
+    assert!(
+        matches!(error, ImportError::AlreadyImported(found) if found == item),
+        "{error:?}"
     );
     assert_eq!(fixture.item_count(), 2);
     assert_eq!(fixture.staged_files(), 0);
+}
+
+#[test]
+fn a_copy_of_another_picked_file_is_not_imported() {
+    let fixture = Fixture::new();
+    let folder = fixture.sources();
+    let original = fixture.clip(&folder.join("home video.mp4"), 300);
+    fs::copy(&original, folder.join("home video (1).mp4")).unwrap();
+    // The same length, so the same size, with another sound.
+    fixture.clip(&folder.join("other video.mp4"), 400);
+
+    let plan = fixture.plan(&[&folder]);
+    let first = entry(&plan, "home video.mp4");
+    let second = entry(&plan, "home video (1).mp4");
+    let (first, second) = if first.verdict == Verdict::Ready {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(first.verdict, Verdict::Ready);
+    assert_eq!(
+        second.verdict,
+        Verdict::DuplicateInBatch { first: first.id }
+    );
+    assert_eq!(entry(&plan, "other video.mp4").verdict, Verdict::Ready);
+
+    let ids: Vec<_> = plan.entries().map(|entry| entry.id).collect();
+    let target = Target::Existing {
+        channel: fixture.channel,
+    };
+    let batch = Batch::new(plan.move_entries(&ids, target)).unwrap();
+    assert_eq!(batch.jobs().count(), 2);
+    fixture.run(&batch);
+    assert_eq!(fixture.item_count(), 2);
 }
 
 #[test]
