@@ -46,13 +46,16 @@
   margin-top: var(--space-8);
 }
 
-.times {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
+/* Takes the width that the other facts leave and wraps in it, so the channel stays whole. */
+.list .times {
+  flex: 1 1 0;
+  min-width: min-content;
+  margin-block: -2px;
+  white-space: normal;
 }
 
 .time {
+  margin: var(--space-2) var(--space-4) var(--space-2) 0;
   padding: 0 var(--space-6);
   border-radius: var(--radius-sm);
   font-variant-numeric: tabular-nums;

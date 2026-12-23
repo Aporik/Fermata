@@ -107,6 +107,7 @@ function SavedChat(props: { entry: Entry; source: PlayerSource; position: number
         <Show when={empty() !== chat().item} fallback={<None />}>
           <PictureUrlsContext value={pictures}>
             <SidePanel
+              framed
               label="채팅"
               tabs={[{ value: "chat", label: "채팅" }]}
               value="chat"

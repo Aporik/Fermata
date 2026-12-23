@@ -36,6 +36,11 @@
 
   &[data-size="xl"] {
     --size: 144px;
+
+    /* The list below it needs the height. */
+    @media (height < 640px) {
+      --size: 96px;
+    }
   }
 }
 

@@ -290,12 +290,7 @@ export function Gallery() {
               </Button>
             )}
           >
-            <PopoverCheck
-              label="비 오는 날"
-              value="6개"
-              checked={membersOnly()}
-              onChange={setMembersOnly}
-            />
+            <PopoverCheck label="비 오는 날" checked={membersOnly()} onChange={setMembersOnly} />
             <PopoverSeparator />
             <PopoverNew
               label="새 재생목록"
@@ -416,7 +411,7 @@ export function Gallery() {
             setSort(value);
             setFound("");
           }}
-          createLabel="새로 추가"
+          createLabel="새 곡 추가"
           onCreate={() => setFound("")}
         />
         <Row>
