@@ -88,6 +88,7 @@ import {
   WatchDetails,
   WatchLayout,
   WatchLoading,
+  WatchMore,
   WatchStage,
 } from "./watch-layout";
 import styles from "./player-screen.module.css";
@@ -927,44 +928,46 @@ export function PlayerScreen(props: {
                   </Show>
                 </div>
               </div>
-              <section class={styles.description} aria-label="설명">
-                <div class={styles.facts}>
-                  <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
-                  <Show when={playable().published}>
-                    {(published) => <PublishedDate published={published()} />}
-                  </Show>
-                  <HiddenMark item={props.item} />
-                  <Show when={picture()}>
-                    {(size) => (
-                      <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>
+              <WatchMore>
+                <section class={styles.description} aria-label="설명">
+                  <div class={styles.facts}>
+                    <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
+                    <Show when={playable().published}>
+                      {(published) => <PublishedDate published={published()} />}
+                    </Show>
+                    <HiddenMark item={props.item} />
+                    <Show when={picture()}>
+                      {(size) => (
+                        <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>
+                      )}
+                    </Show>
+                    <Show when={work.work()}>
+                      {(found) => (
+                        <TagsButton
+                          tags={found().tags}
+                          offered={found().offered}
+                          singing={singing()}
+                          known={() => props.organizer.source().tags()}
+                          onChange={work.setTag}
+                        />
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={playable().description}>
+                    {(text) => (
+                      <p class={styles.text}>
+                        <LinkedText
+                          text={text()}
+                          length={alone() ? undefined : duration() || undefined}
+                          onOpen={openLink}
+                          onSeek={seekItem}
+                          still={airing() || !inApp()}
+                        />
+                      </p>
                     )}
                   </Show>
-                  <Show when={work.work()}>
-                    {(found) => (
-                      <TagsButton
-                        tags={found().tags}
-                        offered={found().offered}
-                        singing={singing()}
-                        known={() => props.organizer.source().tags()}
-                        onChange={work.setTag}
-                      />
-                    )}
-                  </Show>
-                </div>
-                <Show when={playable().description}>
-                  {(text) => (
-                    <p class={styles.text}>
-                      <LinkedText
-                        text={text()}
-                        length={alone() ? undefined : duration() || undefined}
-                        onOpen={openLink}
-                        onSeek={seekItem}
-                        still={airing() || !inApp()}
-                      />
-                    </p>
-                  )}
-                </Show>
-              </section>
+                </section>
+              </WatchMore>
             </WatchDetails>
           </WatchLayout>
           <EarlierDetailsDialog
