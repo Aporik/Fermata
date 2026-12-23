@@ -225,21 +225,14 @@ impl Fixture {
 
     /// Another launch on the same folder.
     fn relaunch(&mut self, pc: Pc) {
-        self.join();
+        self.stop();
         self.models = open(&self.dir, self.purpose, &self.root, pc);
     }
 
-    /// Stops the worker, so nothing keeps the folder open.
-    fn join(&self) {
+    /// Stops the worker, which a paused server would hold up.
+    fn stop(&self) {
         lock(&self.served).paused = false;
-        {
-            let mut state = lock(&self.models.shared.state);
-            state.stop = true;
-            self.models.shared.notify(&mut state);
-        }
-        if let Some(worker) = lock(&self.models.worker).take() {
-            worker.join().unwrap();
-        }
+        self.models.stop().unwrap();
     }
 
     fn set(&self, fault: Fault) {
@@ -300,7 +293,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        self.join();
+        self.stop();
     }
 }
 
