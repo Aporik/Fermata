@@ -113,8 +113,6 @@ pub struct SetlistView {
     tracks: Vec<Track>,
     /// Sorted stretches of the bar that an analysis heard, singing or not.
     analyzed: Vec<Range>,
-    /// Sorted stretches of the bar where an analysis heard singing, named or not.
-    sung: Vec<Range>,
 }
 
 /// What the player plays of the item, as [`crate::media`] gives it to the watch page.
@@ -231,8 +229,6 @@ struct Heard {
     tracks: Vec<Track>,
     /// Where any analysis heard the bar.
     analyzed: Vec<Range>,
-    /// Where it heard singing.
-    sung: Vec<Range>,
 }
 
 impl Played {
@@ -256,7 +252,6 @@ impl Played {
         Ok(Heard {
             tracks: found.map_err(error)?,
             analyzed: tracks::analyzed(&self.record, &audio, bar),
-            sung: tracks::singing(&self.record, &audio, bar),
         })
     }
 
@@ -306,11 +301,7 @@ fn view_of(
         }
         (view, songs)
     };
-    let Heard {
-        tracks,
-        analyzed,
-        sung,
-    } = played.heard(&lock(&library.workspace), &view, &songs)?;
+    let Heard { tracks, analyzed } = played.heard(&lock(&library.workspace), &view, &songs)?;
     // The marks are a nicety. A failed refresh leaves them out.
     let firsts = refresh(&mut lock(&library.workspace), &songs)
         .and_then(|workspace| workspace.first_performances(item));
@@ -326,7 +317,6 @@ fn view_of(
         view,
         tracks,
         analyzed,
-        sung,
     })
 }
 

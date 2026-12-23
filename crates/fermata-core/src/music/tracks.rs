@@ -267,26 +267,10 @@ fn applicable<'a>(audio: &'a [(Analyzed, Analysis)], bar: &Bar) -> Vec<(Analyzed
 /// they hold singing. Outside them nothing is known about singing.
 pub fn analyzed(item: &Item, audio: &[(Analyzed, Analysis)], bar: &Bar) -> Vec<Range> {
     let audio = applicable(audio, bar);
-    on_bar(bar, |section| section.reach(item, &audio))
-}
-
-/// Sorted stretches of the bar where an analysis heard singing, whether or not a song row
-/// names it.
-pub fn singing(item: &Item, audio: &[(Analyzed, Analysis)], bar: &Bar) -> Vec<Range> {
-    let audio = applicable(audio, bar);
-    on_bar(bar, |section| {
-        (section.spans(item, &audio).into_iter())
-            .map(|(range, _)| range)
-            .collect()
-    })
-}
-
-/// What `found` gives each section, moved to the bar's seconds, sorted and joined.
-fn on_bar(bar: &Bar, found: impl Fn(&Section) -> Vec<Range>) -> Vec<Range> {
     let mut found: Vec<Range> = (sections(bar).iter())
         .flat_map(|section| {
             let shift = section.bar - section.from;
-            (found(section).into_iter()).map(move |range| Range {
+            (section.reach(item, &audio).into_iter()).map(move |range| Range {
                 start: range.start + shift,
                 end: range.end + shift,
             })

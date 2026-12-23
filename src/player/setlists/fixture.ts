@@ -176,7 +176,6 @@ export function setlistFixture(): SetlistSource {
               : item === "0"
                 ? [{ start: 0, end: 2400 }]
                 : [],
-          sung: [],
         },
         rows,
       };
