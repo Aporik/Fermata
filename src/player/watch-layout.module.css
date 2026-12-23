@@ -77,19 +77,30 @@
       display: contents;
     }
 
+    /* Grows while the window has room left with everything above the `.more` in it. */
     > .side {
-      flex: none;
-      height: 350px;
+      flex: 1 0 350px;
       padding-block: 0;
     }
 
     & .stage {
-      /* The padding, and the panel. */
+      /* The padding, and the panel at its smallest. */
       --below: 396px;
     }
 
     & .details {
       order: 1;
+    }
+
+    /* Takes no height and overflows, so the panel grows over its room and the page scrolls there. */
+    & .more {
+      height: 0;
+
+      /* The end of the page, where its padding does not follow the overflow. */
+      &::after {
+        height: var(--space-2);
+        content: "";
+      }
     }
   }
 }
@@ -100,6 +111,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
   padding: 0;
   background: var(--surface);
 
@@ -122,7 +134,6 @@
   > .side {
     --panel-radius: 0;
 
-    height: auto;
     padding: 0;
 
     &[hidden] {
@@ -136,11 +147,29 @@
   }
 }
 
+/* A screen about as tall as wide, or taller, has the chat below the player over what is left. */
+@media (aspect-ratio < 16 / 15) {
+  .layout:fullscreen[data-panel] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+
+    & .stage {
+      --player-height: clamp(100vw * 9 / 16, 100vw / var(--aspect, calc(16 / 9)), 100vh - 350px);
+    }
+  }
+}
+
 .details {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-14);
   container-type: inline-size;
+}
+
+.more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-14);
 }
 
 .placeholder {

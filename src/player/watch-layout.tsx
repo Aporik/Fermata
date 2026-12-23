@@ -139,6 +139,11 @@ export function WatchDetails(props: { children: JSX.Element }) {
   return <div class={styles.details}>{props.children}</div>;
 }
 
+/** The end of a `WatchDetails`, which a narrow window gives to the panel and scrolls to. */
+export function WatchMore(props: { children: JSX.Element }) {
+  return <div class={styles.more}>{props.children}</div>;
+}
+
 /** Stands in a `WatchLayout` while the item loads. */
 export function WatchSkeleton() {
   return (
@@ -163,13 +168,15 @@ export function WatchSkeleton() {
             <span class={styles.toolsPlace} />
           </div>
         </div>
-        <div class={[page.description, skeleton.place]}>
-          <div class={page.facts}>
-            <Bar width="64px" />
+        <WatchMore>
+          <div class={[page.description, skeleton.place]}>
+            <div class={page.facts}>
+              <Bar width="64px" />
+            </div>
+            <Bar width="75%" />
+            <Bar width="50%" />
           </div>
-          <Bar width="75%" />
-          <Bar width="50%" />
-        </div>
+        </WatchMore>
       </WatchDetails>
     </div>
   );
