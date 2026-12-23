@@ -80,7 +80,7 @@ export function ClipViewer(props: {
                 onClick={() => setRepeats(!repeats())}
               />
               <Button icon="film" size="lg" onClick={() => props.onWatch(found())}>
-                원본 영상에서 보기
+                원래 영상으로
               </Button>
               <Menu
                 align="end"

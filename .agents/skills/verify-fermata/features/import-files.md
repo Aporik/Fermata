@@ -33,4 +33,4 @@ Preconditions:
 
 - Without `app pick` first, the button opens a real Windows dialog that blocks the app until a person closes it.
 - `app pick` answers every later dialog too, until `app ui $RUN unroute`.
-- The channel page offers `채널 등록`, because importing does not register it for monitoring.
+- The channel page offers `채널 추가`, because importing does not register it for monitoring.

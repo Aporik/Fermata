@@ -238,7 +238,7 @@ export function Shots(props: {
                   disabled={!shot().shot.playable}
                   onClick={() => watch(shot())}
                 >
-                  원본 영상에서 보기
+                  원래 영상으로
                 </Button>
                 <IconButton
                   icon="copy"
@@ -338,7 +338,7 @@ function ShotTile(props: {
       menu={
         <>
           <MenuItem icon="film" disabled={!href()} onSelect={() => watch(props.shot)}>
-            원본 영상에서 보기
+            원래 영상으로
           </MenuItem>
           <MenuSeparator />
           <MenuItem icon="copy" disabled={!there()} onSelect={props.onCopy}>

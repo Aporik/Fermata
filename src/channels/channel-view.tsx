@@ -103,15 +103,15 @@ export function ChannelView(props: {
     }
   }
   async function remove() {
-    const { id, name, items } = props.channel;
+    const { id, name } = props.channel;
     const effects = [
       (await hasPlans()) && "자동 다운로드 규칙과 그 대기열도 지워요.",
-      items.length > 0 && "저장한 파일과 기록은 남아요.",
+      "저장한 파일과 기록은 남아요.",
     ];
     const agreed = await confirm({
-      title: `${name} 채널을 등록 해제할까요?`,
+      title: `${name} 채널을 삭제할까요?`,
       description: effects.filter(Boolean).join(" "),
-      confirmLabel: "등록 해제",
+      confirmLabel: "삭제",
       danger: true,
     });
     if (agreed) run(props.source.remove(id).then(() => visit(id)));
@@ -139,7 +139,7 @@ export function ChannelView(props: {
             <Show when={linked()}>
               <Show when={!props.channel.subscribed}>
                 <Button variant="primary" icon="add" onClick={() => run(register())}>
-                  채널 등록
+                  채널 추가
                 </Button>
               </Show>
               <Button
@@ -182,7 +182,7 @@ export function ChannelView(props: {
               <Show when={linked() && props.channel.subscribed}>
                 <MenuSeparator />
                 <MenuItem icon="close" danger onSelect={() => void remove()}>
-                  채널 등록 해제
+                  채널 삭제
                 </MenuItem>
               </Show>
             </Menu>
@@ -331,7 +331,7 @@ export function ChannelSkeleton(props: {
           <>
             <Show when={linked()}>
               <Show when={props.known?.subscribed === false}>
-                <ButtonPlace icon="add">채널 등록</ButtonPlace>
+                <ButtonPlace icon="add">채널 추가</ButtonPlace>
               </Show>
               <ButtonPlace icon="refresh">갱신</ButtonPlace>
               <ButtonPlace icon="download">다운로드</ButtonPlace>
