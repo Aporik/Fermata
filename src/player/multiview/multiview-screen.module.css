@@ -275,7 +275,7 @@
   display: grid;
   grid-template-columns: repeat(2, 120px);
   gap: var(--space-8);
-  padding: var(--space-2) var(--space-4) var(--space-4);
+  padding: var(--space-4);
 }
 
 .layout {

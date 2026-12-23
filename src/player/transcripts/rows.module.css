@@ -56,13 +56,6 @@
   white-space: pre-wrap;
 }
 
-.skipped {
-  display: inline-flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-6);
-}
-
 .mark {
   border-radius: var(--radius-xs);
   color: inherit;
@@ -97,8 +90,7 @@
     }
   }
 
-  > .text,
-  > .skipped {
+  > .text {
     padding: 3px 7px;
   }
 
@@ -188,10 +180,14 @@
   box-shadow: var(--shadow-tabs);
 }
 
+/* The rows scroll behind it. */
 .count {
   flex: none;
-  padding-inline: var(--space-4);
+  padding: var(--space-6) var(--space-10);
+  border-radius: var(--radius-full);
   font-size: var(--text-badge);
   font-variant-numeric: tabular-nums;
   color: var(--fg-2);
+  background: var(--control-bg);
+  backdrop-filter: var(--float-blur);
 }

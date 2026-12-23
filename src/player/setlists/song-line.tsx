@@ -1,10 +1,9 @@
 import { toast } from "@ui-sdk/solid/toast";
 import { Show } from "solid-js";
 import { SongPageItems } from "../../songs/menu-items";
-import { Icon } from "../../ui/components/icon";
 import { MenuItem, MenuSeparator } from "../../ui/components/menu";
 import type { Track } from "../tracks";
-import { Moment, Songs } from "./moment";
+import { Moment, Songs, UnlinkedMark } from "./moment";
 import { placed, songText, unlinked, type Row } from "./setlists";
 import styles from "./song-line.module.css";
 
@@ -62,8 +61,8 @@ export function SongLine(props: {
               <span class={styles.new}>New</span>
             </Show>
             <Show when={unlinked(row())}>
-              <span class={styles.mark} role="img" aria-label="곡 정보와 연결되지 않음">
-                <Icon name="unlink" size={14} />
+              <span class={styles.mark}>
+                <UnlinkedMark />
               </span>
             </Show>
           </>

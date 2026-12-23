@@ -39,7 +39,7 @@ export function Overview(props: {
             <Show when={props.talk.runnable()}>
               <IconButton
                 icon={busy() ? "loading" : "refresh"}
-                label="다시 생성"
+                label="요약 다시 생성"
                 size="sm"
                 disabled={busy() || !view()?.playable}
                 onClick={() => void props.talk.generate()}

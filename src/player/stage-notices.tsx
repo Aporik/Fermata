@@ -14,9 +14,7 @@ export function UnseenBroadcast(props: { onBrowse: () => void }) {
             YouTube에서 열기
           </Button>
         }
-      >
-        녹화와 채팅 수집은 계속돼요.
-      </Empty>
+      />
     </WatchPlaceholder>
   );
 }
@@ -24,9 +22,7 @@ export function UnseenBroadcast(props: { onBrowse: () => void }) {
 export function PlaysOutside() {
   return (
     <WatchPlaceholder>
-      <Empty icon="play" title="기본 플레이어에서 열었어요">
-        앱에서 정확히 이동할 수 없는 파일이에요.
-      </Empty>
+      <Empty icon="play" title="기본 플레이어에서 열었어요" />
     </WatchPlaceholder>
   );
 }

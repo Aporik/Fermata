@@ -94,7 +94,9 @@ export function Sources(props: {
                 >
                   <IconButton
                     icon={props.generating ? "loading" : "refresh"}
-                    label={props.transcript.view()?.generated ? "다시 생성" : "스크립트 생성"}
+                    label={
+                      props.transcript.view()?.generated ? "스크립트 다시 생성" : "스크립트 생성"
+                    }
                     size="sm"
                     disabled={props.generating}
                     onClick={() => props.onGenerate()}

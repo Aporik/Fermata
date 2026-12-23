@@ -80,7 +80,7 @@ export function Cell(props: {
             fallback={
               <Notice
                 text={
-                  <Show when={problem()} fallback="앱에서 정확히 이동할 수 없는 파일이에요.">
+                  <Show when={problem()} fallback="이 파일을 앱에서 재생할 수 없어요.">
                     {(message) => <ErrorText error={message()} />}
                   </Show>
                 }
@@ -128,7 +128,7 @@ export function Cell(props: {
           </Show>
           <IconButton
             icon={props.loud ? "volume" : "muted"}
-            label={props.loud ? "소리 끄기" : "소리 켜기"}
+            label={props.loud ? "음소거" : "음소거 해제"}
             size="sm"
             onClick={() => props.onToggleSound()}
           />

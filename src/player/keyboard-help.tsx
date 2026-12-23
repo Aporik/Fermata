@@ -35,7 +35,6 @@ const groups: { name: string; rows: Row[] }[] = [
       { label: "전체 화면", keys: ["F"] },
       { label: "전체 화면 나가기", keys: ["Esc"] },
       { label: "오른쪽 패널 보기 · 숨기기", keys: ["T"], only: "watch" },
-      { label: "단축키 보기", keys: ["?"] },
     ],
   },
 ];
@@ -56,26 +55,28 @@ export function KeyboardHelp(props: {
 }) {
   const without = () => (props.feed ? "watch" : "feed");
   return (
-    <Dialog title="단축키" open={props.open} onOpenChange={props.onOpenChange}>
-      <For each={props.notes ? [...groups, notes] : groups}>
-        {(group) => (
-          <section class={styles.group}>
-            <h3>{group.name}</h3>
-            <dl>
-              <For each={group.rows.filter((row) => row.only !== without())}>
-                {(row) => (
-                  <div>
-                    <dt>{row.label}</dt>
-                    <dd>
-                      <For each={row.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
-                    </dd>
-                  </div>
-                )}
-              </For>
-            </dl>
-          </section>
-        )}
-      </For>
+    <Dialog title="단축키" wide open={props.open} onOpenChange={props.onOpenChange}>
+      <div class={styles.groups}>
+        <For each={props.notes ? [...groups, notes] : groups}>
+          {(group) => (
+            <section class={styles.group}>
+              <h3>{group.name}</h3>
+              <dl>
+                <For each={group.rows.filter((row) => row.only !== without())}>
+                  {(row) => (
+                    <div>
+                      <dt>{row.label}</dt>
+                      <dd>
+                        <For each={row.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
+                      </dd>
+                    </div>
+                  )}
+                </For>
+              </dl>
+            </section>
+          )}
+        </For>
+      </div>
     </Dialog>
   );
 }

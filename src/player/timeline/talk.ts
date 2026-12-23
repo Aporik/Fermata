@@ -13,7 +13,7 @@ export interface Talk {
   /** A run of this item that has not ended. */
   active: () => SummaryJob | undefined;
   starting: () => boolean;
-  /** `요약 생성`, or `다시 생성` once a result is saved. */
+  /** `요약 생성`, or `요약 다시 생성` once a result is saved. */
   generate: () => Promise<void>;
   reload: () => Promise<void>;
   /** The Downloads source that runs summaries is there. */
