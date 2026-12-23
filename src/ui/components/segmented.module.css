@@ -93,6 +93,10 @@
 .glassThumb {
   background: var(--tabs-thumb);
   box-shadow: var(--shadow-tabs-thumb);
+
+  &[data-still] {
+    transition: scale var(--spring-pop);
+  }
 }
 
 /* Options with an icon drop their text where the container is too narrow for both. */

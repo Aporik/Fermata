@@ -54,7 +54,12 @@ export function Segmented<T extends string>(props: {
 }
 
 /** A tab list for content that scrolls below it. Render it inside UI SDK's `Tabs`. */
-export function GlassTabs(props: { label: string; tabs: Option<string>[] }) {
+export function GlassTabs(props: {
+  label: string;
+  tabs: Option<string>[];
+  /** The thumb takes its place at once, as where the person did not switch the tab. */
+  still?: boolean;
+}) {
   return (
     <TabsList class={styles.glass} aria-label={props.label}>
       <For each={props.tabs} keyed={(tab) => tab.value}>
@@ -64,7 +69,7 @@ export function GlassTabs(props: { label: string; tabs: Option<string>[] }) {
           </TabsTab>
         )}
       </For>
-      <TabsIndicator class={styles.glassThumb} />
+      <TabsIndicator class={styles.glassThumb} data-still={props.still ? "" : undefined} />
     </TabsList>
   );
 }

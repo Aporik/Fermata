@@ -44,6 +44,7 @@ import { HiddenMark, PublishedDate } from "../videos/published-date";
 import { playableVideo, Videos } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
+import { ChatSkeleton } from "./chat/chat-view";
 import { createItemChat, ItemChatTab } from "./chat/item-chat";
 import { soon } from "./chat/korean";
 import { createChatPictures, PictureUrlsContext } from "./chat/pictures";
@@ -93,6 +94,8 @@ import {
 import styles from "./player-screen.module.css";
 
 type PanelTab = "chat" | "timeline" | "playlist" | "notes";
+/** The panel's value while its tabs are not known yet. */
+const UNSETTLED = "unsettled";
 
 /** Parts of the seek bar that chat is counted in. */
 const ACTIVITY_PARTS = 160;
@@ -665,6 +668,19 @@ export function PlayerScreen(props: {
     ...(shownList() ? [{ value: "playlist", label: "재생목록" } as const] : []),
     { value: "notes", label: "메모" } as const,
   ]);
+  /**
+   * Every tab the item starts with is known, so none comes later and moves the others. A list read
+   * again keeps them.
+   */
+  const settled = createMemo(
+    (before?: boolean): boolean =>
+      before === true ||
+      airing() ||
+      (chat.saved.looked() &&
+        (timelineShown() ||
+          ((setlists.view() !== undefined || setlists.unreadable()) &&
+            transcript.view() !== undefined))),
+  );
   /** Honor search, Downloads and `내 기록` links until the person picks a tab. */
   const [asked, setAsked] = createSignal((): PanelTab | undefined => {
     if (props.notes) return "notes";
@@ -721,13 +737,18 @@ export function PlayerScreen(props: {
               <PictureUrlsContext value={pictures}>
                 <SidePanel
                   label="보조 패널"
-                  tabs={shownTabs()}
-                  value={openTab()}
+                  tabs={settled() ? shownTabs() : undefined}
+                  value={settled() ? openTab() : UNSETTLED}
                   onChange={(value) => {
                     const found = tabs().find((option) => option.value === value);
                     if (found) chooseTab(found.value);
                   }}
                 >
+                  <Show when={!settled()}>
+                    <SidePanelTab value={UNSETTLED}>
+                      <ChatSkeleton />
+                    </SidePanelTab>
+                  </Show>
                   <ItemChatTab
                     value="chat"
                     chat={chat}
