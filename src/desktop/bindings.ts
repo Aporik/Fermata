@@ -449,8 +449,6 @@ export const commands = {
 	/**  The state of every open recording and of every stream that a recording waits for. */
 	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
 	subscribeLiveEvents: (onEvent: Channel<RecordingDto>) => __TAURI_INVOKE<null>("subscribe_live_events", { onEvent }),
-	/**  The bar of each live item whose versions come from more than one source. */
-	liveTimelines: () => __TAURI_INVOKE<TimelineDto[]>("live_timelines"),
 	/**
 	 *  The Archive's trash: discarded versions, which Fermata deletes 7 days after their discard,
 	 *  and other entries of `trash/`, which only the person deletes.
@@ -652,15 +650,6 @@ export type AudioResult = {
 export type AuthoredListId = string;
 
 export type AuthoredRowId = string;
-
-export type BarDto = {
-	/**  The broadcast's length, as far as its versions are placed. */
-	end: number | null,
-	/**  Sorted from 0 to `end`, with gaps where no version is placed. */
-	placed: SegmentDto[],
-	/**  Shown after `end`, in the order of the versions. */
-	unplaced: UnplacedDto[],
-};
 
 export type BatchDto = BatchDto_Serialize | BatchDto_Deserialize;
 
@@ -2129,13 +2118,6 @@ export type SearchScope = {
 /**  By date. Followed playlists have none, so they always list by name. */
 export type SearchSort = "newest" | "oldest";
 
-/**  Broadcast seconds. */
-export type SegmentDto = {
-	source: SourceDto,
-	start: number | null,
-	end: number | null,
-};
-
 /**
  *  The setlist an item shows, and the songs on the bar its watch page plays, on the clock it
  *  plays.
@@ -2402,12 +2384,6 @@ export type TextTime = {
 /**  Ordered from finest to coarsest. */
 export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "unknown";
 
-/**  One live item's bar of broadcast time. */
-export type TimelineDto = {
-	item: ItemId,
-	bar: BarDto,
-};
-
 export type Topic = {
 	label: string,
 	/**  IDs of [`TalkSegment`]s, in timeline order. */
@@ -2631,12 +2607,6 @@ export type Trend = {
 	/**  Performances in the last 30 days, and in the 30 days before. */
 	recent: number,
 	previous: number,
-};
-
-/**  Seconds a version holds at no confident place on the broadcast clock. */
-export type UnplacedDto = {
-	source: SourceDto,
-	length: number | null,
 };
 
 export type Unsupported = 

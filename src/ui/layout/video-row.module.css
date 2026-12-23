@@ -101,14 +101,14 @@
     vertical-align: top;
   }
 
-  > :is(a, button)::after {
+  > :is(a, button, [tabindex])::after {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: inherit;
   }
 
-  > :is(a, button):focus-visible {
+  > :is(a, button, [tabindex]):focus-visible {
     outline: none;
 
     &::after {
@@ -146,10 +146,6 @@
     content: "·";
     margin-inline-end: 5px;
   }
-}
-
-.menu {
-  position: relative;
 }
 
 [data-size="compact"] {

@@ -239,7 +239,6 @@ export function Clips(props: {
                     <Show when={found().item}>{(item) => <span>{item().channelName}</span>}</Show>
                   }
                   detail={titleOf(found())}
-                  menuLabel="클립 메뉴"
                   menu={() => (
                     <>
                       <MenuItem
