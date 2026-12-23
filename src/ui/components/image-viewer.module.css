@@ -33,6 +33,11 @@
   &:is([data-starting-style], [data-ending-style]) > .layout > :not(.frame) {
     opacity: 0;
   }
+
+  /* What stands in for a picture goes with the rest. */
+  &[data-ending-style] .frame > :not(.box) {
+    opacity: 0;
+  }
 }
 
 /* Fills the window, but only what stands in it takes the pointer. A press beside it all lands on the
@@ -71,6 +76,8 @@
 .box {
   position: absolute;
   inset: 0;
+  width: 0;
+  height: 0;
   margin: auto;
   cursor: zoom-in;
   pointer-events: auto;
@@ -132,8 +139,13 @@
   }
 }
 
-.wait {
+.wait,
+.failed {
   grid-area: 1 / 1;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+.wait {
   color: var(--fg-2);
   animation: appear var(--dur-base) var(--ease-out) var(--delay-loading) backwards;
 }
@@ -145,7 +157,6 @@
 }
 
 .failed {
-  grid-area: 1 / 1;
   display: grid;
   justify-items: center;
   gap: var(--space-12);

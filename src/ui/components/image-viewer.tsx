@@ -36,12 +36,20 @@ interface ViewerProps {
 /** Shows one of `images` as large as the window lets it. */
 export function ImageViewer(props: ViewerProps) {
   let backdrop: HTMLElement | undefined;
+  let opened = 0;
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (open) opened = performance.now();
+    },
+  );
   return (
     <Dialog
       open={props.open}
       onOpenChange={(open, change) => {
-        // The first press of a double click may be the one that opened the viewer.
-        if (change.reason === "outside-press" && isRepeated(change.event)) change.cancel();
+        // A double click opens the viewer with its first press, and the second one may miss the picture.
+        const second = performance.now() - opened < DOUBLE_CLICK_MS;
+        if (change.reason === "outside-press" && second) change.cancel();
         else props.onOpenChange(open);
       }}
     >
@@ -61,6 +69,9 @@ export function ImageViewer(props: ViewerProps) {
   );
 }
 
+/** How far apart Windows lets the presses of a double click be. */
+const DOUBLE_CLICK_MS = 500;
+
 /** A picture that takes longer than this fades in. One that the page holds already is just there. */
 const LATE_MS = 100;
 
@@ -75,20 +86,23 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
   const last = () => props.images.length - 1;
   const at = () => Math.min(props.index, last());
   const image = createMemo(() => props.images[at()]);
-  const src = createMemo(() => image()?.src);
+  /** Two pictures in a row may share one file, and each starts over. */
+  const turn = createMemo(() => ({ index: at(), src: image()?.src }), {
+    equals: (one, other) => one.index === other.index && one.src === other.src,
+  });
   const [zoomed, setZoomed] = createSignal<boolean>(() => {
-    src();
+    turn();
     return false;
   });
   /** What came of the picture's file, forgotten when another picture comes. */
   const [loaded, setLoaded] = createSignal<Size | "failed" | undefined>(() => {
-    src();
+    turn();
     return undefined;
   });
   const failed = () => loaded() === "failed";
   /** The picture came after its place stood empty for a while. */
   const [late, setLate] = createSignal<boolean>(() => {
-    src();
+    turn();
     return false;
   });
   let asked = 0;
@@ -198,19 +212,22 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
   createEffect(
     () => ({
       open: props.open,
-      src: src(),
+      turn: turn(),
       size: picture(),
       late: late(),
       origin: props.origin?.(at()),
     }),
     (next, previous) => {
-      if (next.src !== previous?.src) view = FIT;
+      const turned = previous !== undefined && next.turn !== previous.turn;
+      if (turned) view = FIT;
       // Only the picture that opened the viewer grows, and only if it is there in time.
-      if (next.late || (previous && next.src !== previous.src)) entered = true;
+      if (next.late || turned) entered = true;
       shown = next.size;
       origin = next.origin;
-      const turned = previous && next.open !== previous.open;
-      if (turned && entered && shown && !reducedMotion()) {
+      // Without its picture the box has no size, so one that comes during the exit stays unseen.
+      if (!shown) box.style.width = box.style.height = "";
+      const placed = box.style.width !== "";
+      if (previous && next.open !== previous.open && placed && !reducedMotion()) {
         if (next.open) place(FIT, "open");
         else leave("close");
       } else if (next.open) layOut();
@@ -269,7 +286,7 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
       run();
     }
 
-    function turn(event: WheelEvent) {
+    function wheel(event: WheelEvent) {
       const { target } = event;
       if (target !== props.backdrop() && !isOurs(target)) return;
       if (target instanceof Node && details?.contains(target)) return;
@@ -286,10 +303,10 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
       );
     }
     viewer.addEventListener("keydown", press);
-    window.addEventListener("wheel", turn, { passive: false });
+    window.addEventListener("wheel", wheel, { passive: false });
     return () => {
       observer.disconnect();
-      window.removeEventListener("wheel", turn);
+      window.removeEventListener("wheel", wheel);
     };
   });
 
@@ -336,31 +353,32 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
           onPointerCancel={release}
           onClick={(event) => {
             // The second press of a double click would undo the first.
-            if (moved || isRepeated(event)) return;
+            if (moved || event.detail > 1) return;
             toggle(within(event.clientX, event.clientY), "zoom");
           }}
         >
-          <Show when={image()?.src} keyed>
-            {(address) => (
+          <Show when={turn()} keyed>
+            {(own) => (
               <img
                 ref={(element) => {
                   asked = performance.now();
                   // It has its address only after this, and one that the page holds already is
                   // complete then.
                   queueMicrotask(() => {
-                    if (element.complete && element.naturalWidth) arrive(element);
+                    if (own === turn() && element.complete && element.naturalWidth) arrive(element);
                   });
                 }}
                 class={styles.image}
-                src={address}
+                src={own.src}
                 alt={image()?.alt}
                 data-loading={loaded() ? undefined : ""}
                 data-late={late() ? "" : undefined}
                 // The next picture takes the place of the last one without a blank between them.
                 decoding="sync"
                 draggable="false"
-                onLoad={(event) => arrive(event.currentTarget)}
-                onError={() => setLoaded("failed")}
+                // A picture that is gone by now still tells when it ends.
+                onLoad={(event) => own === turn() && arrive(event.currentTarget)}
+                onError={() => own === turn() && setLoaded("failed")}
               />
             )}
           </Show>
@@ -445,8 +463,6 @@ function Viewer(props: ViewerProps & { backdrop: () => HTMLElement | undefined }
     </div>
   );
 }
-
-const isRepeated = (event?: Event) => event instanceof MouseEvent && event.detail > 1;
 
 const inWindow = ({ left, top, right, bottom, width }: DOMRect) =>
   width > 0 && right > 0 && bottom > 0 && left < innerWidth && top < innerHeight;

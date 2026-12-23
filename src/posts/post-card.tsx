@@ -1,5 +1,15 @@
 import type { JSX } from "@solidjs/web";
-import { createMemo, createSignal, flush, For, Match, Repeat, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  flush,
+  For,
+  Match,
+  Repeat,
+  Show,
+  Switch,
+} from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type { AttachmentDto, ChannelId, LinkDto, PostDto, RunDto } from "../desktop/bindings";
 import { formatMoment, formatPublished } from "../channels/date";
@@ -185,8 +195,11 @@ function Pictures(props: { images: Image[]; files: Files }) {
     setChosen(to);
     flush();
     // Each picture has arrows of its own, so the pressed one is gone.
-    if (onPicture) (buttons[to] ?? group)?.focus({ preventScroll: true });
-    else if (document.activeElement === document.body) group?.focus({ preventScroll: true });
+    if (onPicture) {
+      // A picture that failed to load took its button with it.
+      const next = buttons[to]?.isConnected ? buttons[to] : group;
+      next?.focus({ preventScroll: true });
+    } else if (document.activeElement === document.body) group?.focus({ preventScroll: true });
   }
   const picture = (image: () => Image, index: number) => (
     <PostImage
@@ -290,6 +303,13 @@ function PostViewer(props: {
       0,
       saved().findIndex(({ at }) => at === props.at),
     );
+  // The files may go while the viewer shows them.
+  createEffect(
+    () => props.open && saved().length === 0,
+    (empty) => {
+      if (empty) props.onOpenChange(false);
+    },
+  );
   return (
     <ImageViewer
       open={props.open}
