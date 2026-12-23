@@ -23,8 +23,8 @@ export interface Choice {
 
 /**
  * The settings of the player, from one button in its controls: the light around the picture, going
- * on through a list, what the captions show and the speed. Each shows only where it applies, and
- * the button only while one of them does.
+ * on through a list, what the captions show and the speed. Each shows only where the page has it,
+ * and the button only while one of them does.
  */
 export function SettingsButton(props: {
   anchor?: Element;
@@ -38,6 +38,8 @@ export function SettingsButton(props: {
   const translation = useContext(TranslationContext);
   const [open, setOpen] = createSignal(false);
   const [page, setPage] = createSignal<"자막" | "재생 속도">();
+  /** What the captions show now. Nothing while they are off, so any choice turns them on. */
+  const shown = () => captionLanguages.find(({ value }) => value === translation.captionMode());
   const any = () => props.light || props.autoplay || props.captions || props.speed;
   return (
     <Show when={any()}>
@@ -64,7 +66,7 @@ export function SettingsButton(props: {
             <TranslationStatus mode={translation.captionMode()} />
             <PopoverRadio
               label="자막"
-              value={translation.captionLanguage()}
+              value={shown()?.value}
               options={captionLanguages}
               onChange={(chosen) => void translation.chooseCaptions(chosen)}
             />
@@ -97,10 +99,7 @@ export function SettingsButton(props: {
               <PopoverItem
                 icon="languages"
                 label="자막"
-                value={
-                  captionLanguages.find(({ value }) => value === translation.captionLanguage())
-                    ?.label
-                }
+                value={shown()?.label ?? "꺼짐"}
                 onSelect={() => setPage("자막")}
               />
             </Show>

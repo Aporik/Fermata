@@ -111,7 +111,10 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    animation-name: fade;
+    &,
+    &[data-again] {
+      animation-name: fade;
+    }
   }
 }
 

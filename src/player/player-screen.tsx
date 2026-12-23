@@ -598,11 +598,10 @@ export function PlayerScreen(props: {
       if (items) arrange(items);
     },
   );
-  /** What the playing video has for each filter. */
-  const offers = createMemo(() => ({
-    songs: (rangesOf("songs")?.length ?? 0) > 0,
-    talk: (rangesOf("talk")?.length ?? 0) > 0,
-  }));
+  /** Whether the playing video has something for a filter, which holds until that is known. */
+  const offers = (filter: Filter) => rangesOf(filter)?.length !== 0;
+  const offersSongs = createMemo(() => offers("songs"));
+  const offersTalk = createMemo(() => offers("talk"));
   /** The control acts on the playing video, and stays while a filter is on. */
   const hasRanges = createMemo(
     () =>
@@ -910,7 +909,7 @@ export function PlayerScreen(props: {
                   />
                 </div>
                 <Show when={hasRanges()}>
-                  <RangeControl value={range.filter()} offers={offers()} />
+                  <RangeControl value={range.filter()} songs={offersSongs()} talk={offersTalk()} />
                 </Show>
                 <div class={styles.tools} role="toolbar" aria-label="영상 도구">
                   <Show when={seekable() && !airing() && tracks().length > 0}>

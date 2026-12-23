@@ -17,8 +17,6 @@ export function ModePopover<T extends CaptionMode | ChatMode>(props: {
   mode: T;
   /** Resolves whether nothing is left to tell, so that the popover can close. */
   onChoose: (mode: T) => Promise<boolean>;
-  anchor?: Element;
-  sideOffset?: number;
 }) {
   const translation = useContext(TranslationContext);
   const [open, setOpen] = createSignal(false);
@@ -33,8 +31,6 @@ export function ModePopover<T extends CaptionMode | ChatMode>(props: {
       titleLook="hidden"
       side="top"
       align="end"
-      anchor={props.anchor}
-      sideOffset={props.sideOffset}
       trigger={(trigger) => (
         <IconButton
           {...trigger}

@@ -342,7 +342,8 @@ export function PopoverNew(props: {
 
 export function PopoverRadio<T extends string>(props: {
   label: string;
-  value: T;
+  /** `undefined` while none of them is chosen. */
+  value: T | undefined;
   options: { value: T; label: string }[];
   /** `passing` tells that an arrow key came by, which can go on to the next option. */
   onChange: (value: T, passing: boolean) => void;
@@ -350,7 +351,7 @@ export function PopoverRadio<T extends string>(props: {
   return (
     <RadioGroup
       aria-label={props.label}
-      value={props.value}
+      value={props.value ?? null}
       onValueChange={(value, details) =>
         value && props.onChange(value as T, details.reason === "list-navigation")
       }

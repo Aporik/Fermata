@@ -91,7 +91,7 @@ export function IconButton(
       fallback={<Tooltip {...rest} label={props.hint ?? props.label} render={button} />}
     >
       <Tooltip
-        label={props.label}
+        label={props.hint ?? props.label}
         keys={props.keys}
         side={props.side}
         render={(trigger) => (

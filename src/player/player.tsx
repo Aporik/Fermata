@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, useContex
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { captionTrack, type Captions } from "./transcripts/captions";
+import { troubleOf } from "./translation/status";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
 import type { Tone } from "../ui/components/status";
@@ -178,6 +179,10 @@ export function Player(props: {
       equals: (a, b) =>
         a?.original === b?.original && a?.korean === b?.korean && a?.room === b?.room,
     },
+  );
+  /** Why Korean captions do not come now, which the CC button says. */
+  const trouble = createMemo(() =>
+    isKorean(translation.captionMode()) ? troubleOf(translation.state()) : undefined,
   );
   /** The list that Korean is wanted for, while its captions show here. */
   const translated = createMemo(() =>
@@ -863,8 +868,12 @@ export function Player(props: {
               </Show>
               <Show when={captions()}>
                 <IconButton
-                  icon={translation.captionMode() === "off" ? "languages" : "captions"}
+                  icon={
+                    trouble()?.icon ??
+                    (translation.captionMode() === "off" ? "languages" : "captions")
+                  }
                   label={translation.captionMode() === "off" ? "자막 켜기" : "자막 끄기"}
+                  hint={trouble()?.label}
                   keys="C"
                   shape="player"
                   aria-pressed={translation.captionMode() === "off" ? "false" : "true"}
