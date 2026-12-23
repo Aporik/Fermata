@@ -1,8 +1,8 @@
 //! Archive probes that need real processes or real timing. Uses disposable folders only.
 //!
-//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers, that opening it
-//!   keeps every staging leftover, and that the first broadcast start saved stays and dates the
-//!   item.
+//! - `kill [rounds]` kills a writer mid-save and checks that the Archive recovers, that clearing
+//!   `staging/` loses no completed save, and that the first broadcast start saved stays and dates
+//!   the item.
 //! - `scan [item counts...]` times scans and compares bytes read with record and media sizes.
 //! - `trash` kills a writer at each step of a discard, a restore, and the deletion 7 days after a
 //!   discard, and checks that the version stays listed, restorable, and in one place.
@@ -164,7 +164,7 @@ fn kill(rounds: u64) -> Result {
     drop((archive, workspace));
 
     let (mut items, mut versions, mut interrupted) = (1, 0, 0);
-    let mut leftovers = Vec::new();
+    let mut leftovers = 0;
     for round in 0..rounds {
         let mut writer = Command::new(current_exe()?)
             .arg("write")
@@ -183,6 +183,12 @@ fn kill(rounds: u64) -> Result {
         }
 
         let mut archive = Archive::open(&root)?;
+        let cleared = archive.leftovers()?.clear();
+        if !cleared.failures.is_empty() || fs::read_dir(root.join("staging"))?.next().is_some() {
+            return Err(format!("staging leftovers stayed: {cleared:?}").into());
+        }
+        leftovers += cleared.entries;
+        archive.rescan()?;
         let catalog = archive.catalog();
         let saved = &catalog.items[&item.id()];
         if catalog.items.len() < items || saved.record.versions().len() < versions {
@@ -191,11 +197,6 @@ fn kill(rounds: u64) -> Result {
         items = catalog.items.len();
         versions = saved.record.versions().len();
         interrupted = catalog.problems.len();
-        let found: Vec<_> = archive.leftovers()?.into_iter().map(|l| l.name).collect();
-        if !leftovers.iter().all(|name| found.contains(name)) {
-            return Err("opening the Archive removed a staging leftover".into());
-        }
-        leftovers = found;
         for problem in &catalog.problems {
             let expected = matches!(
                 problem.kind,
@@ -227,9 +228,8 @@ fn kill(rounds: u64) -> Result {
     }
     println!(
         "{rounds} kills: {items} items and {versions} media versions intact, \
-         {interrupted} incomplete saves reported, {} staging leftovers kept, \
-         first broadcast start kept and dated, second instance rejected every time",
-        leftovers.len()
+         {interrupted} incomplete saves reported, {leftovers} staging leftovers cleared, \
+         first broadcast start kept and dated, second instance rejected every time"
     );
     Ok(())
 }

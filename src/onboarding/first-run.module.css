@@ -97,40 +97,6 @@
   }
 }
 
-.leftover {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-
-  > .text {
-    flex: 1;
-    min-width: 0;
-
-    > span {
-      overflow-wrap: anywhere;
-      user-select: text;
-    }
-  }
-}
-
-.size,
-.total {
-  font-variant-numeric: tabular-nums;
-}
-
-.size {
-  flex: none;
-  color: var(--fg-2);
-}
-
-.total {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  padding-inline: var(--space-14);
-  font-weight: 600;
-}
-
 .root {
   font-size: var(--text-meta);
   color: var(--fg-3);

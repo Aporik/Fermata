@@ -37,8 +37,8 @@
 //!
 //! [`names`] chooses the readable names. Nothing reads them back: a scan finds records by the IDs
 //! inside them. Replacing the current JSON record commits a save. Everything
-//! before that step leaves the previous record readable. Only [`Archive::clear_leftovers`], the
-//! [`trash`] deletions, and [`Archive::delete_collection`] delete files.
+//! before that step leaves the previous record readable. Only [`Leftovers::clear`], the [`trash`]
+//! deletions, and [`Archive::delete_collection`] delete files.
 
 mod avatar;
 mod chat_pictures;
@@ -86,8 +86,8 @@ pub use record::{
 use record::{FolderRecord, Marker, parse, serialize};
 pub(crate) use record::{ROUNDING, Record, is_sha256};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
+pub use staging::{Cleared, Leftovers};
 use staging::{Hold, Holds, STAGING};
-pub use staging::{Leftover, LeftoverKind};
 pub(crate) use transcript::{Cached, round_millis};
 pub use transcript::{
     EditSegment, GeneratedTranscript, Segment, SpeechModel, Transcript, TranscriptEdits,
@@ -303,7 +303,7 @@ impl Archive {
     }
 
     /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
-    /// Leaves `staging/` as it is.
+    /// Leaves `staging/` as it is, for [`Self::leftovers`].
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = absolute(root.as_ref())?;
         fs::read_dir(&root).at(&root)?;

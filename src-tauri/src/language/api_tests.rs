@@ -619,12 +619,14 @@ fn a_silent_service_times_out_and_a_cancel_does_not_wait_for_it() {
         assert_eq!(run.join().unwrap(), Err(Error::Cancelled));
     });
     assert_eq!(busy.chats().len(), 1);
+    // The request that timed out may never have reached the first one.
+    let silent = Server::chat(&["m"], |_| None);
     lock(&f.api.state).saved.as_mut().unwrap().address = silent.root.clone();
     let quit = Cancel::default();
     let mut session = f.session(&quit.child(), MINUTE);
     thread::scope(|scope| {
         let run = scope.spawn(|| ask(&mut session));
-        while silent.chats().len() < 2 {
+        while silent.chats().is_empty() {
             thread::yield_now();
         }
         let start = Instant::now();
