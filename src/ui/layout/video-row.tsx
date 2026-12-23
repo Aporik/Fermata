@@ -34,6 +34,8 @@ export function VideoRow(props: {
   menuLabel?: string;
   current?: boolean;
   dim?: boolean;
+  /** Where the row lies in a list that keeps only some of its rows in the page. */
+  virtual?: { top: number; place: number; count: number };
   /**
    * Set while the list selects. A click then selects the row instead of opening it, or does nothing
    * without `onToggle`.
@@ -57,6 +59,9 @@ export function VideoRow(props: {
           data-selected={props.selection?.selected ? "" : undefined}
           data-current={props.current ? "" : undefined}
           aria-current={props.current ? "true" : undefined}
+          aria-posinset={props.virtual && props.virtual.place + 1}
+          aria-setsize={props.virtual?.count}
+          style={{ top: props.virtual && `${props.virtual.top}px` }}
         >
           <Show when={props.lead}>{(lead) => <span class={styles.lead}>{lead()}</span>}</Show>
           <div class={[styles.thumbnail, { [styles.dim]: props.dim }]}>

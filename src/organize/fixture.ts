@@ -31,6 +31,12 @@ const items: LibraryItem[] = titles.map((title, index) => ({
   watched: null,
 }));
 
+/** As long as a long list in real use, such as `?variant=records-long#collection/c3`. */
+const longList = Array.from({ length: 600 }, (_, index) => {
+  const item = items[index % items.length];
+  return { ...item, id: String(index), title: `${item.title} ${index + 1}` };
+});
+
 const broadcast = builtInTags.slice(0, 4);
 
 /** A screenshot of each kind: beside a twin title, alone, without its PNG, and without its media. */
@@ -56,6 +62,7 @@ const taken: ScreenshotDto[] = [
  * saving does. `records` picks how much there is.
  */
 export function organizeFixture(records: "some" | "long" | "empty" = "some"): OrganizeSource {
+  const held = records === "long" ? longList : items;
   const work = new Map<string, UserWorkDto>([
     [
       "5",
@@ -121,6 +128,13 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
           },
           { id: "c2", name: "다시 볼 공연", items: ["6"], added: {} },
         ];
+  if (records === "long")
+    collections.push({
+      id: "c3",
+      name: "긴 재생목록",
+      items: longList.map((item) => item.id),
+      added: {},
+    });
   const hidden = new Set<string>();
   let next = 3;
   const wait = () => new Promise((resolve) => setTimeout(resolve, 120));
@@ -174,7 +188,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     items: async (ids) =>
       structuredClone(
         ids.flatMap((id) => {
-          const found = items.find((item) => item.id === id);
+          const found = held.find((item) => item.id === id);
           return found ? [found] : [];
         }),
       ),

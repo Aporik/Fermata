@@ -79,6 +79,7 @@ export function ChatView(props: {
       <Show when={props.ready} fallback={<ChatSkeleton />}>
         <Show when={props.messages.length > 0} fallback={props.empty}>
           <div class={styles.view}>
+            <div class={styles.clear} />
             <ul ref={(element) => (rows = element)} class={styles.chat}>
               <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
                 {(message) => (
@@ -102,11 +103,11 @@ export function ChatView(props: {
           </Button>
         </div>
       </Show>
-      <SidePanelActions>
+      <SidePanelActions top>
         <ModePopover
           label="채팅 번역"
           icon="translate"
-          look={{ variant: "glass", size: "lg" }}
+          look={{ variant: "glass" }}
           modes={chatModes}
           mode={mode()}
           onChoose={(chosen) => translation.chooseChat(chosen)}
@@ -215,8 +216,8 @@ function Marks(props: { message: ChatMessage }) {
   return (
     <>
       <Show when={props.message.badge === "moderator"}>
-        <span role="img" aria-label="관리자">
-          <Icon name="moderator" size={13} />
+        <span role="img" aria-label="관리자" class={styles.shield}>
+          <Icon name="moderator" size={17} />
         </span>
       </Show>
       <Picture
@@ -225,8 +226,8 @@ function Marks(props: { message: ChatMessage }) {
         class={styles.badge}
         fallback={
           <Show when={props.message.badge === "member"}>
-            <span role="img" aria-label="회원">
-              <Icon name="members" size={13} />
+            <span role="img" aria-label="회원" class={styles.badge}>
+              <Icon name="members" size={16} />
             </span>
           </Show>
         }

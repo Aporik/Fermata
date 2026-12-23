@@ -28,7 +28,7 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 ## Order
 
 - Menus of a video keep one order. First getting it (multiview, playlist, download), then data of the current screen, then opening it elsewhere, then the list itself (collaborators, hide, remove, delete). Separate the groups with a line and skip empty ones. Every item has an icon.
-- In the watch panel, floating buttons on top switch the view. Buttons at the bottom work on the content, such as adding, editing, or choosing its source.
+- In the watch panel, floating buttons on top switch the view. Buttons at the bottom work on the content, such as adding, editing, or choosing its source. The chat keeps its bottom for the newest message, so its button floats under the tabs instead.
 - The row under the watch title stays on one line. The range control drops its text first, then the channel name gets an ellipsis. Only under 400 px does the channel take its own line.
 - A right click on a video opens the same menu as its button. It never has an item of its own.
 - Selection mode ends when its action succeeds. A failed or cancelled action keeps the selection.

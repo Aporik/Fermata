@@ -13,6 +13,14 @@ const PAST = 12;
 
 type Move = (from: number, to: number) => void;
 
+/** A list that keeps only some of its rows in the page, each with its place in `aria-posinset`. */
+interface Virtual {
+  /** Names the rows in order. Another array means that the list changed. */
+  keys: readonly unknown[];
+  /** From the start of one row to the next. */
+  pitch: number;
+}
+
 /**
  * An `ol` whose `li` rows move by dragging any part of them but their menu, or with the arrow keys
  * on a `DragHandle`. A finger drags only by the handle, since it scrolls by the rest of the row.
@@ -22,10 +30,17 @@ export function SortableList(props: {
   ref?: (element: HTMLOListElement) => void;
   /** Leave it out while the rows cannot move. */
   onMove?: Move;
+  virtual?: Virtual & { length: number };
   children: JSX.Element;
 }) {
   let list!: HTMLOListElement;
-  onSettled(() => sortByDragging(list, () => props.onMove));
+  onSettled(() =>
+    sortByDragging(
+      list,
+      () => props.onMove,
+      () => props.virtual,
+    ),
+  );
   return (
     <ol
       ref={(element) => {
@@ -33,19 +48,23 @@ export function SortableList(props: {
         props.ref?.(element);
       }}
       class={[styles.list, props.class]}
+      style={{ height: props.virtual && `${props.virtual.length}px` }}
       onKeyDown={(event) => {
         const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
         const handle = handleAt(event.target);
         const move = props.onMove;
         if (!step || !handle || !move) return;
         event.preventDefault();
-        const from = [...list.children].findIndex((row) => row.contains(handle));
+        const row = handle.closest("li");
+        if (!row) return;
+        const from = placeIn(list, row);
         const to = from + step;
-        if (to < 0 || to >= list.children.length) return;
+        if (to < 0 || to >= (props.virtual?.keys.length ?? list.children.length)) return;
         move(from, to);
         flush();
         // A row that moves in the page loses the focus.
         handle.focus();
+        row.scrollIntoView({ block: "nearest" });
       }}
     >
       {props.children}
@@ -69,6 +88,15 @@ export function DragHandle(props: { label: string }) {
 const handleAt = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>("[data-drag-handle]") : null;
 
+const rowsOf = (list: HTMLElement) =>
+  [...list.children].filter((child) => child instanceof HTMLElement);
+
+/** Where `row`, which is `index` in the page, is in the whole list. */
+const placeOf = (row: Element, index: number) =>
+  row.ariaPosInSet === null ? index : Number(row.ariaPosInSet) - 1;
+
+const placeIn = (list: HTMLElement, row: Element) => placeOf(row, [...list.children].indexOf(row));
+
 /** What scrolls the list. */
 function scrollerOf(list: HTMLElement) {
   for (let parent = list.parentElement; parent; parent = parent.parentElement)
@@ -84,10 +112,12 @@ interface Press {
 
 interface Drag {
   row: HTMLElement;
-  rows: HTMLElement[];
+  /** The rows as the drag began, by which a change of the list shows. */
+  keys: readonly unknown[];
+  count: number;
   scroller: HTMLElement;
-  /** The middle of each row as the drag began. */
-  middles: number[];
+  /** The middle of the row at a place as the drag began. */
+  middle: (place: number) => number;
   /** How far the others move to make room. */
   room: number;
   from: number;
@@ -115,30 +145,40 @@ function settle(rows: HTMLElement[], left: number[], dropped: HTMLElement) {
 }
 
 /** The dragged row follows the pointer while the others make room. Escape puts it back. */
-function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
+function sortByDragging(
+  list: HTMLElement,
+  onMove: () => Move | undefined,
+  virtual: () => Virtual | undefined,
+) {
   let press: Press | undefined;
   let drag: Drag | undefined;
   let eatClick = false;
 
   function lift({ row, pointer, y }: Press): Drag {
-    const rows = [...list.children].filter((child) => child instanceof HTMLElement);
+    const rows = rowsOf(list);
     // A row that still slides would be measured on its way, and would not follow the pointer.
     for (const other of rows)
       for (const animation of other.getAnimations())
         if (animation.id === SETTLE) animation.cancel();
     const boxes = rows.map((other) => other.getBoundingClientRect());
-    const from = rows.indexOf(row);
+    const from = placeIn(list, row);
+    const box = row.getBoundingClientRect();
     const gap = boxes[1] && boxes[0] ? boxes[1].top - boxes[0].bottom : 0;
+    const whole = virtual();
+    const middles = boxes.map((other) => other.top + other.height / 2);
     const scroller = scrollerOf(list);
     list.dataset.sorting = "";
     row.dataset.lifted = "";
     row.setPointerCapture(pointer);
     return {
       row,
-      rows,
+      keys: whole?.keys ?? rows,
+      count: whole?.keys.length ?? rows.length,
       scroller,
-      middles: boxes.map((box) => box.top + box.height / 2),
-      room: boxes[from].height + gap,
+      middle: whole
+        ? (place) => box.top + box.height / 2 + (place - from) * whole.pitch
+        : (place) => middles[place],
+      room: whole?.pitch ?? box.height + gap,
       from,
       to: from,
       startY: y,
@@ -149,25 +189,30 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
   }
 
   function place(current: Drag) {
-    const { rows, middles, from, room } = current;
-    const start = middles[from];
+    const { count, middle: middleOf, from } = current;
+    const start = middleOf(from);
     const moved = current.y - current.startY + current.scroller.scrollTop - current.startScroll;
     const middle = Math.min(
-      Math.max(start + moved, middles[0] - PAST),
-      middles[middles.length - 1] + PAST,
+      Math.max(start + moved, middleOf(0) - PAST),
+      middleOf(count - 1) + PAST,
     );
     current.row.style.translate = `0 ${middle - start}px`;
     let to = from;
-    while (to > 0 && middle < middles[to - 1]) to--;
-    while (to < rows.length - 1 && middle > middles[to + 1]) to++;
+    while (to > 0 && middle < middleOf(to - 1)) to--;
+    while (to < count - 1 && middle > middleOf(to + 1)) to++;
     if (to === current.to) return;
     current.to = to;
-    rows.forEach((row, index) => {
-      if (index === from) return;
+    makeRoom(current);
+  }
+
+  function makeRoom({ row: lifted, from, to, room }: Drag) {
+    for (const [at, row] of rowsOf(list).entries()) {
+      if (row === lifted) continue;
+      const index = placeOf(row, at);
       const up = index > from && index <= to;
       const down = index < from && index >= to;
       row.style.translate = up ? `0 ${-room}px` : down ? `0 ${room}px` : "";
-    });
+    }
   }
 
   function scroll() {
@@ -178,6 +223,8 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
     if (over !== 0) {
       drag.scroller.scrollTop += Math.max(-EDGE, Math.min(EDGE, over)) / 3;
       place(drag);
+      // Rows that scrolling brought into the page make room too.
+      if (virtual()) makeRoom(drag);
     }
     drag.frame = requestAnimationFrame(scroll);
   }
@@ -192,23 +239,25 @@ function sortByDragging(list: HTMLElement, onMove: () => Move | undefined) {
     removeEventListener("keydown", escape, { capture: true });
     if (!ended) return;
     cancelAnimationFrame(ended.frame);
-    const left = ended.rows.map((row) => row.getBoundingClientRect().top);
+    const rows = rowsOf(list);
+    const left = rows.map((row) => row.getBoundingClientRect().top);
     delete list.dataset.sorting;
     delete ended.row.dataset.lifted;
-    for (const row of ended.rows) row.style.translate = "";
+    for (const row of rows) row.style.translate = "";
     eatClick = true;
     // A release outside the list ends in no click here.
     setTimeout(() => (eatClick = false));
     // The list may have changed under the drag, which leaves the places it counted wrong.
+    const keys = virtual()?.keys ?? rows;
     const same =
-      list.children.length === ended.rows.length &&
-      ended.rows.every((row, index) => list.children[index] === row);
+      keys === ended.keys ||
+      (keys.length === ended.keys.length && keys.every((key, index) => key === ended.keys[index]));
     if (keep && same && ended.to !== ended.from) {
       onMove()?.(ended.from, ended.to);
       // The row takes its new place in the frame that drops it.
       flush();
     }
-    if (same) settle(ended.rows, left, ended.row);
+    if (same) settle(rows, left, ended.row);
   }
 
   function follow(event: PointerEvent) {

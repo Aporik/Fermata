@@ -42,21 +42,26 @@ export function createChat(
   of: () => { item: ItemId; version: VersionId | null; source: ChatSource },
 ) {
   const [chat, setChat] = createSignal<ChatOpened | null>(null);
+  const [looked, setLooked] = createSignal(false);
   /** The version whose chat `take` already showed. */
   let taken: VersionId | undefined;
   createEffect(of, ({ item, version, source }) => {
+    function answer(found: ChatOpened | null) {
+      setChat(found);
+      setLooked(true);
+    }
     if (version === null) {
-      setChat(null);
+      answer(null);
       return;
     }
     if (version === taken) return;
     let current = true;
     source.open(item, version).then(
       (found) => {
-        if (current) setChat(found);
+        if (current) answer(found);
       },
       () => {
-        if (current) setChat(null);
+        if (current) answer(null);
       },
     );
     return () => {
@@ -65,6 +70,8 @@ export function createChat(
   });
   return {
     chat,
+    /** The first look for a chat ended, also where there is none. */
+    looked,
     close: () => setChat(null),
     /** Shows what was already opened for `version`, so its tab never leaves in between. */
     take(opened: ChatOpened | null, version: VersionId) {

@@ -3,20 +3,28 @@
   overflow: clip;
 }
 
+/* The first rows go around the button that floats over the top. */
+.clear {
+  float: right;
+  width: 36px;
+  height: 34px;
+}
+
 .chat {
-  display: grid;
-  gap: var(--space-6);
-  padding: var(--space-8) 0 0 var(--space-6);
-  font-size: var(--text-control);
+  font-size: var(--text-section);
   overflow-wrap: anywhere;
   user-select: text;
+
+  > li {
+    padding: var(--space-4) var(--space-6);
+  }
 }
 
 .author {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
   margin-inline-end: var(--space-6);
+  font-weight: 500;
   color: var(--fg-3);
 
   &[data-tone] {
@@ -24,9 +32,8 @@
   }
 
   &[data-role="owner"] {
-    padding-inline: 7px;
+    padding: 0.5px 5px;
     border-radius: var(--radius-full);
-    font-weight: 600;
     color: var(--primary-fg);
     background: var(--primary);
   }
@@ -45,26 +52,33 @@
 /* Taller than its line, which stays as tall as the others. */
 .picture {
   display: inline-block;
-  width: 1.7em;
-  height: 1.7em;
-  margin: -0.3em 1px;
+  width: 24px;
+  height: 24px;
+  margin: -2px 1px;
   object-fit: contain;
-  vertical-align: middle;
+  vertical-align: -4px;
+}
+
+.shield {
+  margin-inline-start: var(--space-2);
 }
 
 .badge {
   width: 16px;
   height: 16px;
+  margin-inline-start: var(--space-4);
   object-fit: contain;
 }
 
-/* Larger than the text, without making its line taller. */
+/* Takes the same place as a picture. */
 .glyph {
-  display: inline-block;
-  margin-inline: 1px;
-  font-size: 1.4em;
-  line-height: 1;
-  vertical-align: -0.18em;
+  display: inline-flex;
+  justify-content: center;
+  width: 24px;
+  margin: -2px 1px;
+  font-size: var(--text-xl);
+  line-height: 24px;
+  vertical-align: -1.5px;
 }
 
 .received {
@@ -72,11 +86,11 @@
 }
 
 /* A paid message and a membership stand out from the flow of the chat, in YouTube's colors. */
-.card {
+.chat > .card {
   display: flex;
   gap: var(--space-12);
-  margin-block: var(--space-2);
-  padding: var(--space-8) var(--space-12);
+  margin: var(--space-4) var(--space-6);
+  padding: var(--space-8) var(--space-16);
   border-radius: var(--radius-lg);
 
   &[data-kind="paid"] {
@@ -101,9 +115,13 @@
 .lines {
   display: grid;
   flex: 1;
-  gap: var(--space-2);
   align-content: start;
   min-width: 0;
+
+  > .headline + p:not(.note),
+  > .note + p {
+    margin-top: var(--space-4);
+  }
 }
 
 .headline {
@@ -122,7 +140,6 @@
 .name {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
   font-weight: 500;
   color: var(--name, inherit);
 }
@@ -135,7 +152,7 @@
 }
 
 .note {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .back {
@@ -148,7 +165,7 @@
 
 .skeletons {
   display: grid;
-  gap: var(--space-12);
+  gap: var(--space-20);
   padding: var(--space-6);
 
   > span {

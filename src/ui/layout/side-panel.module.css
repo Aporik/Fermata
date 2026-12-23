@@ -42,7 +42,7 @@
   }
 
   /* Leaves room for the floating buttons. */
-  &:has(.actions) {
+  &:has(.actions:not([data-top])) {
     padding-bottom: 60px;
     scroll-padding-block: 53px 60px;
 
@@ -74,5 +74,14 @@
 
   &[data-wide] {
     left: 11px;
+  }
+
+  &[data-top] {
+    top: 51px;
+    bottom: auto;
+
+    .bar[hidden] ~ .scroll & {
+      top: 11px;
+    }
   }
 }
