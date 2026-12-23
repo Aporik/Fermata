@@ -39,7 +39,7 @@ A color, a text size, a corner and a space come from a token, and `src/ui/tokens
 
 - Going back returns a screen to where it was scrolled to. A new screen starts at the top.
 - The arrow keys, Home and End move between the cards of a grid.
-- The focus mark shows once a key moves the focus, and goes with the next press. A text field shows only its own style. Every other control a key can reach has a whole mark, drawn inside where something would cut it.
+- The focus mark shows once a key moves the focus, and goes with the next press. A text field draws it in its own style, and has no focus border or ring after a press, when the caret shows where typing goes. Every other control a key can reach has a whole mark, drawn inside where something would cut it.
 - Toasts stand at the bottom right, and in fullscreen above the player's controls.
 
 ## Mouse

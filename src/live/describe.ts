@@ -112,7 +112,7 @@ export function describeRecording(state: RecordingStateDto): string {
             ? "녹화가 중간에 끊겼어요"
             : "녹화하지 못했어요",
       ];
-      if (state.unfinalized) facts.push(`정리하지 못한 파트 ${state.unfinalized}개`);
+      if (state.unfinalized) facts.push(`정리하지 못한 녹화 구간 ${state.unfinalized}개`);
       return joinFacts(facts);
     }
     case "missed":
