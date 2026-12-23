@@ -39,9 +39,21 @@ export function Viewer(props: {
     ];
     content.style.setProperty("--from", edges.map((edge) => `${edge}px`).join(" "));
   }
+  function press(event: KeyboardEvent) {
+    // Fullscreen shows only the picture, not what deletes it.
+    if (!content || document.fullscreenElement || !pressesDelete(event, content)) return;
+    event.preventDefault();
+    props.onDelete();
+  }
   createEffect(
     () => props.open,
-    () => aim(),
+    (open) => {
+      aim();
+      if (!open) return;
+      // On the window, since the player gives up the focus after a press on its sliders.
+      addEventListener("keydown", press);
+      return () => removeEventListener("keydown", press);
+    },
   );
   return (
     <Dialog open={props.open} onOpenChange={(open) => props.onOpenChange(open)}>
@@ -53,18 +65,6 @@ export function Viewer(props: {
         aria-label={props.label}
         initialFocus="content"
         finalFocus={() => props.origin()}
-        onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLElement }) => {
-          // Fullscreen shows only the picture, not what deletes it.
-          if (!props.open || document.fullscreenElement) return;
-          if (!pressesDelete(event, event.currentTarget)) return;
-          event.preventDefault();
-          props.onDelete();
-        }}
-        // Fullscreen takes the focus from the viewer and does not give it back.
-        onFullscreenChange={(event: Event & { currentTarget: HTMLElement }) => {
-          if (!document.fullscreenElement && document.activeElement === document.body)
-            event.currentTarget.focus({ preventScroll: true });
-        }}
       >
         <div class={styles.content}>{props.children}</div>
       </DialogContent>

@@ -30,6 +30,8 @@ class Element {
 globalThis.Element = Element;
 
 const viewer = new Element();
+let open = [viewer];
+globalThis.document = { body: new Element(null), querySelectorAll: () => open };
 const press = (over = {}) =>
   pressesDelete({ key: "Delete", target: new Element(viewer), ...over }, viewer);
 
@@ -44,6 +46,12 @@ test("a field that is typed in keeps Delete", () => {
 
 test("a menu or a question over the viewer keeps Delete", () => {
   assert.equal(press({ target: new Element(new Element()) }), false);
+});
+
+test("without a focus, Delete works while nothing is open over the viewer", () => {
+  assert.equal(press({ target: document.body }), true);
+  open = [viewer, new Element()];
+  assert.equal(press({ target: document.body }), false);
 });
 
 test("a held key asks once, and one with a modifier never", () => {
