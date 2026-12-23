@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web";
 import {
   createEffect,
   createMemo,
+  flush,
   createSignal,
   Errored,
   For,
@@ -70,9 +71,10 @@ import { ChannelsList, ChannelsSkeleton } from "./channels-list";
 import { ChannelAvatars } from "./channel-avatar";
 import { ChannelSkeleton, ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
-import { routeFromHash, type Route } from "./route";
+import { pageOf, routeFromHash, type Route } from "./route";
 import { createScans } from "./scans";
 import type { ChannelsSource } from "./source";
+import { changePage } from "../ui/page-change";
 import styles from "./channels-app.module.css";
 
 /** How many channels the sidebar lists before the person asks for the rest. */
@@ -95,6 +97,10 @@ export function ChannelsApp(props: {
 }) {
   const connection = useContext(ArchiveConnected);
   const [route, setRoute] = createSignal<Route>(routeFromHash(location.hash, props.initialChannel));
+  /** Where a page change leads while the page a person leaves still shows. */
+  const [heading, setHeading] = createSignal<Route>();
+  /** What the sidebar marks, which answers a click at once. */
+  const place = () => heading() ?? route();
   const [registering, setRegistering] = createSignal(false);
   const [allChannels, setAllChannels] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
@@ -107,6 +113,10 @@ export function ChannelsApp(props: {
   const { scans, receive: track, resume } = createScans();
   const current = createMemo(() => {
     const page = route();
+    return page.kind === "channel" ? page.id : undefined;
+  });
+  const placedChannel = createMemo(() => {
+    const page = place();
     return page.kind === "channel" ? page.id : undefined;
   });
   /**
@@ -298,14 +308,26 @@ export function ChannelsApp(props: {
     function arriveAt(next: Route) {
       arrive(next.kind === "play" ? { item: next.item, online: next.online } : undefined);
     }
+    let shown = pageOf(route());
     function navigate() {
       const next = routeFromHash(location.hash, props.initialChannel);
-      // A playlist that moves on by itself has already changed what plays.
-      if (next.kind !== "play" || next.item !== watching()?.item) settings.close();
-      arriveAt(next);
-      setRoute(next);
-      setRegistering(false);
-      live.reload();
+      const page = pageOf(next);
+      const fade = page !== shown;
+      shown = page;
+      if (fade) {
+        setHeading(next);
+        flush();
+      }
+      changePage(() => {
+        // A playlist that moves on by itself has already changed what plays.
+        if (next.kind !== "play" || next.item !== watching()?.item) settings.close();
+        arriveAt(next);
+        setRoute(next);
+        setHeading(undefined);
+        setRegistering(false);
+        live.reload();
+        flush();
+      }, fade);
     }
     async function launch() {
       await props.channels.subscribeEvents((event) => {
@@ -392,13 +414,13 @@ export function ChannelsApp(props: {
         }
         pages={
           <>
-            <NavItem label="홈" icon="home" href="#home" current={route().kind === "home"} />
+            <NavItem label="홈" icon="home" href="#home" current={place().kind === "home"} />
             <NavItem
               label="멀티뷰"
               icon="multiview"
               href="#multiview"
               count={multiview.entries().length}
-              current={route().kind === "multiview"}
+              current={place().kind === "multiview"}
             />
             <NavItem
               label="다운로드"
@@ -406,19 +428,19 @@ export function ChannelsApp(props: {
               href="#downloads"
               count={badge().count}
               alerts={badge().alerts}
-              current={route().kind === "downloads"}
+              current={place().kind === "downloads"}
             />
             <NavItem
               label="재생목록"
               icon="playlist"
               href="#playlists"
-              current={["playlists", "playlist", "collection"].includes(route().kind)}
+              current={["playlists", "playlist", "collection"].includes(place().kind)}
             />
             <NavItem
               label="내 기록"
               icon="bookmark"
               href="#records"
-              current={route().kind === "records"}
+              current={place().kind === "records"}
             />
           </>
         }
@@ -442,7 +464,7 @@ export function ChannelsApp(props: {
                             : undefined
                       }
                       href={`#channel/${channel().id}`}
-                      current={current() === channel().id}
+                      current={placedChannel() === channel().id}
                     />
                   )}
                 </For>

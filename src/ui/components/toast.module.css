@@ -22,16 +22,9 @@
   inset: auto 0 0;
   border-radius: var(--radius-menu);
   translate: var(--toast-swipe-x, 0)
-    calc(
-      var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px +
-        var(--toast-rise, 0px)
-    );
-  --surface-slide: var(--spring-move);
-
-  /* It rises into its place, and the ones above it make room the same way. */
-  &[data-starting-style] {
-    --toast-rise: 24px;
-  }
+    calc(var(--toast-swipe-y, 0px) - var(--toast-offset) - var(--toast-index) * 10px);
+  /* It appears in its place. The ones above it make room without passing theirs. */
+  --surface-slide: var(--spring-snap);
 
   &[data-swiping] {
     transition: none;

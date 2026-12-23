@@ -24,7 +24,8 @@
   height: fit-content;
   margin: auto;
   border-radius: var(--radius-dialog);
-  --surface-enter: var(--pop-enter-large);
+  --surface-enter: var(--plate-enter-large);
+  --surface-fade: var(--dur-base);
 
   &[data-wide] {
     width: min(600px, calc(100vw - 32px));

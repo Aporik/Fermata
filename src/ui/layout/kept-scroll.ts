@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { onArrived } from "../page-change";
 
 /** Where each history entry's screen was scrolled to, until Fermata quits. */
 const kept = new Map<string, number>();
@@ -68,12 +69,13 @@ export function keepScroll(scroller: HTMLElement) {
   const acts = ["wheel", "pointerdown", "keydown"] as const;
 
   arrive();
-  window.addEventListener("hashchange", arrive);
+  // Not at `hashchange`, when the page a person leaves may still show.
+  const leave = onArrived(arrive);
   scroller.addEventListener("scroll", keep, { passive: true });
   for (const act of acts) window.addEventListener(act, stopReturning, { passive: true });
   return () => {
     stopReturning();
-    window.removeEventListener("hashchange", arrive);
+    leave();
     scroller.removeEventListener("scroll", keep);
     for (const act of acts) window.removeEventListener(act, stopReturning);
   };

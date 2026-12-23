@@ -2,7 +2,6 @@ import { motion } from "../../ui/motion";
 import { sameEntries, type Entry } from "./timeline";
 
 const FLASH_MS = 1400;
-const ENTER_SHIFT = -6;
 /** Marks a slide, which the next one takes over. */
 const SLIDE = "slide";
 
@@ -34,15 +33,16 @@ export function rowTops(list: Element): number[] {
 }
 
 /**
- * Slides the rows of `list` from where an edit found them to where it put them. A new row fades in,
- * and a new song also lights up for a moment. Each entry draws one row.
+ * Slides the rows of `list` from where an edit found them to where it put them, without passing
+ * their place. A new row fades in where it stands, and a new song also lights up for a moment. Each
+ * entry draws one row.
  */
 export function slideRows(
   list: Element,
   before: { entries: Entry[]; tops: number[] },
   entries: Entry[],
 ) {
-  const timing = motion("--spring-move");
+  const timing = motion("--spring-snap");
   const entering = motion("--dur-slow", "--ease-out");
   const flash = motion(FLASH_MS, "ease-out");
   if (!timing || !entering || !flash) return;
@@ -53,14 +53,12 @@ export function slideRows(
   const known = sameEntries(before.entries, entries);
   for (const [index, row] of rows.entries()) {
     const from = before.tops[known[index] ?? -1];
-    const added = from === undefined;
-    const by = added ? ENTER_SHIFT : from - (tops[index] ?? from);
-    if (Math.abs(by) >= 1)
-      row.animate(
-        { transform: [`translateY(${by}px)`, "none"] },
-        { ...(added ? entering : timing), id: SLIDE },
-      );
-    if (!added) continue;
+    if (from !== undefined) {
+      const by = from - (tops[index] ?? from);
+      if (Math.abs(by) >= 1)
+        row.animate({ transform: [`translateY(${by}px)`, "none"] }, { ...timing, id: SLIDE });
+      continue;
+    }
     row.animate({ opacity: [0, 1] }, entering);
     if (entries[index]?.kind !== "song") continue;
     row.animate(

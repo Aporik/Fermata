@@ -1,5 +1,11 @@
+/*
+ * The fill of a button is a plate under its label. Under a press the plate sinks at once and
+ * springs back when let go, and the label keeps its place and its size. A variant fills the plate
+ * through `--button-plate` and rings it through `--button-ring`.
+ */
 .button {
   position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -11,11 +17,22 @@
   font-size: var(--text-sm);
   font-weight: 500;
   white-space: nowrap;
-  /* It sinks at once under a press and springs back when let go. */
   transition:
-    scale var(--spring-pop),
     background-color var(--dur-fast),
     color var(--dur-fast);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-behind);
+    border-radius: inherit;
+    background: var(--button-plate, none);
+    box-shadow: var(--button-ring, none);
+    transition:
+      scale var(--spring-pop),
+      background-color var(--dur-fast);
+  }
 
   &[data-size="xs"] {
     height: 22px;
@@ -49,7 +66,7 @@
     aspect-ratio: auto;
   }
 
-  &:enabled:active:not([aria-disabled="true"]) {
+  &:enabled:active:not([aria-disabled="true"])::before {
     scale: var(--press-scale);
     transition-duration: var(--dur-fast);
     transition-timing-function: var(--ease-out);
@@ -62,26 +79,26 @@
 
 .button[data-variant="primary"] {
   color: var(--primary-fg);
-  background: var(--primary);
+  --button-plate: var(--primary);
 
   &:hover:enabled {
-    background: color-mix(in srgb, var(--primary) 88%, var(--surface));
+    --button-plate: color-mix(in srgb, var(--primary) 88%, var(--surface));
   }
 }
 
 .button:is([data-variant="secondary"], [data-variant="float"]) {
-  background: var(--active);
+  --button-plate: var(--active);
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
-    background: var(--press);
+    --button-plate: var(--press);
   }
 }
 
 .button[data-variant="outline"] {
-  box-shadow: inset 0 0 0 1px var(--border);
+  --button-ring: inset 0 0 0 1px var(--border);
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
-    background: var(--hover);
+    --button-plate: var(--hover);
   }
 }
 
@@ -90,19 +107,20 @@
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
     color: var(--fg);
-    background: var(--active);
+    --button-plate: var(--active);
   }
 }
 
 .button[data-variant="danger"] {
   color: var(--tone-fg);
-  background: color-mix(in oklch, var(--tone) 18%, transparent);
+  --button-plate: color-mix(in oklch, var(--tone) 18%, transparent);
 
   &:hover:enabled {
-    background: color-mix(in oklch, var(--tone) 28%, transparent);
+    --button-plate: color-mix(in oklch, var(--tone) 28%, transparent);
   }
 }
 
+/* A blur that scales draws a bright edge, so glass fills itself and never sinks. */
 .button[data-variant="glass"] {
   background: var(--control-bg);
   backdrop-filter: var(--float-blur);
@@ -119,7 +137,7 @@
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
     color: inherit;
-    background: var(--media-hover);
+    --button-plate: var(--media-hover);
   }
 
   &:focus-visible {
@@ -137,16 +155,18 @@
     background: var(--control-bg);
     backdrop-filter: var(--float-blur);
     box-shadow: var(--shadow-tabs);
+    --button-plate: none;
 
     &:is(:hover:enabled, [aria-expanded="true"]) {
       background: var(--control-hover);
+      --button-plate: none;
     }
   }
 }
 
 .button[data-active]:enabled {
   color: var(--tone-fg);
-  background: color-mix(in oklch, var(--tone) 22%, var(--float-solid));
+  --button-plate: color-mix(in oklch, var(--tone) 22%, var(--float-solid));
 }
 
 .button:is([data-pending], [aria-busy="true"]) {

@@ -101,9 +101,9 @@ interface Drag {
 /** Marks a row that still comes to rest, which the next drag stops. */
 const SETTLE = "settle";
 
-/** Springs each row from where the drag left it to where the list now puts it. */
+/** Brings each row from where the drag left it to where the list now puts it. */
 function settle(rows: HTMLElement[], left: number[], dropped: HTMLElement) {
-  const timing = motion("--spring-move");
+  const timing = motion("--spring-snap");
   if (!timing) return;
   for (const [index, row] of rows.entries()) {
     const by = (left[index] ?? 0) - row.getBoundingClientRect().top;
