@@ -20,7 +20,6 @@
 
 .tagNames {
   overflow: hidden;
-  max-width: 320px;
   text-overflow: ellipsis;
 }
 

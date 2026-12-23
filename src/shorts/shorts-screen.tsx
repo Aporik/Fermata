@@ -40,8 +40,14 @@ const NEAR = 2;
 /** A glide without a scroll event for this long has stopped. */
 const REST_MS = 200;
 
+/** A popover that opens over the feed scrolls and selects by itself. */
+const inPopover = (event: Event) =>
+  event.target instanceof Element && event.target.closest("[popover]") !== null;
+
 /** A press leaves no focus behind, or Space would press the button again in place of playing. */
-const keepFocus = (event: MouseEvent) => event.preventDefault();
+function keepFocus(event: MouseEvent) {
+  if (!inPopover(event)) event.preventDefault();
+}
 
 /** Shorts one below another. The one in view plays, and Up, Down and the wheel go on. */
 export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) {
@@ -75,6 +81,9 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     const found = playback();
     return found && found.on !== "outside" && broken() !== current() ? found : undefined;
   });
+
+  /** Nothing covers YouTube's own player, so the title and the channel show beside it instead. */
+  const bare = () => playsHere()?.on === "remote";
 
   let screen: HTMLElement | undefined;
   let scroller: HTMLElement | undefined;
@@ -133,7 +142,7 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
 
   /** A notch is less than half a place, which snapping would undo. A touchpad scrolls by itself. */
   function turned(event: WheelEvent) {
-    if (event.ctrlKey || event.shiftKey || !event.deltaY) return;
+    if (event.ctrlKey || event.shiftKey || !event.deltaY || inPopover(event)) return;
     if (!isNotch(event)) {
       gliding = false;
       return;
@@ -243,16 +252,23 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
     };
   });
 
-  const Title = (inner: { playable: Playable }) => (
-    <div class={styles.title} onMouseDown={keepFocus}>
+  const People = (inner: { playable: Playable; size: "sm" | "md" }) => (
+    <div class={styles.people}>
       <Show when={inner.playable.channel}>
         {(channel) => (
           <a href={channelHref(channel().id, "videos")} draggable="false">
-            <ChannelAvatar channel={channel().id} name={channel().name} size="sm" />
+            <ChannelAvatar channel={channel().id} name={channel().name} size={inner.size} />
             <span>{channel().name}</span>
           </a>
         )}
       </Show>
+      <Collaborators source={source} item={current()} version={inner.playable.version} />
+    </div>
+  );
+
+  const Title = (inner: { playable: Playable }) => (
+    <div class={styles.title} onMouseDown={keepFocus}>
+      <People playable={inner.playable} size="sm" />
       <button type="button" onClick={() => setInfo(true)}>
         {inner.playable.title}
       </button>
@@ -318,8 +334,7 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
                                     />
                                   )}
                                 </Show>
-                                {/* Nothing covers YouTube's own player. */}
-                                <Show when={playsHere()?.on !== "remote"}>
+                                <Show when={!bare()}>
                                   <Title playable={found.playable} />
                                 </Show>
                               </>
@@ -440,18 +455,10 @@ export function ShortsScreen(props: { item: ItemId; channels: ChannelsSource }) 
             <Show when={playing()?.playable}>
               {(playable) => (
                 <div class={styles.facts}>
-                  <h1>{playable().title}</h1>
-                  <div>
-                    <Show when={playable().channel}>
-                      {(channel) => (
-                        <a href={channelHref(channel().id, "videos")} draggable="false">
-                          <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
-                          <span>{channel().name}</span>
-                        </a>
-                      )}
-                    </Show>
-                    <Collaborators source={source} item={current()} version={playable().version} />
-                  </div>
+                  <Show when={bare()}>
+                    <h1>{playable().title}</h1>
+                    <People playable={playable()} size="md" />
+                  </Show>
                   <section>
                     <Show when={playable().published}>
                       {(published) => <PublishedDate published={published()} />}

@@ -99,8 +99,8 @@ export function entryTitle(entry: PlaylistItemEntry) {
   return entry.title ?? entry.item?.title ?? (unavailable ? "볼 수 없는 영상" : entry.video);
 }
 
-export function uploaderOf(entry: Pick<PlaylistItemEntry, "item" | "uploaderName" | "uploader">) {
-  return entry.item?.channelName ?? entry.uploaderName ?? entry.uploader;
+export function uploaderOf(entry: Pick<PlaylistItemEntry, "item" | "uploaderName">) {
+  return entry.item?.channelName ?? entry.uploaderName;
 }
 
 /** A playlist entry the publisher made unavailable plays only where its media is saved. */
