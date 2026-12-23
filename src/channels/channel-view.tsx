@@ -83,10 +83,10 @@ export function ChannelView(props: {
     await props.source.register(found[0]?.name ?? name, sources[0]);
     visit(id);
   }
-  /** Whether the channel has rules, batches or saves that unsubscribing deletes. */
+  /** Whether unsubscribing may delete rules, batches or saves. */
   async function hasPlans() {
     const { id, items } = props.channel;
-    // A save can still wait after its rule is gone.
+    // A save can wait after its rule is gone. Whether a person asked for it is not known here.
     const waits = items.some(
       (item) =>
         ["queued", "blocked", "retrying"].includes(props.downloads.status(item.id)?.state ?? "") ||
@@ -103,7 +103,7 @@ export function ChannelView(props: {
   async function remove() {
     const { id, name, items } = props.channel;
     const effects = [
-      (await hasPlans()) && "자동 다운로드 규칙과 대기열도 지워요.",
+      (await hasPlans()) && "자동 다운로드 규칙과 그 대기열도 지워요.",
       items.length > 0 && "저장한 파일과 기록은 남아요.",
     ];
     const agreed = await confirm({
