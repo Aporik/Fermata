@@ -1,7 +1,7 @@
 .search {
   flex: 0 1 260px;
-  /* Its placeholder stays whole. */
-  min-width: 160px;
+  /* Leaves room for the selection at a 1000 px window, where the wide sidebar returns. */
+  min-width: 96px;
   border-radius: var(--radius-full);
 }
 
