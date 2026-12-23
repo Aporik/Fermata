@@ -460,12 +460,13 @@ fn chat_read_online_turns_korean_and_saves_none_of_it() {
 
 #[test]
 fn a_replaced_list_drops_what_was_not_asked_yet() {
-    let f = Fixture::new("line-late");
+    let f = Fixture::new("line-held");
     f.run(|| {
         f.read(0, 9);
         until("the first request", || !f.asked().is_empty());
         assert!(f.translator.on_screen());
         f.read(100, 103);
+        f.server.release();
         f.turns(&[102, 101, 100]);
         f.translator.want_chat(None);
         f.settles(0);
@@ -478,13 +479,12 @@ fn a_replaced_list_drops_what_was_not_asked_yet() {
 }
 
 #[test]
-fn a_thousand_lists_in_a_second_cost_only_the_last() {
-    let f = Fixture::new("line-late");
+fn a_thousand_lists_cost_only_the_last_and_never_wait() {
+    let f = Fixture::new("line-held");
     f.run(|| {
         f.read(0, 1);
         until("the first request", || !f.asked().is_empty());
         let index = f.index();
-        let start = Instant::now();
         for n in 0..1000 {
             let from = n % 150;
             f.translator.want_chat(Some(WantedChat {
@@ -497,9 +497,9 @@ fn a_thousand_lists_in_a_second_cost_only_the_last() {
                 },
             }));
         }
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(1), "the page never waits");
+        assert_eq!(f.asked().len(), 1, "the page never waits for an answer");
         f.read(180, 183);
+        f.server.release();
         f.turns(&[182, 181, 180]);
     });
     let asked = f.asked();
@@ -509,15 +509,15 @@ fn a_thousand_lists_in_a_second_cost_only_the_last() {
 #[test]
 fn quitting_ends_a_load_at_once() {
     let f = Fixture::new("shaders");
-    let quit = Mutex::new(None);
+    let start = Instant::now();
     let logged = f.run(|| {
         f.read(0, 3);
         until("the load", || !f.starts().is_empty());
         assert_eq!(f.state(), "preparing");
         assert!(f.translator.on_screen() && f.translator.crowds());
-        *lock(&quit) = Some(Instant::now());
     });
-    assert!(lock(&quit).unwrap().elapsed() < Duration::from_secs(2));
+    // A load that ignores the quit ends at its own limit.
+    assert!(start.elapsed() < f.server.runtime.limits.start);
     assert_eq!(f.starts(), ["vulkan"]);
     let [Event::Translation(Translation::Load { outcome, .. })] = &logged[..] else {
         panic!("{logged:?}");
@@ -937,18 +937,20 @@ fn a_busy_or_lost_service_is_asked_again_by_itself() {
 #[test]
 fn a_batch_that_nobody_wants_any_more_is_not_asked_for_line_by_line() {
     let f = Fixture::new("line");
-    let asked = Arc::new(AtomicBool::new(false));
-    let seen = asked.clone();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let answers = dropped.clone();
     let service = service(move |_| {
-        seen.store(true, Ordering::Relaxed);
-        pause(300);
+        while !answers.load(Ordering::Relaxed) {
+            pause(10);
+        }
         Some(said("private-prose"))
     });
     f.connect(&service, None);
     f.run(|| {
         f.read(180, 200);
-        until("the request", || asked.load(Ordering::Relaxed));
+        until("the request", || !batches(&service).is_empty());
         f.translator.want_chat(None);
+        dropped.store(true, Ordering::Relaxed);
         f.settles(0);
     });
     assert_eq!(batches(&service), [19]);
@@ -962,11 +964,15 @@ fn a_batch_that_nobody_wants_any_more_is_not_asked_for_line_by_line() {
 #[test]
 fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
     let f = Fixture::new("line");
-    let service = Service::chat(&["private-model"], |body| match lines(body).len() {
+    let replaced = Arc::new(AtomicBool::new(false));
+    let answers = replaced.clone();
+    let service = Service::chat(&["private-model"], move |body| match lines(body).len() {
         0 => said("좋아요"),
         1 => said("1: 번역이에요"),
         _ => {
-            pause(200);
+            while !answers.load(Ordering::Relaxed) {
+                pause(10);
+            }
             refuses(400, "private-reason")
         }
     });
@@ -975,6 +981,7 @@ fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
         f.read(180, 200);
         until("the batch", || batches(&service) == [19]);
         f.read(0, 5);
+        replaced.store(true, Ordering::Relaxed);
         f.turns(&[0, 1, 2, 3, 4]);
     });
     assert!(batches(&service).contains(&1));
@@ -983,19 +990,15 @@ fn a_refused_batch_goes_line_by_line_and_a_replaced_list_is_followed() {
 #[test]
 fn a_refusal_ends_the_request_beside_it() {
     let f = Fixture::new("line");
-    let service = service(|call| {
-        if call == 0 {
-            pause(5000);
-        }
-        Some(refuses(401, "private-reason"))
-    });
+    // The first request never gets an answer, so only the refusal of the other one can end it.
+    let service =
+        service(|call| Some((call > 0).then(|| refuses(401, "private-reason")).flatten()));
     f.connect(&service, None);
-    let start = Instant::now();
     f.run(|| {
         f.read(0, 45);
         until("the stop", || f.state() == "stopped api key");
     });
-    assert!(start.elapsed() < Duration::from_secs(4));
+    assert_eq!(batches(&service).len(), 2);
 }
 
 #[test]

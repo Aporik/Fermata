@@ -27,6 +27,17 @@ if (
   Deno.exit(1);
 record(device + " " + value("--model"));
 const hang = () => new Promise((resolve) => setTimeout(resolve, 60000));
+let held = scenario === "line-held";
+/** Resolves once the test writes `release`. Removing it needs no read permission. */
+const release = async () => {
+  for (;;) {
+    try {
+      return Deno.removeSync(new URL("release", import.meta.url));
+    } catch {
+      await new Promise((next) => setTimeout(next, 10));
+    }
+  }
+};
 if (scenario === "shaders") await hang();
 if (scenario === "crash") Deno.exit(1);
 Deno.serve(
@@ -60,6 +71,10 @@ Deno.serve(
       if (scenario === "line-dead" || (scenario === "line-crash" && device === "Vulkan0"))
         Deno.exit(1);
       if (scenario === "line-hang") await hang();
+      if (held) {
+        held = false;
+        await release();
+      }
       if (scenario === "line-long") return new Response("", { status: 400 });
       if (scenario.startsWith("line-late")) await new Promise((next) => setTimeout(next, 300));
       const reads = data.prompt.includes("into English");
