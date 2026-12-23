@@ -10,7 +10,7 @@ import skeleton from "../ui/components/skeleton.module.css";
 import { Read } from "../ui/components/read";
 import styles from "./panes.module.css";
 import type { SettingsState } from "./state";
-import { deletion, type Trash } from "./trash";
+import { deletion, describeTrash, type Trash } from "./trash";
 
 /** The Archive's discarded files, with the one that goes first on top. */
 export function TrashPane(props: { state: SettingsState }) {
@@ -35,6 +35,7 @@ export function TrashPane(props: { state: SettingsState }) {
           fallback={<Empty icon="trash" title="휴지통이 비어 있어요" />}
         >
           <div class={styles.tools}>
+            <span class={styles.size}>{describeTrash(found())}</span>
             <Button
               size="sm"
               icon="trash"

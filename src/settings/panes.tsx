@@ -60,6 +60,7 @@ function LogsRow(props: { openLogs: () => Promise<void> }) {
   return (
     <SettingRow
       name="진단 로그"
+      hint="이 PC에만 남고, 쿠키나 계정 정보는 없어요."
       below={
         problem() && (
           <Alert

@@ -9,20 +9,15 @@ import {
   refresh,
   Show,
 } from "solid-js";
-import { Button } from "./button";
+import { Button, IconButton } from "./button";
 import styles from "./setting-row.module.css";
 import { SwitchControl, SwitchPlace } from "./switch";
 
 /** Settings that belong together, under what they are for. */
-export function SettingGroup(props: { title: string; note?: string; children: JSX.Element }) {
+export function SettingGroup(props: { title: string; children: JSX.Element }) {
   return (
     <section class={styles.group}>
-      <header>
-        <h4 class={styles.title}>{props.title}</h4>
-        <Show when={props.note}>
-          <p class={styles.note}>{props.note}</p>
-        </Show>
-      </header>
+      <h4 class={styles.title}>{props.title}</h4>
       {props.children}
     </section>
   );
@@ -32,18 +27,38 @@ export function SettingBox(props: { children: JSX.Element }) {
   return <div class={styles.box}>{props.children}</div>;
 }
 
+/** Shows `text` on hover, on focus and on a press. */
+function Hint(props: { name: string; text: string }) {
+  return (
+    <IconButton size="xs" icon="info" label={`${props.name} 설명`} hint={props.text} toggleable />
+  );
+}
+
 /** What a setting is called and what it does, with its control at the end. */
-export function SettingRow(props: {
-  name: JSX.Element;
-  note?: JSX.Element;
-  /** Takes the full width under the row, such as what went wrong. */
-  below?: JSX.Element;
-  children?: JSX.Element;
-}) {
+export function SettingRow(
+  props: (
+    | { name: JSX.Element; hint?: undefined }
+    | {
+        name: string;
+        /** Helps but is not needed, so it waits in a tooltip beside the name. */
+        hint: string;
+      }
+  ) & {
+    note?: JSX.Element;
+    /** Takes the full width under the row, such as what went wrong. */
+    below?: JSX.Element;
+    children?: JSX.Element;
+  },
+) {
   return (
     <div class={styles.row} data-setting-row="">
       <div class={styles.words}>
-        <div class={styles.name}>{props.name}</div>
+        <div class={styles.name}>
+          {props.name}
+          <Show when={props.hint !== undefined && props}>
+            {(told) => <Hint name={told().name} text={told().hint} />}
+          </Show>
+        </div>
         <Show when={props.note}>
           <div class={styles.note}>{props.note}</div>
         </Show>
@@ -60,27 +75,27 @@ export function SettingRow(props: {
 export function SwitchRow(props: {
   id?: string;
   name: string;
-  note?: string;
+  /** Helps but is not needed, so it waits in a tooltip beside the name. */
+  hint?: string;
   /** `undefined` until it is read. */
   checked: boolean | undefined;
   onChange: (on: boolean) => void;
 }) {
-  const note = createUniqueId();
+  const own = createUniqueId();
+  const id = () => props.id ?? own;
   return (
-    <label class={styles.row} data-press="" data-setting-row="">
+    // Without `for`, a press would reach the button of the hint, which comes first.
+    <label class={styles.row} for={id()} data-press="" data-setting-row="">
       <span class={styles.words}>
-        <span class={styles.name}>{props.name}</span>
-        <Show when={props.note}>
-          <span class={styles.note} id={note}>
-            {props.note}
-          </span>
-        </Show>
+        <span class={styles.name}>
+          {props.name}
+          <Show when={props.hint}>{(hint) => <Hint name={props.name} text={hint()} />}</Show>
+        </span>
       </span>
       <Show when={props.checked !== undefined} fallback={<SwitchPlace />}>
         <SwitchControl
-          id={props.id}
+          id={id()}
           label={props.name}
-          describedBy={props.note ? note : undefined}
           checked={props.checked ?? false}
           onChange={(on) => props.onChange(on)}
         />
@@ -92,7 +107,6 @@ export function SwitchRow(props: {
 /** A `SwitchRow` that reads its state and saves each change. */
 export function SavedSwitchRow(props: {
   name: string;
-  note?: string;
   read: () => Promise<boolean>;
   save: (on: boolean) => Promise<void>;
 }) {
@@ -112,12 +126,7 @@ export function SavedSwitchRow(props: {
     }
   }
   const row = (checked: boolean | undefined) => (
-    <SwitchRow
-      name={props.name}
-      note={props.note}
-      checked={checked}
-      onChange={(on) => void change(on)}
-    />
+    <SwitchRow name={props.name} checked={checked} onChange={(on) => void change(on)} />
   );
   return (
     <Errored

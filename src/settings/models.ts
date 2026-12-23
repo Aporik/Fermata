@@ -50,10 +50,6 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
 export const chosenOf = ({ api, selected }: LanguageModels) =>
   api?.selected ? API : (selected ?? undefined);
 
-/** The chosen model's name, or that it is on its way. */
-export function describeModels({ api, download, models, selected }: LanguageModels): string {
-  if (download)
-    return download.percent === null ? "모델 받는 중" : `모델 받는 중 ${download.percent}%`;
-  if (api?.selected) return api.model ? `API · ${api.model}` : "API";
-  return models.find((model) => model.id === selected)?.name ?? "선택 안 함";
-}
+/** The model in use needs more GPU memory than this PC has, as after a change of its GPU. */
+export const lacksMemory = ({ models, selected }: LanguageModels) =>
+  models.some((model) => model.id === selected && model.lacks !== null);

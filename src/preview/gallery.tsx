@@ -397,7 +397,12 @@ export function Gallery() {
 
       <Group title="설정 행">
         <SettingBox>
-          <SwitchRow name="자동 다운로드" checked={automatic()} onChange={setAutomatic} />
+          <SwitchRow
+            name="자동 다운로드"
+            hint="새 영상을 다운로드해요."
+            checked={automatic()}
+            onChange={setAutomatic}
+          />
           <SettingRow name="보관함" note="E:\보관함">
             <Button size="sm">바꾸기</Button>
           </SettingRow>
