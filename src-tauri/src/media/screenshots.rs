@@ -1,9 +1,9 @@
 //! Screenshots of the picture: PNGs in the person's Pictures, each linked in the Workspace to the
 //! moment it shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
-use std::io::{Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -11,20 +11,23 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use fermata_core::archive::{ItemId, VersionId};
 use fermata_core::files;
-use fermata_core::index::Moment;
+use fermata_core::index::{Moment, Screenshot};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager, State};
 
 use super::{Library, Opened, blocking, cache, lock};
+use crate::recycle_bin::recycle;
 
 /// The folder under the person's Pictures that screenshots go to.
 const FOLDER: &str = "Fermata";
 /// Most characters of an item's title in a screenshot's name.
 const MOST_TITLE: usize = 80;
-/// Pixels a small picture is tall at most, twice what a row of `내 기록` shows.
-const SMALL: u32 = 440;
+/// Pixels a small picture is tall at most, so the tallest row of `내 기록` is sharp at 150% scaling.
+const SMALL: u32 = 600;
+/// Starts the key of a small picture in the cache, before the screenshot's ID.
+const SMALL_KEY: &str = "screenshot-";
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Where screenshots go.
@@ -96,7 +99,7 @@ pub(crate) fn image(library: &Library, folder: &Path, id: &str) -> Option<(Vec<u
 pub(crate) fn small(library: &Library, folder: &Path, id: &str) -> Option<(Vec<u8>, &'static str)> {
     let png = file(library, folder, id)?;
     let (_, changed) = times(&fs::metadata(&png).ok()?)?;
-    let key = format!("screenshot-{id}-{changed}");
+    let key = format!("{SMALL_KEY}{id}-{changed}-{SMALL}");
     cache::made(library, &key, |tool| tool.small(&png, SMALL))
 }
 
@@ -105,26 +108,79 @@ fn file(library: &Library, folder: &Path, id: &str) -> Option<PathBuf> {
     Some(folder.join(file))
 }
 
-/// Shows the PNGs of the screenshots `ids` in the file manager.
+/// Shows the PNG of the screenshot `id` in the file manager.
 #[tauri::command]
 #[specta::specta]
-pub async fn reveal_screenshots(
-    ids: Vec<String>,
+pub async fn reveal_screenshot(
+    id: String,
     opened: State<'_, Opened>,
     app: AppHandle,
 ) -> Result<(), String> {
     let folder = folder(&app)?;
     blocking(opened, move |library| {
-        let files: Vec<_> = (ids.iter())
-            .filter_map(|id| file(&library, &folder, id))
-            .filter(|file| file.is_file())
-            .collect();
-        if files.is_empty() {
-            return Err("the screenshots are no longer in the folder".to_owned());
-        }
-        tauri_plugin_opener::reveal_items_in_dir(files).map_err(|error| error.to_string())
+        let file = (file(&library, &folder, &id).filter(|file| file.is_file()))
+            .ok_or("the screenshot is no longer in the folder")?;
+        tauri_plugin_opener::reveal_item_in_dir(file).map_err(|error| error.to_string())
     })
     .await
+}
+
+/// Moves the PNGs of the screenshots `ids` to the Recycle Bin and forgets the screenshots. Returns
+/// those that stay because their PNG could not be moved. One without its PNG is forgotten too.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_screenshots(
+    ids: Vec<String>,
+    opened: State<'_, Opened>,
+    app: AppHandle,
+) -> Result<Vec<String>, String> {
+    let folder = folder(&app)?;
+    blocking(opened, move |library| {
+        delete(&library, &folder, ids, recycle)
+    })
+    .await
+}
+
+pub(crate) fn delete(
+    library: &Library,
+    folder: &Path,
+    ids: Vec<String>,
+    recycle: impl Fn(&Path) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
+    let shots = (lock(&library.workspace).screenshots()).map_err(|error| error.to_string())?;
+    let owned: HashMap<_, _> = owners(&shots).collect();
+    let clear = |id: &str| -> Result<(), String> {
+        let Some(file) = owned.get(id).map(|file| folder.join(file)) else {
+            return Ok(());
+        };
+        match size(&file) {
+            Ok(Some(_)) => recycle(&file),
+            Ok(None) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    let (gone, kept): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| {
+        let cleared = clear(id);
+        if let Err(error) = &cleared {
+            eprintln!("screenshots: {error}");
+        }
+        cleared.is_ok()
+    });
+    (lock(&library.workspace).remove_screenshots(&gone)).map_err(|error| error.to_string())?;
+    cache::forget(library, |key| {
+        (key.strip_prefix(SMALL_KEY)).is_some_and(|rest| gone.iter().any(|id| rest.starts_with(id)))
+    });
+    Ok(kept)
+}
+
+/// The ID and the file of each of `shots`, newest first, that its file belongs to. A name that the
+/// person freed can name a later PNG, which then shows only its own moment.
+fn owners(shots: &[Screenshot]) -> impl Iterator<Item = (&str, &str)> {
+    let mut names = HashSet::new();
+    (shots.iter())
+        .filter(move |shot| names.insert(shot.file.to_lowercase()))
+        .map(|shot| (shot.id.as_str(), shot.file.as_str()))
 }
 
 /// Pixels of a picture.
@@ -152,14 +208,14 @@ struct Measured {
 /// Threads that open PNGs. A virus scanner can hold each one for 10 ms the first time.
 const READERS: usize = 8;
 
-/// The PNGs that `folder` holds of `shots`, which are IDs with file names. Only a PNG that is new
-/// or changed is opened, since the Workspace's cache keeps the sizes of the others.
+/// The PNGs that `folder` holds of `shots`, newest first, by the ID each belongs to. Only a PNG that
+/// is new or changed is opened, since the Workspace's cache keeps the sizes of the others.
 pub(crate) fn pictures(
     library: &Library,
     folder: &Path,
-    shots: &[(&str, &str)],
+    shots: &[Screenshot],
 ) -> HashMap<String, Picture> {
-    let mut held: HashMap<String, Metadata> = (fs::read_dir(folder).into_iter().flatten())
+    let held: HashMap<String, Metadata> = (fs::read_dir(folder).into_iter().flatten())
         .flatten()
         .filter_map(|entry| {
             let about = entry.metadata().ok().filter(Metadata::is_file)?;
@@ -173,9 +229,8 @@ pub(crate) fn pictures(
 
     let mut there = Vec::new();
     let mut unread = Vec::new();
-    for &(id, file) in shots {
-        let Some((taken, changed)) = held.remove(&file.to_lowercase()).as_ref().and_then(times)
-        else {
+    for (id, file) in owners(shots) {
+        let Some((taken, changed)) = held.get(&file.to_lowercase()).and_then(times) else {
             continue;
         };
         match known.get(id).filter(|known| known.changed == changed) {
@@ -190,7 +245,7 @@ pub(crate) fn pictures(
             .map(|share| {
                 scope.spawn(move || {
                     let measured = share.iter().filter_map(|&(id, ref file, taken, changed)| {
-                        let size = size(file)?;
+                        let size = size(file).ok()??;
                         Some((id, Measured { changed, size }, taken))
                     });
                     measured.collect::<Vec<_>>()
@@ -222,14 +277,17 @@ fn times(about: &Metadata) -> Option<(Timestamp, i64)> {
 }
 
 /// The size a PNG says at its start. `None` where `file` is not one.
-fn size(file: &Path) -> Option<Size> {
+fn size(file: &Path) -> io::Result<Option<Size>> {
     let mut head = [0; 24];
-    fs::File::open(file).ok()?.read_exact(&mut head).ok()?;
+    match fs::File::open(file)?.read_exact(&mut head) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+        read => read?,
+    }
     let number =
         |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     let (width, height) = (number(16), number(20));
-    (head.starts_with(SIGNATURE) && &head[12..16] == b"IHDR" && width > 0 && height > 0)
-        .then_some(Size { width, height })
+    let png = head.starts_with(SIGNATURE) && &head[12..16] == b"IHDR" && width > 0 && height > 0;
+    Ok(png.then_some(Size { width, height }))
 }
 
 /// `<title> <h-mm-ss>`, with what Windows refuses in a file name taken out.
@@ -340,8 +398,8 @@ mod tests {
         let library = open(&dir);
         let folder = dir.path().join("pictures");
         for (at, (shape, shown)) in [
-            ("1920x1080", (782, 440)),
-            ("1080x1920", (248, 440)),
+            ("1920x1080", (1066, 600)),
+            ("1080x1920", (338, 600)),
             ("320x240", (320, 240)),
         ]
         .into_iter()
@@ -357,7 +415,7 @@ mod tests {
             let shot = lock(&library.workspace).screenshots().unwrap().remove(0);
             let (jpeg, mime) = small(&library, &folder, &shot.id).unwrap();
             assert_eq!((jpeg_size(&jpeg), mime), (shown, "image/jpeg"));
-            let listed = [(shot.id.as_str(), shot.file.as_str())];
+            let listed = [shot.clone()];
             // The second read answers from the cache.
             for _ in 0..2 {
                 let Size { width, height } = pictures(&library, &folder, &listed)[&shot.id].size;
@@ -366,6 +424,89 @@ mod tests {
             fs::remove_file(folder.join(&shot.file)).unwrap();
             assert!(small(&library, &folder, &shot.id).is_none());
         }
+    }
+
+    #[test]
+    fn deleting_moves_the_png_and_forgets_the_screenshot_and_its_small_pictures() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let folder = dir.path().join("pictures");
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let png = picture(dir.path(), "64x48");
+        for seconds in 0..4 {
+            save(&library, &folder, moment(f64::from(seconds)), &png).unwrap();
+        }
+        let shots = lock(&library.workspace).screenshots().unwrap();
+        let [stuck, lost, moved, left] = &shots[..] else {
+            panic!("{shots:?}");
+        };
+        let small_ones = || {
+            fs::read_dir(library.cache_dir.join("thumbnails"))
+                .unwrap()
+                .count()
+        };
+        small(&library, &folder, &moved.id).unwrap();
+        small(&library, &folder, &left.id).unwrap();
+        assert_eq!(small_ones(), 2);
+        fs::remove_file(folder.join(&lost.file)).unwrap();
+
+        let ids = [stuck, lost, moved].map(|shot| shot.id.clone()).to_vec();
+        let kept = delete(&library, &folder, ids.clone(), |file| {
+            let name = file.file_name().unwrap();
+            if name == stuck.file.as_str() {
+                return Err("in use".to_owned());
+            }
+            fs::rename(file, bin.join(name)).map_err(|error| error.to_string())
+        });
+        assert_eq!(kept, Ok(vec![stuck.id.clone()]));
+        assert_eq!(
+            lock(&library.workspace).screenshots().unwrap(),
+            [stuck.clone(), left.clone()]
+        );
+        assert!(folder.join(&stuck.file).exists() && folder.join(&left.file).exists());
+        assert!(!folder.join(&moved.file).exists());
+        assert_eq!(fs::read(bin.join(&moved.file)).unwrap(), png);
+        assert_eq!(small_ones(), 1);
+
+        // The next try finishes, and asks nothing of what is gone.
+        let kept = delete(&library, &folder, ids, |file| {
+            assert_eq!(file, folder.join(&stuck.file));
+            fs::remove_file(file).map_err(|error| error.to_string())
+        });
+        assert_eq!(kept, Ok(vec![]));
+        assert_eq!(
+            lock(&library.workspace).screenshots().unwrap(),
+            std::slice::from_ref(left)
+        );
+    }
+
+    #[test]
+    fn deleting_a_screenshot_leaves_a_later_png_and_a_strangers_file_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let folder = dir.path().join("pictures");
+        let png = picture(dir.path(), "64x48");
+        save(&library, &folder, moment(1.0), &png).unwrap();
+        fs::remove_file(folder.join("Fermata 0-00-01.png")).unwrap();
+        save(&library, &folder, moment(1.5), &png).unwrap();
+        save(&library, &folder, moment(2.0), &png).unwrap();
+        fs::write(folder.join("Fermata 0-00-02.png"), b"not a picture").unwrap();
+        let shots = lock(&library.workspace).screenshots().unwrap();
+        let [strange, later, earlier] = &shots[..] else {
+            panic!("{shots:?}");
+        };
+        assert_eq!(later.file, earlier.file);
+
+        let ids = vec![strange.id.clone(), earlier.id.clone()];
+        let kept = delete(&library, &folder, ids, |file| {
+            panic!("{} has to stay", file.display())
+        });
+        assert_eq!(kept, Ok(vec![]));
+        assert_eq!(
+            lock(&library.workspace).screenshots().unwrap(),
+            std::slice::from_ref(later)
+        );
     }
 
     #[test]
@@ -381,7 +522,7 @@ mod tests {
         )
         .unwrap();
         let shot = lock(&library.workspace).screenshots().unwrap().remove(0);
-        let listed = [(shot.id.as_str(), shot.file.as_str())];
+        let listed = [shot.clone()];
         let before = pictures(&library, &folder, &listed)[&shot.id];
         let replace = |bytes: &[u8], later: u64| {
             let path = folder.join(&shot.file);

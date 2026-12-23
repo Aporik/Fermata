@@ -64,6 +64,16 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Forgets the screenshots `ids`, all or none. One already gone is not an error.
+    pub fn remove_screenshots(&mut self, ids: &[String]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM screenshots WHERE id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The PNG's name of the screenshot `id`.
     pub fn screenshot_file(&self, id: &str) -> Result<Option<String>> {
         Ok(self
@@ -125,7 +135,7 @@ mod tests {
         archive.reindex(&mut workspace).unwrap();
         drop(workspace);
 
-        let workspace = Workspace::open(&path).unwrap();
+        let mut workspace = Workspace::open(&path).unwrap();
         let found = workspace.screenshots().unwrap();
         let moments: Vec<_> = found.iter().map(|one| one.moment).collect();
         assert_eq!(moments, [alone, on_item]);
@@ -134,5 +144,11 @@ mod tests {
             Some("Video 0-01-02.png")
         );
         assert_eq!(workspace.screenshot_file("1").unwrap(), None);
+        for _ in 0..2 {
+            workspace
+                .remove_screenshots(std::slice::from_ref(&found[1].id))
+                .unwrap();
+            assert_eq!(workspace.screenshots().unwrap(), found[..1]);
+        }
     }
 }

@@ -115,13 +115,7 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
         .map(|item| item.id)
         .collect();
 
-    // A name freed by the person can name a later PNG, which then shows only its own moment.
-    let mut names = HashSet::new();
-    let own: Vec<_> = (taken.iter())
-        .filter(|shot| names.insert(shot.file.to_lowercase()))
-        .map(|shot| (shot.id.as_str(), shot.file.as_str()))
-        .collect();
-    let pictures = screenshots::pictures(library, folder, &own);
+    let pictures = screenshots::pictures(library, folder, &taken);
     let screenshots = taken
         .into_iter()
         .map(|shot| {
@@ -314,7 +308,7 @@ mod tests {
         let (clipped, versions) = item(&library, "Clipped", &[b"one"]);
         let (noted, _) = item(&library, "Noted", &[]);
         let (untouched, _) = item(&library, "Blank note", &[b"three"]);
-        let clip = Clip::new("Song", versions[0], 1.0, 2.0);
+        let clip = Clip::new("Song", versions[0], 1.0, 2.0, Timestamp::now());
         write(&library, clipped, "", Some(clip.clone()));
         write(&library, noted, "0:42 opening\n1:02:10 last song", None);
         write(&library, untouched, " \n", None);

@@ -1,12 +1,11 @@
 import { createMemo, createSignal, onSettled, Show } from "solid-js";
-import type { Clip, ExportMode, ItemId } from "../desktop/bindings";
+import type { Clip, ExportMode, ItemId, UserWorkDto } from "../desktop/bindings";
 import { clipHref } from "../organize/moments";
 import { fail, type Organizer } from "../organize/organizer";
 import { RenameDialog } from "../organize/rename-dialog";
 import { exportAll } from "../player/clips/export";
 import type { PlayerSource } from "../player/source";
 import { IconButton } from "../ui/components/button";
-import { confirm } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
 import { Menu, MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
@@ -16,6 +15,7 @@ import { VideoCard } from "../ui/layout/video-card";
 import { VideoGridSkeleton } from "../ui/layout/video-grid";
 import type { ListControls } from "../ui/layout/grid-keys";
 import { VirtualGrid } from "../ui/layout/virtual-grid";
+import { askToDelete } from "./ask-to-delete";
 import { ClipViewer } from "./clip-viewer";
 import { RecordArea, RecordAreaSkeleton, type Narrow } from "./record-area";
 import { lengthOf, sortClips, titleOf, type ClipSort, type ItemClip } from "./view";
@@ -44,8 +44,8 @@ export function Clips(props: {
   narrow: Narrow;
   organizer: Organizer;
   player: PlayerSource;
-  /** The clips of an item after an edit here. */
-  onSaved: (item: ItemId, clips: Clip[]) => void;
+  /** What an item holds after an edit here. */
+  onSaved: (item: ItemId, saved: UserWorkDto) => void;
 }) {
   const [sort, setSort] = createKept<ClipSort>("records clips sort", "newest");
   const [renaming, setRenaming] = createSignal<ItemClip>();
@@ -85,7 +85,7 @@ export function Clips(props: {
   function rename({ id, clip }: ItemClip, name: string) {
     props.organizer
       .enqueue(() => props.organizer.source().saveClip(id, { ...clip, name }))
-      .then((saved) => props.onSaved(id, saved.clips), fail);
+      .then((saved) => props.onSaved(id, saved), fail);
   }
 
   /**
@@ -93,26 +93,15 @@ export function Clips(props: {
    * the list drops it. Resolves whether all of them are gone.
    */
   async function remove(clips: ItemClip[], onGone?: () => void) {
-    const [first] = clips;
-    if (!first) return false;
-    const agreed = await confirm({
-      title:
-        clips.length === 1
-          ? `'${first.clip.name}' 클립을 삭제할까요?`
-          : `클립 ${clips.length}개를 삭제할까요?`,
-      description: "삭제한 클립은 되돌릴 수 없어요.",
-      items: clips.length === 1 ? undefined : clips.map(({ clip }) => clip.name),
-      confirmLabel: "삭제",
-      danger: true,
-    });
-    if (!agreed) return false;
+    const names = clips.map(({ clip }) => clip.name);
+    if (!(await askToDelete("클립", names, "삭제한 클립은 되돌릴 수 없어요."))) return false;
     try {
       for (const { id, clip } of clips) {
         const saved = await props.organizer.enqueue(() =>
           props.organizer.source().deleteClip(id, clip.id),
         );
         onGone?.();
-        props.onSaved(id, saved.clips);
+        props.onSaved(id, saved);
       }
       return true;
     } catch (error) {

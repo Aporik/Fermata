@@ -123,7 +123,17 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       ).join("\n"),
       tags: [],
       offered: broadcast,
-      clips: [{ id: "clip3", name: "앙코르", version: "preview", start: 3600, end: 3725 }],
+      // The one clip here that was saved with its time.
+      clips: [
+        {
+          id: "clip3",
+          name: "앙코르",
+          version: "preview",
+          start: 3600,
+          end: 3725,
+          created: new Date(Date.now() - 200 * HOUR).toISOString(),
+        },
+      ],
     });
     work.set("4", {
       notes: "0:30 이 파일은 지금 없어요",
@@ -151,7 +161,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
         end: index * 20 + 15,
       })),
     );
-  const shots = records === "empty" ? [] : shotsOf(long ? 3000 : 26);
+  let shots = records === "empty" ? [] : shotsOf(long ? 3000 : 26);
   const more = long ? longList.slice(items.length, items.length + 300) : [];
   for (const [index, { id }] of more.entries())
     work.set(id, { notes: notes[index % notes.length], tags: [], offered: [], clips: [] });
@@ -195,8 +205,9 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
       edit(item, (draft) => void (draft.tags = withTag(draft.tags, tag, on))),
     saveClip: (item, clip) =>
       edit(item, (draft) => {
-        const saved = { ...clip, id: clip.id ?? `clip${next++}` };
-        const index = draft.clips.findIndex((found) => found.id === saved.id);
+        const index = draft.clips.findIndex((found) => found.id === clip.id);
+        const created = index < 0 ? new Date().toISOString() : draft.clips[index].created;
+        const saved = { ...clip, id: clip.id ?? `clip${next++}`, created };
         if (index < 0) draft.clips.push(saved);
         else draft.clips[index] = saved;
       }),
@@ -226,11 +237,14 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
           })),
       });
     },
-    screenshotUrl: (id) => {
-      const index = Number(id.slice(4));
-      return artwork(index + 20, shots[index]?.picture ?? undefined);
+    screenshotUrl: (id) =>
+      artwork(Number(id.slice(4)) + 20, shots.find((shot) => shot.id === id)?.picture ?? undefined),
+    revealScreenshot: async () => {},
+    deleteScreenshots: async (ids) => {
+      await wait();
+      shots = shots.filter(({ id }) => !ids.includes(id));
+      return [];
     },
-    revealScreenshots: async () => {},
     clipUrl: (_, clip) => artwork(Number(clip.id.replace(/\D/g, "")) + 40),
     tags: async () =>
       [...new Set([...work.values()].flatMap((found) => found.tags))]

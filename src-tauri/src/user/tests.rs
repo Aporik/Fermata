@@ -61,16 +61,42 @@ fn edits_return_the_saved_user_work() {
         start: 1.0,
         end: 2.0,
     };
+    let before = Timestamp::now();
     let saved = save_clip(&library, item, input(None, "Intro")).unwrap();
     let clip = saved.clips[0].id();
+    let made = saved.clips[0].created().unwrap();
+    assert!((before..=Timestamp::now()).contains(&made));
     let saved = save_clip(&library, item, input(Some(clip), "Opening")).unwrap();
     assert_eq!(saved.notes, "12:34 chorus");
     assert_eq!(saved.tags, ["live"]);
     assert_eq!(saved.clips.len(), 1);
     assert_eq!(saved.clips[0].name, "Opening");
+    assert_eq!(saved.clips[0].created(), Some(made));
     let gone: ClipId = "00000000-0000-4000-8000-000000000000".parse().unwrap();
     assert!(save_clip(&library, item, input(Some(gone), "Lost")).is_err());
     assert_eq!(work_of(&library, item), saved);
+}
+
+#[test]
+fn deleting_a_note_keeps_the_items_clips_and_tags_and_the_replaced_record() {
+    let (_dir, library, item, version) = library();
+    let hour_ago = Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    let clip = Clip::new("Intro", version, 1.0, 2.0, hour_ago);
+    let _: archive::Saved = lock(&library.archive)
+        .edit_user_work(item, hour_ago, &mut lock(&library.workspace), |work| {
+            work.notes = "12:34 chorus".into();
+            work.set_tag("live", true);
+            work.add_clip(clip.clone());
+        })
+        .unwrap();
+    let saved = edit_user_work(&library, item, |work| work.notes = String::new()).unwrap();
+    assert_eq!(saved.notes, "");
+    assert_eq!(saved.tags, ["live"]);
+    assert_eq!(saved.clips, [clip]);
+    let archive = lock(&library.archive);
+    let folder = archive.root().join(&archive.catalog().items[&item].folder);
+    let kept = fs::read_to_string(folder.join("history/user/000001.json")).unwrap();
+    assert!(kept.contains("12:34 chorus"));
 }
 
 #[test]

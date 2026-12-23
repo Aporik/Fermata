@@ -1,6 +1,6 @@
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { createMemo, createSignal, Errored, Loading, Match, Switch } from "solid-js";
-import type { Clip, ItemId, RecordsDto } from "../desktop/bindings";
+import type { ItemId, RecordsDto, UserWorkDto } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import type { Organizer } from "../organize/organizer";
 import type { PlayerSource } from "../player/source";
@@ -110,11 +110,21 @@ function RecordsSkeleton(props: { tab: RecordTab }) {
 
 function Records(props: Sources & { found: RecordsDto }) {
   const items = createMemo(() => new Map(props.found.items.map((item) => [item.id, item])));
-  /** Clips of items edited here, as saved. Items keep their order until the screen reopens. */
-  const [edited, setEdited] = createSignal(new Map<ItemId, Clip[]>());
-  const shots = createMemo(() => shotsOf(props.found, items()));
-  const clips = createMemo(() => clipsOf(props.found, items(), edited()));
-  const notes = createMemo(() => notesOf(props.found, items()));
+  /** The records with what was edited here. Items keep their order until the screen reopens. */
+  const [records, setRecords] = createSignal<RecordsDto>(() => props.found);
+  const save = (item: ItemId, { notes, clips }: UserWorkDto) =>
+    setRecords((now) => ({
+      ...now,
+      work: now.work.map((one) => (one.item === item ? { ...one, notes, clips } : one)),
+    }));
+  const drop = (ids: string[]) =>
+    setRecords((now) => ({
+      ...now,
+      screenshots: now.screenshots.filter(({ id }) => !ids.includes(id)),
+    }));
+  const shots = createMemo(() => shotsOf(records(), items()));
+  const clips = createMemo(() => clipsOf(records(), items()));
+  const notes = createMemo(() => notesOf(records(), items()));
 
   // The search and the channel hold for every tab, so its count tells where to look.
   const [query, setQuery] = createKept("records query", "");
@@ -158,6 +168,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           total={shots().length}
           narrow={narrowing}
           organizer={props.organizer}
+          onDeleted={drop}
         />
       </TabsPanel>
       <TabsPanel class={styles.panel} value="clips">
@@ -167,7 +178,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           narrow={narrowing}
           organizer={props.organizer}
           player={props.player}
-          onSaved={(item, saved) => setEdited((before) => new Map(before).set(item, saved))}
+          onSaved={save}
         />
       </TabsPanel>
       <TabsPanel class={styles.panel} value="notes">
@@ -177,6 +188,7 @@ function Records(props: Sources & { found: RecordsDto }) {
           narrow={narrowing}
           organizer={props.organizer}
           library={props.library}
+          onSaved={save}
         />
       </TabsPanel>
     </Tabs>

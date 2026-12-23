@@ -175,6 +175,11 @@
   padding: var(--space-12) var(--space-16) var(--space-16);
 }
 
+/* Away from what a person presses more often. */
+.delete {
+  margin-inline-end: auto;
+}
+
 .places {
   columns: 240px;
   column-gap: var(--space-12);
