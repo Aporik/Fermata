@@ -13,8 +13,8 @@ import {
   ytDlpEnv,
 } from "./common.mjs";
 
-/** HLS tracks of the selected formats, as `bv*+ba/b` would pick among HLS formats. */
-export const HLS_SELECTOR = "bv*[protocol^=m3u8]+ba[protocol^=m3u8]/b[protocol^=m3u8]";
+/** The HLS formats that the recorder records unless DVR is off. */
+export const HLS_SELECTOR = "bv[vcodec^=avc1][protocol^=m3u8]+ba[protocol^=m3u8]/b[protocol^=m3u8]";
 
 /**
  * Asks yt-dlp for the video's formats without saving, and returns a description without URLs
