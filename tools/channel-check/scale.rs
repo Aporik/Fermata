@@ -107,21 +107,23 @@ pub fn seed(root: &str, workspaces: &str, items: usize, channels: usize) -> Resu
 }
 
 /// Splits `items` over `channels` by rank, so that the tenth channel has about a tenth of the
-/// first. The first has 5,000 or more unless that is over half of all.
+/// first. The first has 5,000 or more unless that is over half of all. Each has at least one.
 fn sizes(items: usize, channels: usize) -> Vec<usize> {
     let harmonic = |ranks: usize| (1..=ranks).map(|rank| 1.0 / rank as f64).sum::<f64>();
     let share = |rest: usize, total: f64, rank: usize| (rest as f64 / total / rank as f64) as usize;
-    if channels == 1 {
-        return vec![items];
-    }
     let first = share(items, harmonic(channels), 1).max(5000.min(items / 2));
     let rest = items - first;
     let total = harmonic(channels) - 1.0;
-    let mut sizes = vec![first];
-    sizes.extend((2..=channels).map(|rank| share(rest, total, rank).max(1)));
-    // Rounding leaves a few items, or takes a few too many when channels are tiny.
-    let sum: usize = sizes.iter().sum();
-    sizes[0] = (sizes[0] + items).saturating_sub(sum).max(1);
+    let mut spare = items - channels;
+    let mut take = |share: usize| {
+        let more = share.saturating_sub(1).min(spare);
+        spare -= more;
+        1 + more
+    };
+    let mut sizes = vec![take(first)];
+    sizes.extend((2..=channels).map(|rank| take(share(rest, total, rank))));
+    // Rounding leaves a few items.
+    sizes[0] += spare;
     sizes
 }
 

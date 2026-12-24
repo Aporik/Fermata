@@ -1,5 +1,5 @@
-//! Times small saves that the app makes often. The records stay valid, and only the new videos
-//! outlast a run.
+//! Times small saves that the app makes often. The records stay valid. The new videos, with what
+//! the rules make of them, and one item's resume position outlast a run.
 
 use std::time::Instant;
 
