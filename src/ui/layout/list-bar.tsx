@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, flush, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onSettled, Show, untrack } from "solid-js";
 import { Button, ButtonPlace, IconButton } from "../components/button";
 import { openPopups, TYPED_IN } from "../components/popups";
 import skeleton from "../components/skeleton.module.css";
@@ -22,9 +22,7 @@ export function ControlBar(props: {
   return (
     <div class={styles.bar} ref={props.ref}>
       {props.children}
-      <Show when={props.end}>
-        <div class={styles.end}>{props.end}</div>
-      </Show>
+      <Show when={props.end}>{(end) => <div class={styles.end}>{end()}</div>}</Show>
     </div>
   );
 }
@@ -115,8 +113,9 @@ export function ListBar(props: {
             }
           >
             {(chosen) => {
-              const count = () => props.all.filter((key) => chosen().has(key)).length;
-              const everything = () => props.all.length > 0 && count() === props.all.length;
+              const all = createMemo(() => props.all);
+              const count = createMemo(() => all().filter((key) => chosen().has(key)).length);
+              const everything = () => all().length > 0 && count() === all().length;
               return (
                 <div class={styles.selection} role="toolbar" aria-label="선택한 항목">
                   <span class={styles.count}>
@@ -125,7 +124,7 @@ export function ListBar(props: {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => props.onChoose(new Set(everything() ? [] : props.all))}
+                    onClick={() => props.onChoose(new Set(everything() ? [] : all()))}
                   >
                     {everything() ? "전체 해제" : "전체 선택"}
                   </Button>
@@ -133,7 +132,7 @@ export function ListBar(props: {
                     variant="ghost"
                     size="sm"
                     onClick={() =>
-                      props.onChoose(new Set(props.all.filter((key) => !chosen().has(key))))
+                      props.onChoose(new Set(all().filter((key) => !chosen().has(key))))
                     }
                   >
                     선택 반전

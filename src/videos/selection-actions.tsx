@@ -19,9 +19,11 @@ export function SelectionActions(props: {
 }) {
   const organizer = useOrganizer();
   const { downloads, live, hidden, deletion } = useContext(Videos);
+  /** Each read of the prop can filter the whole list again. */
+  const videos = createMemo(() => props.videos);
   /** The ones that a save would fetch: on YouTube, not saved, over, and without a job under way. */
   const unsaved = createMemo(() =>
-    props.videos.filter((video) => {
+    videos().filter((video) => {
       if (!video.youtube || video.media !== "metadataOnly" || video.airing) return false;
       const step = itemStep(downloads, live, video.id);
       return !step || step.status === "failed";
@@ -31,14 +33,14 @@ export function SelectionActions(props: {
     for (const video of unsaved()) downloads.save(video.id, quality);
     props.onDone();
   }
-  const ids = () => props.videos.map((video) => video.id);
+  const ids = createMemo(() => videos().map((video) => video.id));
   /** Only hidden ones are chosen, which can show again. */
-  const allHidden = () => ids().length > 0 && ids().every(hidden.has);
+  const allHidden = createMemo(() => ids().length > 0 && ids().every(hidden.has));
   function hide() {
     hidden.set(ids(), !allHidden());
     props.onDone();
   }
-  const saved = () => props.videos.filter((video) => video.media === "saved");
+  const saved = () => videos().filter((video) => video.media === "saved");
   async function remove() {
     if (await deletion.ask(saved())) props.onDone();
   }
@@ -71,7 +73,7 @@ export function SelectionActions(props: {
                 icon="playlistAdd"
                 label="재생목록에 저장"
                 size="sm"
-                disabled={!props.videos.length}
+                disabled={!videos().length}
               />
             )}
           />
@@ -81,7 +83,7 @@ export function SelectionActions(props: {
         icon={allHidden() ? "show" : "hide"}
         label={allHidden() ? "다시 보이기" : "숨기기"}
         size="sm"
-        disabled={!props.videos.length}
+        disabled={!videos().length}
         onClick={hide}
       />
       {props.children}
