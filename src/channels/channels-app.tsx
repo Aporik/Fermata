@@ -7,6 +7,7 @@ import {
   Errored,
   For,
   Loading,
+  onFlush,
   onSettled,
   refresh,
   Show,
@@ -71,6 +72,7 @@ import { ChannelsList, ChannelsSkeleton } from "./channels-list";
 import { ChannelAvatars } from "./channel-avatar";
 import { ChannelSkeleton, ChannelView } from "./channel-view";
 import { RegisterChannelDialog } from "./register-dialog";
+import { createReloads } from "./reloads";
 import { pageOf, routeFromHash, type Route } from "./route";
 import { createScans } from "./scans";
 import type { ChannelsSource } from "./source";
@@ -161,7 +163,16 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "channel" ? page.tab : "videos";
   });
-  const list = createMemo(() => props.channels.list());
+  const reloads = createReloads({
+    read: (touches) => {
+      // Apart from the refreshes below, which would hold it until they land.
+      onFlush(() => setChanges((count) => count + 1));
+      void refresh(list);
+      const id = current();
+      if (id && touches(id)) void refresh(detail);
+    },
+  });
+  const list = createMemo(() => reloads.track(props.channels.list()));
   const [avatars, setAvatars] = createSignal<ReadonlyMap<ChannelId, string>>(new Map());
   createEffect(() => list(), {
     effect: (channels) => {
@@ -179,7 +190,7 @@ export function ChannelsApp(props: {
   });
   const detail = createMemo(() => {
     const id = current();
-    return id ? props.channels.get(id) : undefined;
+    return id ? reloads.track(props.channels.get(id)) : undefined;
   });
   const home = createMemo(() => {
     const page = route();
@@ -191,7 +202,7 @@ export function ChannelsApp(props: {
     onSaved: (item) => {
       setSaves((count) => count + 1);
       live.leaveToSave(item);
-      reload();
+      reloads.soon();
     },
     // A save by hand shows a hidden item again.
     onAsked: (item) => hidden.set([item], false),
@@ -200,11 +211,11 @@ export function ChannelsApp(props: {
   const live = createLive({
     source: () => props.live,
     onRecording: (item) => downloads.forget(item),
-    onPlanned: () => reload(),
+    onPlanned: () => reloads.now(),
     onEnded: (item, saved) => {
       if (saved) downloads.recorded(item);
       downloads.resume(item, () => live.leaveToSave(item));
-      reload();
+      reloads.now();
     },
     onError: fail,
   });
@@ -212,7 +223,7 @@ export function ChannelsApp(props: {
     downloads,
     live,
     source: () => props.downloads,
-    organize: () => props.organize,
+    organize: () => ({ items: (ids) => reloads.track(props.organize.items(ids)) }),
     shown: () => route().kind === "downloads",
     changes: () => changes(),
   });
@@ -245,10 +256,10 @@ export function ChannelsApp(props: {
       };
     },
   );
-  const hidden = createHidden({ source: () => props.organize, onChanged: () => reload() });
+  const hidden = createHidden({ source: () => props.organize, onChanged: () => reloads.now() });
   const deletion = createDeletion({
     source: () => props.live,
-    onChanged: () => reload(),
+    onChanged: () => reloads.now(),
   });
   const videos: VideoActions = {
     downloads,
@@ -273,20 +284,15 @@ export function ChannelsApp(props: {
     const page = route();
     return page.kind === "playlist" ? page.id : undefined;
   });
-  function reload(id?: ChannelId) {
-    void refresh(list);
-    setChanges((count) => count + 1);
-    if (current() && (!id || current() === id)) void refresh(detail);
-  }
   function visit(id: ChannelId) {
     setRegistering(false);
-    reload(id);
+    reloads.now(id);
     location.hash = `channel/${id}`;
   }
   function receive(event: ScanEventDto) {
     const id = event.channelId;
     if (event.state === "discovered") {
-      reload(id);
+      reloads.soon(id);
       return;
     }
     track(event);
@@ -295,7 +301,7 @@ export function ChannelsApp(props: {
       event.state === "failed" ||
       (event.state === "progress" && (event.created || event.updated))
     )
-      reload(id);
+      reloads.soon(id);
   }
   onSettled(() => {
     let disposed = false;
@@ -482,6 +488,7 @@ export function ChannelsApp(props: {
               list={page().list}
               source={props.channels}
               changes={changes()}
+              track={reloads.track}
               channels={list()}
               downloads={downloads}
               live={live}
@@ -625,7 +632,7 @@ export function ChannelsApp(props: {
               active={route().kind === "import"}
               source={props.imports}
               onActiveChange={setImportActive}
-              onImported={() => reload()}
+              onImported={() => reloads.now()}
             />
           </div>
         </Show>
