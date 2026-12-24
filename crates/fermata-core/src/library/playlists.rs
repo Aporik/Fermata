@@ -93,6 +93,7 @@ pub fn playlists(
     workspace: &Workspace,
     publisher: Option<ChannelId>,
 ) -> index::Result<Vec<LibraryPlaylist>> {
+    let _read = workspace.read()?;
     let channels = workspace.channels()?;
     let by_channel = youtube_channels(&channels);
     let mut found: Vec<_> = (workspace.playlists()?.into_values())
@@ -330,6 +331,9 @@ fn claimants(
     videos: &[&str],
 ) -> index::Result<(BTreeMap<ItemId, ItemEntry>, ItemFacts)> {
     let items = workspace.items_by_source(videos)?;
+    if items.is_empty() {
+        return Ok((items, ItemFacts::default()));
+    }
     let ids: Vec<_> = items.keys().copied().collect();
     let facts = workspace.item_facts_of(&ids)?;
     Ok((items, facts))
