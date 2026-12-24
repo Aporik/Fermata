@@ -344,6 +344,33 @@ fn a_listed_file_that_is_gone_at_the_read_leaves_no_row() {
     }
 }
 
+/// As when a tool swaps a record for another after the listing and swaps it back after the read.
+#[test]
+fn a_record_that_was_another_one_at_the_read_leaves_no_row() {
+    let (scans, ids) = Scans::new(1);
+    let (root, id) = (scans.f.archive.root(), scans.f.archive.id());
+    let path = scans.f.archive.catalog().items[&ids[0]].folder.clone();
+    let shelf = root.join(&path).parent().unwrap().to_owned();
+    let entry = fs::read_dir(shelf).unwrap().next().unwrap().unwrap();
+    let folders = [Found::new(path, &entry)];
+    let record = scans.record(ids[0]);
+    let listed = fs::read_to_string(&record).unwrap();
+    let changed = fs::metadata(&record).unwrap().modified().unwrap();
+
+    let listings = list(root, &folders, 1, true);
+    fs::write(&record, listed.replacen("\"Title ", "\"Another title ", 1)).unwrap();
+    let kept = Kept::new(id, Some(&scans.rows));
+    let (_, changes) = read_listed(root, &folders, listings, 1, &BTreeMap::new(), Some(kept));
+    fs::write(&record, listed).unwrap();
+    set_modified(&record, changed);
+
+    let changes = changes.unwrap();
+    assert_eq!(changes.read.len(), 0);
+    // The folder lists as it did before the swap, so a row from that read would stand for it.
+    lock(&scans.rows).save_scan(id, &changes).unwrap();
+    scans.scan();
+}
+
 #[test]
 fn the_row_of_a_folder_that_went_or_changed_goes() {
     let (scans, ids) = Scans::new(4);

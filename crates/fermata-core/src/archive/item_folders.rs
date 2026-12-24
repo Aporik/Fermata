@@ -87,6 +87,13 @@ impl Found {
             .and_then(|found| found.created().ok());
         Self { path, created }
     }
+
+    /// Whether the folder lists now what `listing` showed. Its files were read after that
+    /// listing, and a row must not hold the bytes of files that were there only in between.
+    fn still_lists(&self, root: &Path, listing: &Listing) -> bool {
+        listing.digest.is_some()
+            && Listing::read(&root.join(&self.path), self.created).digest == listing.digest
+    }
 }
 
 /// An item folder, or why its record is unusable.
@@ -251,12 +258,13 @@ pub(super) fn read_listed(
         .filter(|&at| read[at].is_none())
         .collect();
     let fresh = read_folders(&changed, readers, |&at| {
-        let (folder, listing) = (&folders[at].path, &listings[at]);
+        let (found, listing) = (&folders[at], &listings[at]);
+        let folder = &found.path;
         let mut files = Files::Disk(root.join(folder), Vec::new());
         let (read, whole) = read_folder(root, folder, listing, &mut files, known);
         let settled = |kept: &Kept| (listing.changed).is_none_or(|at| kept.is_settled(at));
         let row = (kept.filter(settled))
-            .filter(|_| whole)
+            .filter(|_| whole && found.still_lists(root, listing))
             .and_then(|_| new_row(folder, listing, &files, &read));
         (read, row)
     });
