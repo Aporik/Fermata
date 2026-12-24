@@ -221,17 +221,18 @@ impl Recorder {
 /// Has the recorder take up `job`, the open recording of an item that the person saves. One that
 /// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber.
 pub fn asked(recorder: &Recorder, job: &Job) {
-    if job.state != queue::State::Waiting {
-        return;
-    }
-    diagnostics::queued(job);
-    let known = lock(&recorder.state).states.contains_key(&job.item);
-    if !known {
-        let waiting = RecordingStateDto::Waiting {
-            next: None,
-            said: None,
-        };
-        recorder.emit(job.item, waiting);
+    // One whose end could not be written is still running in the queue, and the press lifts its
+    // hold too.
+    if job.state == queue::State::Waiting {
+        diagnostics::queued(job);
+        let known = lock(&recorder.state).states.contains_key(&job.item);
+        if !known {
+            let waiting = RecordingStateDto::Waiting {
+                next: None,
+                said: None,
+            };
+            recorder.emit(job.item, waiting);
+        }
     }
     recorder.change(|state| {
         let watch = state.watches.entry(job.item).or_default();

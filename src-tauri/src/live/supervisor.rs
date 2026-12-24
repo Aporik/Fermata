@@ -97,18 +97,26 @@ impl Recorder {
     /// last probe is too recent, since the live playlist reaches back only about 30 seconds. A
     /// conclusion, which loses nothing by waiting, is tried again after [`RETRY`].
     fn panicked(&self, library: &Library, item: ItemId) {
-        let recorded = matches!(
-            lock(&self.state).states.get(&item),
-            Some(RecordingStateDto::Recording { .. })
-        );
+        let (recorded, found) = {
+            let state = lock(&self.state);
+            let shown = state.states.get(&item);
+            (
+                matches!(shown, Some(RecordingStateDto::Recording { .. })),
+                state.watches.get(&item).and_then(|watch| watch.found),
+            )
+        };
         self.interrupted(library, item, "its thread panicked");
         let mut state = lock(&self.state);
         let watch = state.watches.entry(item).or_default();
-        watch.hold = Some(if recorded {
-            watch::soon(watch.last)
+        if recorded {
+            // It may hold no part yet, which would open a window by itself.
+            watch.airs = Some(Timestamp::now());
+            watch.hold = Some(watch::soon(watch.last));
         } else {
-            Timestamp::now() + RETRY
-        });
+            // A window that closed stays closed, so its parts are finalized without new probes.
+            watch.found = found;
+            watch.hold = Some(Timestamp::now() + RETRY);
+        }
     }
 
     /// Looks at every open `record` job once, and probes the one that has been due longest.

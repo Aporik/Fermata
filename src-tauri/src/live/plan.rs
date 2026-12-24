@@ -20,7 +20,8 @@ pub struct Watch {
     pub found: Option<Timestamp>,
     /// When this run first saw the Live tab not list the stream, which opens a window too.
     pub left: Option<Timestamp>,
-    /// When a save found the stream live, which opens a window too, whatever the listings show.
+    /// When a save found the stream live, or the thread that recorded it panicked, which opens a
+    /// window too, whatever the listings show.
     pub airs: Option<Timestamp>,
     /// When the person last asked for the stream, which probes one listed as live soon.
     pub asked: Option<Timestamp>,

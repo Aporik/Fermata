@@ -2,6 +2,7 @@ use std::sync::mpsc;
 
 use fermata_core::archive::{Item, SourceId};
 use fermata_core::queue::{Origin, State};
+use fermata_core::youtube::catalog::Broadcast;
 use fermata_core::youtube::download::Quality;
 use jiff::SignedDuration;
 
@@ -184,7 +185,7 @@ fn a_job_whose_thread_panics_is_taken_up_again_at_once_but_not_without_a_pause()
     let look = |watch: &Watch, parts: bool, now: Timestamp| {
         let jobs = live_jobs::open(&lock(&library.workspace)).unwrap();
         assert_eq!(jobs[0].state, State::Waiting);
-        plan(&jobs[0], None, parts, watch, now)
+        plan(&jobs[0], Some(&Broadcast::Live), parts, watch, now)
     };
 
     // A recording that ran for an hour resumes at once.
@@ -197,20 +198,30 @@ fn a_job_whose_thread_panics_is_taken_up_again_at_once_but_not_without_a_pause()
     let last = Timestamp::now();
     let watch = panics(capturing(), last);
     let soon = last + SignedDuration::from_secs(30);
-    assert_eq!(look(&watch, true, last), Plan::Probe(soon));
+    for parts in [true, false] {
+        assert_eq!(look(&watch, parts, last), Plan::Probe(soon));
+        assert!(matches!(look(&watch, parts, soon), Plan::Probe(at) if at <= soon));
+    }
 
-    // A conclusion has no probe that would pace it.
+    // A conclusion has no probe that would pace it. One of a window that closed needs none.
     let now = Timestamp::now();
+    lock(&recorder.state).watches.get_mut(&item).unwrap().found =
+        Some(now - SignedDuration::from_hours(3));
     let watch = panics(
         RecordingStateDto::Finalizing,
         now - SignedDuration::from_hours(1),
     );
-    assert!(matches!(look(&watch, false, now), Plan::Probe(at) if at >= now + RETRY));
+    let Plan::Probe(again) = look(&watch, true, now) else {
+        panic!("{watch:?}");
+    };
+    assert!(again >= now + RETRY);
+    assert_eq!(look(&watch, true, again), Plan::Finish);
 }
 
 #[test]
 fn a_job_whose_end_cannot_be_written_is_not_tried_again_without_a_pause() {
     let fixture = Fixture::new();
+    live_jobs::running(&mut lock(&fixture.library.workspace), fixture.item).unwrap();
     let file = std::fs::read_dir(fixture.dir.path().join("workspaces"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -226,7 +237,7 @@ fn a_job_whose_end_cannot_be_written_is_not_tried_again_without_a_pause() {
     let missed = Outcome::Missed(Miss::Ended);
     let (ended, _) = (fixture.recorder).end(&fixture.library, fixture.item, &missed, 0, 0);
     assert!(ended.is_err());
-    assert_eq!(fixture.states(), [Some(State::Waiting), None, None]);
+    assert_eq!(fixture.states(), [Some(State::Running), None, None]);
     let hold = || lock(&fixture.recorder.state).watches[&fixture.item].hold;
     assert!(hold().is_some_and(|at| at >= now + RETRY));
     // A press looks again at once.
