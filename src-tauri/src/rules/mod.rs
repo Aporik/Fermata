@@ -454,9 +454,9 @@ pub async fn start_batches(
                 )
                 .map_err(error)?
             };
-            for job in started.into_iter().flat_map(|(_, jobs)| jobs) {
-                crate::diagnostics::queued(&job);
-                downloads.ended(&library, job);
+            if let Some((_, jobs)) = started {
+                jobs.iter().for_each(crate::diagnostics::queued);
+                downloads.ended_all(&library, jobs);
             }
         }
         background.wake();
@@ -506,9 +506,7 @@ pub async fn stop_batch(
             let cancelled = rules::stop_batch(&mut workspace, &batch).map_err(error)?;
             (batch.channel, cancelled)
         };
-        for job in cancelled {
-            downloads.ended(&library, job);
-        }
+        downloads.ended_all(&library, cancelled);
         plan(&library, channel)
     })
     .await

@@ -300,7 +300,11 @@ const downloads: DownloadsSource = {
   cancel: done(commands.cancelSave),
   cancelChat: done(commands.cancelChat),
   running: commands.runningSaves,
-  subscribe: follow(commands.subscribeDownloadEvents),
+  // In one turn, so states that arrive together draw once.
+  subscribe: (listener) =>
+    follow(commands.subscribeDownloadEvents)((events) => {
+      for (const event of events) listener(event);
+    }),
   promotions: commands.runningPromotions,
   subscribePromotions: follow(commands.subscribePromotionEvents),
 };

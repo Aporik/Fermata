@@ -377,10 +377,8 @@ impl Background {
                 recorder.wake();
             }
             if !stepped.queued.is_empty() {
-                for job in stepped.queued {
-                    diagnostics::queued(&job);
-                    downloads.ended(&library, job);
-                }
+                stepped.queued.iter().for_each(diagnostics::queued);
+                downloads.ended_all(&library, stepped.queued);
                 self.wake();
             }
             if let Some(probed) = &stepped.probed {
@@ -430,7 +428,7 @@ impl Background {
                     eprintln!("promotion: {error}");
                 }
                 match promotion::drop_saves(&mut lock(&library.workspace)) {
-                    Ok(dropped) => dropped.into_iter().for_each(|item| downloads.dropped(item)),
+                    Ok(dropped) => downloads.dropped(dropped),
                     Err(error) => eprintln!("promotion: {error}"),
                 }
             }

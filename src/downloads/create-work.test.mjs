@@ -26,39 +26,46 @@ const settle = async () => {
   flush();
 };
 
+/** The work with no analyses and only the saves and recordings that a test names. */
+const follow = ({ live, downloads, items, changes = () => 0 }) =>
+  createWork({
+    live: {
+      items: () => [],
+      open: () => [],
+      recording: () => undefined,
+      listed: () => "read",
+      ...live,
+    },
+    downloads: {
+      items: () => [],
+      chatItems: () => [],
+      ended: () => [],
+      listed: () => "read",
+      status: () => undefined,
+      promotion: () => undefined,
+      ...downloads,
+    },
+    source: () => ({
+      singingJobs: async () => ({ jobs: [], prefetch: null }),
+      transcriptJobs: async () => [],
+      summaryJobs: async () => [],
+    }),
+    organize: () => ({ items }),
+    shown: () => true,
+    changes,
+  });
+
 test("a scheduled recording follows its broadcast when it moves", async (t) => {
   let at = soon(60);
   let reads = 0;
   const { work, look, dispose } = createRoot((dispose) => {
     const [state, setState] = createSignal({ state: "waiting", next: soon(58), said: null });
-    const work = createWork({
-      live: {
-        items: () => ["a"],
-        open: () => ["a"],
-        recording: state,
-        listed: () => "read",
+    const work = follow({
+      live: { items: () => ["a"], open: () => ["a"], recording: state },
+      items: async () => {
+        reads++;
+        return [{ id: "a", title: "A", published: { precision: "exact", at } }];
       },
-      downloads: {
-        items: () => [],
-        chatItems: () => [],
-        ended: () => [],
-        listed: () => "read",
-        status: () => undefined,
-        promotion: () => undefined,
-      },
-      source: () => ({
-        singingJobs: async () => ({ jobs: [], prefetch: null }),
-        transcriptJobs: async () => [],
-        summaryJobs: async () => [],
-      }),
-      organize: () => ({
-        items: async () => {
-          reads++;
-          return [{ id: "a", title: "A", published: { precision: "exact", at } }];
-        },
-      }),
-      shown: () => true,
-      changes: () => 0,
     });
     return { work, look: (next) => setState({ state: "waiting", next, said: null }), dispose };
   });
@@ -81,4 +88,72 @@ test("a scheduled recording follows its broadcast when it moves", async (t) => {
   assert.equal(reads, 2);
   assert.match(work.entries()[0].lead.reason, /시작 예정$/);
   assert.notEqual(work.entries()[0].lead.reason, first);
+});
+
+test("videos are read one read at a time, and once more for what came meanwhile", async (t) => {
+  const asked = [];
+  let answer;
+  const { work, save, change, dispose } = createRoot((dispose) => {
+    const [saves, save] = createSignal(["a"]);
+    const [changes, change] = createSignal(0);
+    const work = follow({
+      downloads: { items: saves, status: () => ({ state: "queued" }) },
+      items: (ids) => {
+        asked.push(ids.join(" "));
+        return new Promise((resolve, reject) => {
+          answer = (error) => (error ? reject(error) : resolve(ids.map((id) => ({ id }))));
+        });
+      },
+      changes,
+    });
+    return { work, save, change, dispose };
+  });
+  t.after(dispose);
+  const shown = () => work.entries().map(({ video }) => video.id);
+  const land = async (error) => {
+    answer(error);
+    await settle();
+    await settle();
+  };
+  flush();
+  await settle();
+  for (const saves of [
+    ["a", "b"],
+    ["a", "b", "c"],
+  ]) {
+    save(saves);
+    await settle();
+  }
+  assert.deepEqual(asked, ["a"]);
+  await land();
+  assert.deepEqual(shown(), ["a"]);
+  assert.deepEqual(asked, ["a", "a b c"]);
+  // What is left was asked for already.
+  save(["b"]);
+  await settle();
+  await land();
+  assert.deepEqual(shown(), ["b"]);
+  assert.equal(asked.length, 2);
+
+  // A read that brings fewer videos takes no row away that shows again meanwhile.
+  change(1);
+  await settle();
+  save(["b", "c"]);
+  await settle();
+  await land();
+  assert.deepEqual(asked.slice(2), ["b", "b c"]);
+  assert.deepEqual(shown().sort(), ["b", "c"]);
+  // A change during a read is not in its answer.
+  change(2);
+  await settle();
+  await land();
+  assert.deepEqual(asked.slice(4), ["b c"]);
+  // A failure shows only when no read follows it.
+  change(3);
+  await settle();
+  await land(new Error("lost"));
+  assert.deepEqual(work.lost(), []);
+  assert.equal(asked.length, 6);
+  await land(new Error("lost"));
+  assert.deepEqual(work.lost(), ["영상 다운로드"]);
 });

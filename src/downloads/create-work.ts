@@ -139,19 +139,41 @@ export function createWork(options: {
       ),
     { equals: (before, now) => [...now].every(([item, next]) => before.get(item) === next) },
   );
-  let asked = 0;
   let known: ReadonlyMap<ItemId, LibraryItem> | undefined;
-  async function readVideos(ids: ItemId[]) {
-    const turn = ++asked;
+  let reading = false;
+  /** What the work needed last while a read was under way. */
+  let waiting: { ids: ItemId[]; changed: boolean } | undefined;
+  /**
+   * Reads the videos with `ids`, one read at a time. Requests during a read share one more read
+   * after it, unless it brought all they need. `changed` ones need an answer that is newer.
+   */
+  async function readVideos(ids: ItemId[], changed: boolean) {
+    if (reading) {
+      waiting = { ids, changed: changed || waiting?.changed === true };
+      return;
+    }
+    reading = true;
+    let found: LibraryItem[] | undefined;
     try {
-      const found = ids.length ? await options.organize().items(ids) : [];
-      if (turn !== asked) return;
-      known = new Map(found.map((video) => [video.id, video]));
+      found = ids.length ? await options.organize().items(ids) : [];
+    } catch {
+      // Said below, unless another read follows.
+    }
+    reading = false;
+    const asked = new Set(ids);
+    const next = waiting;
+    waiting = undefined;
+    const more = next && (next.changed || next.ids.some((id) => !asked.has(id)));
+    if (found) {
+      // Rows whose videos this read left out keep them until the next one lands.
+      known = new Map([
+        ...(more ? (known ?? []) : []),
+        ...found.map((video) => [video.id, video] as const),
+      ]);
       setVideos(known);
       setUnnamed(false);
-    } catch {
-      if (turn === asked) setUnnamed(true);
-    }
+    } else if (!more) setUnnamed(true);
+    if (more) void readVideos(next.ids, next.changed);
   }
   createEffect(
     () => ({
@@ -163,9 +185,12 @@ export function createWork(options: {
     ({ ids: joined, changes, looks }, before) => {
       if (joined === undefined) return;
       const ids = joined ? joined.split(" ") : [];
-      const same = changes === undefined || (changes === before?.changes && looks === before.looks);
-      // Work that ends leaves only known videos, so it asks for none.
-      if (!same || !known || ids.some((id) => !known?.has(id))) void readVideos(ids);
+      const changed =
+        changes !== undefined && (changes !== before?.changes || looks !== before.looks);
+      // Work that ends leaves only known videos, so it asks for none. A read under way may drop
+      // videos that show again.
+      if (changed || reading || !known || ids.some((id) => !known?.has(id)))
+        void readVideos(ids, changed);
     },
   );
 
@@ -175,7 +200,7 @@ export function createWork(options: {
     await Promise.all([
       downloads.listed() === "failed" && downloads.list(),
       live.listed() === "failed" && live.list(),
-      unnamed() && readVideos(items().split(" ")),
+      unnamed() && readVideos(items().split(" "), false),
     ]);
   }
   createEffect(

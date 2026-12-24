@@ -89,10 +89,8 @@ impl Background {
         {
             recorder.wake();
         }
-        for job in jobs {
-            diagnostics::queued(&job);
-            downloads.ended(library, job);
-        }
+        jobs.iter().for_each(diagnostics::queued);
+        downloads.ended_all(library, jobs);
         let publisher = (playlist.publisher.as_deref())
             .filter(|_| old.as_ref() != Some(&playlist))
             .and_then(|id| {

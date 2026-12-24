@@ -444,7 +444,8 @@ export const commands = {
 	 */
 	runningPromotions: () => __TAURI_INVOKE<PromotionDto[]>("running_promotions"),
 	subscribePromotionEvents: (onEvent: Channel<PromotionDto>) => __TAURI_INVOKE<null>("subscribe_promotion_events", { onEvent }),
-	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
+	/**  Sends the states of saves and chat replays, those that change together as one message. */
+	subscribeDownloadEvents: (onEvent: Channel<DownloadEventDto[]>) => __TAURI_INVOKE<null>("subscribe_download_events", { onEvent }),
 	/**  The state of every open recording and of every stream that a recording waits for. */
 	liveRecordings: () => __TAURI_INVOKE<RecordingDto[]>("live_recordings"),
 	subscribeLiveEvents: (onEvent: Channel<RecordingDto>) => __TAURI_INVOKE<null>("subscribe_live_events", { onEvent }),
