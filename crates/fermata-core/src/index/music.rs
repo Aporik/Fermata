@@ -26,17 +26,20 @@ impl MusicRecord for UserSong {
 }
 
 pub(super) fn rebuild(tx: &Transaction, music: &Music) -> Result<()> {
-    tx.execute("DELETE FROM music", [])?;
-    for record in music.sources.values() {
+    rebuild_kind(tx, &music.sources)?;
+    rebuild_kind(tx, &music.setlists)?;
+    rebuild_kind(tx, &music.songs)
+}
+
+fn rebuild_kind<R: MusicRecord>(tx: &Transaction, records: &BTreeMap<R::Id, R>) -> Result<()>
+where
+    R::Id: ToString,
+{
+    for record in records.values() {
         put(tx, record)?;
     }
-    for record in music.setlists.values() {
-        put(tx, record)?;
-    }
-    for record in music.songs.values() {
-        put(tx, record)?;
-    }
-    Ok(())
+    let key = format!("kind = '{}' AND id", R::KIND);
+    prune(tx, "music", &key, records.keys())
 }
 
 fn put<R: MusicRecord>(tx: &Transaction, record: &R) -> Result<()>

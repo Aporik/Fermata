@@ -7,14 +7,14 @@ CREATE TABLE playlists(id TEXT PRIMARY KEY, folder TEXT NOT NULL, record TEXT NO
 ";
 
 pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
-    tx.execute_batch("DELETE FROM posts; DELETE FROM playlists;")?;
     for entry in catalog.posts.values() {
         put_post(tx, entry)?;
     }
+    prune(tx, "posts", "id", catalog.posts.keys())?;
     for entry in catalog.playlists.values() {
         put_playlist(tx, entry)?;
     }
-    Ok(())
+    prune(tx, "playlists", "id", catalog.playlists.keys())
 }
 
 impl Workspace {
