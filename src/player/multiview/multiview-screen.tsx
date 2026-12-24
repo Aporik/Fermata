@@ -12,7 +12,7 @@ import {
   untrack,
 } from "solid-js";
 import type { ItemId, LibraryItem, LibraryQuery } from "../../desktop/bindings";
-import { latestOnly } from "../../library/latest-only";
+import { orNewer } from "../../library/or-newer";
 import type { LibrarySource } from "../../library/source";
 import { Button } from "../../ui/components/button";
 import { Dialog } from "../../ui/components/dialog";
@@ -287,7 +287,7 @@ function Found(props: { library: LibrarySource; text: string }) {
       return youtubeId(item) && words.every((word) => name.includes(word));
     });
   };
-  const search = latestOnly((query: LibraryQuery) => props.library.search(query));
+  const search = orNewer((query: LibraryQuery) => props.library.search(query));
   const results = createMemo(() =>
     search({
       scope: { text: props.text, channel: null, sort: "newest", limit: 200 },

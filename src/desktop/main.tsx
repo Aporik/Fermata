@@ -17,7 +17,7 @@ import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
-import { commands, type EntryStatus, type Found, type PlayerEvent } from "./bindings";
+import { commands, type EntryStatus, type Found, type PlayerEvent, type Turn } from "./bindings";
 import { QuitDialog } from "./quit-dialog";
 
 /** The command as a source takes it, where it resolves to nothing instead of `null`. */
@@ -215,13 +215,21 @@ function base64(blob: Blob): Promise<string> {
 /** Minutes east of UTC, where a day of a trend begins. */
 const offset = () => -new Date().getTimezoneOffset();
 
+const page = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
+
+/** Numbers the calls of a search command, which fails once a newer one arrives. */
+function numbered<Asked, Answer>(command: (asked: Asked, turn: Turn) => Promise<Answer>) {
+  let number = 0;
+  return (asked: Asked) => command(asked, { page, number: ++number });
+}
+
 const library: LibrarySource = {
-  search: commands.searchLibrary,
+  search: numbered(commands.searchLibrary),
   onAir: commands.libraryOnAir,
   byVideo: commands.youtubeItem,
   tags: commands.libraryTags,
-  songs: commands.searchSongLines,
-  transcripts: commands.searchTranscripts,
+  songs: numbered(commands.searchSongLines),
+  transcripts: numbered(commands.searchTranscripts),
   song: (key) => commands.songPage(key, offset()),
   channelSongs: (channel) => commands.channelSongStats(channel, offset()),
   playlists: commands.listPlaylists,

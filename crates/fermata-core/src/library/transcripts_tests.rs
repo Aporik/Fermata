@@ -18,7 +18,7 @@ struct Fixture {
     workspace: Workspace,
     channel: ChannelId,
     /// Last, because Windows cannot delete files that the fields above hold open.
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 fn at(second: i64) -> Timestamp {
@@ -42,7 +42,7 @@ impl Fixture {
             archive,
             workspace,
             channel: channel.id(),
-            _dir: dir,
+            dir,
         }
     }
 
@@ -219,6 +219,24 @@ fn hidden_segments_are_not_found_and_join_their_neighbours() {
 #[test]
 fn hiding_across_clocks_is_worked_out_on_read() {
     hidden(true);
+}
+
+#[test]
+fn only_the_items_that_hold_a_word_are_read() {
+    let mut f = Fixture::new();
+    let (found, version) = f.broadcast("found", 1000, true, &[]);
+    f.generate(found, version.unwrap(), &[(1.0, 2.0, "月のうた")]);
+    let (other, version) = f.broadcast("other", 2000, true, &[]);
+    f.generate(other, version.unwrap(), &[(1.0, 2.0, "星のうた")]);
+    let db = rusqlite::Connection::open(f.dir.path().join("workspace.db")).unwrap();
+    db.execute(
+        "UPDATE items SET record = '' WHERE id = ?1",
+        [other.to_string()],
+    )
+    .unwrap();
+    assert_eq!(f.texts("月"), ["[月]のうた"]);
+    assert_eq!(f.search("海").count, 0);
+    assert!(search_transcripts(&f.workspace, &SearchScope::new("うた")).is_err());
 }
 
 #[test]

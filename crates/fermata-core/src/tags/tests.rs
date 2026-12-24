@@ -10,7 +10,7 @@ use crate::channels::{kind_of, read_infos};
 
 #[test]
 fn title_words_and_the_gaming_category_suggest_a_broadcasts_tags() {
-    let of = |title| suggested(Tab::Live, title, false);
+    let of = |title| suggested(Tab::Live, &lower(title), false);
     assert_eq!(of("【歌枠】雑談"), [SINGING, CHAT]);
     assert_eq!(of("【雑談】おはよう"), [CHAT]);
     assert_eq!(of("ザツダン"), [CHAT]);
@@ -21,11 +21,31 @@ fn title_words_and_the_gaming_category_suggest_a_broadcasts_tags() {
     assert_eq!(of("【ＡＳＭＲ】耳かき"), [ASMR]);
     assert!(of("初配信 MV cover").is_empty());
     assert_eq!(suggested(Tab::Live, "初見プレイ", true), [GAME]);
+    // Only the words of `singing` tell katakana from hiragana.
+    assert_eq!(of("ｶﾗｵｹ"), [SINGING]);
+    assert!(of("からおけ").is_empty());
+}
+
+#[test]
+fn a_word_is_searchable_when_a_built_in_tag_or_one_of_the_persons_holds_it() {
+    let item = Item::new("Night", None).id();
+    let work = serde_json::json!({
+        "format": 1, "item": item, "edited": Timestamp::now(), "tags": ["ユキの歌"],
+    });
+    let work = BTreeMap::from([(item, serde_json::from_value(work).unwrap())]);
+    let words = [
+        "sing", "노래", "커", "mv", "ゆき", "歌", "ユキ", "night", "雑談",
+    ];
+    assert_eq!(
+        searchable(&words, &work),
+        HashSet::from(["sing", "노래", "커", "mv", "ゆき", "歌"])
+    );
+    assert!(searchable(&[], &work).is_empty());
 }
 
 #[test]
 fn an_upload_is_a_cover_or_an_mv_and_a_short_is_neither() {
-    let of = |title| suggested(Tab::Videos, title, false);
+    let of = |title| suggested(Tab::Videos, &lower(title), false);
     for title in [
         "【ＭＶ】新曲",
         "Official Music Video",
@@ -38,8 +58,8 @@ fn an_upload_is_a_cover_or_an_mv_and_a_short_is_neither() {
         assert_eq!(of(title), [COVER], "{title}");
     }
     assert!(of("discover AMV").is_empty());
-    assert!(suggested(Tab::Videos, "【歌枠】雑談 ASMR", true).is_empty());
-    assert!(suggested(Tab::Shorts, "【歌枠】MV Cover 雑談", true).is_empty());
+    assert!(suggested(Tab::Videos, "【歌枠】雑談 asmr", true).is_empty());
+    assert!(suggested(Tab::Shorts, "【歌枠】mv cover 雑談", true).is_empty());
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

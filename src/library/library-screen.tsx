@@ -51,7 +51,7 @@ import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
-import { latestOnly } from "./latest-only";
+import { orNewer } from "./or-newer";
 import { searchTabs, type Search, type SearchTab } from "./search";
 import { SearchBar } from "./search-bar";
 import type { LibrarySource } from "./source";
@@ -102,9 +102,9 @@ export function LibraryScreen(props: {
   const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
 
   // Typing can ask faster than a large library answers.
-  const search = latestOnly((query: LibraryQuery) => props.source.search(query));
-  const searchSongs = latestOnly((scope: SearchScope) => props.source.songs(scope));
-  const searchTranscripts = latestOnly((scope: SearchScope) => props.source.transcripts(scope));
+  const search = orNewer((query: LibraryQuery) => props.source.search(query));
+  const searchSongs = orNewer((scope: SearchScope) => props.source.songs(scope));
+  const searchTranscripts = orNewer((scope: SearchScope) => props.source.transcripts(scope));
   const results = createMemo(() => {
     hidden.revision();
     deletion.changed();

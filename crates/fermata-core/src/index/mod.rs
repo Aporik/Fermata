@@ -462,11 +462,17 @@ impl Workspace {
 
     /// The items that the person hid.
     pub fn hidden(&self) -> Result<HashSet<ItemId>> {
-        let mut statement = self
-            .db
-            .prepare("SELECT item FROM user_work WHERE record ->> '$.hidden'")?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-        rows.map(|row| Ok(row?.parse()?)).collect()
+        self.read_hidden(None)
+    }
+
+    /// Those of `items` that the person hid.
+    pub(crate) fn hidden_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
+        self.read_hidden(Some(&serde_json::to_string(items)?))
+    }
+
+    fn read_hidden(&self, asked: Option<&str>) -> Result<HashSet<ItemId>> {
+        let select = "SELECT item AS key FROM user_work WHERE record ->> '$.hidden'";
+        self.read_rows(select, asked, |row| Ok(row.get::<_, String>(0)?.parse()?))
     }
 
     /// Whether [`Self::hidden`] holds `item`.

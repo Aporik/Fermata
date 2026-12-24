@@ -102,8 +102,25 @@ impl Workspace {
         self.read_facts(Some(&serde_json::to_string(items)?))
     }
 
+    /// [`Self::item_facts`] without the marks, whose read walks what is saved of every item.
+    pub(crate) fn unmarked_facts(&self) -> Result<ItemFacts> {
+        Ok(ItemFacts {
+            dates: self.read_dates(None)?,
+            positions: self.read_positions(None)?,
+            marks: HashMap::new(),
+        })
+    }
+
     fn read_facts(&self, asked: Option<&str>) -> Result<ItemFacts> {
-        let positions = self.read_rows(
+        Ok(ItemFacts {
+            dates: self.read_dates(asked)?,
+            positions: self.read_positions(asked)?,
+            marks: self.read_marks(asked)?,
+        })
+    }
+
+    fn read_positions(&self, asked: Option<&str>) -> Result<HashMap<ItemId, Position>> {
+        self.read_rows(
             "SELECT item AS key, seconds, rowid FROM positions",
             asked,
             |row| {
@@ -113,12 +130,7 @@ impl Workspace {
                 };
                 Ok((row.get::<_, String>(0)?.parse()?, position))
             },
-        )?;
-        Ok(ItemFacts {
-            dates: self.read_dates(asked)?,
-            positions,
-            marks: self.read_marks(asked)?,
-        })
+        )
     }
 
     /// Seconds in the item's clock where playback last was.

@@ -8,13 +8,15 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 
 use crate::archive::music::Setlist;
 use crate::archive::{Archive, Item, ItemId, Tab, UserWork};
 use crate::index::{self, Workspace};
-use crate::library::fold;
-use crate::youtube::setlists::suggests_singing;
+use crate::library::{fold, hiragana, lower};
+use crate::youtube::setlists::lower_suggests_singing;
 
 pub const SINGING: &str = "singing";
 const CHAT: &str = "chat";
@@ -32,6 +34,10 @@ const BUILT_IN: [(&str, &str); 6] = [
     (MV, "MV"),
     (COVER, "커버"),
 ];
+
+/// [`BUILT_IN`] with the names folded.
+static FOLDED: LazyLock<[(&str, String); 6]> =
+    LazyLock::new(|| BUILT_IN.map(|(key, name)| (key, fold(name))));
 
 // Title words, folded.
 const CHAT_WORDS: [&str; 6] = [
@@ -66,16 +72,31 @@ const MV_WORDS: [&str; 7] = [
 /// of `singing` stays a tag of the person's own, which only the setlist could take over.
 pub fn built_in(tag: &str) -> Option<&'static str> {
     let folded = fold(tag);
-    (BUILT_IN.into_iter())
-        .find(|(key, name)| *key == folded || (*key != SINGING && fold(name) == folded))
-        .map(|(key, _)| key)
+    (FOLDED.iter())
+        .find(|(key, name)| *key == folded || (*key != SINGING && *name == folded))
+        .map(|(key, _)| *key)
 }
 
-/// The words that search finds a tag by, folded: its key and name, or its text.
-pub(crate) fn searched(tag: &str) -> Vec<String> {
-    let name = BUILT_IN.into_iter().find(|(key, _)| *key == tag);
-    std::iter::once(fold(tag))
-        .chain(name.map(|(_, name)| fold(name)))
+/// What search finds a tag by, folded: the key and name of a built-in one, or the text.
+pub(crate) fn searched(tag: &str) -> Vec<Cow<'static, str>> {
+    match FOLDED.iter().find(|(key, _)| *key == tag) {
+        Some((key, name)) => vec![(*key).into(), name.as_str().into()],
+        None => vec![fold(tag).into()],
+    }
+}
+
+/// The folded `words` that [`searched`] can find in any tag, built-in or in `work`.
+pub(crate) fn searchable<'a>(
+    words: &[&'a str],
+    work: &BTreeMap<ItemId, UserWork>,
+) -> HashSet<&'a str> {
+    let own: HashSet<&String> = work.values().flat_map(UserWork::tags).collect();
+    let own: Vec<String> = own.into_iter().map(|tag| fold(tag)).collect();
+    (words.iter().copied())
+        .filter(|word| {
+            (FOLDED.iter()).any(|(key, name)| key.contains(word) || name.contains(word))
+                || own.iter().any(|tag| tag.contains(word))
+        })
         .collect()
 }
 
@@ -97,10 +118,13 @@ pub(crate) fn excluded(tag: &str) -> Option<&'static str> {
     }
 }
 
-/// The built-in tags that the title and category suggest.
+/// The built-in tags that the category and the title, as [`lower`] gives it, suggest.
 fn suggested(kind: Tab, title: &str, gaming: bool) -> Vec<&'static str> {
-    let singing = suggests_singing(title);
-    let title = fold(title);
+    if kind == Tab::Shorts {
+        return vec![];
+    }
+    let singing = kind == Tab::Live && lower_suggests_singing(title);
+    let title = hiragana(title);
     let has = |words: &[&str]| words.iter().any(|word| title.contains(word));
     match kind {
         Tab::Live => [
@@ -172,9 +196,14 @@ impl<'a> Tags<'a> {
 
     /// The item's built-in tags in their order, then the person's own in theirs.
     pub fn of(&self, item: &Item, kind: Tab) -> Vec<String> {
+        self.of_lower(item, kind, &lower(&item.title))
+    }
+
+    /// As [`Self::of`], given the item's title as [`lower`] gives it.
+    pub(crate) fn of_lower(&self, item: &Item, kind: Tab, title: &str) -> Vec<String> {
         let id = item.id();
         let work = self.work.get(&id);
-        let suggested = suggested(kind, &item.title, self.gaming.contains(&id));
+        let suggested = suggested(kind, title, self.gaming.contains(&id));
         let on = |key: &str| {
             let choice = match key {
                 SINGING => (self.setlists.get(&id)).and_then(|setlist| setlist.singing),

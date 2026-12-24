@@ -92,6 +92,7 @@ fn main() {
             )));
             app.manage(workspace::Launcher::new(home));
             app.manage(Arc::new(quit::Quit::default()));
+            app.manage(library::turns::Searches::default());
             tray::install(app.handle())?;
             workspace::Launcher::start(app.handle())?;
             Ok(())
