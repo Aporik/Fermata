@@ -18,6 +18,7 @@ export function ItemRow(props: {
   /** Runs before the row opens Watch, which a list that Watch plays through hears. */
   onFollow?: () => void;
   selection?: ComponentProps<typeof VideoRow>["selection"];
+  virtual?: ComponentProps<typeof VideoRow>["virtual"];
   children?: JSX.Element;
 }) {
   const videos = useContext(Videos);
@@ -26,6 +27,7 @@ export function ItemRow(props: {
       size="row"
       lead={props.lead}
       selection={props.selection}
+      virtual={props.virtual}
       title={props.item.title}
       href={libraryHref(props.item)}
       onFollow={libraryPlay(props.item) ? props.onFollow : undefined}

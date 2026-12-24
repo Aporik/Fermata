@@ -1,0 +1,11 @@
+.rows {
+  position: relative;
+
+  /* `row-list.tsx` places each row by this height. The margin keeps a row clear of the list's bar. */
+  > li {
+    position: absolute;
+    inset-inline: 0;
+    height: 84px;
+    scroll-margin-top: 58px;
+  }
+}

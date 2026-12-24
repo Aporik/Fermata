@@ -1,6 +1,5 @@
-import type { ComponentProps } from "solid-js";
-import { createSignal, onSettled } from "solid-js";
-import { SortableList } from "../components/sortable-list";
+import { createSignal } from "solid-js";
+import { placeIn } from "../components/sortable-list";
 import { dragSelect, keysBetween } from "./drag-select";
 
 export type RowSelection = ReturnType<typeof createRowSelection>;
@@ -44,22 +43,9 @@ export function createRowSelection(options: {
         chosen,
         onChange: setChosen,
         holds,
-        keyOf: (row) => keys()[[...list.children].indexOf(row)],
+        keyOf: (row) => keys()[placeIn(list, row)],
         between: (from, to) => keysBetween(keys(), from, to).filter(selectable),
       });
     },
   };
-}
-
-/** The rows of `selection`, which the mouse selects. They also move while `onMove` is there. */
-export function SelectableList(
-  props: Omit<ComponentProps<typeof SortableList>, "ref"> & { selection: RowSelection },
-) {
-  let list: HTMLElement | undefined;
-  onSettled(() => list && props.selection.attach(list));
-  return (
-    <SortableList class={props.class} onMove={props.onMove} ref={(element) => (list = element)}>
-      {props.children}
-    </SortableList>
-  );
 }

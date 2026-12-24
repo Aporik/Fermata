@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { topOf, windowOf } from "./rows.ts";
+import { placesOf, topOf, windowOf } from "./rows.ts";
 
 const rows = (count, height = () => 100) => ({ count, gap: 10, height });
 
@@ -30,4 +30,30 @@ test("a grid outside the view keeps the rows nearest to it", () => {
   assert.deepEqual(windowOf(rows(40), 900, 500, 3), { from: 0, to: 3, before: 0, after: 4060 });
   assert.equal(windowOf(rows(5), -9000, 500, 3).to, 5);
   assert.deepEqual(windowOf(rows(0), 0, 500, 3), { from: 0, to: 0, before: 0, after: 0 });
+});
+
+test("a list keeps its focused row, which may be far from the view", () => {
+  assert.deepEqual(placesOf({ from: 10, to: 13, count: 40 }, []), [10, 11, 12]);
+  assert.deepEqual(placesOf({ from: 10, to: 13, count: 40 }, [2, 11, 30]), [2, 10, 11, 12, 30]);
+  // The list shrank under the view.
+  assert.deepEqual(placesOf({ from: 10, to: 13, count: 11 }, []), [10]);
+});
+
+test("Tab finds the row it would reach if every row were there", () => {
+  const every = () => true;
+  assert.deepEqual(
+    placesOf({ from: 10, to: 12, count: 40 }, [25], every),
+    [0, 9, 10, 11, 12, 24, 25, 26, 39],
+  );
+  // Only every seventh row holds something to focus.
+  const some = (place) => place % 7 === 3;
+  assert.deepEqual(
+    placesOf({ from: 11, to: 13, count: 40 }, [31], some),
+    [3, 10, 11, 12, 17, 24, 31, 38],
+  );
+  assert.deepEqual(
+    placesOf({ from: 0, to: 3, count: 3 }, [], () => false),
+    [0, 1, 2],
+  );
+  assert.deepEqual(placesOf({ from: 0, to: 0, count: 0 }, [], every), []);
 });
