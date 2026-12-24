@@ -67,6 +67,10 @@ pub(super) struct Checked {
     catalog: String,
     /// SQLite's `data_version` before it read, which moves when another connection commits.
     version: i64,
+    /// Names the check, for [`Workspace::save_song_lines`].
+    number: u64,
+    /// The items it found stale, until their lines are saved.
+    stale: BTreeSet<String>,
     /// The items this connection may have written since.
     touched: BTreeSet<String>,
 }
@@ -82,7 +86,8 @@ struct Stored {
 
 /// Items to derive again, read from a Workspace that [`Self::derive`] no longer needs.
 pub struct StaleLines {
-    version: i64,
+    /// The [`Checked::number`] of the check that found them.
+    check: u64,
     changed: Vec<Stored>,
     /// Items with lines and without the records to derive them from.
     gone: Vec<String>,
@@ -90,6 +95,7 @@ pub struct StaleLines {
 
 /// Lines for [`Workspace::save_song_lines`], each with the stamp of what it was derived from.
 pub struct FreshLines {
+    check: u64,
     /// Item, stamp and lines.
     rows: Vec<(String, String, String)>,
     gone: Vec<String>,
@@ -137,6 +143,7 @@ impl StaleLines {
             rows.push((found.item, found.stamp, serde_json::to_string(&lines)?));
         }
         Ok(FreshLines {
+            check: self.check,
             rows,
             gone: self.gone,
         })
@@ -151,22 +158,18 @@ impl Workspace {
         if stale.is_empty() {
             return Ok(());
         }
-        let version = stale.version;
-        let fresh = stale.derive(catalog)?;
-        self.save_song_lines(&fresh)?;
-        self.mark_checked(stamp_of, version);
-        Ok(())
+        self.save_song_lines(&stale.derive(catalog)?)
     }
 
     /// The items whose lines [`Self::refresh_song_lines`] would derive again. To derive many
-    /// without holding the Workspace, derive and save these first. That refresh then has only
-    /// what changed meanwhile left to derive.
+    /// without holding the Workspace, derive and save these, then ask again for what changed
+    /// meanwhile.
     pub fn stale_song_lines(&mut self, stamp_of: &str) -> Result<StaleLines> {
         let version = (self.db).pragma_query_value(None, "data_version", |row| row.get(0))?;
         let known = (self.checked.as_ref())
             .filter(|checked| checked.catalog == stamp_of && checked.version == version);
         let items: Vec<String> = match known {
-            Some(checked) => checked.touched.iter().cloned().collect(),
+            Some(checked) => checked.stale.union(&checked.touched).cloned().collect(),
             None => {
                 let mut statement = self.db.prepare_cached(
                     "SELECT id FROM music WHERE kind IN ('sources', 'setlist')
@@ -176,12 +179,15 @@ impl Workspace {
                 rows.collect::<rusqlite::Result<_>>()?
             }
         };
+        self.song_line_checks += 1;
+        // Outside a transaction, SQLite locks the file again for each item.
+        let read = self.db.unchecked_transaction()?;
         let mut stale = StaleLines {
-            version,
+            check: self.song_line_checks,
             changed: Vec::new(),
             gone: Vec::new(),
         };
-        let mut statement = self.db.prepare_cached(
+        let mut statement = read.prepare_cached(
             "SELECT k.stamp, i.record, s.record, l.record FROM (SELECT ?1 AS id) w
              LEFT JOIN setlist_lines k ON k.item = w.id
              LEFT JOIN items i ON i.id = w.id
@@ -213,18 +219,27 @@ impl Workspace {
                 });
             }
         }
-        drop(statement);
-        if stale.is_empty() {
-            self.mark_checked(stamp_of, version);
-        }
+        self.checked = Some(Checked {
+            catalog: stamp_of.to_owned(),
+            version,
+            number: stale.check,
+            stale: (stale.changed.iter().map(|found| &found.item))
+                .chain(&stale.gone)
+                .cloned()
+                .collect(),
+            touched: BTreeSet::new(),
+        });
         Ok(stale)
     }
 
-    /// Writes derived lines with their stamps. The items may have changed since they were read,
-    /// so the next refresh checks them again.
+    /// Writes derived lines with their stamps. The next refresh checks the items written since
+    /// they were read, and all of these if another check ran since.
     pub fn save_song_lines(&mut self, fresh: &FreshLines) -> Result<()> {
-        for item in (fresh.rows.iter().map(|(item, ..)| item)).chain(&fresh.gone) {
-            self.touch_song_lines(item);
+        let latest = (self.checked.as_ref()).is_some_and(|checked| checked.number == fresh.check);
+        if !latest {
+            for item in (fresh.rows.iter().map(|(item, ..)| item)).chain(&fresh.gone) {
+                self.touch_song_lines(item);
+            }
         }
         self.song_lines_written += 1;
         let tx = self.write()?;
@@ -238,16 +253,11 @@ impl Workspace {
                 params![item, stamp, lines],
             )?;
         }
-        Ok(tx.commit()?)
-    }
-
-    /// Records that every line matches the catalog `stamp_of` and the records as of `version`.
-    fn mark_checked(&mut self, stamp_of: &str, version: i64) {
-        self.checked = Some(Checked {
-            catalog: stamp_of.to_owned(),
-            version,
-            touched: BTreeSet::new(),
-        });
+        tx.commit()?;
+        if let Some(checked) = self.checked.as_mut().filter(|_| latest) {
+            checked.stale.clear();
+        }
+        Ok(())
     }
 
     /// Every write that song lines derive from calls this first or drops [`Checked`]. A write

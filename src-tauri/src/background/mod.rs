@@ -38,7 +38,6 @@ use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::live::Recorder;
 use crate::media::{Library, lock};
-use crate::music::setlists::SongDb;
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
 
@@ -152,8 +151,7 @@ impl Background {
         let read = library.clone();
         thread::spawn(move || infos.read_infos(&read, &infos_runtime));
         let lookups = background.clone();
-        let songs = app.state::<Arc<SongDb>>().inner().clone();
-        thread::spawn(move || lookups.run_musicbrainz(&songs));
+        thread::spawn(move || lookups.run_musicbrainz());
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
         crate::chat::pictures::start(library.clone(), background.backoff.clone());
         crate::music::detection::start(app, &library);

@@ -69,7 +69,7 @@ impl Transport for Fake {
 /// A Library over a disposable Archive with one broadcast whose pinned comment lists two songs
 /// no local layer knows, a talk and a song the person unlinked. The folder comes first, so a
 /// destructuring `let` drops it last, after the Library closes its files.
-fn library() -> (tempfile::TempDir, Library, SongDb, ItemId) {
+fn library() -> (tempfile::TempDir, Library, ItemId) {
     let dir = tempfile::tempdir().unwrap();
     let mut archive = Archive::create(dir.path().join("archive")).unwrap();
     let mut workspace = Workspace::open(dir.path().join("index.db")).unwrap();
@@ -111,8 +111,7 @@ fn library() -> (tempfile::TempDir, Library, SongDb, ItemId) {
         .unwrap();
     drop(workspace);
     let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
-    let db = SongDb::new(dir.path().join("music"));
-    (dir, library, db, item.id())
+    (dir, library, item.id())
 }
 
 fn kaze_kinds(library: &Library, item: ItemId) -> Vec<SongKind> {
@@ -131,13 +130,10 @@ fn setlist_revision(library: &Library, item: ItemId) -> u64 {
 
 #[test]
 fn a_pass_links_missed_lines_through_the_cache_and_reuses_it() {
-    let (_dir, library, db, item) = library();
+    let (_dir, library, item) = library();
     let revision = setlist_revision(&library, item);
     let fake = Fake::default();
-    assert!(matches!(
-        pass(&library, &db, &fake, &|| true),
-        Ok(Pass::Looked)
-    ));
+    assert!(matches!(pass(&library, &fake, &|| true), Ok(Pass::Looked)));
     // A search and a lookup for `Kaze`, then a search for `Nothing`. The talk and the line the
     // person unlinked never go out.
     let urls = fake.urls();
@@ -153,35 +149,26 @@ fn a_pass_links_missed_lines_through_the_cache_and_reuses_it() {
     assert_eq!(setlist_revision(&library, item), revision);
 
     // Hits and misses stay cached, so the next pass sends nothing.
-    assert!(matches!(
-        pass(&library, &db, &fake, &|| true),
-        Ok(Pass::Idle)
-    ));
+    assert!(matches!(pass(&library, &fake, &|| true), Ok(Pass::Idle)));
     assert_eq!(fake.calls.borrow().len(), 3);
 }
 
 #[test]
 fn nothing_goes_out_while_the_pass_is_not_allowed() {
-    let (_dir, library, db, item) = library();
+    let (_dir, library, item) = library();
     let fake = Fake::default();
-    assert!(matches!(
-        pass(&library, &db, &fake, &|| false),
-        Ok(Pass::Idle)
-    ));
+    assert!(matches!(pass(&library, &fake, &|| false), Ok(Pass::Idle)));
     assert!(fake.calls.borrow().is_empty());
     assert!(kaze_kinds(&library, item).is_empty());
     // It did not count as answered.
-    assert!(matches!(
-        pass(&library, &db, &fake, &|| true),
-        Ok(Pass::Looked)
-    ));
+    assert!(matches!(pass(&library, &fake, &|| true), Ok(Pass::Looked)));
 }
 
 #[test]
 fn an_idle_pass_ends_when_a_line_or_a_cached_answer_changes() {
-    let (_dir, library, db, item) = library();
+    let (_dir, library, item) = library();
     let fake = Fake::default();
-    let run = || pass(&library, &db, &fake, &|| true).unwrap();
+    let run = || pass(&library, &fake, &|| true).unwrap();
     assert!(matches!(run(), Pass::Looked));
     assert!(lock(&library.answered).is_none());
     assert!(matches!(run(), Pass::Idle));
@@ -201,7 +188,7 @@ fn an_idle_pass_ends_when_a_line_or_a_cached_answer_changes() {
     assert_eq!(fake.calls.borrow().len(), 4);
     assert!(matches!(run(), Pass::Idle));
 
-    let cache = rusqlite::Connection::open(db.cache_path()).unwrap();
+    let cache = rusqlite::Connection::open(library.songs.cache_path()).unwrap();
     cache
         .execute("DELETE FROM query WHERE found = '[]'", [])
         .unwrap();
@@ -211,31 +198,29 @@ fn an_idle_pass_ends_when_a_line_or_a_cached_answer_changes() {
 
 #[test]
 fn cached_answers_are_read_again_only_after_the_file_changed() {
-    let (_dir, library, db, item) = library();
-    // The background thread and the watch page hold one each.
-    let other = SongDb::new(db.cache_path().parent().unwrap().into());
-    let layer = |db: &SongDb| db.answers().map(|(layer, _)| layer);
-    assert!(layer(&db).is_none());
+    let (_dir, library, item) = library();
+    let db = &library.songs;
+    let layer = || db.answers().map(|(layer, _)| layer);
+    assert!(layer().is_none());
     assert!(!db.cache_path().exists());
     let _cache = db.cache().unwrap();
-    let empty = layer(&db).unwrap();
-    let seen = layer(&other).unwrap();
-    assert!(Arc::ptr_eq(&empty, &layer(&db).unwrap()));
+    let empty = layer().unwrap();
+    assert!(Arc::ptr_eq(&empty, &layer().unwrap()));
 
     assert!(matches!(
-        pass(&library, &db, &Fake::default(), &|| true),
+        pass(&library, &Fake::default(), &|| true),
         Ok(Pass::Looked)
     ));
-    let known = layer(&db).unwrap();
+    let known = layer().unwrap();
     assert!(!Arc::ptr_eq(&empty, &known));
-    assert!(!Arc::ptr_eq(&seen, &layer(&other).unwrap()));
-    assert!(Arc::ptr_eq(&known, &layer(&db).unwrap()));
+    assert!(Arc::ptr_eq(&known, &layer().unwrap()));
     assert_eq!(kaze_kinds(&library, item), [SongKind::ArtistTitle]);
 }
 
 #[test]
 fn a_file_damaged_while_its_answers_are_kept_starts_over() {
-    let (_dir, _library, db, _) = library();
+    let (_dir, library, _) = library();
+    let db = &library.songs;
     drop(db.cache().unwrap());
     let kept = db.answers().unwrap().0;
     std::fs::write(db.cache_path(), [b'x'; 8192]).unwrap();
@@ -246,31 +231,28 @@ fn a_file_damaged_while_its_answers_are_kept_starts_over() {
 
 #[test]
 fn the_first_failed_request_stops_the_pass_and_the_next_one_resumes() {
-    let (_dir, library, db, item) = library();
+    let (_dir, library, item) = library();
     let down = Fake {
         down: true,
         ..Fake::default()
     };
     assert!(matches!(
-        pass(&library, &db, &down, &|| true),
+        pass(&library, &down, &|| true),
         Ok(Pass::Stopped(LookupError::Http(_)))
     ));
     assert_eq!(down.calls.borrow().len(), 1);
     let fake = Fake::default();
-    assert!(matches!(
-        pass(&library, &db, &fake, &|| true),
-        Ok(Pass::Looked)
-    ));
+    assert!(matches!(pass(&library, &fake, &|| true), Ok(Pass::Looked)));
     assert!(fake.urls()[0].contains("Kaze"));
     assert_eq!(kaze_kinds(&library, item), [SongKind::ArtistTitle]);
 }
 
 #[test]
 fn requests_wait_their_turn_on_the_app_wide_pacer() {
-    let (_dir, library, db, _) = library();
+    let (_dir, library, _) = library();
     let fake = Fake::default();
     assert!(matches!(
-        pass(&library, &db, &Paced::new(&fake), &|| true),
+        pass(&library, &Paced::new(&fake), &|| true),
         Ok(Pass::Looked)
     ));
     let calls = fake.calls.borrow();

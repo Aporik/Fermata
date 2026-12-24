@@ -160,6 +160,7 @@ pub struct Workspace {
     db: Connection,
     /// `None` when any song line may be stale.
     checked: Option<songs::Checked>,
+    song_line_checks: u64,
     song_lines_written: u64,
 }
 
@@ -248,6 +249,7 @@ impl Workspace {
         Ok(Self {
             db,
             checked: None,
+            song_line_checks: 0,
             song_lines_written: 0,
         })
     }

@@ -409,3 +409,30 @@ fn lines_derived_without_the_workspace_never_hide_a_write_made_meanwhile() {
         assert!(f.titles("sora").is_empty());
     }
 }
+
+#[test]
+fn saved_lines_are_checked_again_only_after_a_write() {
+    let mut f = Fixture::new();
+    let (first, _) = f.broadcast("first", 1000, "0:10 Sora / Kumo");
+    let (second, _) = f.broadcast("second", 2000, "0:10 Kaze / Fuu");
+    // Lines that were not saved stay stale.
+    assert_eq!(stale(&mut f, "none").len(), 2);
+    assert_eq!(stale(&mut f, "none").len(), 2);
+
+    let read = f.workspace.stale_song_lines("none").unwrap();
+    let _ = (f.archive)
+        .update_item(first, None, &[], &mut f.workspace, |item| {
+            item.title = "Renamed".into();
+        })
+        .unwrap();
+    let fresh = read.derive(&UserSongs::new([])).unwrap();
+    f.workspace.save_song_lines(&fresh).unwrap();
+    // Behind the back of the methods that say what they write.
+    let forget = "UPDATE setlist_lines SET stamp = ''";
+    f.workspace.db.execute(forget, []).unwrap();
+    assert_eq!(stale(&mut f, "none"), [first.to_string()]);
+    // A full check sees both.
+    f.workspace.checked = None;
+    assert_eq!(stale(&mut f, "none").len(), 2);
+    assert!(f.workspace.song_lines().unwrap().contains_key(&second));
+}

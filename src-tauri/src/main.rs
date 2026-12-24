@@ -70,7 +70,6 @@ fn main() {
             ));
             app.manage(summary);
             app.manage(translator);
-            app.manage(Arc::new(music::setlists::SongDb::new(home.music_folder())));
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {
                 version: app.package_info().version.to_string(),
