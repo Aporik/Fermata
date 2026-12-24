@@ -604,6 +604,34 @@ fn schema_32_finds_its_items_by_their_source_beside_an_unreadable_one() {
 }
 
 #[test]
+fn schema_33_gains_a_place_for_the_scanned_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let mut w = Workspace::open(&path).unwrap();
+    archive.reindex(&mut w).unwrap();
+    w.db.execute_batch(
+        "DROP TABLE scanned_folders; DROP TABLE scanned_folders_scheme; PRAGMA user_version=33;",
+    )
+    .unwrap();
+    drop(w);
+    let mut w = Workspace::open(&path).unwrap();
+    let changes = ScanChanges {
+        scheme: "1".into(),
+        unsure: true,
+        gone: vec![],
+        read: vec![ScannedFolder {
+            folder: "channels/a/videos/b".into(),
+            listing: vec![1],
+            files: vec![2],
+            transcript: None,
+        }],
+    };
+    w.save_scan(archive.id(), &changes).unwrap();
+    assert_eq!(w.scanned_paths(), ["channels/a/videos/b"]);
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");

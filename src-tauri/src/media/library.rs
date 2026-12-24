@@ -113,6 +113,7 @@ impl Library {
         archive
             .reindex(&mut workspace)
             .map_err(|error| error.to_string())?;
+        save_scan(&mut archive, &mut workspace);
         // Scratch that only this Workspace uses, never Archive data. The Archive's lock keeps
         // other instances out, so nothing in it is in use yet.
         let _ = fs::remove_dir_all(temp_folder(workspaces, archive.id()));
@@ -216,14 +217,17 @@ impl Library {
     /// threads call this, since a return rescans the whole Archive.
     pub fn refresh_connection(&self) -> bool {
         let mut archive = lock(&self.archive);
-        let found = archive.check_connection().unwrap_or_else(|error| {
+        let found = (archive.check_connection_indexed(&self.workspace)).unwrap_or_else(|error| {
             eprintln!("archive: {error}");
             Connection::Gone
         });
         if found == Connection::Returned {
-            if let Err(error) = archive.reindex(&mut lock(&self.workspace)) {
-                eprintln!("reindex: {error}");
+            let mut workspace = lock(&self.workspace);
+            match archive.reindex(&mut workspace) {
+                Ok(()) => save_scan(&mut archive, &mut workspace),
+                Err(error) => eprintln!("reindex: {error}"),
             }
+            drop(workspace);
             clear_leftovers(&archive);
         }
         if found != Connection::Here {
@@ -276,6 +280,13 @@ impl Library {
     }
 }
 
+/// A Workspace that cannot keep the scan, as on a full drive, only makes the next one slower.
+fn save_scan(archive: &mut Archive, workspace: &mut Workspace) {
+    if let Err(error) = archive.save_scan(workspace) {
+        eprintln!("scan: {error}");
+    }
+}
+
 /// Deletes what earlier work left in `staging/`, on its own thread, so nothing waits for a slow
 /// drive. `archive` is not shared yet or is locked, so nothing stages a file while this lists the
 /// entries, and what is staged later has another name.
@@ -309,8 +320,9 @@ fn clear(leftovers: Leftovers) {
     }));
 }
 
-/// Opens the Archive at `root` without parsing the transcripts that its Workspace under
-/// `workspaces` has cached. [`Library::new`] opens that Workspace again and reports its errors.
+/// Opens the Archive at `root` without reading what its Workspace under `workspaces` holds of
+/// unchanged item folders and transcripts. [`Library::new`] opens that Workspace again and reports
+/// its errors.
 pub(crate) fn open_archive(root: &Path, workspaces: &Path) -> archive::Result<Archive> {
     Archive::open_indexed(root, |id| {
         let file = workspace_file(workspaces, id);
@@ -441,6 +453,26 @@ mod tests {
                 failure: None,
             })]
         );
+    }
+
+    #[test]
+    fn a_workspace_that_cannot_keep_a_scan_never_stops_an_archive_from_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, workspaces) = (dir.path().join("archive"), dir.path().join("workspaces"));
+        let archive = Archive::create(&root).unwrap();
+        let database = workspace_file(&workspaces, archive.id());
+        drop(Library::new(archive, &workspaces).unwrap());
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER full BEFORE INSERT ON scanned_folders_scheme
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let library = Library::open_at(&root, Some(root.as_os_str()), &workspaces);
+            assert!(library.unwrap().connected());
+        }
     }
 
     #[test]

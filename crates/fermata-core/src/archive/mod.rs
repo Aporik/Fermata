@@ -43,6 +43,7 @@
 mod avatar;
 mod batch;
 mod chat_pictures;
+mod item_folders;
 mod layout;
 pub mod music;
 pub mod names;
@@ -71,10 +72,11 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::MediaKind;
-use crate::index::{self, Workspace};
+use crate::index::{self, ScanChanges, Workspace};
 
 pub use avatar::Avatar;
 pub(crate) use batch::Batch;
+use item_folders::Kept;
 pub use layout::Pin;
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
@@ -279,6 +281,8 @@ pub struct Archive {
     pins: Holds,
     /// `None` while the root is disconnected.
     lock: Option<File>,
+    /// What the last scan leaves for [`Self::save_scan`].
+    scanned: Option<ScanChanges>,
     #[cfg(any(test, feature = "interrupts"))]
     interrupt: Option<Step>,
 }
@@ -320,30 +324,41 @@ impl Archive {
         let temporary = root.join(temporary(Marker::FILE));
         write_synced(&temporary, &serialize(&marker))?;
         publish(&temporary, &marker_path)?;
-        Self::load(root, marker.id, lock, BTreeMap::new())
+        Self::load(root, marker.id, lock, BTreeMap::new(), None)
     }
 
     /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
     /// Leaves `staging/` as it is, for [`Self::leftovers`].
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_indexed(root, |_| None)
+        let (root, id, lock) = Self::lock_existing(root.as_ref())?;
+        Self::load(root, id, lock, BTreeMap::new(), None)
     }
 
-    /// Like [`Self::open`], without parsing the transcripts that a Workspace cached from the same
-    /// bytes. `workspace` opens the Workspace of the Archive with this ID, if there is one, once
-    /// the Archive is locked. One that cannot tell only leaves every transcript to be parsed.
+    /// Like [`Self::open`], without reading the item folders that an earlier scan left in a
+    /// Workspace and whose listing stayed the same, and without parsing the transcripts that it
+    /// cached from the same bytes. `workspace` opens the Workspace of the Archive with this ID, if
+    /// there is one, once the Archive is locked. One that cannot tell only leaves everything to be
+    /// read. [`Self::save_scan`] then leaves it for the next opening.
     pub fn open_indexed(
         root: impl AsRef<Path>,
         workspace: impl FnOnce(ArchiveId) -> Option<Workspace>,
     ) -> Result<Self> {
-        let root = absolute(root.as_ref())?;
+        let (root, id, lock) = Self::lock_existing(root.as_ref())?;
+        let workspace = workspace(id);
+        let transcripts = (workspace.as_ref())
+            .and_then(|workspace| workspace.transcript_stamps().ok())
+            .unwrap_or_default();
+        let workspace = workspace.map(Mutex::new);
+        let kept = Kept::new(id, workspace.as_ref());
+        Self::load(root, id, lock, transcripts, Some(kept))
+    }
+
+    fn lock_existing(root: &Path) -> Result<(PathBuf, ArchiveId, File)> {
+        let root = absolute(root)?;
         fs::read_dir(&root).at(&root)?;
         let id = read_marker(&root)?;
         let lock = lock(&root)?;
-        let transcripts = workspace(id)
-            .and_then(|workspace| workspace.transcript_stamps().ok())
-            .unwrap_or_default();
-        Self::load(root, id, lock, transcripts)
+        Ok((root, id, lock))
     }
 
     fn load(
@@ -351,6 +366,7 @@ impl Archive {
         id: ArchiveId,
         lock: File,
         transcripts: BTreeMap<ItemId, String>,
+        kept: Option<Kept>,
     ) -> Result<Self> {
         let mut archive = Self {
             root,
@@ -363,11 +379,12 @@ impl Archive {
             holds: Holds::default(),
             pins: Holds::default(),
             lock: Some(lock),
+            scanned: None,
             #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
         };
-        archive.rescan()?;
-        archive.place_saved()?;
+        archive.scan_again(kept)?;
+        archive.place_with(kept)?;
         Ok(archive)
     }
 
@@ -399,6 +416,7 @@ impl Archive {
             holds: Holds::default(),
             pins: Holds::default(),
             lock: None,
+            scanned: None,
             #[cfg(any(test, feature = "interrupts"))]
             interrupt: None,
         }))
@@ -412,6 +430,16 @@ impl Archive {
     /// Releases the root once it disconnects or holds another Archive. Locks and rescans it
     /// once it returns, after which the Workspace needs a reindex.
     pub fn check_connection(&mut self) -> Result<Connection> {
+        self.reconnect(None)
+    }
+
+    /// Like [`Self::check_connection`], with a rescan that reads what [`Self::open_indexed`] does.
+    /// Locks `workspace` only while it reads the rows there.
+    pub fn check_connection_indexed(&mut self, workspace: &Mutex<Workspace>) -> Result<Connection> {
+        self.reconnect(Some(workspace))
+    }
+
+    fn reconnect(&mut self, workspace: Option<&Mutex<Workspace>>) -> Result<Connection> {
         let present = matches!(read_marker(&self.root), Ok(id) if id == self.id);
         if let Some(held) = &self.lock {
             // A quick replug leaves a handle to the old volume, which no longer locks anything.
@@ -424,7 +452,8 @@ impl Archive {
             return Ok(Connection::Gone);
         }
         self.lock = Some(lock(&self.root)?);
-        if let Err(error) = self.rescan() {
+        let kept = workspace.map(|workspace| Kept::new(self.id, Some(workspace)));
+        if let Err(error) = self.scan_again(kept) {
             self.lock = None;
             return Err(error);
         }
@@ -451,14 +480,33 @@ impl Archive {
     /// Reads every record again, and parses again the transcripts whose bytes changed. Keeps the
     /// current catalog if the Archive goes away.
     pub fn rescan(&mut self) -> Result<()> {
+        self.scan_again(None)
+    }
+
+    fn scan_again(&mut self, kept: Option<Kept>) -> Result<()> {
         self.verify_root()?;
-        let catalog =
-            scan::scan(&self.root, &self.catalog.transcripts).at(&self.root.join("channels"))?;
+        let known = &self.catalog.transcripts;
+        let (catalog, changes) =
+            scan::scan_kept(&self.root, known, kept).at(&self.root.join("channels"))?;
         // A disconnection during the scan looks like many missing records.
         self.verify_root()?;
+        #[cfg(test)]
+        tests::same_catalog::check(&self.root, self.id, known, &catalog, kept.is_some());
         self.catalog = catalog;
+        self.scanned = changes;
         self.indexed = false;
         Ok(())
+    }
+
+    /// Leaves in the Workspace what the last scan read of the item folders, for the next scan that
+    /// has it. Without these rows that scan reads the folders again, so a failure loses nothing.
+    /// Call it after [`Self::reindex`], which needs the space on a full disk more. Does nothing
+    /// after a scan that did not have the Workspace, or whose changes were saved.
+    pub fn save_scan(&mut self, workspace: &mut Workspace) -> index::Result<()> {
+        match self.scanned.take() {
+            Some(changes) if !changes.is_empty() => workspace.save_scan(self.id, &changes),
+            _ => Ok(()),
+        }
     }
 
     /// Replaces the indexed rows with the current catalog. Reads only the transcript records

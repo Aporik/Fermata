@@ -1,5 +1,6 @@
 //! Times the reads behind the app's screens and its background passes. Nothing here changes what a
-//! later run reads.
+//! later run reads, except that the first opening leaves the records of the item folders in the
+//! Workspace, and later ones do not open them.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -98,7 +99,7 @@ pub fn run(root: &str, workspaces: &str, rounds: usize) -> Result {
 
 /// Opens and indexes the Archive as a launch does.
 fn open(root: &str, workspaces: &str, rounds: &Rounds) -> Result<(Archive, Workspace)> {
-    let mut times = [(); 4].map(|()| Vec::new());
+    let mut times = [(); 5].map(|()| Vec::new());
     let mut opened = None;
     for _ in 0..rounds.0 {
         // The Archive's lock allows one at a time.
@@ -110,6 +111,9 @@ fn open(root: &str, workspaces: &str, rounds: &Rounds) -> Result<(Archive, Works
         let indexing = Instant::now();
         archive.reindex(&mut workspace)?;
         times[2].push(indexing.elapsed());
+        let saving = Instant::now();
+        archive.save_scan(&mut workspace)?;
+        times[4].push(saving.elapsed());
         times[0].push(started.elapsed());
         let again = Instant::now();
         archive.reindex(&mut workspace)?;
@@ -118,10 +122,11 @@ fn open(root: &str, workspaces: &str, rounds: &Rounds) -> Result<(Archive, Works
     }
     let (archive, workspace) = opened.ok_or("no round ran")?;
     let items = format!("{} items", archive.catalog().items.len());
-    let [both, scan, index, again] = &mut times;
+    let [both, scan, index, again, save] = &mut times;
     report("open and index", both, &items);
     report("open: scan", scan, "");
     report("open: index", index, "");
+    report("open: save the scan", save, "");
     report("reindex unchanged", again, "");
     Ok((archive, workspace))
 }

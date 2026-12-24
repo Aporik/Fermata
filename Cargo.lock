@@ -1123,6 +1123,7 @@ dependencies = [
 name = "fermata-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "icu_normalizer",
  "jiff",
  "memchr",

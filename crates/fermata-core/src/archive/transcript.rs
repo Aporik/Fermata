@@ -24,9 +24,10 @@ use crate::index::Workspace;
 use crate::transcripts::{self, captions::Cue};
 
 /// Names how [`stamp`] reads the records into the Workspace's cache. Change it too whenever
-/// other transcript records count as valid, since a scan does not parse one whose stamp it knows,
+/// other transcript records count as valid or other attachments as caption files, since a scan does
+/// not parse one whose stamp it knows and keeps the stamp of a folder whose listing stays the same,
 /// and whenever a row has other grams, since a save writes only those of rows that changed.
-const DERIVATION: &str = "2";
+pub(super) const DERIVATION: &str = "2";
 
 /// A scan writes the transcripts of this many items to the index in one transaction, or fewer
 /// once they hold this many rows.
@@ -517,6 +518,19 @@ impl<'a> Files<'a> {
         }
     }
 
+    /// Whether each file of the item that `names` lists was read, or its size and time.
+    fn all_there(&self, item: &Item, names: &BTreeSet<String>) -> bool {
+        let listed = |file: &str| names.contains(file);
+        let [generated, edits] = Transcript::FILES.map(listed);
+        let captions = transcripts::caption_files(item).filter(|caption| listed(&caption.file));
+        generated == matches!(self.generated.bytes(), Some(Some(_)))
+            && edits == matches!(self.edits.bytes(), Some(Some(_)))
+            && captions.count()
+                == (self.captions.iter())
+                    .filter(|(_, file)| file.is_some())
+                    .count()
+    }
+
     /// The stamp of the records' bytes and the caption files' names, sizes and modification
     /// times. `None` when the item has neither record nor caption file, or a record cannot be
     /// read.
@@ -565,21 +579,22 @@ impl<'a> Files<'a> {
 }
 
 /// The stamp of the item's transcripts in `dir`, whose file names are `names`, once both records
-/// are known to be usable. `known` is a stamp of this item that a [`Transcript`] was read under
-/// before, and the same one now means the same bytes, which are not parsed again. `None` when the
-/// item has no transcript.
+/// are known to be usable. `None` when the item has no transcript. And whether each of these files
+/// that `names` lists was there. `known` is a stamp of this item that a [`Transcript`] was read
+/// under before, and the same one now means the same bytes, which are not parsed again.
 pub(super) fn read_stamp(
     dir: &Path,
     item: &Item,
     names: &BTreeSet<String>,
     known: Option<&String>,
-) -> std::result::Result<Option<String>, Problems> {
+) -> std::result::Result<(Option<String>, bool), Problems> {
     let files = Files::read(dir, item, Some(names));
     let stamp = files.stamp();
+    let whole = files.all_there(item, names);
     if stamp.is_none() || stamp.as_ref() != known {
         files.parse(item.id())?;
     }
-    Ok(stamp)
+    Ok((stamp, whole))
 }
 
 /// A caption file's size and modification time in nanoseconds, which change when it does.

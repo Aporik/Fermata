@@ -1,6 +1,7 @@
 use super::avatar::{self, Avatar};
 use super::chat_pictures;
-use super::music::{self, Music, Setlist, SetlistSources};
+use super::item_folders::{self, Found, ItemFolder, Kept, Sidecars};
+use super::music::{self, Music};
 use super::{Playlist, PlaylistId, Post, PostId, names, post};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, DirEntry};
@@ -13,9 +14,9 @@ use super::record::{
     Channel, ChannelId, CollectionId, FolderRecord, Item, ItemId, Record, SourceId, VersionId,
     parse,
 };
-use super::transcript;
 use super::trash::{self, TrashEntry};
 use super::user::{self, Collection, UserWork};
+use crate::index::ScanChanges;
 
 /// Records whose identity and owner were unambiguous at the last scan, plus later writes.
 #[derive(Debug, Default, PartialEq)]
@@ -122,7 +123,7 @@ pub enum ProblemKind {
 }
 
 impl Problem {
-    fn new(kind: ProblemKind, folder: &str) -> Self {
+    pub(super) fn new(kind: ProblemKind, folder: &str) -> Self {
         Self {
             kind,
             folders: vec![folder.to_owned()],
@@ -163,44 +164,6 @@ struct FoundItem {
     sidecars: Sidecars,
 }
 
-/// What [`read_items`] reads from an item folder whose record is usable.
-struct ItemFolder {
-    record: Item,
-    files: io::Result<BTreeSet<String>>,
-    sidecars: Sidecars,
-}
-
-#[derive(Default)]
-struct Sidecars {
-    user: Option<UserWork>,
-    sources: Option<SetlistSources>,
-    setlist: Option<Setlist>,
-    transcript: Option<String>,
-    problems: Vec<Problem>,
-}
-
-impl Sidecars {
-    fn read<R: FolderRecord<Id = ItemId>>(
-        &mut self,
-        root: &Path,
-        folder: &str,
-        item: ItemId,
-        names: &BTreeSet<String>,
-    ) -> Option<R> {
-        if !names.contains(R::FILE) {
-            return None;
-        }
-        let kind = match read_record_kind::<R>(root, folder) {
-            Ok(record) if record.id() == item => return Some(record),
-            Ok(record) => ProblemKind::InvalidRecord(format!("it belongs to item {}", record.id())),
-            Err(kind) => kind,
-        };
-        self.problems
-            .push(Problem::new(kind, &format!("{folder}/{}", R::FILE)));
-        None
-    }
-}
-
 /// The most threads that read item folders. More gains little on one disk.
 const MAX_READERS: usize = 8;
 
@@ -208,64 +171,82 @@ const MAX_READERS: usize = 8;
 enum Step {
     Problem(Problem),
     Channel(ChannelEntry),
-    /// An item folder, read by [`read_items`].
-    Item(Option<ChannelId>, String),
+    /// The next item folder, which [`item_folders::read_items`] reads.
+    Item(Option<ChannelId>),
 }
-
-/// An item folder, or why its record is unusable.
-type ReadItem = Result<ItemFolder, ProblemKind>;
 
 /// Reads records and file attributes. Media payloads are never opened.
 /// `known` holds stamps of transcripts that were readable before, which are not parsed again
 /// while they are the same.
-pub(super) fn scan(root: &Path, known: &BTreeMap<ItemId, String>) -> io::Result<Catalog> {
+/// With `kept`, opens files only in the item folders that have no row to stand for them, and says
+/// what becomes of the rows.
+pub(super) fn scan_kept(
+    root: &Path,
+    known: &BTreeMap<ItemId, String>,
+    kept: Option<Kept>,
+) -> io::Result<(Catalog, Option<ScanChanges>)> {
     let readers = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
-    scan_with(root, readers, known)
+    scan_on(root, readers, known, kept)
 }
 
-/// Walks channel folders, then reads item folders, on `readers` threads. Findings keep the order
-/// of a walk that reads one channel after another, and each item as it lists it.
+#[cfg(test)]
+pub(super) fn scan(root: &Path, known: &BTreeMap<ItemId, String>) -> io::Result<Catalog> {
+    Ok(scan_kept(root, known, None)?.0)
+}
+
+#[cfg(test)]
 pub(super) fn scan_with(
     root: &Path,
     readers: usize,
     known: &BTreeMap<ItemId, String>,
 ) -> io::Result<Catalog> {
+    Ok(scan_on(root, readers, known, None)?.0)
+}
+
+/// Walks channel folders, then reads item folders, on `readers` threads. Findings keep the order
+/// of a walk that reads one channel after another, and each item as it lists it.
+fn scan_on(
+    root: &Path,
+    readers: usize,
+    known: &BTreeMap<ItemId, String>,
+    kept: Option<Kept>,
+) -> io::Result<(Catalog, Option<ScanChanges>)> {
     let mut problems = Vec::new();
     let mut steps = Vec::new();
+    let mut item_folders = Vec::new();
     let mut post_folders = Vec::new();
     let channel_folders = folders(root, "channels", &mut problems)?;
-    for (found, posts) in read_folders(&channel_folders, readers, |f| walk_channel(root, f)) {
-        steps.extend(found);
-        post_folders.extend(posts);
+    for found in read_folders(&channel_folders, readers, |f| walk_channel(root, f)) {
+        steps.extend(found.steps);
+        item_folders.extend(found.items);
+        post_folders.extend(found.posts);
     }
 
-    let item_folders: Vec<&str> = (steps.iter())
-        .filter_map(|step| match step {
-            Step::Item(_, folder) => Some(folder.as_str()),
-            _ => None,
-        })
-        .collect();
-    let mut read = read_items(root, &item_folders, readers, known).into_iter();
+    let (read, changes) = item_folders::read_items(root, &item_folders, readers, known, kept);
+    let mut read = item_folders.into_iter().zip(read);
     let mut channels: BTreeMap<_, Vec<ChannelEntry>> = BTreeMap::new();
     let mut items: BTreeMap<_, Vec<FoundItem>> = BTreeMap::new();
     for step in steps {
         match step {
             Step::Problem(problem) => problems.push(problem),
             Step::Channel(entry) => channels.entry(entry.record.id()).or_default().push(entry),
-            Step::Item(owner, folder) => match read.next().expect("one result per item folder") {
-                Ok(ItemFolder {
-                    record,
-                    files,
-                    sidecars,
-                }) => items.entry(record.id()).or_default().push(FoundItem {
-                    owner,
-                    folder,
-                    record,
-                    files,
-                    sidecars,
-                }),
-                Err(kind) => problems.push(Problem::new(kind, &folder)),
-            },
+            Step::Item(owner) => {
+                let (Found { path: folder, .. }, item) = read.next().expect("one per item folder");
+                match item {
+                    Ok(ItemFolder {
+                        record,
+                        files,
+                        sidecars,
+                    }) => items.entry(record.id()).or_default().push(FoundItem {
+                        owner,
+                        folder,
+                        record,
+                        files,
+                        sidecars,
+                    }),
+                    Err(kind) => problems.push(Problem::new(kind, &folder)),
+                }
+            }
         }
     }
 
@@ -306,11 +287,17 @@ pub(super) fn scan_with(
         catalog.problems.push(Problem::new(kind, trash::TRASH));
         Vec::new()
     });
-    Ok(catalog)
+    Ok((catalog, changes))
 }
 
-/// The findings in a channel folder in walk order, and its post folders under its owner.
-type FoundChannel = (Vec<Step>, Vec<(Option<ChannelId>, String)>);
+/// The findings in a channel folder.
+struct FoundChannel {
+    /// In walk order.
+    steps: Vec<Step>,
+    /// The folder of each [`Step::Item`].
+    items: Vec<Found>,
+    posts: Vec<(Option<ChannelId>, String)>,
+}
 
 fn walk_channel(root: &Path, folder: &str) -> FoundChannel {
     let mut problems = Vec::new();
@@ -321,11 +308,11 @@ fn walk_channel(root: &Path, folder: &str) -> FoundChannel {
     let mut items = Vec::new();
     for shelf in optional_folders(root, folder, &mut problems) {
         if !reserved.contains(&shelf) {
-            items.extend(optional_folders(root, &shelf, &mut problems));
+            items.extend(optional(root, &shelf, &mut problems, Found::new));
         }
     }
     let mut steps: Vec<_> = problems.into_iter().map(Step::Problem).collect();
-    steps.extend(items.into_iter().map(|item| Step::Item(owner, item)));
+    steps.extend(items.iter().map(|_| Step::Item(owner)));
     if let Some(record) = channel {
         let avatar = avatar::find(&root.join(folder));
         let pictures = chat_pictures_problem(root, folder, record.id());
@@ -336,47 +323,16 @@ fn walk_channel(root: &Path, folder: &str) -> FoundChannel {
             avatar,
         }));
     }
-    (steps, posts.into_iter().map(|path| (owner, path)).collect())
-}
-
-/// Reads each folder's record and file names. Returns results in the order of `folders`.
-fn read_items(
-    root: &Path,
-    folders: &[&str],
-    readers: usize,
-    known: &BTreeMap<ItemId, String>,
-) -> Vec<ReadItem> {
-    let read = |folder: &str| -> ReadItem {
-        let record = read_record_kind::<Item>(root, folder)?;
-        let files = file_names(&root.join(folder));
-        let mut sidecars = Sidecars::default();
-        if let Ok(names) = &files {
-            sidecars.user = sidecars.read(root, folder, record.id(), names);
-            sidecars.sources = sidecars.read(root, folder, record.id(), names);
-            sidecars.setlist = sidecars.read(root, folder, record.id(), names);
-            // A summary loads on demand. Reading it here only reports an unreadable one.
-            sidecars.read::<super::summary::Summary>(root, folder, record.id(), names);
-            let known = known.get(&record.id());
-            match transcript::read_stamp(&root.join(folder), &record, names, known) {
-                Ok(stamp) => sidecars.transcript = stamp,
-                Err(problems) => {
-                    let named = |(file, kind)| Problem::new(kind, &format!("{folder}/{file}"));
-                    sidecars.problems.extend(problems.into_iter().map(named));
-                }
-            }
-        }
-        Ok(ItemFolder {
-            record,
-            files,
-            sidecars,
-        })
-    };
-    read_folders(folders, readers, |f| read(f))
+    FoundChannel {
+        steps,
+        items,
+        posts: posts.into_iter().map(|path| (owner, path)).collect(),
+    }
 }
 
 /// Reads on up to `readers` threads, handing folders out one at a time so a large channel spreads
 /// across them. Returns results in the order of `folders`.
-fn read_folders<F: Sync, T: Send>(
+pub(super) fn read_folders<F: Sync, T: Send>(
     folders: &[F],
     readers: usize,
     read: impl Fn(&F) -> T + Sync,
@@ -717,11 +673,18 @@ fn read_record_kind<R: FolderRecord>(root: &Path, folder: &str) -> Result<R, Pro
     read_path(&root.join(folder).join(R::FILE))
 }
 fn read_path<R: FolderRecord>(path: &Path) -> Result<R, ProblemKind> {
-    match fs::read(path) {
-        Ok(bytes) => parse(&bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string())),
-        Err(error) if error.kind() == ErrorKind::NotFound => Err(ProblemKind::MissingRecord),
-        Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
-    }
+    parse_record(&read_file(path)?)
+}
+
+pub(super) fn read_file(path: &Path) -> Result<Vec<u8>, ProblemKind> {
+    fs::read(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => ProblemKind::MissingRecord,
+        _ => ProblemKind::Unreadable(error.to_string()),
+    })
+}
+
+pub(super) fn parse_record<R: Record>(bytes: &[u8]) -> Result<R, ProblemKind> {
+    parse(bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string()))
 }
 
 fn named_records<R: Record + Send>(
@@ -771,8 +734,7 @@ where
     let read = |name: &String| -> Result<R, ProblemKind> {
         let bytes =
             fs::read(dir.join(name)).map_err(|error| ProblemKind::Unreadable(error.to_string()))?;
-        let record =
-            parse::<R>(&bytes).map_err(|error| ProblemKind::InvalidRecord(error.to_string()))?;
+        let record: R = parse_record(&bytes)?;
         if *name == format!("{}.json", record.id()) {
             Ok(record)
         } else {
@@ -797,13 +759,23 @@ where
 }
 
 fn folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> io::Result<Vec<String>> {
+    found_folders(root, parent, problems, |path, _| path)
+}
+
+/// What `found` makes of each folder in `parent`, sorted by path.
+fn found_folders<T>(
+    root: &Path,
+    parent: &str,
+    problems: &mut Vec<Problem>,
+    found: impl Fn(String, &DirEntry) -> T,
+) -> io::Result<Vec<T>> {
     let mut folders = Vec::new();
     for entry in fs::read_dir(root.join(parent))? {
         let entry = entry?;
         let folder = format!("{parent}/{}", entry.file_name().to_string_lossy());
         match is_folder(&entry) {
             Ok(false) => {}
-            Ok(true) if entry.file_name().to_str().is_some() => folders.push(folder),
+            Ok(true) if entry.file_name().to_str().is_some() => folders.push((folder, entry)),
             Ok(true) => problems.push(Problem::new(
                 ProblemKind::Unreadable("folder name is not valid Unicode".to_owned()),
                 &folder,
@@ -814,8 +786,10 @@ fn folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> io::Result
             )),
         }
     }
-    folders.sort_unstable();
-    Ok(folders)
+    folders.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    Ok((folders.into_iter())
+        .map(|(path, entry)| found(path, &entry))
+        .collect())
 }
 
 fn is_folder(entry: &DirEntry) -> io::Result<bool> {
@@ -828,7 +802,17 @@ fn is_folder(entry: &DirEntry) -> io::Result<bool> {
 }
 
 fn optional_folders(root: &Path, parent: &str, problems: &mut Vec<Problem>) -> Vec<String> {
-    folders(root, parent, problems).unwrap_or_else(|error| {
+    optional(root, parent, problems, |path, _| path)
+}
+
+/// As [`found_folders`], where `parent` need not be there.
+fn optional<T>(
+    root: &Path,
+    parent: &str,
+    problems: &mut Vec<Problem>,
+    found: impl Fn(String, &DirEntry) -> T,
+) -> Vec<T> {
+    found_folders(root, parent, problems, found).unwrap_or_else(|error| {
         if error.kind() != ErrorKind::NotFound {
             problems.push(Problem::new(
                 ProblemKind::Unreadable(error.to_string()),
