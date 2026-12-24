@@ -29,7 +29,7 @@ use tauri::State;
 use tauri::ipc::Channel as Events;
 
 use crate::diagnostics;
-use crate::media::lock;
+use crate::media::{lock, shell};
 use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
 use release::{EXE, Error, Releases, storage};
 pub use release::{Repo, Tag, UpdateFailure};
@@ -687,8 +687,11 @@ impl YtDlp {
 
 #[tauri::command]
 #[specta::specta]
-pub fn yt_dlp_status(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus, String> {
-    Ok(tool.status())
+pub async fn yt_dlp_status(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus, String> {
+    let tool = tool.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tool.status())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Checks for a newer release now and installs it, even one that the person rolled back from.
@@ -736,9 +739,14 @@ pub async fn roll_back_yt_dlp(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus
 /// Opens the release page of the downloaded yt-dlp in the browser.
 #[tauri::command]
 #[specta::specta]
-pub fn open_yt_dlp_release(tool: State<'_, Arc<YtDlp>>) -> Result<(), String> {
-    let page = tool.release_page().ok_or("saves run the bundled yt-dlp")?;
-    tauri_plugin_opener::open_url(page, None::<&str>).map_err(|error| error.to_string())
+pub async fn open_yt_dlp_release(tool: State<'_, Arc<YtDlp>>) -> Result<(), String> {
+    let tool = tool.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let page = tool.release_page().ok_or("saves run the bundled yt-dlp")?;
+        shell::open_address(&page)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -81,18 +81,20 @@ pub struct ChatWindow {
 /// Whether the item has chat, and the clock of `version`. Answers from the catalog only.
 #[tauri::command]
 #[specta::specta]
-pub fn open_item_chat(
+pub async fn open_item_chat(
     item: ItemId,
     version: VersionId,
     opened: State<'_, Opened>,
 ) -> Result<Option<ChatOpened>, String> {
-    let library = opened.inner().clone()?;
-    let archive = lock(&library.archive);
-    let found = !chat_files(&archive, item)?.is_empty();
-    if found {
-        library.pictures.collect(item);
-    }
-    Ok(found.then(|| clock(&archive, item, version)))
+    blocking(opened, move |library| {
+        let archive = lock(&library.archive);
+        let found = !chat_files(&archive, item)?.is_empty();
+        if found {
+            library.pictures.collect(item);
+        }
+        Ok(found.then(|| clock(&archive, item, version)))
+    })
+    .await
 }
 
 /// Lines around broadcast millisecond `at`: `before` lines at or before it and `after` lines

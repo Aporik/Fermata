@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock, shell};
 
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -293,14 +293,16 @@ fn image_file(library: &Library, post: PostId, name: &str) -> Option<PathBuf> {
 /// Opens an image of a post in the default app.
 #[tauri::command]
 #[specta::specta]
-pub fn open_post_image(
+pub async fn open_post_image(
     post: PostId,
     file: String,
     opened: State<'_, Opened>,
 ) -> Result<(), String> {
-    let library = opened.inner().clone()?;
-    let path = image_file(&library, post, &file).ok_or("the post holds no such image")?;
-    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|error| error.to_string())
+    blocking(opened, move |library| {
+        let path = image_file(&library, post, &file).ok_or("the post holds no such image")?;
+        shell::open_file(&path)
+    })
+    .await
 }
 
 /// An image file of a post, for `/<post-id>/<file>` under the thumbnail scheme's `post` path.

@@ -1,13 +1,9 @@
 //! Moves files of the person's own to the Windows Recycle Bin.
 
 use std::path::Path;
-use std::thread;
 
 use windows::Win32::Foundation::E_ABORT;
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
-    CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
     FOF_NO_UI, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation,
     IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
@@ -15,24 +11,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
+use crate::media::shell::in_apartment;
+
 /// Moves `file` to the Recycle Bin. Fails and leaves it where it is when the bin cannot take it,
 /// as on most network drives, where Windows would delete it for good.
 pub fn recycle(file: &Path) -> std::result::Result<(), String> {
-    // The shell needs an apartment of its own, which a pooled thread may not have.
-    thread::scope(|scope| scope.spawn(|| in_apartment(file)).join())
-        .map_err(|_| "moving a file to the Recycle Bin panicked".to_owned())?
-        .map_err(|error| error.to_string())
-}
-
-fn in_apartment(file: &Path) -> Result<()> {
-    // SAFETY: The thread is new, so nothing else set its apartment, and `delete` drops every
-    // interface before the apartment ends.
-    unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
-        let deleted = delete(file);
-        CoUninitialize();
-        deleted
-    }
+    // SAFETY: `in_apartment` gives the apartment that `delete` needs.
+    in_apartment(|| unsafe { delete(file) }.map_err(|error| error.to_string()))
 }
 
 /// # Safety

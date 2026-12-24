@@ -4,6 +4,7 @@ pub(crate) mod cache;
 mod library;
 pub mod playback;
 pub mod screenshots;
+pub(crate) mod shell;
 pub mod stream;
 
 use std::path::PathBuf;
@@ -148,23 +149,25 @@ fn library(opened: &Opened) -> Result<Arc<Library>, String> {
 /// The channels that can receive an import, by name.
 #[tauri::command]
 #[specta::specta]
-pub fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String> {
-    let library = library(&opened)?;
-    let archive = lock(&library.archive);
-    let catalog = archive.catalog();
-    let mut channels: Vec<_> = catalog
-        .channels
-        .values()
-        .map(|entry| ImportChannel {
-            id: entry.record.id(),
-            name: entry.record.name.clone(),
+pub async fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, String> {
+    blocking(opened, |library| {
+        let archive = lock(&library.archive);
+        let catalog = archive.catalog();
+        let mut channels: Vec<_> = catalog
+            .channels
+            .values()
+            .map(|entry| ImportChannel {
+                id: entry.record.id(),
+                name: entry.record.name.clone(),
+            })
+            .collect();
+        channels.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(ImportLibrary {
+            channels,
+            missing_tool: library.importer.as_ref().err().map(ToString::to_string),
         })
-        .collect();
-    channels.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(ImportLibrary {
-        channels,
-        missing_tool: library.importer.as_ref().err().map(ToString::to_string),
     })
+    .await
 }
 
 /// Asks for files, or for one folder, to import. Empty when the person closes the dialog.
@@ -215,42 +218,44 @@ pub async fn plan_import(
 /// batch number. Every state of every entry arrives on `on_status`.
 #[tauri::command]
 #[specta::specta]
-pub fn start_import(
+pub async fn start_import(
     plan: ImportPlan,
     on_status: Events<EntryStatus>,
     opened: State<'_, Opened>,
     background: State<'_, Arc<Background>>,
 ) -> Result<u32, String> {
-    let library = library(&opened)?;
-    if let Err(error) = &library.importer {
-        return Err(error.to_string());
-    }
-    let batch = Batch::new(plan).map_err(|error| error.to_string())?;
-    let id = library.start_batch(&batch);
-    let cancel = batch.cancel().clone();
-    let running = library.clone();
     let background = background.inner().clone();
-    let started = library.jobs.spawn(cancel, move || {
-        running.detection.prefetch(&running);
-        if let Ok(importer) = &running.importer {
-            importer.run_batch(
-                &running.archive,
-                &running.workspace,
-                &batch,
-                |entry, status| {
-                    let status = status.into();
-                    let _ = on_status.send(EntryStatus { entry, status });
-                },
-            );
+    blocking(opened, move |library| {
+        if let Err(error) = &library.importer {
+            return Err(error.to_string());
         }
-        running.end_batch(id);
-        background.wake();
-    });
-    if !started {
-        library.end_batch(id);
-        return Err("Fermata is quitting".into());
-    }
-    Ok(id)
+        let batch = Batch::new(plan).map_err(|error| error.to_string())?;
+        let id = library.start_batch(&batch);
+        let cancel = batch.cancel().clone();
+        let running = library.clone();
+        let started = library.jobs.spawn(cancel, move || {
+            running.detection.prefetch(&running);
+            if let Ok(importer) = &running.importer {
+                importer.run_batch(
+                    &running.archive,
+                    &running.workspace,
+                    &batch,
+                    |entry, status| {
+                        let status = status.into();
+                        let _ = on_status.send(EntryStatus { entry, status });
+                    },
+                );
+            }
+            running.end_batch(id);
+            background.wake();
+        });
+        if !started {
+            library.end_batch(id);
+            return Err("Fermata is quitting".into());
+        }
+        Ok(id)
+    })
+    .await
 }
 
 /// Stops one entry of a batch, or every entry that has not published when `entry` is `None`.
@@ -268,20 +273,22 @@ pub fn cancel_import(
 /// Opens the representative version of an item in the default player.
 #[tauri::command]
 #[specta::specta]
-pub fn open_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
-    let library = library(&opened)?;
-    let file = {
-        let archive = lock(&library.archive);
-        let entry = archive
-            .catalog()
-            .items
-            .get(&item)
-            .ok_or("the item is not in the Archive")?;
-        let version = entry
-            .record
-            .representative()
-            .ok_or("the item has no media")?;
-        archive.root().join(&entry.folder).join(version.file_name())
-    };
-    tauri_plugin_opener::open_path(file, None::<&str>).map_err(|error| error.to_string())
+pub async fn open_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
+    blocking(opened, move |library| {
+        let file = {
+            let archive = lock(&library.archive);
+            let entry = archive
+                .catalog()
+                .items
+                .get(&item)
+                .ok_or("the item is not in the Archive")?;
+            let version = entry
+                .record
+                .representative()
+                .ok_or("the item has no media")?;
+            archive.root().join(&entry.folder).join(version.file_name())
+        };
+        shell::open_file(&file)
+    })
+    .await
 }
