@@ -9,10 +9,10 @@ import { SongExportDialog, type Performance as Extracted } from "../player/clips
 import { ITEM_CLOCK } from "../player/setlists/source";
 import type { PlayerSource } from "../player/source";
 import { rowKey, trackKey, tracksOf } from "../player/tracks";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ErrorText, toastError } from "../ui/components/error-text";
+import { toastError } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Icon, type IconName } from "../ui/components/icon";
 import { MenuItem, MenuSeparator, MenuSub } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
@@ -38,13 +38,7 @@ export function SongScreen(props: {
       <Errored
         fallback={(error, retry) => (
           <Page>
-            <Alert
-              tone="danger"
-              title="곡을 불러오지 못했어요"
-              action={<Button onClick={retry}>다시 시도</Button>}
-            >
-              <ErrorText error={error()} />
-            </Alert>
+            <Failed title="곡을 불러오지 못했어요" error={error()} onRetry={retry} />
           </Page>
         )}
       >

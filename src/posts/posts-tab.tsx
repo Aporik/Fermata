@@ -9,13 +9,12 @@ import {
   Show,
 } from "solid-js";
 import type { ChannelDetail } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { Failed } from "../ui/components/failed";
 import { ListEnd } from "../ui/layout/list-end";
 import { PostCard, PostList, PostsSkeleton } from "./post-card";
 import type { PostsSource } from "./source";
-import { ErrorText } from "../ui/components/error-text";
 
 /** How many posts the list grows by. */
 const PAGE = 30;
@@ -48,13 +47,7 @@ export function PostsTab(props: {
   return (
     <Errored
       fallback={(error, retry) => (
-        <Alert
-          tone="danger"
-          title="게시글을 불러오지 못했어요"
-          action={<Button onClick={retry}>다시 시도</Button>}
-        >
-          <ErrorText error={error()} />
-        </Alert>
+        <Failed title="게시글을 불러오지 못했어요" error={error()} onRetry={retry} />
       )}
     >
       <Loading fallback={<PostsSkeleton label="게시글 불러오는 중" />}>

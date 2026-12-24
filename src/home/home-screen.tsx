@@ -25,7 +25,7 @@ import type { Problem } from "../settings/problems";
 import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Empty } from "../ui/components/empty";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Icon } from "../ui/components/icon";
@@ -95,13 +95,7 @@ function Shown(props: { fallback: JSX.Element; children: JSX.Element }) {
     <Errored
       fallback={(error, retry) => (
         <div class={styles.list}>
-          <Alert
-            tone="danger"
-            title="홈을 불러오지 못했어요"
-            action={<Button onClick={retry}>다시 시도</Button>}
-          >
-            <ErrorText error={error()} />
-          </Alert>
+          <Failed title="홈을 불러오지 못했어요" error={error()} onRetry={retry} />
         </div>
       )}
     >

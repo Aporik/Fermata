@@ -4,9 +4,7 @@ import type { ItemId, RecordsDto, UserWorkDto } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import type { Organizer } from "../organize/organizer";
 import type { PlayerSource } from "../player/source";
-import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { PageTitle } from "../ui/components/heading";
 import { LineTabs } from "../ui/components/line-tabs";
 import { createKept } from "../ui/layout/kept-scroll";
@@ -50,13 +48,7 @@ export function RecordsScreen(props: Sources) {
         <PageTitle>내 기록</PageTitle>
         <Errored
           fallback={(error, retry) => (
-            <Alert
-              tone="danger"
-              title="내 기록을 불러오지 못했어요"
-              action={<Button onClick={retry}>다시 시도</Button>}
-            >
-              <ErrorText error={error()} />
-            </Alert>
+            <Failed title="내 기록을 불러오지 못했어요" error={error()} onRetry={retry} />
           )}
         >
           <Loading fallback={<RecordsSkeleton tab={chosenTab() ?? "screenshots"} />}>

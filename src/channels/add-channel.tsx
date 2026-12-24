@@ -7,7 +7,7 @@ import { itemKinds, type ItemKind, type PlansSource } from "../downloads/plans";
 import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Field } from "../ui/components/field";
 import { Progress } from "../ui/components/progress";
 import { Segmented } from "../ui/components/segmented";
@@ -159,11 +159,7 @@ export function FindChannel(props: {
         />
       </Show>
       <Show when={props.setup.problem()}>
-        {(message) => (
-          <Alert tone="danger" title="채널을 추가하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="채널을 추가하지 못했어요" error={message()} />}
       </Show>
     </div>
   );
@@ -242,17 +238,13 @@ export function ChooseCollecting(props: {
         fallback={
           <Show when={props.setup.scanProblem()}>
             {(message) => (
-              <Alert
+              <Failed
                 tone="warning"
                 title="목록을 끝까지 확인하지 못했어요"
-                action={
-                  <Button icon="refresh" onClick={() => void props.setup.rescan()}>
-                    다시 시도
-                  </Button>
-                }
-              >
-                <ErrorText error={message()} />
-              </Alert>
+                error={message()}
+                icon="refresh"
+                onRetry={() => void props.setup.rescan()}
+              />
             )}
           </Show>
         }
@@ -274,11 +266,7 @@ export function ChooseCollecting(props: {
         />
       </Show>
       <Show when={props.setup.problem()}>
-        {(message) => (
-          <Alert tone="danger" title="저장하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="저장하지 못했어요" error={message()} />}
       </Show>
     </div>
   );

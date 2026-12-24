@@ -47,7 +47,8 @@ import { RecordsScreen } from "../records/records-screen";
 import type { OrganizeSource } from "../organize/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { ErrorText, toastError } from "../ui/components/error-text";
+import { toastError } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Page, Panel } from "../ui/layout/panel";
 import { NavItem, NavNotice, NavSection, NavSkeleton, Shell } from "../ui/layout/shell";
 import { createDeletion } from "../videos/deletion";
@@ -561,13 +562,7 @@ export function ChannelsApp(props: {
             <Page>
               <Errored
                 fallback={(error, retry) => (
-                  <Alert
-                    tone="danger"
-                    title="채널을 불러오지 못했어요"
-                    action={<Button onClick={retry}>다시 시도</Button>}
-                  >
-                    <ErrorText error={error()} />
-                  </Alert>
+                  <Failed title="채널을 불러오지 못했어요" error={error()} onRetry={retry} />
                 )}
               >
                 <Loading

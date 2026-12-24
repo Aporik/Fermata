@@ -4,7 +4,7 @@ import { glows, setGlows } from "../player/glow";
 import { autoplay, setAutoplay } from "../player/playlist/autoplay";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import {
   SavedSwitchRow,
   SettingBox,
@@ -68,13 +68,11 @@ function LogsRow(props: { openLogs: () => Promise<void> }) {
       hint="이 PC에만 남고, 쿠키나 계정 정보는 없어요."
       below={
         problem() && (
-          <Alert
-            tone="danger"
+          <Failed
             title="로그 폴더를 열지 못했어요"
-            action={<Button onClick={() => setProblem(undefined)}>닫기</Button>}
-          >
-            <ErrorText error={problem()} />
-          </Alert>
+            error={problem()}
+            onDismiss={() => setProblem(undefined)}
+          />
         )
       }
     >

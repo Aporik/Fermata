@@ -2,10 +2,9 @@ import { createEffect, createMemo, Errored, For, Loading, refresh, Show } from "
 import type { ChannelDetail } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { PlaylistCard } from "../playlists/playlists-screen";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { VideoGrid, VideoGridSkeleton } from "../ui/layout/video-grid";
 
 /** The followed playlists that a channel published. */
@@ -33,13 +32,7 @@ export function ChannelPlaylists(props: {
   return (
     <Errored
       fallback={(error, retry) => (
-        <Alert
-          tone="danger"
-          title="재생목록을 불러오지 못했어요"
-          action={<Button onClick={retry}>다시 시도</Button>}
-        >
-          <ErrorText error={error()} />
-        </Alert>
+        <Failed title="재생목록을 불러오지 못했어요" error={error()} onRetry={retry} />
       )}
     >
       <Loading fallback={<VideoGridSkeleton label="재생목록 불러오는 중" stack />}>

@@ -1,9 +1,8 @@
 import { createEffect, createMemo, createSignal, Show, useContext } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
-import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { DragHandle } from "../ui/components/sortable-list";
 import { Empty } from "../ui/components/empty";
 import { ChoiceMenu, Menu, MenuItem } from "../ui/components/menu";
@@ -173,15 +172,11 @@ function Collection(props: {
               }
             >
               {(message) => (
-                <Alert
-                  tone="danger"
+                <Failed
                   title="영상을 불러오지 못했어요"
-                  action={
-                    <Button onClick={() => setAttempt((count) => count + 1)}>다시 시도</Button>
-                  }
-                >
-                  <ErrorText error={message()} />
-                </Alert>
+                  error={message()}
+                  onRetry={() => setAttempt((count) => count + 1)}
+                />
               )}
             </Show>
           }

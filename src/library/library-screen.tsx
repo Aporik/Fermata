@@ -32,11 +32,10 @@ import { follow, playHref } from "../player/playlist/playlist";
 import { PostsSkeleton } from "../posts/post-card";
 import { lineTime, watchHref } from "../songs/href";
 import { SongPageItems } from "../songs/menu-items";
-import { Alert } from "../ui/components/alert";
 import { AvatarPlace } from "../ui/components/avatar";
 import { Button, ButtonPlace } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { PageTitle } from "../ui/components/heading";
 import { Icon, type IconName } from "../ui/components/icon";
 import { LineTabs } from "../ui/components/line-tabs";
@@ -124,13 +123,7 @@ export function LibraryScreen(props: {
         <PageTitle>검색</PageTitle>
         <Errored
           fallback={(error, retry) => (
-            <Alert
-              tone="danger"
-              title="검색하지 못했어요"
-              action={<Button onClick={retry}>다시 시도</Button>}
-            >
-              <ErrorText error={error()} />
-            </Alert>
+            <Failed title="검색하지 못했어요" error={error()} onRetry={retry} />
           )}
         >
           <Loading

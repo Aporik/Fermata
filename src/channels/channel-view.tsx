@@ -8,9 +8,8 @@ import type {
   ConditionDto,
   Tab,
 } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Button, ButtonPlace, IconButton } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import type { Downloads } from "../downloads/downloads";
 import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
@@ -190,18 +189,10 @@ export function ChannelView(props: {
         }
       />
       <Show when={props.scan?.error}>
-        {(message) => (
-          <Alert tone="danger" title="채널을 갱신하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="채널을 갱신하지 못했어요" error={message()} />}
       </Show>
       <Show when={problem()}>
-        {(message) => (
-          <Alert tone="danger" title="요청을 처리하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="요청을 처리하지 못했어요" error={message()} />}
       </Show>
       <ChannelTabs id={props.channel.id} tab={tab()} tabs={tabsOf(!linked())}>
         <For each={itemTabs}>

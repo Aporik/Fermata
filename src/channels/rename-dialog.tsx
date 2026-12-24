@@ -1,9 +1,8 @@
 import { createSignal, Show } from "solid-js";
 import type { ChannelDetail } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Dialog, CancelButton } from "../ui/components/dialog";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Field } from "../ui/components/field";
 import type { ChannelsSource } from "./source";
 import styles from "./channels-app.module.css";
@@ -60,11 +59,7 @@ export function RenameDialog(props: {
           }}
         />
         <Show when={problem()}>
-          {(message) => (
-            <Alert tone="danger" title="이름을 바꾸지 못했어요">
-              <ErrorText error={message()} />
-            </Alert>
-          )}
+          {(message) => <Failed title="이름을 바꾸지 못했어요" error={message()} />}
         </Show>
       </div>
     </Dialog>

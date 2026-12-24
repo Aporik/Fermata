@@ -36,6 +36,7 @@ import { TagsButton, type Singing } from "../organize/tags-button";
 import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Menu } from "../ui/components/menu";
 import { StatusChip } from "../ui/components/status";
 import { formatClock } from "../ui/format";
@@ -711,13 +712,7 @@ function Watch(props: Props & { onUnread: () => void }) {
 
   return (
     <Panel fixed>
-      <Errored
-        fallback={(error) => (
-          <Alert tone="danger" title="영상을 불러오지 못했어요">
-            <ErrorText error={error()} />
-          </Alert>
-        )}
-      >
+      <Errored fallback={(error) => <Failed title="영상을 불러오지 못했어요" error={error()} />}>
         <Loading fallback={<WatchLoading />}>
           <WatchLayout
             frame={frame}

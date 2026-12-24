@@ -14,10 +14,9 @@ import { fail, useOrganizer } from "../organize/organizer";
 import { entryTitle, playlistContext, uploaderOf } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
 import { follow, playHref, type Play } from "../player/playlist/playlist";
-import { Alert } from "../ui/components/alert";
 import { Button, IconButton } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { SectionHead } from "../ui/components/heading";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { formatClock } from "../ui/format";
@@ -50,13 +49,7 @@ export function PlaylistScreen(props: { library: LibrarySource; id: PlaylistId }
       <Errored
         fallback={(error, retry) => (
           <Page>
-            <Alert
-              tone="danger"
-              title="재생목록을 불러오지 못했어요"
-              action={<Button onClick={retry}>다시 시도</Button>}
-            >
-              <ErrorText error={error()} />
-            </Alert>
+            <Failed title="재생목록을 불러오지 못했어요" error={error()} onRetry={retry} />
           </Page>
         )}
       >

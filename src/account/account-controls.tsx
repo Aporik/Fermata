@@ -1,8 +1,7 @@
 import { createMemo, Errored, Loading, Match, refresh, Show, Switch } from "solid-js";
 import type { AccountDto, AccountStatusDto } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Select, SelectPlace } from "../ui/components/select";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
@@ -61,13 +60,11 @@ export function AccountControls(props: {
       <Show when={props.account.failure()}>
         {(message) => (
           <div class={styles.problem}>
-            <Alert
-              tone="danger"
+            <Failed
               title="요청을 처리하지 못했어요"
-              action={<Button onClick={() => props.account.dismiss()}>닫기</Button>}
-            >
-              <ErrorText error={message()} />
-            </Alert>
+              error={message()}
+              onDismiss={() => props.account.dismiss()}
+            />
           </div>
         )}
       </Show>
