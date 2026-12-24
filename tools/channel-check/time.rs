@@ -155,7 +155,7 @@ fn screens(
     rounds.payload("items by 30 IDs", || library::items(workspace, &ids))?;
     rounds.payload("on air", || library::on_air(workspace))?;
     rounds.payload("own tags", || library::own_tags(workspace))?;
-    rounds.payload("playlists", || library::playlists(workspace))?;
+    rounds.payload("playlists", || library::playlists(workspace, None))?;
     let playlists = workspace.playlists()?;
     let longest = (playlists.values()).max_by_key(|entry| entry.record.entries().len());
     if let Some(entry) = longest {

@@ -4,7 +4,9 @@ pub mod turns;
 
 use std::path::PathBuf;
 
-use fermata_core::archive::{AttachmentKind, Channel, Item, ItemId, PlaylistId, SourceId};
+use fermata_core::archive::{
+    AttachmentKind, Channel, ChannelId, Item, ItemId, PlaylistId, SourceId,
+};
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
@@ -29,7 +31,7 @@ pub async fn search_library(
 ) -> Result<LibraryResults, String> {
     let arrived = searches.library.arrive(turn);
     blocking(opened, move |library| {
-        let (workspace, _) = refreshed(&library)?;
+        let (workspace, _) = refreshed(&library, || arrived.check())?;
         arrived.check()?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
     })
@@ -174,11 +176,18 @@ pub async fn library_tags(opened: State<'_, Opened>) -> Result<Vec<String>, Stri
     read(opened, library::own_tags).await
 }
 
-/// Every followed playlist in the Workspace, sorted by name.
+/// Every followed playlist in the Workspace, or only those that `publisher` published, sorted by
+/// name.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_playlists(opened: State<'_, Opened>) -> Result<Vec<LibraryPlaylist>, String> {
-    read(opened, library::playlists).await
+pub async fn list_playlists(
+    publisher: Option<ChannelId>,
+    opened: State<'_, Opened>,
+) -> Result<Vec<LibraryPlaylist>, String> {
+    read(opened, move |workspace| {
+        library::playlists(workspace, publisher)
+    })
+    .await
 }
 
 /// One followed playlist in saved order, with removed entries most recently seen first.

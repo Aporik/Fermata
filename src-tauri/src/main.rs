@@ -83,9 +83,11 @@ fn main() {
             app.manage(background);
             let recorder = Arc::new(live::Recorder::default());
             app.manage(recorder.clone());
-            app.manage(Arc::new(channels::ChannelRuntime::new(Arc::clone(
-                &signed_in,
-            ))));
+            let woken = recorder.clone();
+            app.manage(Arc::new(channels::ChannelRuntime::new(
+                signed_in.clone(),
+                Box::new(move || woken.wake()),
+            )));
             app.manage(signed_in.clone());
             app.manage(Arc::new(youtube::download::Downloads::new(
                 recorder, account, signed_in, anonymous,

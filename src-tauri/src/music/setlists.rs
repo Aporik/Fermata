@@ -58,12 +58,13 @@ impl Kept {
     }
 }
 
-/// The catalog layers of one request, and a stamp that changes with their contents.
+/// The catalog layers of one request.
 pub(crate) struct Songs {
     installed: Option<Installed>,
     pub(super) cached: Option<Arc<Cached>>,
+    /// Names the contents of the two layers above.
+    files: String,
     users: UserSongs,
-    stamp: String,
 }
 
 impl Songs {
@@ -77,6 +78,11 @@ impl Songs {
         }
         layers.push(&self.users);
         Layers(layers)
+    }
+
+    /// Changes with the contents of the layers.
+    fn stamp(&self) -> String {
+        format!("{} users {}", self.files, self.users.stamp())
     }
 }
 
@@ -129,18 +135,16 @@ impl SongDb {
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
         let (cached, cache) = self.answers().unzip();
-        let users = UserSongs::new(songs.values());
-        let stamp = format!(
-            "db {:?} cache {:?} users {}",
+        let files = format!(
+            "db {:?} cache {:?}",
             version.filter(|_| installed.is_some()),
-            cache,
-            users.stamp()
+            cache
         );
         Songs {
             installed,
             cached,
-            users,
-            stamp,
+            files,
+            users: UserSongs::new(songs.values()),
         }
     }
 }
@@ -344,7 +348,7 @@ fn view_of(library: &Library, item: ItemId, played: &Played) -> Result<SetlistVi
     };
     let Heard { tracks, analyzed } = played.heard(&lock(&library.workspace), &view, &songs)?;
     // The marks are a nicety. A failed refresh leaves them out.
-    let firsts = refreshed(library)
+    let firsts = refreshed(library, || Ok(()))
         .and_then(|(workspace, _)| workspace.first_performances(item).map_err(error));
     match firsts {
         Ok(firsts) => {
@@ -427,31 +431,40 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
 }
 
 /// The Workspace with its song lines brought up to date, and the catalog they match. Deriving them
-/// all after a catalog change takes seconds, so it runs without the Workspace. The caller must hold
-/// neither the Archive nor the Workspace.
-pub(crate) fn refreshed(library: &Library) -> Result<(MutexGuard<'_, Workspace>, Songs), String> {
+/// all after a catalog change takes seconds, so it runs without the Workspace, and `check` can end
+/// the request before each derive. The caller must hold neither the Archive nor the Workspace.
+pub(crate) fn refreshed(
+    library: &Library,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<(MutexGuard<'_, Workspace>, Songs), String> {
     // A second request waits here for the lines instead of deriving them too.
     let _turn = lock(&library.deriving);
+    check()?;
+    let mut workspace = lock(&library.workspace);
+    let mut songs = (library.songs).open(&workspace.user_songs().map_err(error)?);
     loop {
-        let mut workspace = lock(&library.workspace);
-        let songs = (library.songs).open(&workspace.user_songs().map_err(error)?);
-        let stale = workspace.stale_song_lines(&songs.stamp).map_err(error)?;
+        let stale = workspace.stale_song_lines(&songs.stamp()).map_err(error)?;
         if stale.is_empty() {
             return Ok((workspace, songs));
         }
         drop(workspace);
+        check()?;
         let fresh = stale.derive(&songs.layers()).map_err(error)?;
-        (lock(&library.workspace).save_song_lines(&fresh)).map_err(error)?;
-        // Records or the catalog may have changed meanwhile, so check again.
+        workspace = lock(&library.workspace);
+        workspace.save_song_lines(&fresh).map_err(error)?;
+        // Records or the person's songs may have changed meanwhile, so check again. The other
+        // layers stay as first read, since a MusicBrainz pass can cache an answer during each
+        // derive and would make every line stale again. The next request reads them.
+        songs.users = UserSongs::new(workspace.user_songs().map_err(error)?.values());
     }
 }
 
 fn search(
     library: &Library,
     scope: &SearchScope,
-    check: impl FnOnce() -> Result<(), String>,
+    check: impl Fn() -> Result<(), String>,
 ) -> Result<SongResults, String> {
-    let (workspace, _) = refreshed(library)?;
+    let (workspace, _) = refreshed(library, &check)?;
     check()?;
     library::search_songs(&workspace, scope).map_err(error)
 }

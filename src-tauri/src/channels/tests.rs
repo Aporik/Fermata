@@ -50,6 +50,18 @@ pub(crate) fn open(dir: &TempDir) -> Arc<Library> {
     )
 }
 
+/// Runs `sql` on the Workspace beside its open connection, as to add a trigger that refuses a write.
+pub(crate) fn on_workspace(dir: &TempDir, sql: &str) {
+    let file = std::fs::read_dir(dir.path().join("workspaces"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|kind| kind == "sqlite"));
+    rusqlite::Connection::open(file.unwrap())
+        .unwrap()
+        .execute_batch(sql)
+        .unwrap();
+}
+
 pub(crate) fn registered(library: &Library) -> ChannelSummary {
     change(library, |a, w| {
         channels::register_youtube_channel(

@@ -77,6 +77,7 @@ pub struct RefreshStatusDto {
 }
 
 type Connect = Box<dyn Fn() -> Box<dyn Transport + Send> + Send + Sync>;
+type Wake = Box<dyn Fn() + Send + Sync>;
 
 /// Manual scans, one channel at a time, and the claims that background polls hold.
 pub struct ChannelRuntime {
@@ -87,11 +88,16 @@ pub struct ChannelRuntime {
     connect: Connect,
     /// Lists members-only uploads after a full scan.
     signed_in: Arc<SignedIn>,
+    /// Has the recorder look again, once a manual scan may have changed a stream's state.
+    wake_recorder: Wake,
 }
 
 impl Default for ChannelRuntime {
     fn default() -> Self {
-        Self::new(Arc::new(SignedIn::new(Arc::new(SignedOut))))
+        Self::new(
+            Arc::new(SignedIn::new(Arc::new(SignedOut))),
+            Box::new(|| {}),
+        )
     }
 }
 
@@ -111,17 +117,22 @@ struct ActiveScanState {
 }
 
 impl ChannelRuntime {
-    pub fn new(signed_in: Arc<SignedIn>) -> Self {
-        Self::with_transport(Box::new(|| Box::new(Http::default())), signed_in)
+    pub fn new(signed_in: Arc<SignedIn>, wake_recorder: Wake) -> Self {
+        Self::with_transport(
+            Box::new(|| Box::new(Http::default())),
+            signed_in,
+            wake_recorder,
+        )
     }
 
-    fn with_transport(connect: Connect, signed_in: Arc<SignedIn>) -> Self {
+    fn with_transport(connect: Connect, signed_in: Arc<SignedIn>, wake_recorder: Wake) -> Self {
         Self {
             active: Mutex::default(),
             listeners: Mutex::default(),
             discovery_requests: AtomicU32::default(),
             connect,
             signed_in,
+            wake_recorder,
         }
     }
 
@@ -457,9 +468,13 @@ impl Worker {
             if let Some((feed, error)) = fetched.skipped_feed() {
                 diagnostics::skipped_feed(self.id, source, feed, start, started.elapsed(), error);
             }
-            let (page, next) = fetched
-                .commit(&mut lock(&library.archive), &mut lock(&library.workspace))
-                .map_err(error)?;
+            let saved = fetched.commit(&mut lock(&library.archive), &mut lock(&library.workspace));
+            // The polls that follow find nothing new and would not wake it. A page that failed may
+            // have recorded some of its sightings first.
+            if !matches!(&saved, Ok((page, _)) if page.sightings.is_empty()) {
+                (self.runtime.wake_recorder)();
+            }
+            let (page, next) = saved.map_err(error)?;
             scan = next;
             *members_failed |= page.feed == Some(Feed::Members) && page.skipped_error.is_some();
             if let Some(url) = &page.avatar {
@@ -532,11 +547,12 @@ mod tests {
     use super::*;
     use crate::channels::{
         detail,
-        tests::{MEMBERS_ONLY, Member, open, registered},
+        tests::{MEMBERS_ONLY, Member, on_workspace, open, registered},
     };
     use fermata_core::diagnostics::{Event, PollOutcome, Source};
+    use fermata_core::youtube::catalog::Broadcast;
     use fermata_core::youtube::catalog::{self, Request, TransportError};
-    use serde_json::Value;
+    use serde_json::{Value, json};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -742,9 +758,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
         let summary = registered(&library);
+        let (woke, wakes) = mpsc::channel();
         let runtime = Arc::new(ChannelRuntime::with_transport(
             Box::new(|| Box::new(OnFeed(|_: &str| {}))),
             Arc::new(SignedIn::new(Arc::new(SignedOut))),
+            Box::new(move || {
+                let _ = woke.send(());
+            }),
         ));
         let events = observe(&runtime);
         let claim = runtime.claim(&library, summary.id).unwrap();
@@ -755,6 +775,7 @@ mod tests {
                 .is_none()
         );
         assert!(events.try_recv().is_err());
+        assert!(wakes.try_recv().is_err());
         drop(claim);
         assert_eq!(
             events.recv_timeout(Duration::from_secs(5)).unwrap()["state"],
@@ -764,8 +785,104 @@ mod tests {
         while runtime.status(false, 0).active.contains(&summary.id) {
             thread::yield_now();
         }
+        // Its feed listed new items.
+        assert!(wakes.try_recv().is_ok());
         drop(runtime.claim(&library, summary.id).unwrap());
         assert!(runtime.status(false, 0).active.is_empty());
+    }
+
+    /// A channel whose Live tab lists one stream with this badge.
+    struct Streams(&'static str);
+    impl Transport for Streams {
+        fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+            let live = matches!(
+                request,
+                Request::BrowseFirst {
+                    tab: catalog::Tab::Live,
+                    ..
+                }
+            );
+            if !live {
+                return OnFeed(|_: &str| {}).send(request);
+            }
+            let badges = json!([{"thumbnailBadgeViewModel": {"text": self.0}}]);
+            let stream = json!({"richItemRenderer": {"content": {"lockupViewModel": {
+                "contentId": "fakestream1",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "contentImage": {"thumbnailViewModel": {"overlays": [
+                    {"thumbnailBottomOverlayViewModel": {"badges": badges}}
+                ]}},
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": "Stream"}}}
+            }}}});
+            let tab = json!({"tabRenderer": {
+                "title": "Live",
+                "endpoint": {"commandMetadata": {"webCommandMetadata": {
+                    "url": "/@example/streams"
+                }}},
+                "selected": true,
+                "content": {"richGridRenderer": {"contents": [stream]}}
+            }});
+            let browse = json!({"twoColumnBrowseResultsRenderer": {"tabs": [tab]}});
+            Ok(json!({"contents": browse}).to_string())
+        }
+    }
+
+    #[test]
+    fn a_page_that_changed_a_stream_or_failed_to_save_wakes_the_recorder_before_the_scan_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let summary = registered(&library);
+        let (happens, happened) = mpsc::channel();
+        let told = happens.clone();
+        let read = library.clone();
+        let runtime = Arc::new(ChannelRuntime::with_transport(
+            Box::new(|| unreachable!()),
+            Arc::new(SignedIn::new(Arc::new(SignedOut))),
+            Box::new(move || {
+                // The page is saved, and no lock is held, as the recorder reads it.
+                let stream = SourceId::youtube("fakestream1");
+                let item = lock(&read.archive).catalog().item_by_source(&stream);
+                let known = item.and_then(|item| lock(&read.workspace).discovery(item).unwrap());
+                let live = known.is_some_and(|known| known.broadcast == Some(Broadcast::Live));
+                told.send(format!("woken, live: {live}")).unwrap();
+            }),
+        ));
+        runtime.subscribe(Events::new(move |body| {
+            let event = body.deserialize::<Value>().unwrap();
+            let _ = happens.send(event["state"].as_str().unwrap().to_owned());
+            Ok(())
+        }));
+        let scan = |badge| {
+            let worker = runtime
+                .reserve(summary.id, summary.sources.clone(), Refresh::Manual)
+                .unwrap();
+            worker.run(&library, &mut Streams(badge));
+            happened.try_iter().collect::<Vec<_>>()
+        };
+        scan("Upcoming");
+
+        let live = scan("LIVE");
+        let wakes: Vec<_> = (live.iter())
+            .enumerate()
+            .filter(|(_, event)| event.starts_with("woken"))
+            .collect();
+        let [(at, wake)] = wakes[..] else {
+            panic!("{live:?}");
+        };
+        assert_eq!(wake, "woken, live: true");
+        assert_eq!(live[at + 1], "progress");
+        assert_eq!(live.last().unwrap(), "finished");
+
+        let same = scan("LIVE");
+        assert!(!same.iter().any(|event| event.starts_with("woken")));
+
+        on_workspace(
+            &dir,
+            "CREATE TRIGGER full BEFORE UPDATE ON discoveries
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+        );
+        let failed = scan("Upcoming");
+        assert_eq!(failed[failed.len() - 2..], ["woken, live: true", "failed"]);
     }
 
     #[test]
@@ -777,6 +894,7 @@ mod tests {
         let runtime = Arc::new(ChannelRuntime::with_transport(
             Box::new(|| Box::new(OnFeed(|_: &str| {}))),
             Arc::new(SignedIn::new(member.clone())),
+            Box::new(|| {}),
         ));
         let events = observe(&runtime);
         for refresh in [Refresh::Full, Refresh::Manual] {
@@ -869,6 +987,7 @@ mod tests {
         let runtime = Arc::new(ChannelRuntime::with_transport(
             Box::new(|| Box::new(OnFeed(|_: &str| {}))),
             Arc::new(SignedIn::new(member.clone())),
+            Box::new(|| {}),
         ));
         let logged = crate::diagnostics::capture(|| {
             // A recent scan whose members feed answers 503, then a full scan whose tabs fail.

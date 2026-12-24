@@ -1061,7 +1061,7 @@ impl Archive {
             for Unindexed { id, transcript } in rows {
                 workspace.save_item(archive.id, &archive.catalog.items[id])?;
                 if let Some(read) = transcript {
-                    workspace.save_transcript(archive.id, *id, read.as_ref())?;
+                    workspace.save_transcripts(archive.id, [(*id, read.as_ref())])?;
                 }
             }
             Ok(())
@@ -1087,16 +1087,17 @@ impl Archive {
     }
 
     /// Replaces the record in `dir`, keeping `previous` under [`FolderRecord::HISTORY`] first.
+    /// Returns the bytes of the file.
     fn publish_record<R: FolderRecord>(
         &self,
         dir: &Path,
         record: &R,
         previous: Option<Vec<u8>>,
-    ) -> Result<()> {
+    ) -> Result<Vec<u8>> {
         let bytes = serialize(record);
         if let Some(previous) = previous {
             if previous == bytes {
-                return Ok(());
+                return Ok(bytes);
             }
             let mut history = dir.to_owned();
             for part in R::HISTORY.split('/') {
@@ -1105,7 +1106,8 @@ impl Archive {
             }
             self.keep_revision(&history, &previous)?;
         }
-        self.replace_record(dir, R::FILE, &bytes)
+        self.replace_record(dir, R::FILE, &bytes)?;
+        Ok(bytes)
     }
 
     fn replace_record(&self, dir: &Path, file: &str, bytes: &[u8]) -> Result<()> {

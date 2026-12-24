@@ -1,6 +1,10 @@
-use fermata_core::archive::music::{Choice, Observation, Snapshot, SourceKind};
+use std::cell::Cell;
+
+use fermata_core::archive::music::{
+    Choice, Correction, Observation, Setlist, Snapshot, SourceKind,
+};
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
-use fermata_core::music::{NewRow, RowKey};
+use fermata_core::music::{LookupError, NewRow, Query, RowKey, Transport};
 
 use super::*;
 
@@ -188,10 +192,146 @@ fn a_refresh_matches_the_songs_saved_while_it_derived() {
             }
         });
         while !saves.is_finished() {
-            let (mut workspace, songs) = refreshed(&library).unwrap();
+            let (mut workspace, songs) = refreshed(&library, || Ok(())).unwrap();
             let saved = library.songs.open(&workspace.user_songs().unwrap());
-            assert_eq!(songs.stamp, saved.stamp);
-            assert!(workspace.stale_song_lines(&saved.stamp).unwrap().is_empty());
+            assert_eq!(songs.stamp(), saved.stamp());
+            assert!((workspace.stale_song_lines(&saved.stamp()).unwrap()).is_empty());
         }
     });
+}
+
+/// Answers every search with one recording of this title by Kumo.
+struct Hit<'a>(&'a str);
+
+impl Transport for Hit<'_> {
+    fn get(&self, url: &str) -> Result<String, LookupError> {
+        let recording = serde_json::json!({
+            "id": "6f0a3c49-27c1-4f0e-9a8e-0d6d1c2b7a10",
+            "title": self.0,
+            "artist-credit": [{
+                "name": "Kumo",
+                "artist": {"id": "2b1c0d4e-5a6f-4b7c-8d9e-0f1a2b3c4d5e", "name": "Kumo"},
+            }],
+        });
+        let search = url.contains("?query=");
+        Ok(if search {
+            serde_json::json!({"recordings": [recording]}).to_string()
+        } else {
+            recording.to_string()
+        })
+    }
+}
+
+/// Caches a MusicBrainz hit as the lookup thread does, through a connection of its own.
+fn cache_hit(library: &Library, title: &str) {
+    let query = Query {
+        title: title.into(),
+        artist: "Kumo".into(),
+    };
+    let cache = library.songs.cache().unwrap();
+    let answers = cache.pass(&Hit(title), &[query], &|| true).unwrap();
+    assert_eq!(answers.cached, 1);
+}
+
+/// Caches another hit at each check of a request, the first ones before its first derive. It
+/// stops after some, so that a request which follows them all fails its test instead of hanging.
+fn arriving<'a>(library: &'a Library, checks: &'a Cell<usize>) -> impl Fn() + 'a {
+    || {
+        checks.set(checks.get() + 1);
+        if let Some(title) = ["Kaze", "Ame", "Hoshi", "Tsuki", "Yuki", "Umi"].get(checks.get() - 1)
+        {
+            cache_hit(library, title);
+        }
+    }
+}
+
+/// The titles that the item's `Ame` line links to.
+fn ame_links(workspace: &Workspace, item: ItemId) -> Vec<(SongKind, String)> {
+    (workspace.song_lines().unwrap()[&item].iter())
+        .filter(|line| line.raw.contains("Ame"))
+        .flat_map(|line| &line.links)
+        .map(|link| (link.kind, link.title.clone()))
+        .collect()
+}
+
+#[test]
+fn a_request_derives_once_while_answers_arrive_and_the_next_one_shows_them() {
+    let (_dir, library, item, _) = library();
+    let checks = Cell::new(0);
+    let arrive = arriving(&library, &checks);
+    let (mut workspace, songs) = refreshed(&library, || {
+        arrive();
+        Ok(())
+    })
+    .unwrap();
+    assert!(checks.get() > 1);
+    assert_eq!(workspace.song_lines_written(), 1);
+    let stamp = songs.stamp();
+    assert!(workspace.stale_song_lines(&stamp).unwrap().is_empty());
+    assert!(ame_links(&workspace, item).is_empty());
+    drop(workspace);
+
+    let (workspace, songs) = refreshed(&library, || Ok(())).unwrap();
+    assert_ne!(songs.stamp(), stamp);
+    assert_eq!(workspace.song_lines_written(), 2);
+    assert_eq!(
+        ame_links(&workspace, item),
+        [(SongKind::ArtistTitle, "Ame".into())]
+    );
+}
+
+#[test]
+fn what_the_person_saves_during_a_derive_reaches_the_request_while_answers_arrive() {
+    let (_dir, library, item, hash) = library();
+    let checks = Cell::new(0);
+    let arrive = arriving(&library, &checks);
+    let (workspace, _) = refreshed(&library, || {
+        arrive();
+        // The stale lines are read by now.
+        if checks.get() == 2 {
+            create(&library, "Ame", "Kumo").unwrap();
+            let mut setlist = Setlist::new(item);
+            setlist.corrections.push(Correction {
+                snapshot: hash.clone(),
+                line: 1,
+                start: None,
+                non_song: None,
+                removed: true,
+                links: None,
+            });
+            let _: archive::Saved = lock(&library.archive)
+                .save_setlist(setlist, Timestamp::now(), &mut lock(&library.workspace))
+                .unwrap();
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(workspace.song_lines_written(), 2);
+    assert_eq!(workspace.song_lines().unwrap()[&item].len(), 1);
+    assert_eq!(
+        ame_links(&workspace, item),
+        [(SongKind::User, "Ame".into())]
+    );
+}
+
+#[test]
+fn a_replaced_search_starts_no_derive_and_keeps_a_finished_one() {
+    let (_dir, library, ..) = library();
+    let replaced = || Err("replaced".to_owned());
+    let scope = SearchScope::new("sora");
+    let written = || lock(&library.workspace).song_lines_written();
+    assert_eq!(search(&library, &scope, replaced).unwrap_err(), "replaced");
+    assert_eq!(written(), 0);
+
+    let checks = Cell::new(0);
+    let later = || {
+        checks.set(checks.get() + 1);
+        if checks.get() == 2 {
+            // Makes every line stale again once this derive is saved.
+            create(&library, "Kaze", "Kumo").unwrap();
+        }
+        if checks.get() > 2 { replaced() } else { Ok(()) }
+    };
+    assert_eq!(search(&library, &scope, later).unwrap_err(), "replaced");
+    assert_eq!(written(), 1);
 }

@@ -34,7 +34,7 @@ pub fn pass(
     allowed: &dyn Fn() -> bool,
 ) -> Result<Pass, String> {
     let (written, answers, misses) = {
-        let (workspace, songs) = refreshed(library)?;
+        let (workspace, songs) = refreshed(library, || Ok(()))?;
         let written = workspace.song_lines_written();
         if (lock(&library.answered).as_ref()).is_some_and(|known| {
             known.written == written
@@ -57,7 +57,7 @@ pub fn pass(
         }
         return Ok(Pass::Idle);
     }
-    drop(refreshed(library)?);
+    drop(refreshed(library, || Ok(()))?);
     Ok(match looked {
         Ok(_) => Pass::Looked,
         Err(error) => Pass::Stopped(error),

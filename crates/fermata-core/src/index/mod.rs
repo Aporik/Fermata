@@ -60,7 +60,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 32;
+const SCHEMA_VERSION: i64 = 33;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -141,6 +141,9 @@ const SCHEMA: &str = "
 
 /// Added by schema 32. With the ID, finding the song lines of a channel reads no item.
 const BY_OWNER: &str = "CREATE INDEX IF NOT EXISTS items_by_owner ON items (owner, id);";
+/// What the provider calls an item. Schema 33 indexes it, and SQLite uses the index only for this
+/// very expression. A record that is not JSON has none, so that a rebuild can still replace it.
+const SOURCE: &str = "CASE WHEN json_valid(record) THEN record ->> '$.source.id' END";
 
 const CHANNELS: &str = "SELECT id AS key, folder, record FROM channels";
 const ITEMS: &str = "SELECT id AS key, owner, folder, record, missing FROM items";
@@ -260,6 +263,11 @@ impl Workspace {
             tx.execute_batch(BY_OWNER)?;
             songs::upgrade(&tx)?;
         }
+        if version < 33 {
+            tx.execute_batch(&format!(
+                "CREATE INDEX IF NOT EXISTS items_by_source ON items ({SOURCE});"
+            ))?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -367,6 +375,12 @@ impl Workspace {
     /// The items of `ids` that the index holds.
     pub fn items_by_id(&self, ids: &[ItemId]) -> Result<BTreeMap<ItemId, ItemEntry>> {
         self.read_rows(ITEMS, Some(&serde_json::to_string(ids)?), item_entry)
+    }
+
+    /// Every item whose provider knows it by one of `videos`. Two items can claim one video.
+    pub(crate) fn items_by_source(&self, videos: &[&str]) -> Result<BTreeMap<ItemId, ItemEntry>> {
+        let select = format!("SELECT {SOURCE} AS key, owner, folder, record, missing FROM items");
+        self.read_rows(&select, Some(&serde_json::to_string(videos)?), item_entry)
     }
 
     /// The items of `channel`.

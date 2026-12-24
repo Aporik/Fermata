@@ -35,6 +35,7 @@ pub fn length(item: &Item) -> Option<f64> {
 }
 
 /// What the Workspace knows of items beside their records, read once for a list of them.
+#[derive(Default)]
 pub struct ItemFacts {
     pub dates: Dates,
     positions: HashMap<ItemId, Position>,

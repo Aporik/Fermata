@@ -165,8 +165,11 @@ export const commands = {
 	 *  that way.
 	 */
 	libraryTags: () => __TAURI_INVOKE<string[]>("library_tags"),
-	/**  Every followed playlist in the Workspace, sorted by name. */
-	listPlaylists: () => __TAURI_INVOKE<LibraryPlaylist[]>("list_playlists"),
+	/**
+	 *  Every followed playlist in the Workspace, or only those that `publisher` published, sorted by
+	 *  name.
+	 */
+	listPlaylists: (publisher: string | null) => __TAURI_INVOKE<LibraryPlaylist[]>("list_playlists", { publisher }),
 	/**  One followed playlist in saved order, with removed entries most recently seen first. */
 	getPlaylist: (playlist: PlaylistId) => __TAURI_INVOKE<{
 	playlist: LibraryPlaylist,

@@ -90,6 +90,31 @@ fn combine_wake(first: Option<Timestamp>, post: posts::Work) -> Option<Option<Ti
     }
 }
 
+/// Follows whether the Archive went away between two looks of the monitor, whichever thread saw it.
+/// The recorder waits up to a minute for a disconnected Archive, and nothing else tells it of the
+/// return.
+#[derive(Default)]
+struct Outages {
+    /// The last look found it gone.
+    away: bool,
+    /// [`Library::drops`] when a look last found it there.
+    drops: u64,
+}
+
+impl Outages {
+    /// Looks at the Archive. `None` while it is gone, else whether it was away since the last look
+    /// that found it there, or since it was opened.
+    fn look(&mut self, library: &Library) -> Option<bool> {
+        if !library.refresh_connection() {
+            self.away = true;
+            return None;
+        }
+        let drops = library.drops();
+        let dropped = mem::replace(&mut self.drops, drops) != drops;
+        Some(mem::take(&mut self.away) || dropped)
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     library: Option<Arc<Library>>,
@@ -296,6 +321,7 @@ impl Background {
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
         let mut paused = false;
+        let mut outages = Outages::default();
         loop {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
@@ -308,12 +334,12 @@ impl Background {
             // Turning automation on again polls each source once.
             paused |= !automatic;
             let now = Timestamp::now();
-            if !library.refresh_connection() {
+            let Some(returned) = outages.look(&library) else {
                 // Collection waits, and polls every source once the Archive returns.
                 paused = true;
                 self.wait(generation, Some(now + RECONNECT));
                 continue;
-            }
+            };
             let monitor = monitor.get_or_insert_with(|| {
                 self.pacer.set_mode(mode);
                 Monitor::with_pacer(self.pacer.clone())
@@ -323,10 +349,12 @@ impl Background {
             }
             monitor.set_automatic(automatic);
             let slept = planned.is_some_and(|planned| planned + SLEPT < now);
-            if automatic && (mem::take(&mut paused) || slept) {
+            let catches_up = automatic && (mem::take(&mut paused) || slept);
+            if catches_up {
                 monitor.catch_up(now);
-                // The recorder waits up to a minute for a disconnected Archive, and a catch-up poll
-                // that changes no sighting would not wake it.
+            }
+            // A poll that changes no sighting would not wake it.
+            if catches_up || returned {
                 recorder.wake();
             }
             let stepped = monitor.step(
@@ -688,6 +716,7 @@ pub async fn set_automation(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::time::Duration;
 
     use fermata_core::archive::SourceId;
@@ -696,7 +725,9 @@ mod tests {
     use fermata_core::youtube::catalog::{Broadcast, Error, Page, Request, Sighted};
     use jiff::Timestamp;
 
-    use super::wakes_recorder;
+    use super::{Outages, wakes_recorder};
+    use crate::channels::tests::open;
+    use crate::media::{Library, lock};
 
     fn polled(page: Option<Page>) -> Stepped {
         let ran = Ran {
@@ -754,5 +785,53 @@ mod tests {
         // Without a poll nothing was recorded.
         failed.ran = None;
         assert!(!wakes_recorder(&failed));
+    }
+
+    #[test]
+    fn the_monitor_learns_once_of_an_outage_that_any_thread_saw() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let root = dir.path().join("archive");
+        // The marker goes away, as with an unplugged drive.
+        let (marker, away) = (root.join("archive.json"), root.join("away.json"));
+        let unplug = || fs::rename(&marker, &away).unwrap();
+        let replug = || fs::rename(&away, &marker).unwrap();
+        let mut outages = Outages::default();
+        assert_eq!(outages.look(&library), Some(false));
+        assert_eq!(outages.look(&library), Some(false));
+
+        // Another thread saw it go and return.
+        unplug();
+        assert!(!library.refresh_connection());
+        replug();
+        assert!(library.refresh_connection());
+        assert_eq!(outages.look(&library), Some(true));
+        assert_eq!(outages.look(&library), Some(false));
+
+        // Another thread saw it go, and the monitor finds it back.
+        unplug();
+        assert!(!library.refresh_connection());
+        replug();
+        assert_eq!(outages.look(&library), Some(true));
+        assert_eq!(outages.look(&library), Some(false));
+
+        // The monitor saw it gone.
+        unplug();
+        assert_eq!(outages.look(&library), None);
+        replug();
+        assert_eq!(outages.look(&library), Some(true));
+        assert_eq!(outages.look(&library), Some(false));
+
+        // It was away when the app opened it, and returned before the first look.
+        let id = lock(&library.archive).id();
+        drop(library);
+        unplug();
+        let library = Library::disconnected(&root, id, &dir.path().join("workspaces"));
+        let library = library.unwrap().unwrap();
+        replug();
+        assert!(library.refresh_connection());
+        let mut outages = Outages::default();
+        assert_eq!(outages.look(&library), Some(true));
+        assert_eq!(outages.look(&library), Some(false));
     }
 }

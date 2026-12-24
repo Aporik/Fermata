@@ -123,7 +123,7 @@ impl Fixture {
             .unwrap_or_else(|| TranscriptEdits::new(item));
         change(&mut draft);
         let _ = (self.archive)
-            .save_transcript_edits(draft, at(30), &mut self.workspace)
+            .save_transcript_edits(&mut draft, at(30), &mut self.workspace)
             .unwrap();
     }
 

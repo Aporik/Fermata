@@ -562,6 +562,48 @@ fn schema_30_keeps_its_discoveries_and_finds_the_new_and_airing_ones() {
 }
 
 #[test]
+fn schema_32_finds_its_items_by_their_source_beside_an_unreadable_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let channel = Channel::new("Channel", vec![]);
+    let _saved = archive.create_channel(&channel, &mut w).unwrap();
+    let [first, broken, _] = [Some("first"), Some("second"), None].map(|video| {
+        let item = Item::new("Video", video.map(SourceId::youtube));
+        let _saved = archive
+            .create_item(channel.id(), &item, None, &[], &mut w)
+            .unwrap();
+        item.id()
+    });
+    w.db.execute_batch("DROP INDEX items_by_source; PRAGMA user_version=32;")
+        .unwrap();
+    let damage = "UPDATE items SET record = '{' WHERE id = ?1";
+    w.db.execute(damage, [broken.to_string()]).unwrap();
+    drop(w);
+
+    let mut w = Workspace::open(&path).unwrap();
+    let found = w.items_by_source(&["first", "absent", "first"]).unwrap();
+    assert_eq!(found, w.items_by_id(&[first]).unwrap());
+    let plan: String = (w.db)
+        .query_row(
+            &format!(
+                "EXPLAIN QUERY PLAN SELECT * FROM (SELECT {SOURCE} AS key, record FROM items)
+                 WHERE key IN (SELECT value FROM json_each('[]'))"
+            ),
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert_eq!(plan, "SEARCH items USING INDEX items_by_source (<expr>=?)");
+
+    assert!(w.items().is_err());
+    archive.reindex(&mut w).unwrap();
+    let found = w.items_by_source(&["second"]).unwrap();
+    assert!(found.keys().eq([&broken]));
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
@@ -683,4 +725,43 @@ fn a_write_inside_a_transaction_undoes_only_itself_and_lasts_with_it() {
     assert_eq!(kept(&workspace), [false; 3]);
     workspace.atomically(write).unwrap();
     assert_eq!(kept(&workspace), [true, false, true]);
+}
+
+#[test]
+fn a_job_that_fails_halfway_leaves_no_row() {
+    use crate::queue::{Origin, Purpose, State, enqueue};
+    use crate::youtube::download::Quality;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    let item = Item::new("Video", None).id();
+    let queue = |w: &mut Workspace| {
+        let (quality, at) = (Quality::Best, Timestamp::UNIX_EPOCH);
+        enqueue(w, item, Purpose::Chat, quality, Origin::User, at)
+    };
+    let rows = |w: &Workspace| -> u32 {
+        (w.db)
+            .query_row("SELECT count(*) FROM jobs", [], |row| row.get(0))
+            .unwrap()
+    };
+    let refuse = "CREATE TEMP TRIGGER full BEFORE UPDATE ON jobs
+                  BEGIN SELECT RAISE(ABORT, 'full'); END";
+    w.db.execute_batch(refuse).unwrap();
+    assert!(matches!(queue(&mut w), Err(Error::Database(_))));
+    assert_eq!(rows(&w), 0);
+    assert_eq!(w.job(item, Purpose::Chat).unwrap(), None);
+
+    // A transaction around it that handles the error keeps no part of the job either.
+    w.atomically(|w| {
+        assert!(queue(w).is_err());
+        w.set_setting("theme", "dark")
+    })
+    .unwrap();
+    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+    assert_eq!(rows(&w), 0);
+
+    w.db.execute_batch("DROP TRIGGER full").unwrap();
+    let job = queue(&mut w).unwrap();
+    assert_eq!(w.job(item, Purpose::Chat).unwrap(), Some(job.clone()));
+    assert_eq!(w.jobs_in(&[State::Waiting]).unwrap(), [job]);
 }
