@@ -41,6 +41,9 @@ const SHOW: &[(Sound, f64)] = &[
     (Song(2), 50.0),
     (Talk(3), 60.0),
 ];
+/// A show for tests in which no version is saved, so nothing compares or measures its sound.
+const BRIEF: &[(Sound, f64)] = &[(Talk(1), 5.0)];
+const BRIEF_WHOLE: &[Piece] = &[Take(0.0, 5.0)];
 const RECORDING: Encoding = Encoding {
     codec: "aac",
     bitrate: "64k",
@@ -123,7 +126,7 @@ impl Fixture {
 
     /// As [`Self::new`], of the broadcast `show`.
     fn of(show: &[(Sound, f64)], pieces: &[Piece]) -> Self {
-        let fixture = Self::handed_off_of(show, pieces);
+        let fixture = Self::handed_off(show, pieces);
         let progress = {
             let archive = lock(&fixture.archive);
             let mut workspace = lock(&fixture.workspace);
@@ -140,12 +143,13 @@ impl Fixture {
         fixture
     }
 
-    /// The item as P18 hands it off: provisional, with a mapped recording, and not watched yet.
-    fn handed_off(pieces: &[Piece]) -> Self {
-        Self::handed_off_of(SHOW, pieces)
+    /// As [`Self::new`], of [`BRIEF`].
+    fn brief() -> Self {
+        Self::of(BRIEF, BRIEF_WHOLE)
     }
 
-    fn handed_off_of(show: &[(Sound, f64)], pieces: &[Piece]) -> Self {
+    /// The item as P18 hands it off: provisional, with a mapped recording, and not watched yet.
+    fn handed_off(show: &[(Sound, f64)], pieces: &[Piece]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
@@ -564,7 +568,7 @@ fn an_uncertain_comparison_keeps_both_whole() {
 
 #[test]
 fn a_video_made_private_before_processing_settles_with_the_recording() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::Unprocessed, false, fixture.after(5));
     assert_eq!(
         fixture.see(Watch::Unavailable, false, fixture.after(20)),
@@ -579,7 +583,7 @@ fn a_video_made_private_before_processing_settles_with_the_recording() {
 
 #[test]
 fn a_vod_unprocessed_for_seven_days_settles_with_the_recording() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let last = fixture.ended + WATCH_WINDOW;
     assert_eq!(
         fixture.see(
@@ -601,9 +605,8 @@ fn a_vod_unprocessed_for_seven_days_settles_with_the_recording() {
 
 #[test]
 fn settling_now_keeps_every_version_and_stops_watching() {
-    let whole = [Take(0.0, 320.0)];
-    let mut fixture = Fixture::new(&whole);
-    fixture.later(Stage::PostLive, &whole, REPLAY);
+    // The fake saver holds no replay, so saving one would fail the test.
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
     {
         let mut workspace = lock(&fixture.workspace);
@@ -620,7 +623,7 @@ fn settling_now_keeps_every_version_and_stops_watching() {
 
 #[test]
 fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
-    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let mut fixture = Fixture::brief();
     fixture.fail = Some(FailureReason::Limited);
     let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
     assert!(matches!(
@@ -720,7 +723,7 @@ fn an_interrupted_excerpt_is_cut_once_and_discards_nothing_early() {
 
 #[test]
 fn a_promotion_begins_only_for_a_provisional_recording() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let mut workspace = lock(&fixture.workspace);
     let archive = lock(&fixture.archive);
     // Again, it returns the promotion it has.
@@ -834,7 +837,7 @@ fn a_replay_that_lost_its_check_is_not_saved_again() {
 
 #[test]
 fn settling_now_during_a_save_settles() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
     let cancel = Cancel::default();
     let outcome = fixture.run_with(&cancel, &|| {
@@ -855,7 +858,7 @@ fn settling_now_during_a_save_settles() {
 
 #[test]
 fn a_video_made_private_during_a_failed_save_settles() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
     let outcome = fixture.run_with(&Cancel::default(), &|| {
         let _ = fixture.see(Watch::Unavailable, false, fixture.after(10));
@@ -882,7 +885,7 @@ fn a_vod_processed_by_a_read_after_seven_days_is_still_saved() {
 
 #[test]
 fn a_vod_save_that_fails_after_the_window_settles() {
-    let mut fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let mut fixture = Fixture::brief();
     // Saving reads the clock, so the broadcast ends 8 days before it.
     let ended = Timestamp::now() - SignedDuration::from_hours(8 * 24);
     {
@@ -901,7 +904,7 @@ fn a_vod_save_that_fails_after_the_window_settles() {
 
 #[test]
 fn work_that_arrives_as_a_job_finishes_is_resumed() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::Unavailable, false, fixture.after(5));
     let mut workspace = lock(&fixture.workspace);
     let mut job = workspace
@@ -931,7 +934,7 @@ fn work_that_arrives_as_a_job_finishes_is_resumed() {
 
 #[test]
 fn a_job_that_ended_without_ffmpeg_is_resumed() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::Unavailable, false, fixture.after(5));
     let mut workspace = lock(&fixture.workspace);
     let mut job = workspace
@@ -960,7 +963,7 @@ fn a_job_that_ended_without_ffmpeg_is_resumed() {
 
 #[test]
 fn a_handed_off_job_that_ended_without_ffmpeg_is_resumed() {
-    let fixture = Fixture::handed_off(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::handed_off(BRIEF, BRIEF_WHOLE);
     let mut workspace = lock(&fixture.workspace);
     let mut job = queue::hand_off(
         &mut workspace,
@@ -1039,7 +1042,7 @@ fn an_excerpt_map_says_where_its_sound_is() {
 
 #[test]
 fn the_first_run_of_a_handed_off_job_begins_watching() {
-    let fixture = Fixture::handed_off(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::handed_off(BRIEF, BRIEF_WHOLE);
     let before = Timestamp::now();
     assert_eq!(fixture.run(), queue::Outcome::Done);
     let progress = fixture.progress();
@@ -1533,7 +1536,7 @@ fn a_vod_processed_during_the_replays_save_is_saved_in_its_place() {
 
 #[test]
 fn a_replay_save_that_fails_while_the_vod_waits_lower_counts_a_failure() {
-    let fixture = Fixture::new(&[Take(0.0, 320.0)]);
+    let fixture = Fixture::brief();
     let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
     let outcome = fixture.run_replaying(&|_| {}, &|_| {
         let _ = fixture.see(Watch::PostLive, false, fixture.after(10));
@@ -1675,7 +1678,7 @@ fn a_replay_replaces_the_seconds_a_late_recording_caught() {
     thread::scope(|scope| {
         for off in [0.0, 1.2, -2.4] {
             scope.spawn(move || {
-                let mut fixture = Fixture::handed_off(&[Take(296.0, 320.0)]);
+                let mut fixture = Fixture::handed_off(SHOW, &[Take(296.0, 320.0)]);
                 fixture.later(Stage::PostLive, &[Take(0.0, 320.0)], REPLAY);
                 {
                     let mut archive = lock(&fixture.archive);

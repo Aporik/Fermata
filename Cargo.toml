@@ -10,3 +10,7 @@ publish = false
 
 [profile.dev]
 debug = "line-tables-only"
+
+# The tests of the yt-dlp updater generate RSA keys, which takes seconds without optimization.
+[profile.dev.package.crypto-bigint]
+opt-level = 2
