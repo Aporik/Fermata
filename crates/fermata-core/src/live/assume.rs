@@ -10,13 +10,17 @@
 //!   With DVR on, their playlists list the last hour, and those of the formats that carry both
 //!   list 30 seconds. yt-dlp has one ffmpeg write the two into one MPEG-TS file, which a kill
 //!   leaves readable. Only an H.264 video-only format counts, since ffmpeg writes VP9 into MPEG-TS
-//!   as data that nothing plays.
+//!   as data that nothing plays. An audio recording takes the audio-only format whatever the probe
+//!   says about DVR.
 //! - Sync: the two playlists can open a segment or more apart, and ffmpeg starts each input at 0.
 //!   `-isync 0` moves the second by the difference between their first timestamps. Unlike
 //!   `-copyts`, it lets ffmpeg close a jump in the timestamps, as after an encoder outage.
-//! - Pace: `-http_persistent 0` opens a connection per segment, which keeps a part that catches up
-//!   on an hour below about 60 requests a second. Above about 110, YouTube answered 401, and ffmpeg
-//!   skipped hundreds of segments and went on.
+//! - End: `-shortest` ends the part when either input does, as after one failed reload of its
+//!   playlist, so the recorder reconnects. Without it ffmpeg goes on with the other input alone.
+//! - Pace: `-http_persistent 0` opens a connection per segment, which kept a part that caught up
+//!   on an hour at 55 segment requests a second or fewer. Runs that peaked at 111 to 131 got 401
+//!   from YouTube, and ffmpeg skipped hundreds of segments and went on. Runs that peaked at 100 or
+//!   fewer got none.
 //! - Start: the playlist's [first segment](FIRST_INDEX), whether DVR is on or off. A recording
 //!   that starts later than the playlist reaches misses the start, which the post-live replay or
 //!   the VOD supplies.
@@ -57,6 +61,8 @@ pub(super) fn transport(index: i64) -> Vec<String> {
         // For the second input, yt-dlp takes these instead of the ones above.
         "--downloader-args".into(),
         format!("ffmpeg_i2:{input} -isync 0"),
+        "--downloader-args".into(),
+        "ffmpeg_o:-shortest".into(),
     ]
 }
 
@@ -216,7 +222,7 @@ mod tests {
         assert!(args.contains("live_status=is_live"));
         let input = "-http_persistent 0 -live_start_index -12";
         assert!(args.contains(&format!("ffmpeg_i:{input} ")));
-        assert!(args.ends_with(&format!("ffmpeg_i2:{input} -isync 0")));
+        assert!(args.contains(&format!("ffmpeg_i2:{input} -isync 0")));
         assert!(!args.contains("live-from-start"));
     }
 
