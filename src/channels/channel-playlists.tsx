@@ -15,11 +15,7 @@ export function ChannelPlaylists(props: {
   revision: number;
   onCollect: () => void;
 }) {
-  const listed = createMemo(async () => {
-    const channel = props.channel.id;
-    const all = await props.library.playlists();
-    return all.filter((playlist) => playlist.publisherChannel === channel);
-  });
+  const listed = createMemo(() => props.library.playlists(props.channel.id));
   // The first run only reads the revision the memo already loaded with.
   let loaded = false;
   createEffect(

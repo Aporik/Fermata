@@ -32,7 +32,8 @@ export interface LibrarySource {
   song(key: string): Promise<SongPage | null>;
   /** One channel's repertoire, artists and singing. */
   channelSongs(channel: ChannelId): Promise<ChannelStats | null>;
-  playlists(): Promise<LibraryPlaylist[]>;
+  /** The followed playlists, or only those that a channel published. */
+  playlists(publisher: ChannelId | null): Promise<LibraryPlaylist[]>;
   playlist(id: PlaylistId): Promise<PlaylistDetail | null>;
   /** Opens the representative version in the default player. */
   open(item: ItemId): Promise<void>;

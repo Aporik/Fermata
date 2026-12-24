@@ -6,6 +6,8 @@ CREATE TABLE posts(id TEXT PRIMARY KEY, owner TEXT NOT NULL, folder TEXT NOT NUL
 CREATE TABLE playlists(id TEXT PRIMARY KEY, folder TEXT NOT NULL, record TEXT NOT NULL) STRICT;
 ";
 
+const PLAYLISTS: &str = "SELECT id AS key, folder, record FROM playlists";
+
 pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
     for entry in catalog.posts.values() {
         put_post(tx, entry)?;
@@ -60,17 +62,15 @@ impl Workspace {
     }
 
     pub fn playlists(&self) -> Result<BTreeMap<PlaylistId, PlaylistEntry>> {
-        let mut statement = self.db.prepare("SELECT folder, record FROM playlists")?;
-        let mut rows = statement.query([])?;
-        let mut entries = BTreeMap::new();
-        while let Some(row) = rows.next()? {
-            let entry = PlaylistEntry {
-                folder: row.get(0)?,
-                record: serde_json::from_str(&row.get::<_, String>(1)?)?,
-            };
-            entries.insert(entry.record.id(), entry);
-        }
-        Ok(entries)
+        self.read_rows(PLAYLISTS, None, playlist_entry)
+    }
+
+    pub fn playlist(&self, id: PlaylistId) -> Result<Option<PlaylistEntry>> {
+        (self.db.prepare(&format!("{PLAYLISTS} WHERE id = ?1"))?)
+            .query_and_then([id.to_string()], playlist_entry)?
+            .next()
+            .map(|found| Ok(found?.1))
+            .transpose()
     }
 
     pub(crate) fn save_playlist(
@@ -83,6 +83,14 @@ impl Workspace {
         put_playlist(&tx, entry)?;
         Ok(tx.commit()?)
     }
+}
+
+fn playlist_entry(row: &Row) -> Result<(PlaylistId, PlaylistEntry)> {
+    let entry = PlaylistEntry {
+        folder: row.get(1)?,
+        record: serde_json::from_str(&row.get::<_, String>(2)?)?,
+    };
+    Ok((entry.record.id(), entry))
 }
 
 fn put_post(tx: &Transaction, entry: &PostEntry) -> Result<()> {

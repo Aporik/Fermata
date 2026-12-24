@@ -27,7 +27,7 @@ export function PlaylistsScreen(props: { organizer: Organizer; library: LibraryS
 }
 
 function Followed(props: { library: LibrarySource }) {
-  const listed = createMemo(() => props.library.playlists());
+  const listed = createMemo(() => props.library.playlists(null));
   return (
     <Errored
       fallback={(error, retry) => (

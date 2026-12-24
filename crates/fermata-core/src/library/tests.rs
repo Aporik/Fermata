@@ -809,7 +809,7 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     fs::remove_dir_all(&root).unwrap();
 
     // List playlists sorted by name.
-    let listed = playlists(&workspace).unwrap();
+    let listed = playlists(&workspace, None).unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].name, "Acoustic Sessions");
     assert_eq!(listed[1].name, "겨울 선곡 모음");
@@ -822,6 +822,11 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
         listed[1].cover_item.as_ref().map(|i| i.title.as_str()),
         Some("겨울밤 라이브")
     );
+    let publisher = listed[1].publisher_channel;
+    assert!(publisher.is_some());
+    assert_eq!(playlists(&workspace, publisher).unwrap(), listed[1..]);
+    let silent = Channel::new("Silent", vec![]).id();
+    assert_eq!(playlists(&workspace, Some(silent)).unwrap(), []);
 
     // Detail preserves saved order, last seen unavailable title, and removed entries newest-seen first.
     let detail = playlist(&workspace, winter_id).unwrap().unwrap();
@@ -904,6 +909,70 @@ fn reads_and_searches_followed_playlists_from_workspace_index_offline() {
     let by_id = search(&workspace, &LibraryQuery::new("PLwinter0001")).unwrap();
     assert_eq!(by_id.playlist_count, 1);
     assert_eq!(by_id.playlists[0].id, winter_id);
+}
+
+#[test]
+fn a_playlist_shows_the_saved_one_of_two_items_and_looks_past_what_it_lacks() {
+    use crate::archive::{
+        Playlist,
+        playlist::{Availability, Entry},
+    };
+
+    let mut fixture = library();
+    let archive = fixture.archive.id();
+    let held = |video| {
+        let catalog = fixture.archive.catalog();
+        let id = catalog.item_by_source(&SourceId::youtube(video)).unwrap();
+        (id, &catalog.items[&id])
+    };
+    let ((saved, _), (listed, listed_entry)) = (held("aaaaaaaaaaa"), held("bbbbbbbbbbb"));
+    // Neither rival has saved media, so one loses to it and the other competes by ID.
+    let rivals = ["aaaaaaaaaaa", "bbbbbbbbbbb"].map(|video| {
+        let record = Item::new("Rival", Some(SourceId::youtube(video)));
+        let id = record.id();
+        let rival = ItemEntry {
+            record,
+            ..listed_entry.clone()
+        };
+        fixture.workspace.save_item(archive, &rival).unwrap();
+        id
+    });
+    let lowest = listed.min(rivals[1]);
+
+    let unknown = |count: usize| (0..count).map(|n| format!("unknown{n:04}"));
+    let mut shown = |source: &str, videos: Vec<String>| {
+        let mut playlist = Playlist::new(SourceId::youtube(source), source);
+        let entries = (0..).zip(videos).map(|(place, video)| {
+            let entry = Entry {
+                video,
+                title: None,
+                uploader: None,
+                availability: Availability::Available,
+            };
+            (place, entry)
+        });
+        let at = Timestamp::UNIX_EPOCH;
+        playlist.complete_read(entries.collect(), at).unwrap();
+        let _saved = (fixture.archive)
+            .save_playlist(&playlist, &mut fixture.workspace)
+            .unwrap();
+        let detail = super::playlist(&fixture.workspace, playlist.id())
+            .unwrap()
+            .unwrap();
+        let listed = playlists(&fixture.workspace, None).unwrap();
+        assert!(listed.contains(&detail.playlist));
+        let items = detail.entries.into_iter().filter_map(|entry| entry.item);
+        let items: Vec<_> = items.map(|item| item.id).collect();
+        (detail.playlist.cover_item.map(|item| item.id), items)
+    };
+    let mut videos: Vec<_> = unknown(6).collect();
+    assert_eq!(shown("PLnone", videos.clone()), (None, vec![]));
+    videos.push("bbbbbbbbbbb".into());
+    videos.extend(unknown(20).skip(6));
+    let without_picture = shown("PLlisted", videos.clone());
+    assert_eq!(without_picture, (Some(lowest), vec![lowest]));
+    videos.push("aaaaaaaaaaa".into());
+    assert_eq!(shown("PLsaved", videos), (Some(saved), vec![lowest, saved]));
 }
 
 #[test]

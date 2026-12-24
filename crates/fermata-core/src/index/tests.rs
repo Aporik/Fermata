@@ -562,6 +562,48 @@ fn schema_30_keeps_its_discoveries_and_finds_the_new_and_airing_ones() {
 }
 
 #[test]
+fn schema_32_finds_its_items_by_their_source_beside_an_unreadable_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let channel = Channel::new("Channel", vec![]);
+    let _saved = archive.create_channel(&channel, &mut w).unwrap();
+    let [first, broken, _] = [Some("first"), Some("second"), None].map(|video| {
+        let item = Item::new("Video", video.map(SourceId::youtube));
+        let _saved = archive
+            .create_item(channel.id(), &item, None, &[], &mut w)
+            .unwrap();
+        item.id()
+    });
+    w.db.execute_batch("DROP INDEX items_by_source; PRAGMA user_version=32;")
+        .unwrap();
+    let damage = "UPDATE items SET record = '{' WHERE id = ?1";
+    w.db.execute(damage, [broken.to_string()]).unwrap();
+    drop(w);
+
+    let mut w = Workspace::open(&path).unwrap();
+    let found = w.items_by_source(&["first", "absent", "first"]).unwrap();
+    assert_eq!(found, w.items_by_id(&[first]).unwrap());
+    let plan: String = (w.db)
+        .query_row(
+            &format!(
+                "EXPLAIN QUERY PLAN SELECT * FROM (SELECT {SOURCE} AS key, record FROM items)
+                 WHERE key IN (SELECT value FROM json_each('[]'))"
+            ),
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert_eq!(plan, "SEARCH items USING INDEX items_by_source (<expr>=?)");
+
+    assert!(w.items().is_err());
+    archive.reindex(&mut w).unwrap();
+    let found = w.items_by_source(&["second"]).unwrap();
+    assert!(found.keys().eq([&broken]));
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
