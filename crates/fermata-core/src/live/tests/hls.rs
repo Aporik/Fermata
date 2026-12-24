@@ -48,6 +48,8 @@ struct State {
     since: Instant,
     /// Segments before the media sequence started again at 0, as after an encoder restart.
     renumbered: usize,
+    /// The playlist whose next request fails.
+    failing: Option<&'static str>,
 }
 
 /// The picture and the sound as one playlist each, which list every segment from their first on.
@@ -67,7 +69,8 @@ pub(super) struct First {
 pub(super) struct Stream {
     segments: Vec<Vec<u8>>,
     pair: Option<Pair>,
-    /// Segments listed, counted back from the newest. `None` lists all, as with DVR on.
+    /// Segments that the muxed playlist lists, counted back from the newest. `None` lists all. The
+    /// playlists of a pair list every segment from their first on.
     window: Option<usize>,
     state: Mutex<State>,
     changed: Condvar,
@@ -154,6 +157,7 @@ impl Stream {
                 produced: 0.0,
                 since: Instant::now(),
                 renumbered: 0,
+                failing: None,
             }),
             changed: Condvar::new(),
             start: Timestamp::now(),
@@ -189,6 +193,11 @@ impl Stream {
         self.lock().renumbered = available;
     }
 
+    /// Fails the next request for the `video` or `audio` playlist alone.
+    pub(super) fn fail_once(&self, playlist: &'static str) {
+        self.lock().failing = Some(playlist);
+    }
+
     pub(super) fn mode(&self) -> Mode {
         self.lock().mode
     }
@@ -220,6 +229,14 @@ impl Stream {
     fn body(&self, path: &str) -> Option<Vec<u8>> {
         let name = path.strip_prefix("/live/")?;
         if let Some(stem) = name.strip_suffix(".m3u8") {
+            if self
+                .lock()
+                .failing
+                .take_if(|failing| *failing == stem)
+                .is_some()
+            {
+                return None;
+            }
             let first = self.pair.as_ref().map(|pair| pair.first);
             let text = match (stem, first) {
                 ("index", _) => self.muxed(),
