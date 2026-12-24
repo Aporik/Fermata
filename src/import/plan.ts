@@ -1,4 +1,4 @@
-import { byPublication, fileName } from "./format";
+import { byPublication, fileName, publicationTime } from "./format";
 import type { ImportStatus, ImportFailure } from "../desktop/bindings";
 import type {
   EntryId,
@@ -173,13 +173,30 @@ function category(entry: PlanEntry, target: Target, status?: ImportStatus): Cate
   if (target.kind === "unassigned") return "unassigned";
   return entry.verdict.kind === "attach" ? "attach" : "ready";
 }
-export function rowsOf(plan: ImportPlan, channels: ImportChannel[], statuses?: Statuses) {
-  const rows: Row[] = [];
+const priority: Record<Category, number> = {
+  failed: 0,
+  cancelled: 1,
+  unassigned: 2,
+  attach: 3,
+  ready: 4,
+  skipped: 5,
+  excluded: 6,
+};
+
+/** Rows of `previous` that say the same are kept, so that a list redraws only the others. */
+export function rowsOf(
+  plan: ImportPlan,
+  channels: ImportChannel[],
+  statuses?: Statuses,
+  previous: Row[] = [],
+) {
+  const kept = new Map(previous.map((row) => [row.key, row]));
+  const listed: { row: Row; entry: PlanEntry; time: number }[] = [];
   for (const { target, entries } of plan.groups) {
     const channel = channelName(target, channels);
     for (const entry of entries) {
       const status = statuses?.[entry.id];
-      rows.push({
+      const row: Row = {
         key: String(entry.id),
         entry,
         target,
@@ -188,32 +205,39 @@ export function rowsOf(plan: ImportPlan, channels: ImportChannel[], statuses?: S
         path: entry.media,
         title: entry.title,
         category: category(entry, target, status),
+      };
+      const old = kept.get(row.key);
+      listed.push({
+        row: old && sameRow(old, row) ? old : row,
+        entry,
+        time: publicationTime(entry.published),
       });
     }
   }
-  const priority: Record<Category, number> = {
-    failed: 0,
-    cancelled: 1,
-    unassigned: 2,
-    attach: 3,
-    ready: 4,
-    skipped: 5,
-    excluded: 6,
-  };
-  rows.sort(
-    (a, b) =>
-      priority[a.category] - priority[b.category] ||
-      (a.entry && b.entry ? byPublication(a.entry, b.entry) : 0),
-  );
+  listed.sort((a, b) => priority[a.row.category] - priority[b.row.category] || byPublication(a, b));
+  const rows = listed.map(({ row }) => row);
   for (const orphan of plan.orphans)
-    rows.push({
-      key: orphan.path,
-      path: orphan.path,
-      title: fileName(orphan.path),
-      channel: "",
-      category: "skipped",
-    });
+    rows.push(
+      kept.get(orphan.path) ?? {
+        key: orphan.path,
+        path: orphan.path,
+        title: fileName(orphan.path),
+        channel: "",
+        category: "skipped",
+      },
+    );
   return rows;
+}
+
+/** The title and the path come from the entry. */
+function sameRow(a: Row, b: Row) {
+  return (
+    a.entry === b.entry &&
+    a.target === b.target &&
+    a.channel === b.channel &&
+    a.status === b.status &&
+    a.category === b.category
+  );
 }
 
 export function tally(rows: Row[]) {
