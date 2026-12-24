@@ -20,7 +20,7 @@ use tauri::{State, ipc::Channel as Events};
 
 use crate::background::Background;
 use crate::live::{self, Recorder};
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, error, lock, run_blocking};
 use crate::youtube::download::Downloads;
 pub use refresh::ChannelRuntime;
 use refresh::RefreshStatusDto;
@@ -90,19 +90,13 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn list_channels(opened: State<'_, Opened>) -> Result<Vec<ChannelSummary>, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         channels::list_channels(&lock(&library.archive), &lock(&library.workspace)).map_err(error)
     })
     .await
-    .map_err(error)?
 }
 
 fn detail(library: &Library, id: ChannelId) -> Result<ChannelDetail, String> {
@@ -115,34 +109,27 @@ pub async fn get_channel(
     id: ChannelId,
     opened: State<'_, Opened>,
 ) -> Result<ChannelDetail, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || detail(&library, id))
-        .await
-        .map_err(error)?
+    blocking(opened, move |library| detail(&library, id)).await
 }
 
 /// The first items of each list that Home shows.
 #[tauri::command]
 #[specta::specta]
 pub async fn home(opened: State<'_, Opened>) -> Result<Home, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         channels::home(&lock(&library.archive), &lock(&library.workspace)).map_err(error)
     })
     .await
-    .map_err(error)?
 }
 
 /// One list of Home, whole.
 #[tauri::command]
 #[specta::specta]
 pub async fn home_list(list: HomeList, opened: State<'_, Opened>) -> Result<Vec<HomeItem>, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         channels::home_list(&lock(&library.archive), &lock(&library.workspace), list).map_err(error)
     })
     .await
-    .map_err(error)?
 }
 
 fn avatar_data_url(bytes: &[u8], mime: &str) -> String {
@@ -175,8 +162,7 @@ pub async fn find_youtube_channels(
     input: String,
     opened: State<'_, Opened>,
 ) -> Result<Vec<ChannelLookupDto>, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let found = channels::find_channels(&input, &mut HttpLookup::default()).map_err(error)?;
         let avatars = avatars(&found);
         let archive = lock(&library.archive);
@@ -195,7 +181,6 @@ pub async fn find_youtube_channels(
             .collect())
     })
     .await
-    .map_err(error)?
 }
 
 /// The picture of each channel, fetched side by side.
@@ -272,10 +257,9 @@ pub async fn register_channel(
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<ChannelSummary, String> {
-    let library = opened.inner().clone()?;
     let runtime = runtime.inner().clone();
     let background = background.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let Some(source) = source else {
             return change(&library, |a, w| {
                 channels::register_local_channel(a, w, &name)
@@ -287,7 +271,6 @@ pub async fn register_channel(
         Ok(summary)
     })
     .await
-    .map_err(error)?
 }
 
 /// Stops collecting a channel, and keeps everything that Fermata has of it.
@@ -301,10 +284,9 @@ pub async fn remove_channel(
     downloads: State<'_, Arc<Downloads>>,
     recorder: State<'_, Arc<Recorder>>,
 ) -> Result<(), String> {
-    let library = opened.inner().clone()?;
     let (runtime, background) = (runtime.inner().clone(), background.inner().clone());
     let (downloads, recorder) = (downloads.inner().clone(), recorder.inner().clone());
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let cancelled = {
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
@@ -320,7 +302,6 @@ pub async fn remove_channel(
         Ok(())
     })
     .await
-    .map_err(error)?
 }
 
 #[tauri::command]
@@ -330,15 +311,13 @@ pub async fn rename_channel(
     name: String,
     opened: State<'_, Opened>,
 ) -> Result<ChannelSummary, String> {
-    let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         change(&library, |a, w| {
             channels::rename_channel(a, w, id, &name)?;
             Ok(id)
         })
     })
     .await
-    .map_err(error)?
 }
 
 #[tauri::command]
@@ -350,10 +329,9 @@ pub async fn link_channel_source(
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<ChannelSummary, String> {
-    let library = opened.inner().clone()?;
     let runtime = runtime.inner().clone();
     let background = background.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let linked = source.source.clone();
         let summary = link(&library, id, source)?;
         // A removed channel comes back with its earlier sources, which start over too.
@@ -371,7 +349,6 @@ pub async fn link_channel_source(
         Ok(summary)
     })
     .await
-    .map_err(error)?
 }
 
 #[tauri::command]
@@ -387,7 +364,7 @@ pub async fn refresh_channel(
     if !library.connected() {
         return Err("the Archive is disconnected, so scans wait".to_owned());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let sources = lock(&library.archive)
             .catalog()
             .channels
@@ -399,8 +376,7 @@ pub async fn refresh_channel(
         runtime.spawn_channel_scan(library, id, sources, full);
         Ok(())
     })
-    .await
-    .map_err(error)?
+    .await?
 }
 
 #[tauri::command]
@@ -409,7 +385,7 @@ pub fn refresh_status(
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<RefreshStatusDto, String> {
-    Ok(runtime.status(background.automation(), background.requests()))
+    Ok(runtime.status(background.automation()))
 }
 
 #[tauri::command]

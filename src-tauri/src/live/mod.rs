@@ -35,7 +35,7 @@ pub use dto::{RecordingDto, RecordingStateDto};
 
 use crate::background::Background;
 use crate::diagnostics;
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, lock};
 use plan::Watch;
 use recording::Context;
 use supervisor::RETRY;
@@ -282,9 +282,8 @@ pub async fn live_recordings(
     opened: State<'_, Opened>,
     recorder: State<'_, Arc<Recorder>>,
 ) -> Result<Vec<RecordingDto>, String> {
-    let library = opened.inner().clone()?;
     let recorder = recorder.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let (jobs, hidden) = {
             let workspace = lock(&library.workspace);
             live_jobs::open(&workspace)
@@ -311,7 +310,6 @@ pub async fn live_recordings(
             .collect())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

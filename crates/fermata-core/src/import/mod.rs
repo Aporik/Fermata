@@ -22,7 +22,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -32,6 +32,7 @@ use crate::archive::{
 };
 use crate::files;
 use crate::index::Workspace;
+use crate::lock;
 
 pub use batch::Batch;
 use known::{Hashed, Known, known_files};
@@ -616,8 +617,4 @@ fn archive_error(error: archive::Error) -> ImportError {
         archive::Error::ItemExists(existing) => ImportError::Duplicate(existing),
         error => ImportError::Archive(error),
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

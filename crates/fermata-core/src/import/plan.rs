@@ -14,8 +14,9 @@ use super::metadata::{Sources, base_name, read_sources};
 mod walk;
 use super::known::{Hashed, Known, KnownFiles, holder, known_files, misses_media, takes_media};
 use super::sidecar::Sidecar;
-use super::{ImportError, Importer, lock, same};
+use super::{ImportError, Importer, same};
 use crate::archive::{Archive, ChannelId, ItemId, Published, SourceId, VersionId};
+use crate::lock;
 
 /// What an import would do with each picked file, grouped by the channel that receives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,17 +132,6 @@ pub enum Found {
 }
 
 impl ImportPlan {
-    #[must_use]
-    pub fn set_excluded(mut self, ids: &[EntryId], excluded: bool) -> Self {
-        let ids: HashSet<_> = ids.iter().copied().collect();
-        for entry in self.groups.iter_mut().flat_map(|group| &mut group.entries) {
-            if ids.contains(&entry.id) {
-                entry.excluded = excluded;
-            }
-        }
-        self
-    }
-
     pub fn unassigned_blocking_count(&self) -> usize {
         self.groups
             .iter()

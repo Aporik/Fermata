@@ -136,12 +136,6 @@ impl Row {
         !self.removed && !self.non_song
     }
 
-    /// One key per distinct song.
-    pub fn song_keys(&self) -> Vec<String> {
-        let keys: BTreeSet<&String> = self.songs.iter().map(|song| &song.key).collect();
-        keys.into_iter().cloned().collect()
-    }
-
     /// The start on the clock `on`, where something places it there.
     pub fn start_on(&self, item: &Item, on: On) -> Option<f64> {
         let time = self.start?;

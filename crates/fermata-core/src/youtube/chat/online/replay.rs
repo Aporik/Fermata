@@ -6,8 +6,9 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use super::Sender;
 use super::held::{Held, Lines};
-use super::{Sender, lock};
+use crate::lock;
 use crate::youtube::chat::live::RETRIES;
 use crate::youtube::chat::playback::{ChatMessage, replayed};
 use crate::youtube::chat::{

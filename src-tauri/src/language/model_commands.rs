@@ -8,6 +8,7 @@ use tauri::State;
 use super::api::ApiProblem;
 use super::choice::ModelChoice;
 use super::translator::Translator;
+use crate::media::{error, run_blocking};
 
 /// What models are for. Each purpose has its own choice on this PC.
 #[derive(Clone, Copy, PartialEq, Deserialize, Type)]
@@ -128,12 +129,8 @@ impl Choices {
             translator.follow();
             result
         };
-        (tauri::async_runtime::spawn_blocking(act).await).map_err(|error| error.to_string())?
+        run_blocking(act).await?
     }
-}
-
-fn error(error: impl ToString) -> String {
-    error.to_string()
 }
 
 #[tauri::command]

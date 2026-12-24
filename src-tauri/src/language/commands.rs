@@ -9,14 +9,10 @@ use tauri::State;
 
 use super::choice::ModelChoice;
 use super::jobs::{SummaryStage, audio};
-use crate::media::{Library, Opened, blocking, lock, stream};
+use crate::media::{Library, Opened, blocking, error, lock, stream};
 use crate::music::setlists;
 use crate::promotion::{PieceDto, ProgramDto};
 use fermata_core::music::On;
-
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
 
 /// What `타임라인` shows of an item's talk.
 #[derive(Serialize, Type)]

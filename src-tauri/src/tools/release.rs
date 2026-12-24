@@ -11,9 +11,9 @@ use rsa::sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::signature::Key;
+use crate::asset;
 
 const GITHUB: &str = "https://github.com";
 pub const EXE: &str = "yt-dlp.exe";
@@ -146,14 +146,9 @@ impl Releases {
     }
 
     pub fn new(base: &str, key: Key) -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let config = Agent::config_builder()
-            .tls_config(tls)
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
+        let config = asset::agent()
+            // `Error` tells a limit by the status.
+            .http_status_as_error(true)
             .timeout_recv_body(Some(Duration::from_secs(10 * 60)))
             .build();
         Self {

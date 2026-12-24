@@ -3,10 +3,11 @@
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::browse::{ago, array, json, non_empty_string, streamed, video};
+use super::browse::{appended, approximate, json, non_empty_string, streamed, video};
 use super::{Listing, Observation, Token, canonical_thumbnail};
-use crate::archive::{Published, SourceId, Tab, TimeUnit};
+use crate::archive::{SourceId, Tab};
 use crate::index::Seen;
+use crate::youtube::array;
 
 /// How many entries a full first page lists. A later page may list a few more.
 pub(super) const PAGE: usize = 100;
@@ -57,11 +58,7 @@ pub(super) fn first(body: &str, seen: Timestamp) -> Result<Listing, String> {
 /// Reads a continuation. A response with only its context is an empty page.
 pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
-    let actions: Vec<&Value> = array(response.get("onResponseReceivedActions"))
-        .iter()
-        .filter_map(|action| action.get("appendContinuationItemsAction"))
-        .collect();
-    if actions.is_empty() {
+    let Some(items) = appended(&response)? else {
         let bare = response.as_object().is_some_and(|fields| {
             fields.contains_key("responseContext")
                 && fields
@@ -73,16 +70,7 @@ pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
         } else {
             Err("missing continuation action".into())
         };
-    }
-    let mut items = Vec::new();
-    for action in actions {
-        items.extend(
-            action
-                .get("continuationItems")
-                .and_then(Value::as_array)
-                .ok_or("missing continuation items")?,
-        );
-    }
+    };
     listing(items, seen)
 }
 
@@ -180,16 +168,7 @@ fn observation(video: &Value, seen: Timestamp) -> Result<Observation, String> {
         title,
         original_title: false,
         description: None,
-        published: (info.iter())
-            .filter_map(|text| {
-                ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))
-            })
-            .next()
-            .map(|(ago, unit)| Published::Approximate {
-                ago,
-                unit,
-                observed: seen,
-            }),
+        published: info.iter().find_map(|text| approximate(text, seen)),
         duration: video["lengthSeconds"]
             .as_str()
             .and_then(|seconds| seconds.parse().ok()),
@@ -249,6 +228,7 @@ pub(in crate::youtube) fn count(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::{Published, TimeUnit};
 
     fn seen() -> Timestamp {
         "2026-12-13T00:00:00Z".parse().unwrap()

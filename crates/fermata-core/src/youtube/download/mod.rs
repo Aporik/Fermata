@@ -42,6 +42,7 @@ use crate::import::metadata::{self, Fields, Sources};
 use crate::import::same;
 use crate::import::sidecar::{self, Names, Sidecar};
 use crate::index::Workspace;
+use crate::lock;
 use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
@@ -1457,8 +1458,4 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> DownloadError + '_ {
         path: path.to_owned(),
         source,
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

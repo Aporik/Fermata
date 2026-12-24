@@ -287,12 +287,6 @@ impl EditSegment {
             version: self.version,
         }
     }
-
-    pub fn set_span(&mut self, span: TranscriptSpan) {
-        self.start = span.start;
-        self.end = span.end;
-        self.version = span.version;
-    }
 }
 
 /// Contents of `transcript.json`: the person's edits of an item's transcript.

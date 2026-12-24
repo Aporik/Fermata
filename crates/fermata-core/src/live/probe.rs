@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use serde_json::Value;
 
-use super::lock;
 use super::recorder::Ended;
+use crate::lock;
 use crate::promotion::watch::processed;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat::page::assigned;

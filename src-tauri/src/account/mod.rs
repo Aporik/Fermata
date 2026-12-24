@@ -30,7 +30,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
 use crate::diagnostics;
-use crate::media::lock;
+use crate::media::{lock, run_blocking};
 use session::{Owner, SourceKind, Status};
 
 /// How often the worker looks whether a keep-alive is due or the system slept.
@@ -276,12 +276,11 @@ pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result
     if app.get_webview_window(SIGN_IN).is_none() {
         return Ok(());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         // Also returns when the window drops the sender without the event.
         let _ = wait.recv();
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// Asks for a Netscape cookie file and signs in with it. `Ok(false)` when nothing was picked.
@@ -292,7 +291,7 @@ pub async fn import_cookie_file(
     account: State<'_, Arc<Account>>,
 ) -> Result<bool, String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         if !account.owner.replaceable() {
             return Err("sign out before importing a cookie file".to_owned());
         }
@@ -319,8 +318,7 @@ pub async fn import_cookie_file(
             .map_err(|error| error.to_string())?;
         Ok(true)
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 /// Forgets the session. A session signed in inside the app is deleted from the profile.
@@ -328,9 +326,7 @@ pub async fn import_cookie_file(
 #[specta::specta]
 pub async fn sign_out(account: State<'_, Arc<Account>>) -> Result<(), String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || account.owner.sign_out())
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || account.owner.sign_out()).await?
 }
 
 /// Refreshes the session and asks YouTube whether it still works.
@@ -338,12 +334,11 @@ pub async fn sign_out(account: State<'_, Arc<Account>>) -> Result<(), String> {
 #[specta::specta]
 pub async fn check_account(account: State<'_, Arc<Account>>) -> Result<AccountDto, String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         account.owner.check_now();
         account.dto()
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// The channels the account can act as. Empty while signed out or when YouTube did not answer.
@@ -353,7 +348,7 @@ pub async fn list_youtube_channels(
     account: State<'_, Arc<Account>>,
 ) -> Result<Vec<YoutubeChannelDto>, String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         account
             .owner
             .channels()
@@ -368,8 +363,7 @@ pub async fn list_youtube_channels(
                     .collect()
             })
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 /// Makes Fermata act as the channel with `page_id`, or the account's own channel for `None`.
@@ -380,7 +374,5 @@ pub async fn choose_youtube_channel(
     account: State<'_, Arc<Account>>,
 ) -> Result<(), String> {
     let account = Arc::clone(&account);
-    tauri::async_runtime::spawn_blocking(move || account.owner.choose(page_id.as_deref()))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || account.owner.choose(page_id.as_deref())).await?
 }

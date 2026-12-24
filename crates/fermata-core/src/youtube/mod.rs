@@ -12,6 +12,18 @@ pub use backoff::Backoff;
 pub use pacer::Pacer;
 pub(crate) mod http;
 
+use serde_json::Value;
+
+fn array(value: Option<&Value>) -> &[Value] {
+    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+/// Whether YouTube served `response` to a signed-out viewer.
+fn logged_out(response: &Value) -> bool {
+    response.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+        == Some(&Value::Bool(true))
+}
+
 /// `None` for an invalid escape or bytes that are not UTF-8. A `+` stays, as in a URL's path.
 fn percent_decode(text: &str) -> Option<String> {
     let mut parts = text.split('%');

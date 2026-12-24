@@ -1,71 +1,40 @@
 //! Sends a check's requests, signed out by default, through the InnerTube pacer.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use serde_json::json;
-use ureq::{Agent, RequestBuilder};
 
 use super::{Fetch, Refused, Request};
+use crate::lock;
 use crate::queue::Context;
-use crate::youtube::account::{Account, Jar, Session, headers as signed};
-use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
+use crate::youtube::account::{Account, Session};
+use crate::youtube::http::{Browser, context};
 use crate::youtube::{Backoff, Pacer};
 
-const WATCH: &str = "https://www.youtube.com/watch";
 const NEXT: &str = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false";
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-    (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Sends as a desktop browser in English, without cookies unless made with a session.
-pub struct Http {
-    agent: Agent,
-    account: Option<(Jar, Option<String>)>,
-}
-
-impl Default for Http {
-    fn default() -> Self {
-        Self {
-            agent: agent(),
-            account: None,
-        }
-    }
-}
+#[derive(Default)]
+pub struct Http(Browser);
 
 impl Http {
     /// Signs every request with `session`'s cookies and a fresh `Authorization`, acting as its
     /// brand channel when it has one.
     pub fn signed_in(session: &Session) -> Self {
-        Self {
-            agent: agent(),
-            account: Some((session.jar.clone(), session.page_id.clone())),
-        }
+        Self(Browser::new(session))
     }
 
     pub fn send(&self, request: &Request) -> Result<String, Refused> {
         let response = match request {
-            Request::Watch { video } => self
-                .headers(self.agent.get(WATCH))?
-                .query("v", video)
-                .query("hl", "en")
-                .query("bpctr", "9999999999")
-                .query("has_verified", "1")
-                .call(),
+            Request::Watch { video } => self.0.watch(video).ok_or(Refused::SignedOut)?.call(),
             Request::Next { continuation } => self
-                .headers(self.agent.post(NEXT))?
-                .content_type("application/json")
-                .send(
-                    json!({
-                        "context": { "client": {
-                            "clientName": CLIENT, "clientVersion": CLIENT_VERSION,
-                            "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0,
-                        }},
-                        "continuation": continuation,
-                    })
-                    .to_string(),
-                ),
+                .0
+                .post(NEXT)
+                .ok_or(Refused::SignedOut)?
+                .send(json!({ "context": context(), "continuation": continuation }).to_string()),
         };
         let response = response.map_err(|error| match error {
             ureq::Error::StatusCode(status @ (403 | 429)) => Refused::Limited(Some(status)),
@@ -78,20 +47,6 @@ impl Http {
             .limit(LIMIT)
             .read_to_string()
             .map_err(|error| Refused::Network(error.to_string()))
-    }
-
-    fn headers<B>(&self, request: RequestBuilder<B>) -> Result<RequestBuilder<B>, Refused> {
-        let mut request = request
-            .header("User-Agent", USER_AGENT)
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-Youtube-Client-Name", "1")
-            .header("X-Youtube-Client-Version", CLIENT_VERSION);
-        if let Some((jar, page_id)) = &self.account {
-            for (name, value) in signed(jar, page_id.as_deref()).ok_or(Refused::SignedOut)? {
-                request = request.header(name, value);
-            }
-        }
-        Ok(request)
     }
 }
 
@@ -234,8 +189,4 @@ impl Fetch for Paced {
             .take()
             .is_some_and(|id| self.account.expired(id))
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

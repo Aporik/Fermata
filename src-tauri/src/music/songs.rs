@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use jiff::tz::Offset;
 use tauri::State;
 
-use super::setlists::{Songs, error, refreshed};
-use crate::media::{Library, Opened, blocking};
+use super::setlists::{Songs, refreshed};
+use crate::media::{Library, Opened, blocking, error};
 
 /// Reads with the song lines brought up to date. `offset` is the screen's minutes east of UTC,
 /// which sets where a day of a trend begins.

@@ -20,14 +20,8 @@ mod recorder;
 mod tests;
 pub mod watch;
 
-use std::sync::{Mutex, MutexGuard};
-
 pub use capture::{Capture, Running};
 pub use finalize::{Finalized, Saved, finalize};
 pub use hls::broadcast_start;
 pub use probe::{Airing, BroadcastTime, Probe, Probed, Prober, Replay, Status, Unknown};
 pub use recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
-}

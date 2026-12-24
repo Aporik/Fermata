@@ -22,8 +22,9 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
 
+pub use fermata_core::lock;
 pub use library::Library;
-pub(crate) use library::{ARCHIVE_VARIABLE, check_root, lock, open_archive};
+pub(crate) use library::{ARCHIVE_VARIABLE, check_root, open_archive};
 
 /// The Archive this run works on. Managed only once one opens, always as `Ok`.
 pub type Opened = Result<Arc<Library>, String>;
@@ -130,15 +131,26 @@ fn failed(error: &ImportError) -> ImportStatus {
     }
 }
 
+pub fn error(e: impl ToString) -> String {
+    e.to_string()
+}
+
+/// Runs `work` away from the async runtime.
+pub async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(error)
+}
+
 /// Runs `work` on the open Library away from the async runtime.
 pub async fn blocking<T: Send + 'static>(
     opened: State<'_, Opened>,
     work: impl FnOnce(Arc<Library>) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || work(library))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || work(library)).await?
 }
 
 fn library(opened: &Opened) -> Result<Arc<Library>, String> {
@@ -173,7 +185,7 @@ pub async fn import_library(opened: State<'_, Opened>) -> Result<ImportLibrary, 
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_import_sources(folder: bool, app: AppHandle) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let dialog = app.dialog().file();
         let picked = if folder {
             dialog.blocking_pick_folder().into_iter().collect()
@@ -187,7 +199,6 @@ pub async fn pick_import_sources(folder: bool, app: AppHandle) -> Result<Vec<Str
             .collect()
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// Reads picked files and folders into a plan and writes nothing. Each entry and orphan reaches
@@ -199,9 +210,8 @@ pub async fn plan_import(
     on_found: Events<Found>,
     opened: State<'_, Opened>,
 ) -> Result<ImportPlan, String> {
-    let library = library(&opened)?;
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let importer = library.importer.as_ref().map_err(ToString::to_string)?;
         importer
             .plan(&library.archive, &paths, |found| {
@@ -210,7 +220,6 @@ pub async fn plan_import(
             .map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Imports the `Ready` and `Attach` entries of assigned groups one at a time and returns the

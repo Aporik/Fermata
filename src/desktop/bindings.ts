@@ -1988,8 +1988,6 @@ export type RecordsDto_Serialize = {
 export type RefreshStatusDto = {
 	/**  Background polling and automatic queueing are on. */
 	automation: boolean,
-	/**  Requests sent by manual refreshes and background polling since launch. */
-	discoveryRequests: number,
 	active: ChannelId[],
 };
 

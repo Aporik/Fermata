@@ -1,6 +1,6 @@
 //! Per-image retry jobs for community posts, under the `Retries` row in the Workspace.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use jiff::Timestamp;
 
@@ -10,6 +10,7 @@ use crate::archive::post::image_name;
 use crate::archive::{self, Archive, PostId};
 use crate::index::Workspace;
 use crate::index::posts::PostImageJob;
+use crate::lock;
 use crate::queue::{self, Failure, State};
 use crate::youtube::Backoff;
 
@@ -192,8 +193,4 @@ fn apply_image_failure(
             job.at = None;
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

@@ -31,7 +31,14 @@ pub mod transcripts;
 pub mod translation;
 pub mod youtube;
 
+use std::sync::{Mutex, MutexGuard};
+
 use serde::{Deserialize, Serialize};
+
+#[track_caller]
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("mutex poisoned")
+}
 
 /// The bundled programs that `mise run setup` fetched. `tools/dev/run.mjs` names the folder.
 #[cfg(test)]

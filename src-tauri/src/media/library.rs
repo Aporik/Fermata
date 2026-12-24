@@ -4,7 +4,7 @@ use std::fs;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use fermata_core::archive::{
@@ -13,6 +13,7 @@ use fermata_core::archive::{
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::import::{Batch, Cancel, EntryId, ImportError, Importer, MediaTool};
 use fermata_core::index::Workspace;
+use fermata_core::lock;
 use fermata_core::promotion::{Comparator, Gate};
 use fermata_core::youtube::chat::live::Store;
 use fermata_core::youtube::download::Downloader;
@@ -383,10 +384,6 @@ pub fn check_root(root: &Path, permitted: Option<&OsStr>) -> Result<(), String> 
             root.display()
         )),
     }
-}
-
-pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]

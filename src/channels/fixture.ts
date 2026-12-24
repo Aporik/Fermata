@@ -295,7 +295,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       return summary(channel);
     },
     refresh: async (id, full) => scan(find(id), full),
-    refreshStatus: async () => ({ automation, active: [...active], discoveryRequests: 0 }),
+    refreshStatus: async () => ({ automation, active: [...active] }),
     setAutomation: async (value) => (automation = value),
     subscribeEvents: async (listener) => {
       emit = listener;

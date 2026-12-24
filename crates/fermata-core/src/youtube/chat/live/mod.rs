@@ -26,7 +26,7 @@ mod store;
 mod tests;
 
 use std::collections::HashSet;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,7 @@ use super::{
 };
 use crate::archive::{ChannelId, Gap, ItemId};
 use crate::diagnostics::{Event, Mode, Poll, PollOutcome, Source};
+use crate::lock;
 use crate::youtube::Backoff;
 use crate::youtube::account::Account;
 
@@ -847,8 +848,4 @@ fn inner_actions(line: &Value) -> &[Value] {
     line.pointer("/replayChatItemAction/actions")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

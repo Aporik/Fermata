@@ -12,14 +12,12 @@ use jiff::{SignedDuration, Timestamp};
 use ureq::Agent;
 
 use super::probe::Airing;
-use crate::youtube::http::agent_with_timeout;
+use crate::youtube::http::{USER_AGENT, agent_with_timeout};
 
 /// Short timeout so a slow manifest never delays starting chat or recording for long.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Cap playlist reads in memory.
 const LIMIT: u64 = 4 * 1024 * 1024;
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-    (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 
 /// The broadcast clock's zero for `airing`: sequence 0's `EXT-X-PROGRAM-DATE-TIME` from
 /// [`Airing::hls_manifest`], falling back to [`Airing::start`] (`startTimestamp`).

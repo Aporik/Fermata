@@ -11,16 +11,12 @@ use fermata_core::transcripts::view::{self, TranscriptEdit, TranscriptEditError,
 use jiff::Timestamp;
 use tauri::State;
 
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, error, lock};
 use crate::music::setlists::{Played, played};
 
 /// Edits name the revision they were made on. A stale one, or a row a rerun replaced, fails with
 /// this message, and the tab reloads.
 const CHANGED: &str = "changed";
-
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
 
 /// The item's records, and its folder for caption files.
 fn records(library: &Library, item: ItemId) -> Result<(Transcript, PathBuf), String> {

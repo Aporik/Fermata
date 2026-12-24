@@ -26,7 +26,7 @@ use tauri::{AppHandle, Manager, State};
 use super::{model, package};
 use crate::account::Signing;
 use crate::language::{choice::ModelChoice, jobs as summaries, translator::Translator};
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, error, lock};
 use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
 use crate::youtube::download::Downloads;
