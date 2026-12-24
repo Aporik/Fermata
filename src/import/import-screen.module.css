@@ -203,7 +203,11 @@
   font-size: var(--text-control);
   color: var(--fg-2);
 }
-.record:first-of-type {
+/* A block has the `contain-intrinsic-height` of its rows. */
+.block {
+  content-visibility: auto;
+}
+.history > .record {
   padding-block: 9px;
   background: var(--raised);
   font-size: var(--text-meta);

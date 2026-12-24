@@ -56,7 +56,6 @@ pub struct EntryStatus {
     rename_all_fields = "camelCase"
 )]
 pub enum ImportStatus {
-    Queued,
     Probing,
     /// Milliseconds of the source copied so far.
     Copying {
@@ -93,7 +92,6 @@ pub enum ImportFailure {
 impl From<&Status> for ImportStatus {
     fn from(status: &Status) -> Self {
         match status {
-            Status::Queued => Self::Queued,
             Status::Probing => Self::Probing,
             Status::Copying { position, duration } => Self::Copying {
                 position_ms: millis(*position),

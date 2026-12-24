@@ -2,7 +2,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createStore,
   Errored,
   For,
   Loading,
@@ -11,7 +10,7 @@ import {
   Show,
   refresh,
 } from "solid-js";
-import type { EntryId, ImportPlan, ImportStatus, Target } from "../desktop/bindings";
+import type { ImportPlan, Target } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
@@ -20,16 +19,10 @@ import { Kbd } from "../ui/components/kbd";
 import { Popover } from "../ui/components/popover";
 import { Icon } from "../ui/components/icon";
 import { Panel } from "../ui/layout/panel";
-import { BatchProgress, type Batch } from "./batch-progress";
+import { followBatch, type Batch } from "./batch";
+import { BatchProgress } from "./batch-progress";
 import type { ImportSource } from "./import-source";
-import {
-  terminal,
-  moveEntries,
-  setExcluded,
-  batchGroups,
-  scanPreview,
-  type PlanActions,
-} from "./plan";
+import { moveEntries, setExcluded, batchGroups, scanPreview, type PlanActions } from "./plan";
 import { PlanView } from "./plan-view";
 import styles from "./import-screen.module.css";
 
@@ -75,7 +68,7 @@ type Stage =
   | { kind: "idle" }
   | { kind: "scanning"; plan: ImportPlan }
   | { kind: "review"; plan: ImportPlan }
-  | { kind: "batch"; batch: Batch; done: boolean };
+  | { kind: "batch"; id: number; plan: ImportPlan; batch: Batch; done: boolean };
 
 function Importer(props: ImportProps) {
   const library = createMemo(() => props.source.library());
@@ -181,37 +174,15 @@ function Importer(props: ImportProps) {
     const groups = batchGroups(current);
     if (!groups) return;
     void change(async () => {
-      const [state, setState] = createStore<{ statuses: Partial<Record<EntryId, ImportStatus>> }>({
-        statuses: {},
+      const batch = followBatch(groups, library().channels, () => {
+        setStage((previous) =>
+          previous.kind === "batch" ? { ...previous, done: true } : previous,
+        );
+        void refresh(library);
+        props.onImported?.();
       });
-      const remaining = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.id)));
-      const id = await props.source.start(current, ({ entry, status }) => {
-        if (!remaining.has(entry)) return;
-        setState((draft) => {
-          const current = draft.statuses[entry];
-          if (current?.state === "copying" && status.state === "copying") {
-            current.positionMs = status.positionMs;
-            current.durationMs = status.durationMs;
-          } else {
-            draft.statuses[entry] = status;
-          }
-        });
-        if (terminal(status)) {
-          remaining.delete(entry);
-          if (!remaining.size) {
-            setStage((previous) =>
-              previous.kind === "batch" ? { ...previous, done: true } : previous,
-            );
-            void refresh(library);
-            props.onImported?.();
-          }
-        }
-      });
-      setStage({
-        kind: "batch",
-        batch: { id, plan: current, groups, statuses: state.statuses },
-        done: remaining.size === 0,
-      });
+      const id = await props.source.start(current, batch.report);
+      setStage({ kind: "batch", id, plan: current, batch, done: batch.done });
     });
   }
   const open = (item: string) => {
@@ -280,16 +251,15 @@ function Importer(props: ImportProps) {
               fallback={
                 <BatchProgress
                   batch={current().batch}
-                  channels={library().channels}
                   onCancel={(entry) => {
-                    void guarded(() => props.source.cancel(current().batch.id, entry));
+                    void guarded(() => props.source.cancel(current().id, entry));
                   }}
                 />
               }
             >
               <PlanView
                 active={props.active}
-                plan={current().batch.plan}
+                plan={current().plan}
                 scanning={false}
                 actions={actions}
                 result={{

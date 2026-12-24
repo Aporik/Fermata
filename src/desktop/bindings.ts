@@ -1365,7 +1365,7 @@ export type ImportPlan = {
 	orphans: Sidecar[],
 };
 
-export type ImportStatus = { state: "queued" } | { state: "probing" } | 
+export type ImportStatus = { state: "probing" } | 
 /**  Milliseconds of the source copied so far. */
 { state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: ItemId } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
 
