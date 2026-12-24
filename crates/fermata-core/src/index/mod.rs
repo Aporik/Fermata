@@ -19,6 +19,8 @@ pub(crate) use marks::Seen;
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
 mod promotions;
+#[cfg(test)]
+mod rebuild_tests;
 mod records;
 mod rules;
 mod screenshots;
@@ -412,6 +414,8 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Makes the index hold `catalog` alone. SQLite writes no page for a row that stays the same,
+    /// so an unchanged Archive writes nothing.
     pub(crate) fn rebuild(&mut self, archive: ArchiveId, catalog: &Catalog) -> Result<()> {
         self.checked = None;
         let tx = self.write()?;
@@ -426,25 +430,26 @@ impl Workspace {
         records::rebuild(&tx, catalog)?;
         music::rebuild(&tx, &catalog.music)?;
         transcripts::rebuild(&tx, catalog)?;
-        tx.execute("DELETE FROM items", [])?;
-        tx.execute("DELETE FROM channels", [])?;
-        tx.execute("DELETE FROM user_work", [])?;
-        tx.execute("DELETE FROM collections", [])?;
         for entry in catalog.channels.values() {
             put_channel(&tx, entry)?;
         }
         for entry in catalog.items.values() {
             put_item(&tx, entry)?;
         }
+        // An item may have moved out of a channel that is gone, so its new owner is stored first.
+        prune(&tx, "items", "id", catalog.items.keys())?;
+        prune(&tx, "channels", "id", catalog.channels.keys())?;
         infos::rebuild(&tx)?;
         marks::rebuild(&tx)?;
         source_names::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }
+        prune(&tx, "user_work", "item", catalog.user_work.keys())?;
         for collection in catalog.collections.values() {
             put_collection(&tx, collection)?;
         }
+        prune(&tx, "collections", "id", catalog.collections.keys())?;
         Ok(tx.commit()?)
     }
 
@@ -640,6 +645,26 @@ fn require_archive(tx: &Transaction, archive: ArchiveId) -> Result<()> {
     }
 }
 
+/// Deletes the rows of `table` whose `key` is not in `kept`.
+fn prune<'a, K: ToString + 'a>(
+    tx: &Transaction,
+    table: &str,
+    key: &str,
+    kept: impl Iterator<Item = &'a K>,
+) -> Result<()> {
+    let kept: Vec<_> = kept.map(K::to_string).collect();
+    // The inner SELECT reads the index of the keys alone. A DELETE on `key` would read every row.
+    tx.execute(
+        &format!(
+            "DELETE FROM {table} WHERE rowid IN (
+                 SELECT rowid FROM {table} WHERE {key} NOT IN (SELECT value FROM json_each(?1))
+             )"
+        ),
+        [serde_json::to_string(&kept)?],
+    )?;
+    Ok(())
+}
+
 fn put_channel(tx: &Transaction, entry: &ChannelEntry) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO channels (id, folder, record) VALUES (?1, ?2, ?3)
@@ -654,10 +679,13 @@ fn put_channel(tx: &Transaction, entry: &ChannelEntry) -> Result<()> {
 }
 
 fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
+    // An update that sets `owner` writes its entry in `items_by_owner` even when it stays the same.
     tx.prepare_cached(
         "INSERT INTO items (id, owner, folder, record, missing) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, folder = excluded.folder,
-             record = excluded.record, missing = excluded.missing",
+             record = excluded.record, missing = excluded.missing
+         WHERE (owner, folder, record, missing)
+             <> (excluded.owner, excluded.folder, excluded.record, excluded.missing)",
     )?
     .execute(params![
         entry.record.id().to_string(),
