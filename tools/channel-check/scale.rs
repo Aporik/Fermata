@@ -367,11 +367,10 @@ pub fn describe(archive: &Archive, workspace: &Workspace) -> Result {
         *sizes.entry(entry.owner).or_default() += 1;
     }
     let saved = (catalog.items.values()).filter(|entry| !entry.record.versions().is_empty());
-    let classed = |class| {
-        let discoveries = workspace.discoveries()?;
-        let of = discoveries.iter().filter(|found| found.class == class);
-        Ok::<_, fermata_core::index::Error>(of.count())
-    };
+    let discoveries = (catalog.items.keys())
+        .filter_map(|id| workspace.discovery(*id).transpose())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let classed = |class| (discoveries.iter().filter(|found| found.class == class)).count();
     let lines = workspace.song_lines()?;
     let transcripts = (catalog.items.keys())
         .map(|id| workspace.has_generated_transcript(*id))
@@ -385,8 +384,8 @@ pub fn describe(archive: &Archive, workspace: &Workspace) -> Result {
         ),
         ("subscriptions", workspace.subscribed_channels()?.len()),
         ("items with media", saved.count()),
-        ("baseline discoveries", classed(Class::Baseline)?),
-        ("new discoveries", classed(Class::New)?),
+        ("baseline discoveries", classed(Class::Baseline)),
+        ("new discoveries", classed(Class::New)),
         ("items with user work", catalog.user_work.len()),
         ("collections", catalog.collections.len()),
         ("playlists", catalog.playlists.len()),

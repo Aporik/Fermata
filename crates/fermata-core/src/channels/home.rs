@@ -78,21 +78,13 @@ impl From<Broadcast> for Airing {
 
 /// Items that the last tab listing showing them showed as live or upcoming.
 pub fn airings(workspace: &Workspace) -> index::Result<HashMap<ItemId, Airing>> {
-    Ok(aired(&followed(workspace)?))
+    Ok(aired(&workspace.airing_discoveries()?))
 }
 
 fn aired(discoveries: &[Discovery]) -> HashMap<ItemId, Airing> {
     (discoveries.iter())
         .filter_map(|discovery| Some((discovery.item, discovery.broadcast?.into())))
         .collect()
-}
-
-/// The discoveries of subscribed channels. Nothing keeps up those of a removed one.
-fn followed(workspace: &Workspace) -> index::Result<Vec<Discovery>> {
-    let subscribed = workspace.subscribed_channels()?;
-    let mut discoveries = workspace.discoveries()?;
-    discoveries.retain(|discovery| subscribed.contains(&discovery.channel));
-    Ok(discoveries)
 }
 
 pub fn home(archive: &Archive, workspace: &Workspace) -> Result<Home, ChannelError> {
@@ -136,6 +128,7 @@ fn saved_at(item: &Item) -> Option<Timestamp> {
 struct Lists<'a> {
     archive: &'a Archive,
     facts: ItemFacts,
+    /// Those of subscribed channels that are new or have a broadcast state.
     discoveries: Vec<Discovery>,
     airings: HashMap<ItemId, Airing>,
     listed: HashMap<ChannelId, Listed<'a>>,
@@ -143,7 +136,7 @@ struct Lists<'a> {
 
 impl<'a> Lists<'a> {
     fn read(archive: &'a Archive, workspace: &Workspace) -> index::Result<Self> {
-        let discoveries = followed(workspace)?;
+        let discoveries = workspace.new_and_airing_discoveries()?;
         Ok(Self {
             archive,
             facts: workspace.item_facts()?,

@@ -16,6 +16,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::{self, Archive, Channel, ChannelId, Item, ItemEntry, ItemId, SourceId, Tab};
+use crate::channels::live_videos;
 use crate::index::Workspace;
 use crate::library::fold;
 use crate::promotion;
@@ -240,10 +241,9 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
     }
     // A save that waits for an item a Live tab now lists as airing records it instead. A running
     // save converts once it fails as not ready, and a Premiere, which no Live tab lists, stays.
-    let mut listings: HashMap<ChannelId, Listings> = HashMap::new();
-    for job in workspace.jobs_in(&[State::Waiting])? {
+    for job in workspace.waiting_saves_of_airing()? {
         // A batch keeps its saves, which its progress and its stop button track.
-        if job.purpose != Purpose::Media || matches!(job.origin, Origin::Batch(_)) {
+        if matches!(job.origin, Origin::Batch(_)) {
             continue;
         }
         let Some(entry) = catalog.items.get(&job.item) else {
@@ -252,15 +252,10 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
         let Some(channel) = catalog.channels.get(&entry.owner) else {
             continue;
         };
-        let live_tab = (listings.entry(entry.owner))
-            .or_insert_with(|| Listings::index(&channel.record))
-            .get(&entry.record)
-            .iter()
-            .any(|(_, tab)| *tab == Tab::Live);
-        // Only an item on a Live tab costs a query.
+        let live_tab = (entry.record.source())
+            .is_some_and(|video| live_videos(&channel.record).any(|id| id == video.id));
         if live_tab
             && entry.record.versions().is_empty()
-            && Purpose::save(workspace, job.item, live_tab)? == Purpose::Record
             && let Some(record) = queue::record_instead(workspace, &job, now)?
         {
             queued.push(record);

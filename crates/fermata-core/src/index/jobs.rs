@@ -73,6 +73,21 @@ impl Workspace {
         }
         Ok(jobs)
     }
+
+    /// The waiting media saves of items whose discovery has a broadcast state.
+    pub(crate) fn waiting_saves_of_airing(&self) -> Result<Vec<Job>> {
+        // The join keeps this order, since few discoveries air and thousands of saves can wait.
+        let mut statement = self.db.prepare_cached(
+            "SELECT jobs.record FROM discoveries
+             CROSS JOIN jobs ON jobs.item = discoveries.item AND jobs.purpose = ?1
+             WHERE discoveries.broadcast IS NOT NULL AND jobs.state = ?2
+             ORDER BY jobs.id",
+        )?;
+        let mut jobs = Vec::new();
+        let asked = [Purpose::Media.as_str(), State::Waiting.as_str()];
+        read_jobs(statement.query(asked)?, &mut jobs)?;
+        Ok(jobs)
+    }
 }
 
 fn read_jobs(mut rows: Rows<'_>, jobs: &mut Vec<Job>) -> Result<()> {
