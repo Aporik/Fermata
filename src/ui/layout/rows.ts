@@ -45,3 +45,54 @@ export function windowOf(rows: Rows, top: number, size: number, spare: number): 
   const space = (length: number) => Math.max(0, length - rows.gap);
   return { from, to, before: space(start), after: space(topOf(rows, rows.count) - end) };
 }
+
+/**
+ * The row that holds a view `size` tall in place as rows come or go: the first one left of those
+ * from `first`, the first row in view, on. Returns its place in `after` and the top it should have,
+ * which is where it was, or that of `first` for a row that was below the view.
+ */
+export function anchorOf<K>(
+  before: ReadonlyMap<K, number>,
+  after: ReadonlyMap<K, number>,
+  first: { place: number; top: number },
+  size: number,
+  pitch: number,
+) {
+  for (const [key, was] of before) {
+    const place = was < first.place ? undefined : after.get(key);
+    if (place === undefined) continue;
+    const top = first.top + (was - first.place) * pitch;
+    return { place, top: top < size ? top : first.top };
+  }
+  return undefined;
+}
+
+/**
+ * The places of the rows to render, in order: those from `from` up to `to` and the `kept` ones. With
+ * `stops`, which tells the rows that Tab stops at, also each one that Tab may go to next, from a
+ * rendered row or from outside the list.
+ */
+export function placesOf(
+  { from, to, count }: { from: number; to: number; count: number },
+  kept: readonly number[],
+  stops?: (place: number) => boolean,
+) {
+  const places = new Set(kept);
+  for (let place = from; place < Math.min(to, count); place++) places.add(place);
+  /** Adds the first row that Tab stops at from `place` on. */
+  function reach(place: number, step: 1 | -1) {
+    while (place >= 0 && place < count && !stops?.(place)) place += step;
+    if (place >= 0 && place < count) places.add(place);
+  }
+  if (stops) {
+    reach(0, 1);
+    reach(from - 1, -1);
+    reach(to, 1);
+    reach(count - 1, -1);
+    for (const place of kept) {
+      reach(place - 1, -1);
+      reach(place + 1, 1);
+    }
+  }
+  return [...places].sort((a, b) => a - b);
+}

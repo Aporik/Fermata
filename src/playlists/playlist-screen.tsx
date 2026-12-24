@@ -1,4 +1,4 @@
-import { createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
+import { createMemo, Errored, Loading, Show, useContext, type ComponentProps } from "solid-js";
 import { Avatar } from "../ui/components/avatar";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import type {
@@ -24,7 +24,8 @@ import { formatClock } from "../ui/format";
 import { ListBar } from "../ui/layout/list-bar";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
-import { createRowSelection, SelectableList, type RowSelection } from "../ui/layout/row-selection";
+import { RowList } from "../ui/layout/row-list";
+import { createRowSelection } from "../ui/layout/row-selection";
 import { VideoRow } from "../ui/layout/video-row";
 import { HiddenMark, IconFact, PublishedDate, SavedMark } from "../videos/published-date";
 import { SelectionActions } from "../videos/selection-actions";
@@ -105,10 +106,10 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
       .catch((error) => fail(error, "YouTube를 열지 못했어요."));
   /** An entry by its place, since a playlist can hold a video twice. */
   const keys = createMemo(() => props.detail.entries.map((_, index) => String(index)));
-  const selection = createRowSelection({
-    keys,
-    selectable: (key) => props.detail.entries[Number(key)]?.item !== null,
-  });
+  const removedKeys = createMemo(() => props.detail.removed.map((_, index) => String(index)));
+  /** Only a video that Fermata knows opens or can be selected. */
+  const known = (key: string) => props.detail.entries[Number(key)]?.item !== null;
+  const selection = createRowSelection({ keys, selectable: known });
   const selectable = () => keys().filter((key) => props.detail.entries[Number(key)].item);
   const chosenVideos = () => {
     const entries = selectable().filter((key) => selection.chosen()?.has(key));
@@ -183,29 +184,35 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
             onChoose={selection.setChosen}
             actions={(end) => <SelectionActions videos={chosenVideos()} onDone={end} />}
           />
-          <SelectableList class={styles.list} selection={selection}>
-            <For each={props.detail.entries}>
-              {(entry, index) => (
-                <EntryRow
-                  entry={entry}
-                  position={index() + 1}
-                  library={props.library}
-                  play={context().entries[index()]?.play ?? null}
-                  onFollow={() => follow(context, index())}
-                  selection={selection.of(String(index()))}
-                />
-              )}
-            </For>
-          </SelectableList>
+          <RowList class={styles.list} keys={keys()} stops={known} selection={selection}>
+            {(key, virtual) => (
+              <EntryRow
+                entry={props.detail.entries[Number(key)]}
+                library={props.library}
+                play={context().entries[Number(key)]?.play ?? null}
+                onFollow={() => follow(context, Number(key))}
+                selection={selection.of(key)}
+                virtual={virtual()}
+              />
+            )}
+          </RowList>
         </Show>
         <Show when={props.detail.removed.length > 0}>
           <section class={styles.section} aria-label="목록에서 빠진 영상">
             <SectionHead>목록에서 빠진 영상</SectionHead>
-            <ul class={styles.list}>
-              <For each={props.detail.removed}>
-                {(entry) => <RemovedRow entry={entry} library={props.library} />}
-              </For>
-            </ul>
+            <RowList
+              class={styles.list}
+              keys={removedKeys()}
+              stops={(key) => props.detail.removed[Number(key)]?.item !== null}
+            >
+              {(key, virtual) => (
+                <RemovedRow
+                  entry={props.detail.removed[Number(key)]}
+                  library={props.library}
+                  virtual={virtual()}
+                />
+              )}
+            </RowList>
           </section>
         </Show>
       </Show>
@@ -213,14 +220,16 @@ function Detail(props: { detail: PlaylistDetail; library: LibrarySource }) {
   );
 }
 
+type RowProps = ComponentProps<typeof VideoRow>;
+
 function EntryRow(props: {
   entry: PlaylistItemEntry;
-  position: number;
   library: LibrarySource;
   /** Where Watch plays the entry, which `onFollow` opens it on. */
   play: Play | null;
   onFollow: () => void;
-  selection: ReturnType<RowSelection["of"]>;
+  selection: RowProps["selection"];
+  virtual: NonNullable<RowProps["virtual"]>;
 }) {
   const videos = useContext(Videos);
   const unavailable = () => props.entry.availability === "unavailable";
@@ -236,8 +245,9 @@ function EntryRow(props: {
   return (
     <VideoRow
       size="row"
-      lead={<span class={styles.number}>{props.position}</span>}
+      lead={<span class={styles.number}>{props.virtual.place + 1}</span>}
       selection={props.selection}
+      virtual={props.virtual}
       title={title()}
       href={href()}
       onFollow={play() ? props.onFollow : undefined}
@@ -268,7 +278,11 @@ function EntryRow(props: {
   );
 }
 
-function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource }) {
+function RemovedRow(props: {
+  entry: PlaylistRemovedEntry;
+  library: LibrarySource;
+  virtual: RowProps["virtual"];
+}) {
   const videos = useContext(Videos);
   const item = () => props.entry.item;
   const title = () => props.entry.title ?? item()?.title ?? props.entry.video;
@@ -278,6 +292,7 @@ function RemovedRow(props: { entry: PlaylistRemovedEntry; library: LibrarySource
       size="row"
       // Empty, so the thumbnail lines up with those of the numbered rows.
       lead={<span />}
+      virtual={props.virtual}
       title={title()}
       href={itemHref(item())}
       image={item() ? props.library.thumbnailUrl(item()!) : undefined}

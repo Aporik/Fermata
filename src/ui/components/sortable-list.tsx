@@ -95,7 +95,9 @@ const rowsOf = (list: HTMLElement) =>
 const placeOf = (row: Element, index: number) =>
   row.ariaPosInSet === null ? index : Number(row.ariaPosInSet) - 1;
 
-const placeIn = (list: HTMLElement, row: Element) => placeOf(row, [...list.children].indexOf(row));
+/** Where `row` is in the whole list that `list` shows. */
+export const placeIn = (list: HTMLElement, row: Element) =>
+  placeOf(row, [...list.children].indexOf(row));
 
 /** What scrolls the list. */
 function scrollerOf(list: HTMLElement) {

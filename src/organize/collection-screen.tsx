@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, useContext } from "solid-js";
+import { createEffect, createMemo, createSignal, Show, useContext } from "solid-js";
 import type { CollectionDto, CollectionId, ItemId, LibraryItem } from "../desktop/bindings";
 import type { LibrarySource } from "../library/source";
 import { Alert } from "../ui/components/alert";
@@ -10,7 +10,8 @@ import { ChoiceMenu, Menu, MenuItem } from "../ui/components/menu";
 import { ListBar } from "../ui/layout/list-bar";
 import { ListPage } from "../ui/layout/list-page";
 import { Page, Panel } from "../ui/layout/panel";
-import { createRowSelection, SelectableList } from "../ui/layout/row-selection";
+import { RowList } from "../ui/layout/row-list";
+import { createRowSelection } from "../ui/layout/row-selection";
 import { VideoRow, VideoRowsSkeleton } from "../ui/layout/video-row";
 import { collectionContext } from "../player/playlist/entries";
 import { PlayButtons } from "../player/playlist/play-buttons";
@@ -222,60 +223,61 @@ function Collection(props: {
                   onChange={(value) => props.organizer.setSort(id(), value)}
                 />
               </ListBar>
-              <SelectableList
+              <RowList
                 class={styles.list}
+                keys={shown()}
                 selection={selection}
                 onMove={movable() ? (from, to) => props.organizer.move(id(), from, to) : undefined}
               >
-                <For each={shown()}>
-                  {(item, index) => {
-                    const lead = () => (
-                      <>
-                        <Show when={movable()}>
-                          <DragHandle label={known().get(item)?.title ?? "없는 영상"} />
-                        </Show>
-                        <span class={styles.number}>{index() + 1}</span>
-                      </>
-                    );
-                    const takeOut = () => (
-                      <MenuItem
-                        icon="takeOut"
-                        onSelect={() => props.organizer.put(id(), [item], false)}
-                      >
-                        재생목록에서 제거
-                      </MenuItem>
-                    );
-                    return (
-                      <Show
-                        when={known().get(item)}
-                        fallback={
-                          <VideoRow
-                            size="row"
-                            lead={lead()}
-                            title="아카이브에 없는 영상"
-                            href={`#collection/${id()}`}
-                            meta={null}
-                            menu={takeOut}
-                            selection={selection.of(item)}
-                          />
-                        }
-                      >
-                        {(found) => (
-                          <ItemRow
-                            item={found()}
-                            library={props.library}
-                            lead={lead()}
-                            selection={selection.of(item)}
-                            onFollow={() => follow(() => context()!, index())}
-                          >
-                            {takeOut()}
-                          </ItemRow>
-                        )}
+                {(item, virtual) => {
+                  const lead = () => (
+                    <>
+                      <Show when={movable()}>
+                        <DragHandle label={known().get(item)?.title ?? "없는 영상"} />
                       </Show>
-                    );
-                  }}
-                </For>
-              </SelectableList>
+                      <span class={styles.number}>{virtual().place + 1}</span>
+                    </>
+                  );
+                  const takeOut = () => (
+                    <MenuItem
+                      icon="takeOut"
+                      onSelect={() => props.organizer.put(id(), [item], false)}
+                    >
+                      재생목록에서 제거
+                    </MenuItem>
+                  );
+                  return (
+                    <Show
+                      when={known().get(item)}
+                      fallback={
+                        <VideoRow
+                          size="row"
+                          lead={lead()}
+                          title="아카이브에 없는 영상"
+                          href={`#collection/${id()}`}
+                          meta={null}
+                          menu={takeOut}
+                          selection={selection.of(item)}
+                          virtual={virtual()}
+                        />
+                      }
+                    >
+                      {(found) => (
+                        <ItemRow
+                          item={found()}
+                          library={props.library}
+                          lead={lead()}
+                          selection={selection.of(item)}
+                          virtual={virtual()}
+                          onFollow={() => follow(() => context()!, virtual().place)}
+                        >
+                          {takeOut()}
+                        </ItemRow>
+                      )}
+                    </Show>
+                  );
+                }}
+              </RowList>
             </>
           )}
         </Show>
