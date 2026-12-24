@@ -85,7 +85,7 @@ pub(super) fn save(a: &mut Archive, w: &mut Workspace, op: &str) -> Result {
         "edits" => {
             let mut draft = a.read_transcript(item)?.edits.ok_or("missing edits")?;
             draft.segments[0].text = "second".into();
-            indexed(a.save_transcript_edits(draft, Timestamp::from_second(600)?, w)?)
+            indexed(a.save_transcript_edits(&mut draft, Timestamp::from_second(600)?, w)?)
         }
         _ => Err("unknown transcript operation".into()),
     }
@@ -122,7 +122,7 @@ pub(super) fn check() -> Result {
                 TranscriptSpan::new(1.0, 2.0, None),
                 "first",
             )];
-            indexed(a.save_transcript_edits(draft, Timestamp::UNIX_EPOCH, &mut w)?)?;
+            indexed(a.save_transcript_edits(&mut draft, Timestamp::UNIX_EPOCH, &mut w)?)?;
             if op == "summary" {
                 summary(&mut a, id, input, 3, Save::First)?;
             }

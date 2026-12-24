@@ -122,7 +122,7 @@ impl Show {
         indexed(
             self.f
                 .archive
-                .save_transcript_edits(draft, NOW, &mut self.f.workspace),
+                .save_transcript_edits(&mut draft, NOW, &mut self.f.workspace),
         );
     }
 

@@ -57,7 +57,9 @@ impl Fixture {
         let mut edits = TranscriptEdits::new(id);
         let span = TranscriptSpan::new(1.0, 2.0, None);
         edits.segments.push(EditSegment::new(span, title));
-        let _ = archive.save_transcript_edits(edits, START, saves).unwrap();
+        let _ = archive
+            .save_transcript_edits(&mut edits, START, saves)
+            .unwrap();
         id
     }
 

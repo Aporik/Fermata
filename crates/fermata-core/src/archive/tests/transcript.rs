@@ -106,8 +106,8 @@ impl Broadcast {
         (self.f.archive).save_generated_transcript(run, &mut self.f.workspace)
     }
 
-    fn save_edits(&mut self, draft: TranscriptEdits, second: i64) -> Result<Saved> {
-        (self.f.archive).save_transcript_edits(draft, at(second), &mut self.f.workspace)
+    fn save_edits(&mut self, mut draft: TranscriptEdits, second: i64) -> Result<Saved> {
+        (self.f.archive).save_transcript_edits(&mut draft, at(second), &mut self.f.workspace)
     }
 
     fn dir(&self) -> PathBuf {
