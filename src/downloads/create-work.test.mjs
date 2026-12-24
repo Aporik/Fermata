@@ -157,3 +157,37 @@ test("videos are read one read at a time, and once more for what came meanwhile"
   await land(new Error("lost"));
   assert.deepEqual(work.lost(), ["영상 다운로드"]);
 });
+
+test("a retry after a failed read asks for no videos once no work is left", async (t) => {
+  const asked = [];
+  let lost = false;
+  const { work, save, change, dispose } = createRoot((dispose) => {
+    const [saves, save] = createSignal(["a"]);
+    const [changes, change] = createSignal(0);
+    const work = follow({
+      downloads: { items: saves, status: () => ({ state: "queued" }) },
+      items: async (ids) => {
+        asked.push(ids);
+        if (lost) throw new Error("lost");
+        return ids.map((id) => ({ id }));
+      },
+      changes,
+    });
+    return { work, save, change, dispose };
+  });
+  t.after(dispose);
+  flush();
+  await settle();
+  await settle();
+  lost = true;
+  change(1);
+  await settle();
+  await settle();
+  assert.deepEqual(work.lost(), ["영상 다운로드"]);
+  save([]);
+  await settle();
+  await work.read();
+  flush();
+  assert.deepEqual(asked, [["a"], ["a"]]);
+  assert.deepEqual(work.lost(), []);
+});
