@@ -37,7 +37,8 @@ pub struct Record {
     /// Seconds per segment, from the probe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub segment: Option<f64>,
-    /// The media sequence of its first segment.
+    /// The media sequence of its first segment, the earlier one when video and audio come from
+    /// playlists of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_sequence: Option<u64>,
     /// ffmpeg's `start:` of the stream, in seconds.

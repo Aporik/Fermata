@@ -1,17 +1,25 @@
-//! How a recording reaches YouTube's live stream, as the P17 live capture study measured it. Each
-//! choice lives here alone, so a later measurement that overturns one changes this file and its
-//! tests.
+//! How a recording reaches YouTube's live stream, as the P17 live capture study and a later
+//! measurement on 2026-12-25 found it. Each choice lives here alone, so a later measurement that
+//! overturns one changes this file and its tests.
 //!
 //! - Transport: yt-dlp over HLS with `--hls-use-mpegts`, refusing anything but a live stream, and
 //!   ffmpeg's `-live_start_index` to choose the first segment. It kept recording through a
 //!   60-second encoder outage. DASH `--live-from-start` reached the start but ended with an error
 //!   at the first missing fragment, at an outage and at every end, and left its fragments unmerged.
-//! - Format: one HLS format that carries video and audio together, as YouTube's live formats do,
-//!   so a part is one MPEG-TS file. Two formats would have yt-dlp merge them into a container
-//!   that a kill leaves unreadable.
-//! - Start: the playlist's [first segment](FIRST_INDEX), whether DVR is on or off. The live
-//!   playlist holds only about the last 30 seconds either way, so a late recording misses the
-//!   start, which the post-live replay or the VOD supplies.
+//! - Format: the video-only and audio-only HLS formats, unless the probe says that DVR is off.
+//!   With DVR on, their playlists list the last hour, and those of the formats that carry both
+//!   list 30 seconds. yt-dlp has one ffmpeg write the two into one MPEG-TS file, which a kill
+//!   leaves readable. Only an H.264 video-only format counts, since ffmpeg writes VP9 into MPEG-TS
+//!   as data that nothing plays.
+//! - Sync: the two playlists can open a segment or more apart, and ffmpeg starts each input at 0.
+//!   `-isync 0` moves the second by the difference between their first timestamps. Unlike
+//!   `-copyts`, it lets ffmpeg close a jump in the timestamps, as after an encoder outage.
+//! - Pace: `-http_persistent 0` opens a connection per segment, which keeps a part that catches up
+//!   on an hour below about 60 requests a second. Above about 110, YouTube answered 401, and ffmpeg
+//!   skipped hundreds of segments and went on.
+//! - Start: the playlist's [first segment](FIRST_INDEX), whether DVR is on or off. A recording
+//!   that starts later than the playlist reaches misses the start, which the post-live replay or
+//!   the VOD supplies.
 //! - Clock: the HLS media sequence is 0 at the stream's first segment, and each segment lasts the
 //!   playlist's target duration, so a segment starts at `sequence × target` broadcast seconds.
 //!   That runs up to 2.5 seconds off the replay's time, since the first segment and those around
@@ -33,28 +41,47 @@ pub(super) const OVERLAP: f64 = 10.0;
 /// serves, so a backfill reaches further back and overlaps rather than leaves a hole.
 pub(super) const SHORTEST_SEGMENT: f64 = 1.0;
 
+/// The best H.264 video-only format.
+const VIDEO: &str = "bv[vcodec^=avc1]";
+
 /// The yt-dlp arguments that choose the transport and the first segment of one part.
 pub(super) fn transport(index: i64) -> Vec<String> {
+    let input = format!("-http_persistent 0 -live_start_index {index}");
     vec![
         "--hls-use-mpegts".into(),
         "--match-filters".into(),
         "live_status=is_live".into(),
         "--no-wait-for-video".into(),
         "--downloader-args".into(),
-        format!("ffmpeg_i:-live_start_index {index}"),
+        format!("ffmpeg_i:{input}"),
+        // For the second input, yt-dlp takes these instead of the ones above.
+        "--downloader-args".into(),
+        format!("ffmpeg_i2:{input} -isync 0"),
     ]
 }
 
-/// The yt-dlp format of a part, one format with both streams. A height limit applies to the
-/// shorter side, as for a saved video, and the smallest format serves when none fits.
-pub(super) fn format(quality: Quality) -> String {
-    match quality {
-        Quality::Best => "b".into(),
+/// The yt-dlp format of a part, given what the probe said about DVR. A height limit applies to
+/// the shorter side, as for a saved video, and the smallest format serves when none fits.
+pub(super) fn format(quality: Quality, dvr: Option<bool>) -> String {
+    let (pair, muxed) = match quality {
+        Quality::Best => (format!("{VIDEO}+ba"), "b".to_owned()),
         Quality::Height(limit) => {
-            format!("b[aspect_ratio>=1][height<={limit}]/b[aspect_ratio<1][width<={limit}]/w")
+            let (wide, tall) = (
+                format!("[aspect_ratio>=1][height<={limit}]"),
+                format!("[aspect_ratio<1][width<={limit}]"),
+            );
+            (
+                format!("{VIDEO}{wide}+ba/{VIDEO}{tall}+ba"),
+                format!("b{wide}/b{tall}/w"),
+            )
         }
         // The audio is kept alone when the part is finalized.
-        Quality::Audio => "ba/w".into(),
+        Quality::Audio => return "ba/w".into(),
+    };
+    if dvr == Some(false) {
+        muxed
+    } else {
+        format!("{pair}/{muxed}")
     }
 }
 
@@ -187,8 +214,32 @@ mod tests {
         let args = transport(-12).join(" ");
         assert!(args.contains("--hls-use-mpegts"));
         assert!(args.contains("live_status=is_live"));
-        assert!(args.contains("ffmpeg_i:-live_start_index -12"));
+        let input = "-http_persistent 0 -live_start_index -12";
+        assert!(args.contains(&format!("ffmpeg_i:{input} ")));
+        assert!(args.ends_with(&format!("ffmpeg_i2:{input} -isync 0")));
         assert!(!args.contains("live-from-start"));
+    }
+
+    #[test]
+    fn a_part_takes_the_separate_formats_unless_dvr_is_off() {
+        let limited = Quality::Height(720);
+        for dvr in [Some(true), None] {
+            assert_eq!(format(Quality::Best, dvr), "bv[vcodec^=avc1]+ba/b");
+            assert_eq!(
+                format(limited, dvr),
+                "bv[vcodec^=avc1][aspect_ratio>=1][height<=720]+ba\
+                 /bv[vcodec^=avc1][aspect_ratio<1][width<=720]+ba\
+                 /b[aspect_ratio>=1][height<=720]/b[aspect_ratio<1][width<=720]/w"
+            );
+        }
+        assert_eq!(format(Quality::Best, Some(false)), "b");
+        assert_eq!(
+            format(limited, Some(false)),
+            "b[aspect_ratio>=1][height<=720]/b[aspect_ratio<1][width<=720]/w"
+        );
+        for dvr in [Some(true), None, Some(false)] {
+            assert_eq!(format(Quality::Audio, dvr), "ba/w");
+        }
     }
 
     #[test]

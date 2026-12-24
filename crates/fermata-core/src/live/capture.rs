@@ -19,7 +19,15 @@ use crate::youtube::download::Quality;
 /// Starts receiving one part.
 pub trait Capture: Send + Sync {
     /// Starts receiving `video` from playlist index `index` into `folder` as `<stem>.<ext>`.
-    fn start(&self, video: &str, index: i64, folder: &Path, stem: &str) -> io::Result<Running>;
+    /// `dvr` is what the last probe that knew said.
+    fn start(
+        &self,
+        video: &str,
+        dvr: Option<bool>,
+        index: i64,
+        folder: &Path,
+        stem: &str,
+    ) -> io::Result<Running>;
 }
 
 /// A running capture. Dropping it stops the program and everything it started.
@@ -142,7 +150,14 @@ impl YtDlp {
 }
 
 impl Capture for YtDlp {
-    fn start(&self, video: &str, index: i64, folder: &Path, stem: &str) -> io::Result<Running> {
+    fn start(
+        &self,
+        video: &str,
+        dvr: Option<bool>,
+        index: i64,
+        folder: &Path,
+        stem: &str,
+    ) -> io::Result<Running> {
         let temp = self.temp.join(stem);
         fs::create_dir_all(&temp)?;
         let mut command = command(&self.yt_dlp);
@@ -183,7 +198,7 @@ impl Capture for YtDlp {
                 "--fixup",
                 "never",
             ])
-            .args(["--format", &assume::format(self.quality)])
+            .args(["--format", &assume::format(self.quality, dvr)])
             .args(assume::transport(index))
             // No `temp:` path: yt-dlp would write there and move the file only on a clean exit.
             .arg("--paths")
@@ -211,7 +226,14 @@ pub(crate) struct Ffmpeg {
 
 #[cfg(test)]
 impl Capture for Ffmpeg {
-    fn start(&self, _: &str, index: i64, folder: &Path, stem: &str) -> io::Result<Running> {
+    fn start(
+        &self,
+        _: &str,
+        _: Option<bool>,
+        index: i64,
+        folder: &Path,
+        stem: &str,
+    ) -> io::Result<Running> {
         let mut command = command(&self.ffmpeg);
         command
             .args(["-hide_banner", "-nostdin", "-y"])
