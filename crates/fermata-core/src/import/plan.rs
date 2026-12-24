@@ -14,8 +14,9 @@ use super::metadata::{Sources, base_name, read_sources};
 mod walk;
 use super::known::{Hashed, Known, KnownFiles, holder, known_files, misses_media, takes_media};
 use super::sidecar::Sidecar;
-use super::{ImportError, Importer, lock, same};
+use super::{ImportError, Importer, same};
 use crate::archive::{Archive, ChannelId, ItemId, Published, SourceId, VersionId};
+use crate::lock;
 
 /// What an import would do with each picked file, grouped by the channel that receives it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

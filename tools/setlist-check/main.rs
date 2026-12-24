@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use fermata_core::archive::{Archive, Channel, Item, SourceId};
 use fermata_core::index::Workspace;
+use fermata_core::lock;
 use fermata_core::queue::Context;
 use fermata_core::queue::setlists::{Outcome, read_and_save};
 use fermata_core::youtube::setlists::{Failed, Fetch, Http, Refused, Request, Stats};
@@ -168,8 +169,4 @@ fn kind(outcome: &Outcome) -> &'static str {
         Outcome::Failed(Failed::Storage(_)) => "storage",
         _ => "other",
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

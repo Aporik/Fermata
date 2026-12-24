@@ -16,7 +16,7 @@ pub mod setlists;
 mod tests;
 
 use std::collections::HashSet;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::archive::ItemId;
 use crate::fnv1a;
 use crate::index::{self, Workspace};
+use crate::lock;
 use crate::promotion;
 use crate::rules::{BatchId, RuleId};
 use crate::youtube::Backoff;
@@ -1059,8 +1060,4 @@ fn jitter_delay(seed: &str, delay: SignedDuration) -> SignedDuration {
     // A whole percentage from 80 to 120.
     let percent = 80 + i32::try_from(hash % 41).expect("below 41");
     delay * percent / 100
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

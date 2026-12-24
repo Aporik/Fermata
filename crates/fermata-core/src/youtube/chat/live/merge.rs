@@ -9,9 +9,10 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use super::{Claim, inner_actions, lock};
+use super::{Claim, inner_actions};
 use crate::archive::{self, Archive, ChatMode, ChatView, ItemId};
 use crate::index::Workspace;
+use crate::lock;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReduceError {

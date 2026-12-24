@@ -28,7 +28,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,7 @@ use serde_json::Value;
 pub use http::Http;
 
 use crate::import::Cancel;
+use crate::lock;
 use crate::youtube::Backoff;
 use crate::youtube::account::Session;
 
@@ -597,10 +598,6 @@ fn classify(request: &Request, error: &TransportError, signed_in: bool) -> Error
         Request::Live { .. } => "live chat",
     };
     Error::failed(failure, format!("{what}: {error}"))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 fn changed(reason: String) -> Error {

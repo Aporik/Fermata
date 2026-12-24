@@ -13,7 +13,7 @@ mod schedule;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -21,6 +21,7 @@ use jiff::Timestamp;
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::index::posts::PostsSchedule;
+use crate::lock;
 use crate::promotion::{self, Probe};
 use crate::queue::Job;
 use crate::rules;
@@ -852,10 +853,6 @@ fn run_posts_page_signed(
         )
         .map_err(|error| collect_error(request, error))?;
     Ok(SignedPosts::Saved(outcome))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]

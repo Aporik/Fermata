@@ -22,8 +22,9 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
 
+pub use fermata_core::lock;
 pub use library::Library;
-pub(crate) use library::{ARCHIVE_VARIABLE, check_root, lock, open_archive};
+pub(crate) use library::{ARCHIVE_VARIABLE, check_root, open_archive};
 
 /// The Archive this run works on. Managed only once one opens, always as `Ok`.
 pub type Opened = Result<Arc<Library>, String>;

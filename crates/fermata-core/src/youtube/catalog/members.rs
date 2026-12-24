@@ -5,7 +5,7 @@
 //! listing that throttling stops keeps its next page for the next scan that lists the channel.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use super::{
 };
 use crate::archive::{Archive, ChannelId, SourceId};
 use crate::index::Workspace;
+use crate::lock;
 use crate::youtube::Backoff;
 use crate::youtube::account::{Answer, Innertube};
 
@@ -253,10 +254,6 @@ pub(super) fn members_playlist(channel: &str) -> Result<String, &'static str> {
         .strip_prefix("UC")
         .ok_or("not a YouTube channel ID")?;
     Ok(format!("VLUUMO{id}"))
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]

@@ -12,10 +12,11 @@ use std::sync::Mutex;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::{Account, Context, Failure, Purpose, Result, State, lock, next_retry};
+use super::{Account, Context, Failure, Purpose, Result, State, next_retry};
 use crate::archive::order::{self, Dates};
 use crate::archive::{Archive, Item, ItemId, Tab};
 use crate::index::Workspace;
+use crate::lock;
 use crate::promotion;
 use crate::youtube::Backoff;
 use crate::youtube::setlists::{Failed, Fetch, Stats, collect, suggests_singing};

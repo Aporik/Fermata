@@ -1,6 +1,6 @@
 //! Sends a check's requests, signed out by default, through the InnerTube pacer.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -8,6 +8,7 @@ use serde_json::json;
 use ureq::{Agent, RequestBuilder};
 
 use super::{Fetch, Refused, Request};
+use crate::lock;
 use crate::queue::Context;
 use crate::youtube::account::{Account, Jar, Session, headers as signed};
 use crate::youtube::http::{CLIENT, CLIENT_VERSION, agent};
@@ -234,8 +235,4 @@ impl Fetch for Paced {
             .take()
             .is_some_and(|id| self.account.expired(id))
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

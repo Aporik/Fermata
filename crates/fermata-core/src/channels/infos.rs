@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 
 use super::Listed;
 use crate::archive::{Archive, AttachmentKind, ChannelId, Tab};
 use crate::index::{self, Info, Workspace};
+use crate::lock;
 
 /// Reads the newest `info.json` of each item that can be a broadcast, whose category suggests a tag
 /// and whose tab the file helps to tell, once a file, and keeps what it tells in the Workspace. The
@@ -72,10 +73,6 @@ fn parse(info: &[u8]) -> Info {
         tab: Tab::said(info),
         members: json.availability.as_deref() == Some("subscriber_only"),
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
 
 #[cfg(test)]

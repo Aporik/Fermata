@@ -3,9 +3,9 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use super::lock;
 use crate::archive::{Archive, Clock, ItemId, Live, Placement, Span};
 use crate::import::Cancel;
+use crate::lock;
 use crate::promotion::{self, Comparator, Verdict};
 
 /// Compares `candidate` with the representative of item `id` on the item's clock. `None` when

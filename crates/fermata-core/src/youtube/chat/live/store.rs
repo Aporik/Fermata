@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
 
-use super::lock;
 use crate::archive::{
     self, Archive, Attachment, AttachmentKind, ChatMode, ChatSource, ChatView, Gap, ItemId, Pin,
 };
 use crate::import::sidecar::Names;
 use crate::index::Workspace;
+use crate::lock;
 
 /// The Archive that a collection writes to, such as the app's open library.
 pub trait Store: Send + Sync {

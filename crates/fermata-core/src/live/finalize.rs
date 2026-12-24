@@ -11,10 +11,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use super::lock;
 use super::part::{self, Part};
 use crate::MediaKind;
 use crate::archive::{ItemId, Live, Origin, Pin, Span, VersionId};
+use crate::lock;
 use crate::process::{Process, bundled, command};
 use crate::youtube::chat::live::Store;
 

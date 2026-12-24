@@ -4,7 +4,7 @@
 //! the `Retries` row in the Workspace.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::archive::post::{
 };
 use crate::archive::{self, Archive, ChannelId, SourceId};
 use crate::index::Workspace;
+use crate::lock;
 use crate::queue::State;
 use crate::youtube::Backoff;
 use crate::youtube::catalog::Request;
@@ -670,8 +671,4 @@ fn plan_save(
         changed,
         to_fetch,
     })
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }

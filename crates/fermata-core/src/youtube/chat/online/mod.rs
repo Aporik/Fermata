@@ -13,7 +13,7 @@ mod replay;
 mod tests;
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub use held::Lines;
@@ -23,6 +23,7 @@ pub use replay::ReplayChat;
 use super::playback::ChatMessage;
 use super::{Error, Failure, Pace, Request, Transport, changed, classify, page};
 use crate::import::Cancel;
+use crate::lock;
 
 /// Sends the requests of one video's chat.
 struct Sender {
@@ -117,8 +118,4 @@ impl OnlineChat {
             Self::Replay(chat) => &chat.held,
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().expect("mutex poisoned")
 }
