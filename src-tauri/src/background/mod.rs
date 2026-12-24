@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use fermata_core::channels;
 use fermata_core::diagnostics::{App, Event, Promotion, Run, StepOutcome};
-use fermata_core::monitor::{Mode, Monitor};
+use fermata_core::monitor::{Mode, Monitor, Stepped};
 use fermata_core::promotion;
 use fermata_core::queue::{self, Context, Outcome, Purpose};
 use fermata_core::youtube::account::Account as SaveAccount;
@@ -68,6 +68,16 @@ pub struct Background {
     /// The job runner and the chat runners.
     jobs: Mutex<Vec<JoinHandle<()>>>,
     recorder: std::sync::OnceLock<std::sync::Weak<Recorder>>,
+}
+
+/// Whether `stepped` may have changed what the recorder reads: which recordings are queued, and
+/// each stream's broadcast state. A poll that failed may have recorded some of its page first.
+fn wakes_recorder(stepped: &Stepped) -> bool {
+    !stepped.queued.is_empty()
+        || stepped.ran.as_ref().is_some_and(|ran| {
+            stepped.error.is_some()
+                || (ran.page.as_ref()).is_some_and(|page| !page.sightings.is_empty())
+        })
 }
 
 fn combine_wake(first: Option<Timestamp>, post: posts::Work) -> Option<Option<Timestamp>> {
@@ -325,7 +335,7 @@ impl Background {
                 signed_in,
                 |id| runtime.claim(&library, id),
             );
-            let polled = stepped.ran.is_some();
+            let wakes_recorder = wakes_recorder(&stepped);
             if let Some(ran) = &stepped.ran {
                 diagnostics::polled(ran, stepped.error.as_ref(), mode, now);
             }
@@ -370,8 +380,7 @@ impl Background {
             if let Some(error) = stepped.error {
                 eprintln!("monitor: {error}");
             }
-            // A poll can list a stream as live or upcoming, and a rule can queue its recording.
-            if polled || !stepped.queued.is_empty() {
+            if wakes_recorder {
                 recorder.wake();
             }
             if !stepped.queued.is_empty() {
@@ -672,4 +681,75 @@ pub async fn set_automation(
     tauri::async_runtime::spawn_blocking(move || background.set_automation(on).map(|()| on))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use fermata_core::archive::SourceId;
+    use fermata_core::discovery::{Class, Recorded};
+    use fermata_core::monitor::{Poll, Ran, Stepped, Task};
+    use fermata_core::youtube::catalog::{Broadcast, Error, Page, Request, Sighted};
+    use jiff::Timestamp;
+
+    use super::wakes_recorder;
+
+    fn polled(page: Option<Page>) -> Stepped {
+        let ran = Ran {
+            channel: "00000000-0000-4000-8000-000000000001".parse().unwrap(),
+            task: Task::Poll {
+                source: SourceId::youtube("UC0000000000000000000001"),
+                poll: Poll::Live,
+            },
+            due: Timestamp::UNIX_EPOCH,
+            took: Duration::ZERO,
+            requests: 1,
+            backoff_until: None,
+            page,
+            found: Vec::new(),
+        };
+        Stepped {
+            wake: None,
+            ran: Some(ran),
+            error: None,
+            queued: Vec::new(),
+            probed: None,
+        }
+    }
+
+    #[test]
+    fn only_a_poll_that_changed_a_sighting_or_failed_wakes_the_recorder() {
+        let mut page = Page {
+            observed: 30,
+            updated: 1,
+            ..Page::default()
+        };
+        assert!(!wakes_recorder(&polled(Some(page.clone()))));
+        assert!(!wakes_recorder(&polled(None)));
+        page.sightings.push(Sighted {
+            item: "00000000-0000-4000-8000-000000000002".parse().unwrap(),
+            title: "Synthetic".into(),
+            published: None,
+            recorded: Recorded {
+                before: Some((Class::New, Some(Broadcast::Live))),
+                class: Class::New,
+                broadcast: None,
+            },
+        });
+        assert!(wakes_recorder(&polled(Some(page))));
+
+        // The page may have recorded some sightings before it failed.
+        let mut failed = polled(None);
+        failed.error = Some(Error::Response {
+            request: Request::Watch {
+                video: "video".into(),
+            },
+            reason: "damaged".into(),
+        });
+        assert!(wakes_recorder(&failed));
+        // Without a poll nothing was recorded.
+        failed.ran = None;
+        assert!(!wakes_recorder(&failed));
+    }
 }

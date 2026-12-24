@@ -195,7 +195,7 @@ struct Seen {
     /// When its recording ended.
     recorded: Option<Timestamp>,
     /// The end that its start, else its publication date, and its length imply, for a broadcast
-    /// found after its end.
+    /// found after its end without a recording.
     listed: Option<Timestamp>,
 }
 
@@ -224,7 +224,7 @@ fn observe_all(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> 
         .filter(|order| order.tab == Tab::Live)
         .flat_map(|order| order.videos.iter().map(String::as_str))
         .collect();
-    let dates = workspace.dates()?;
+    let mut dates = None;
     for (id, entry) in &catalog.items {
         let item = &entry.record;
         let Some(video) = item.youtube_source() else {
@@ -241,14 +241,14 @@ fn observe_all(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> 
         }
         let on = singing
             && (explicit == Some(true) || !item.versions().is_empty() || workspace.is_new(*id)?);
-        let look = |workspace: &Workspace| look(workspace, item, &dates);
+        let look = |workspace: &Workspace| look(workspace, item, &mut dates);
         observe(workspace, *id, existing, on, look, now)?;
     }
     Ok(())
 }
 
-fn look(workspace: &Workspace, item: &Item, dates: &Dates) -> Result<Seen> {
-    let discovery = workspace.discovery(item.id())?;
+/// Reads only what the result still depends on, and `dates` once for all items.
+fn look(workspace: &Workspace, item: &Item, dates: &mut Option<Dates>) -> Result<Seen> {
     let progress = workspace.promotion(item.id())?;
     let recorded = progress.as_ref().map(|progress| progress.ended);
     let recording = (workspace.job(item.id(), Purpose::Record)?)
@@ -257,11 +257,20 @@ fn look(workspace: &Workspace, item: &Item, dates: &Dates) -> Result<Seen> {
     // even when no listing showed that.
     let airing = recording
         || !promotion::ready(item, progress.as_ref())
-        || (recorded.is_none() && discovery.is_some_and(|d| d.broadcast.is_some()));
-    let listed = (dates.of(item))
-        .and_then(|date| order::earliest(&date))
-        .zip(item.duration)
-        .map(|(start, seconds)| start + SignedDuration::from_secs(i64::from(seconds)));
+        || (recorded.is_none()
+            && (workspace.discovery(item.id())?).is_some_and(|d| d.broadcast.is_some()));
+    let listed = match item.duration {
+        Some(seconds) if !airing && recorded.is_none() => {
+            let dates = match dates {
+                Some(dates) => dates,
+                None => dates.insert(workspace.dates()?),
+            };
+            (dates.of(item))
+                .and_then(|date| order::earliest(&date))
+                .map(|start| start + SignedDuration::from_secs(i64::from(seconds)))
+        }
+        _ => None,
+    };
     Ok(Seen {
         airing,
         recorded,

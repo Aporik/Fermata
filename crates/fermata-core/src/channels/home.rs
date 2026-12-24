@@ -10,7 +10,7 @@ use super::{ChannelError, ChannelItemView, Listed, item_view};
 use crate::archive::{Archive, ChannelId, Item, ItemEntry, ItemId, Tab};
 use crate::discovery::{Class, Discovery};
 use crate::index::{self, ItemFacts, Workspace};
-use crate::queue::{Purpose, State};
+use crate::live;
 use crate::youtube::catalog::Broadcast;
 
 /// The most items of each list but [`Home::airing`] that Home itself has room for: three rows of
@@ -176,18 +176,14 @@ impl<'a> Lists<'a> {
     }
 
     fn airing(&self, workspace: &Workspace) -> index::Result<Vec<&'a ItemEntry>> {
-        let recording: HashSet<_> = (workspace.jobs_in(&[State::Waiting, State::Running])?)
-            .into_iter()
-            .filter(|job| job.purpose == Purpose::Record)
-            .map(|job| job.item)
-            .collect();
+        let recording = live::jobs::open(workspace)?;
         let scheduled = |discovery: &&Discovery| match discovery.broadcast {
             Some(Broadcast::Live | Broadcast::Upcoming { scheduled: Some(_) }) => true,
             Some(Broadcast::Upcoming { scheduled: None }) | None => false,
         };
         let items: HashSet<_> = (self.discoveries.iter().filter(scheduled))
             .map(|discovery| discovery.item)
-            .chain(recording)
+            .chain(recording.iter().map(|job| job.item))
             .collect();
         let mut found: Vec<_> = items.iter().filter_map(|&item| self.entry(item)).collect();
         found.sort_by_key(|entry| {
@@ -263,7 +259,7 @@ mod tests {
     use crate::MediaKind;
     use crate::archive::{Channel, Download, Live, Origin, Published, SourceId, Span};
     use crate::discovery::{Listing, Sighting};
-    use crate::queue::{self, enqueue};
+    use crate::queue::{self, Purpose, enqueue};
     use crate::youtube::download::Quality;
 
     fn at(text: &str) -> Timestamp {

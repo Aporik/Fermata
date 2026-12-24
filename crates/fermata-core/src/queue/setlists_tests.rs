@@ -484,6 +484,17 @@ fn sync_checks_new_tagged_broadcasts_only() {
 }
 
 #[test]
+fn a_broadcast_found_after_its_end_goes_by_its_scheduled_start() {
+    let mut library = Library::new();
+    // Published at -120 minutes, and an hour long.
+    let live = library.add("【歌枠】Live", "live0000001", true);
+    library.sight(live, true, Some(Broadcast::Live));
+    library.sight(live, true, None);
+    library.workspace.note_schedule(live, after(-90)).unwrap();
+    assert_eq!(library.sync(after(2))[&live].ended, Some(after(-30)));
+}
+
+#[test]
 fn a_sync_that_fails_records_no_check() {
     let mut library = Library::new();
     let items = ["live0000001", "live0000002", "live0000003"]

@@ -10,8 +10,8 @@
 
 mod schedule;
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use jiff::Timestamp;
 
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
+use crate::index::posts::PostsSchedule;
 use crate::promotion::{self, Probe};
 use crate::queue::Job;
 use crate::rules;
@@ -471,7 +472,8 @@ impl Monitor {
         signed_in: bool,
         now: Timestamp,
     ) -> Result<(), Error> {
-        let mut watched = Vec::new();
+        let _read = workspace.read()?;
+        let mut watched = HashSet::new();
         for id in workspace.subscribed_channels()? {
             let Some(entry) = archive.catalog().channels.get(&id) else {
                 continue;
@@ -484,8 +486,12 @@ impl Monitor {
                 self.schedule
                     .watch(id, source, live_tab, last_full, last_recent, now);
                 let collects_posts = rules::collects_posts(&channel_rules, source);
-                let has_members_feed = workspace.source_has_members_feed(source)?;
-                let posts_state = workspace.posts_schedule(source)?;
+                let (has_members_feed, posts_state) = if collects_posts {
+                    let members = workspace.source_has_members_feed(source)?;
+                    (members, workspace.posts_schedule(source)?)
+                } else {
+                    (false, PostsSchedule::default())
+                };
                 self.schedule.watch_posts(
                     source,
                     collects_posts,
@@ -493,11 +499,11 @@ impl Monitor {
                     posts_state,
                     now,
                 );
-                watched.push(source);
+                watched.insert(source);
             }
         }
         self.schedule.retain(&watched);
-        self.gaps.retain(|(source, _), _| watched.contains(&source));
+        self.gaps.retain(|(source, _), _| watched.contains(source));
         if !signed_in {
             self.schedule.clear_signed_posts_sweeps();
         }

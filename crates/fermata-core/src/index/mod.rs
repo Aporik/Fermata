@@ -515,6 +515,12 @@ impl Workspace {
         result
     }
 
+    /// Holds one read transaction until the result drops, so reads that follow one another take
+    /// the file lock once. Drop it before a write that begins its own transaction.
+    pub(crate) fn read(&self) -> Result<Transaction<'_>> {
+        Ok(self.db.unchecked_transaction()?)
+    }
+
     fn write(&mut self) -> Result<Transaction<'_>> {
         Ok(self
             .db

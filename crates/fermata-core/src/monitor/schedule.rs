@@ -5,7 +5,7 @@
 //! have their own pacer, and the InnerTube pacer spaces every other task by the mode's spacing,
 //! including reads of ended streams' watch pages for promotion.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -423,12 +423,11 @@ impl Schedule {
     }
 
     /// Stops watching every source not in `sources`.
-    pub fn retain(&mut self, sources: &[&SourceId]) {
-        self.watches.retain(|source, _| sources.contains(&source));
-        self.sweeps.retain(|(source, _)| sources.contains(&source));
-        self.listings.retain(|source| sources.contains(&source));
-        self.signed_sweeps
-            .retain(|source| sources.contains(&source));
+    pub fn retain(&mut self, sources: &HashSet<&SourceId>) {
+        self.watches.retain(|source, _| sources.contains(source));
+        self.sweeps.retain(|(source, _)| sources.contains(source));
+        self.listings.retain(|source| sources.contains(source));
+        self.signed_sweeps.retain(|source| sources.contains(source));
     }
 
     /// Reads exactly these watch pages, each from its time.

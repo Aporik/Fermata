@@ -68,19 +68,18 @@ impl Workspace {
     pub fn posts_schedule(&self, source: &SourceId) -> Result<PostsSchedule> {
         let row = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT full_at, poll_at, members_full_at, members_poll_at
                  FROM post_sources WHERE provider = ?1 AND source_id = ?2",
-                [provider_key(source.provider), &source.id],
-                |row| {
-                    Ok([
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ])
-                },
-            )
+            )?
+            .query_row([provider_key(source.provider), &source.id], |row| {
+                Ok([
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ])
+            })
             .optional()?;
         let Some([full_at, poll_at, members_full_at, members_poll_at]) = row else {
             return Ok(PostsSchedule::default());
@@ -152,11 +151,12 @@ impl Workspace {
     pub fn source_has_members_feed(&self, source: &SourceId) -> Result<bool> {
         let recorded: Option<Option<i64>> = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT members_feed FROM post_sources WHERE provider = ?1 AND source_id = ?2",
-                [provider_key(source.provider), &source.id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row([provider_key(source.provider), &source.id], |row| {
+                row.get(0)
+            })
             .optional()?;
         if let Some(Some(flag)) = recorded {
             return Ok(flag != 0);
