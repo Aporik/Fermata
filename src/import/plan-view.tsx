@@ -62,7 +62,9 @@ export function PlanView(props: {
   let search: HTMLInputElement | undefined,
     list: HTMLDivElement | undefined,
     moveButton: HTMLElement | undefined;
-  const rows = createMemo(() => rowsOf(props.plan, props.actions.channels, props.result?.statuses));
+  const rows = createMemo<Row[]>((previous) =>
+    rowsOf(props.plan, props.actions.channels, props.result?.statuses, previous),
+  );
   const counts = createMemo(() => tally(rows()));
   const total = () => counts().ready + counts().attach;
   const size = createMemo(() =>

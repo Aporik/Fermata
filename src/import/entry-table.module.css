@@ -184,6 +184,9 @@
   color: var(--fg-2);
 }
 .row {
+  /* With the padding, the 64 px of a row that has not been drawn yet. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
   min-height: 64px;
   position: relative;
   padding-block: 9px;

@@ -78,7 +78,7 @@ export function published(value: Published | null) {
   return `${localDay(d)} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-function publicationTime(value: Published | null) {
+export function publicationTime(value: Published | null) {
   if (!value) return Number.NEGATIVE_INFINITY;
   if (value.precision === "exact") return Date.parse(value.at);
   if (value.precision === "day") return Date.parse(value.on);
@@ -86,14 +86,22 @@ function publicationTime(value: Published | null) {
   return Date.parse(value.observed) - (value.ago + 0.5) * seconds[value.unit] * 1000;
 }
 
-export function byPublication(a: PlanEntry, b: PlanEntry) {
-  const left = publicationTime(a.published);
-  const right = publicationTime(b.published);
+/** An entry with its `publicationTime`, so that a sort parses each date once. */
+interface Dated {
+  entry: PlanEntry;
+  time: number;
+}
+
+// `localeCompare` with options builds a collator on each call.
+const titles = new Intl.Collator("ko", { numeric: true });
+
+export function byPublication({ entry: a, time: left }: Dated, { entry: b, time: right }: Dated) {
+  // Two missing dates are both -Infinity, whose difference is NaN.
   if (left !== right) return left < right ? 1 : -1;
   // Known times precede date-only entries at midnight.
   const dayFirst =
     Number(a.published?.precision === "day") - Number(b.published?.precision === "day");
-  return dayFirst || a.title.localeCompare(b.title, "ko", { numeric: true }) || a.id - b.id;
+  return dayFirst || titles.compare(a.title, b.title) || a.id - b.id;
 }
 
 export function mediaIcon(path: string): IconName {
