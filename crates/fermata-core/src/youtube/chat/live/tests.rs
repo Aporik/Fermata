@@ -736,20 +736,25 @@ impl Fixture {
             serde_json::to_writer(&mut replay, &line).unwrap();
             replay.push(b'\n');
         }
+        self.add_chat("live_chat.json", ChatMode::Replay, &replay);
+    }
+
+    /// Saves a full chat with these bytes.
+    fn add_chat(&self, file: &str, mode: ChatMode, bytes: &[u8]) {
         let mut archive = lock(&self.shared.archive);
         let staged = archive
             .stage_attachment(Attachment {
-                file: "live_chat.json".to_owned(),
+                file: file.to_owned(),
                 kind: AttachmentKind::LiveChat,
                 chat: Some(ChatSource {
-                    mode: ChatMode::Replay,
+                    mode,
                     view: ChatView::Full,
                     at: start(),
                     gaps: Vec::new(),
                 }),
             })
             .unwrap();
-        fs::write(staged.path(), replay).unwrap();
+        fs::write(staged.path(), bytes).unwrap();
         let _ = archive
             .update_item(
                 self.item,
@@ -762,8 +767,36 @@ impl Fixture {
     }
 
     fn reduce(&self) {
-        reduce(&self.shared.archive, &self.shared.workspace, self.item).unwrap();
+        self.try_reduce().unwrap();
     }
+
+    fn try_reduce(&self) -> Result<(), ReduceError> {
+        reduce(&self.shared.archive, &self.shared.workspace, self.item)
+    }
+}
+
+/// What reducing leaves of the realtime chat `realtime` when a replay holds the messages
+/// `replay`, or `None` when it removes the chat.
+fn reduced(realtime: impl AsRef<[u8]>, replay: &[&str]) -> Option<Vec<u8>> {
+    let fixture = Fixture::new();
+    fixture.add_chat(
+        "live_chat.realtime.json",
+        ChatMode::Realtime,
+        realtime.as_ref(),
+    );
+    fixture.add_replay(replay);
+    fixture.reduce();
+    let listed = (fixture.attachments().iter()).any(|chat| chat.file == "live_chat.realtime.json");
+    let path = fixture.folder().join("live_chat.realtime.json");
+    assert_eq!(path.exists(), listed);
+    let staging = fixture._dir.path().join("archive").join("staging");
+    assert_eq!(fs::read_dir(staging).map_or(0, Iterator::count), 0);
+    listed.then(|| fs::read(path).unwrap())
+}
+
+/// A line of chat that wraps `actions`.
+fn wrapped(actions: &[Value]) -> String {
+    json!({ "replayChatItemAction": { "actions": actions } }).to_string()
 }
 
 /// Three runs on one item, as when the app restarts during a stream.
@@ -893,20 +926,126 @@ fn a_replay_with_every_message_removes_the_realtime_chat() {
 
 #[test]
 fn a_line_that_cannot_be_read_is_never_discarded() {
-    let replay: HashSet<String> = ["a".to_owned()].into();
-    let realtime = format!(
-        "{}\n{{\"cut\n",
-        json!({ "replayChatItemAction": { "actions": [message("a", 1.0)] } })
-    );
+    let read = wrapped(&[message("a", 1.0)]);
     assert_eq!(
-        merge::remainder(realtime.as_bytes(), &replay),
+        reduced(format!("{read}\n{{\"cut\n"), &["a"]),
         Some(b"{\"cut\n".to_vec())
     );
-    let whole = format!(
-        "{}\n",
-        json!({ "replayChatItemAction": { "actions": [message("a", 1.0)] } })
-    );
-    assert_eq!(merge::remainder(whole.as_bytes(), &replay), None);
+    assert_eq!(reduced(format!("{read}\n"), &["a"]), None);
+    // Neither has valid UTF-8 or a whole surrogate pair.
+    let unread = [
+        &b"{\"text\":\"\xff\"}\n"[..],
+        &b"{\"text\":\"\\ud800\"}\n"[..],
+        &b"\r\n"[..],
+    ];
+    for line in unread {
+        let realtime = [read.as_bytes(), b"\n", line].concat();
+        assert_eq!(reduced(realtime, &["a"]).as_deref(), Some(line));
+    }
+}
+
+#[test]
+fn a_reduced_chat_keeps_its_lines_as_they_were_written() {
+    let held = wrapped(&[message("a", 1.0)]);
+    let lacking = wrapped(&[message("b", 2.0)]);
+    let deleted = wrapped(&[deletion("b")]);
+    let mixed = wrapped(&[deletion("x"), message("a", 1.0), message("b", 2.0)]);
+    let reduced =
+        |realtime: String| reduced(realtime, &["a"]).map(|kept| String::from_utf8(kept).unwrap());
+    // A chat with nothing to drop stays as it is, and so does the order and spacing of lines.
+    for whole in [
+        format!("{lacking}\n"),
+        format!("{deleted}\n{mixed}\n{lacking}\r\n"),
+        format!("  {lacking} \n{lacking}\n"),
+    ] {
+        assert_eq!(reduced(whole.clone()), Some(whole));
+    }
+    for (realtime, kept) in [
+        // Dropped lines before, between, and after kept ones, one of which repeats.
+        (
+            format!("{held}\n{deleted}\n{held}\n{lacking}\n{lacking}\n{held}\n"),
+            format!("{deleted}\n{lacking}\n{lacking}\n"),
+        ),
+        // A last line without a break gains one, and empty lines go.
+        (lacking.clone(), format!("{lacking}\n")),
+        (format!("{held}\n{lacking}"), format!("{lacking}\n")),
+        (format!("{lacking}\n{held}"), format!("{lacking}\n")),
+        (format!("{lacking}\n\n"), format!("{lacking}\n")),
+        (
+            format!("\n{lacking}\n\n{deleted}"),
+            format!("{lacking}\n{deleted}\n"),
+        ),
+        // Only an action on a message that this chat adds and the replay lacks stays.
+        (
+            format!(
+                "{lacking}\n{}\n{}\n{}\n",
+                wrapped(&[deletion("a")]),
+                wrapped(&[deletion("elsewhere")]),
+                wrapped(&[]),
+            ),
+            format!("{lacking}\n"),
+        ),
+    ] {
+        assert_eq!(reduced(realtime), Some(kept));
+    }
+    for nothing in [
+        String::new(),
+        "\n\n".to_owned(),
+        format!("\n{held}\n\n{}", wrapped(&[deletion("elsewhere")])),
+        "{}\n[]\n1\n".to_owned(),
+    ] {
+        assert_eq!(reduced(nothing), None);
+    }
+}
+
+#[test]
+fn copying_what_a_replay_lacks_stops_once_the_chat_reads_differently() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, copy) = (dir.path().join("chat.json"), dir.path().join("copy.json"));
+    let first = wrapped(&[message("a", 1.0)]) + "\n";
+    let second = wrapped(&[message("message", 2.0)]) + "\n";
+    let whole = first.clone() + &second;
+    fs::write(&path, &whole).unwrap();
+    let scan = merge::Scan::read(&path).unwrap();
+    assert!(scan.copy_kept(&path, &copy).unwrap());
+    assert_eq!(fs::read_to_string(&copy).unwrap(), whole);
+    // Cut short, cut at a line, or of the same size with other lines.
+    for changed in [&whole[..whole.len() - 1], &first, &(second + &first)] {
+        fs::write(&path, changed).unwrap();
+        assert!(!scan.copy_kept(&path, &copy).unwrap());
+    }
+}
+
+#[test]
+fn a_chat_that_cannot_be_opened_stays_after_the_chats_before_it_are_reduced() {
+    let fixture = Fixture::new();
+    let held = wrapped(&[message("a", 1.0)]) + "\n";
+    for file in ["first.json", "second.json", "third.json"] {
+        fixture.add_chat(file, ChatMode::Realtime, held.as_bytes());
+    }
+    fixture.add_replay(&["a"]);
+    let files = || -> Vec<_> {
+        let chats = fixture.attachments().into_iter();
+        chats.map(|chat| chat.file).collect()
+    };
+    let missing = |file: &str| match fixture.try_reduce() {
+        Err(ReduceError::Io { path, source }) => {
+            assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+            assert_eq!(path, fixture.folder().join(file));
+        }
+        result => panic!("{result:?}"),
+    };
+    // A replay that cannot be read leaves every realtime chat.
+    let replay = fs::read(fixture.folder().join("live_chat.json")).unwrap();
+    fs::remove_file(fixture.folder().join("live_chat.json")).unwrap();
+    fs::remove_file(fixture.folder().join("second.json")).unwrap();
+    missing("live_chat.json");
+    assert_eq!(files().len(), 4);
+
+    fs::write(fixture.folder().join("live_chat.json"), replay).unwrap();
+    missing("second.json");
+    assert_eq!(files(), ["second.json", "third.json", "live_chat.json"]);
+    assert_eq!(fixture.read("third.json"), held.as_bytes());
 }
 
 #[test]
@@ -1190,21 +1329,12 @@ fn tracking_that_differs_between_responses_does_not_repeat_an_action() {
     assert_eq!(ids(&sink.bytes).len(), 2);
 
     // A tracked deletion stays with the message it deletes.
-    let replay: HashSet<String> = ["a".to_owned()].into();
-    let line = |action: Value| {
-        format!(
-            "{}\n",
-            json!({ "replayChatItemAction": { "actions": [action] } })
-        )
-    };
+    let line = |action: Value| wrapped(&[action]) + "\n";
     let lacking = [message("f", 2.0), tracked(&deletion("f"), "p")]
         .map(line)
         .concat();
     let realtime = line(message("a", 1.0)) + &lacking;
-    assert_eq!(
-        merge::remainder(realtime.as_bytes(), &replay),
-        Some(lacking.into_bytes())
-    );
+    assert_eq!(reduced(realtime, &["a"]), Some(lacking.into_bytes()));
 }
 
 #[test]
@@ -1216,14 +1346,7 @@ fn one_collection_or_reduction_at_a_time_uses_an_item() {
         ArchiveSink::open(Arc::clone(&store), fixture.item),
         Err(StartError::Busy)
     ));
-    assert!(matches!(
-        reduce(
-            &fixture.shared.archive,
-            &fixture.shared.workspace,
-            fixture.item
-        ),
-        Err(ReduceError::Busy)
-    ));
+    assert!(matches!(fixture.try_reduce(), Err(ReduceError::Busy)));
     drop(sink);
     fixture.reduce();
     assert!(ArchiveSink::open(store, fixture.item).is_ok());

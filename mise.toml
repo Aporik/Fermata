@@ -98,7 +98,7 @@ run = [
 ]
 
 [tasks."check:chat-scale"]
-description = "Open a generated 12-hour chat of 500,000 messages in a release build and check the index's memory and window times"
+description = "Open and reduce a generated 12-hour chat of 500,000 messages in a release build and check memory and window times"
 run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --run-ignored only --no-capture --test chat_scale"
 
 [tasks."check:promotion"]
