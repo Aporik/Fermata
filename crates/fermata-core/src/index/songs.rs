@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, Params, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -124,7 +124,7 @@ impl Derived {
         })
     }
 
-    fn put(&self, tx: &Transaction) -> Result<()> {
+    fn put(&self, tx: &Connection) -> Result<()> {
         tx.prepare_cached(
             "INSERT INTO setlist_lines (item, stamp, keys, folded, lines)
              VALUES (?1, ?2, ?3, ?4, ?5)
