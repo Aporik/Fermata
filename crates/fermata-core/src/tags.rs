@@ -156,6 +156,20 @@ impl<'a> Tags<'a> {
         Self::new(&catalog.user_work, &catalog.music.setlists, workspace)
     }
 
+    /// As [`Self::of_archive`], for `items` alone.
+    pub fn of_items(
+        archive: &'a Archive,
+        workspace: &Workspace,
+        items: &[ItemId],
+    ) -> index::Result<Self> {
+        let catalog = archive.catalog();
+        Ok(Self {
+            work: &catalog.user_work,
+            setlists: &catalog.music.setlists,
+            gaming: workspace.gaming_of(items)?,
+        })
+    }
+
     /// The item's built-in tags in their order, then the person's own in theirs.
     pub fn of(&self, item: &Item, kind: Tab) -> Vec<String> {
         let id = item.id();

@@ -164,7 +164,7 @@ export function createWork(options: {
       if (joined === undefined) return;
       const ids = joined ? joined.split(" ") : [];
       const same = changes === undefined || (changes === before?.changes && looks === before.looks);
-      // The read goes through the whole library, so work that ends asks for none.
+      // Work that ends leaves only known videos, so it asks for none.
       if (!same || !known || ids.some((id) => !known?.has(id))) void readVideos(ids);
     },
   );

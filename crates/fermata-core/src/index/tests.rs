@@ -1,5 +1,6 @@
 use super::*;
 use crate::archive::{Archive, Channel, Item, Saved, Tab};
+use crate::index::marks::Marks;
 
 impl Workspace {
     pub(crate) fn fail_fast_when_blocked(&self) {
@@ -504,11 +505,81 @@ fn schema_27_keeps_its_marks_and_gains_their_tab() {
     .unwrap();
     drop(w);
     let mut w = Workspace::open(&path).unwrap();
-    assert!(w.marks().unwrap()[&item].members);
+    assert!(w.read_marks(None).unwrap()[&item].members);
     let streamed = Seen {
         tab: Some(Tab::Live),
         ..Seen::default()
     };
     assert!(w.note_marks(item, streamed).unwrap());
     assert_eq!(w.said_tab(item).unwrap(), Some(Tab::Live));
+}
+
+#[test]
+fn facts_by_id_tell_what_all_facts_tell_of_those_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    // Each of six items has another mix of a position, a schedule, a listing's marks and an info.
+    let items: Vec<Item> = (0..6)
+        .map(|n| {
+            let mut item = Item::new(format!("Video {n}"), None);
+            item.duration = Some(1200);
+            item
+        })
+        .collect();
+    let scheduled = "2026-12-19T08:00:00Z".parse().unwrap();
+    for (n, item) in items.iter().enumerate() {
+        if n % 2 == 0 {
+            w.set_position(item.id(), 300.0).unwrap();
+        }
+        if n % 3 == 0 {
+            w.note_schedule(item.id(), scheduled).unwrap();
+        }
+        if n < 3 {
+            let seen = Seen {
+                members: (n == 1).then_some(false),
+                collaboration: Some(n == 2),
+                tab: (n == 0).then_some(Tab::Shorts),
+            };
+            w.note_marks(item.id(), seen).unwrap();
+        }
+        if n % 4 != 0 {
+            let info = Info {
+                gaming: n % 2 == 1,
+                tab: (n == 2).then_some(Tab::Live),
+                members: true,
+            };
+            w.save_info(item.id(), "info.json", info).unwrap();
+        }
+    }
+    let all = w.item_facts().unwrap();
+    let told = |facts: &ItemFacts, item: &Item| {
+        let id = item.id();
+        let marks = facts.marks(id);
+        (
+            facts.dates.of(item),
+            facts.watched(item),
+            facts.played(id),
+            marks,
+        )
+    };
+    let gaming = w.gaming().unwrap();
+    for asked in [&items[..0], &items[..3], &items[3..], &items[..]] {
+        let mut ids: Vec<_> = asked.iter().map(Item::id).collect();
+        ids.extend([Item::new("Unknown", None).id()]);
+        ids.extend(asked.first().map(Item::id));
+        let some = w.item_facts_of(&ids).unwrap();
+        let dates = w.dates_of(&ids).unwrap();
+        for item in &items {
+            if asked.iter().any(|one| one.id() == item.id()) {
+                assert_eq!(told(&some, item), told(&all, item), "{}", item.title);
+                assert_eq!(dates.of(item), all.dates.of(item), "{}", item.title);
+            } else {
+                assert_eq!(told(&some, item), (None, None, None, Marks::default()));
+            }
+        }
+        let expected: HashSet<_> = (gaming.iter().copied())
+            .filter(|id| ids.contains(id))
+            .collect();
+        assert_eq!(w.gaming_of(&ids).unwrap(), expected);
+    }
 }

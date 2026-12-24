@@ -350,7 +350,8 @@ pub async fn preview_condition(
         let preview = rules::preview(&archive, &workspace, channel, &condition).map_err(error)?;
         let catalog = archive.catalog();
         let airings = channels::airings(&workspace).map_err(error)?;
-        let facts = workspace.item_facts().map_err(error)?;
+        let shown = &preview.matched[..preview.matched.len().min(PREVIEW_LIMIT)];
+        let facts = workspace.item_facts_of(shown).map_err(error)?;
         let listed = (catalog.channels.get(&channel))
             .map(|entry| channels::Listed::index(&entry.record))
             .unwrap_or_default();
@@ -376,10 +377,7 @@ pub async fn preview_condition(
             playlists,
             matched: count(preview.matched.len() + preview.unregistered),
             queueable: count(preview.queueable.len() + preview.unregistered),
-            items: preview
-                .matched
-                .iter()
-                .take(PREVIEW_LIMIT)
+            items: (shown.iter())
                 .filter_map(|id| catalog.items.get(id))
                 .map(|entry| {
                     let id = entry.record.id();

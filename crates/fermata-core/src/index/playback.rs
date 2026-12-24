@@ -94,25 +94,30 @@ impl ItemFacts {
 
 impl Workspace {
     pub fn item_facts(&self) -> Result<ItemFacts> {
-        let mut statement = self
-            .db
-            .prepare("SELECT item, seconds, rowid FROM positions")?;
-        let rows = statement.query_map([], |row| {
-            let position = Position {
-                seconds: row.get(1)?,
-                played: row.get(2)?,
-            };
-            Ok((row.get::<_, String>(0)?, position))
-        })?;
-        let mut positions = HashMap::new();
-        for row in rows {
-            let (item, position) = row?;
-            positions.insert(item.parse()?, position);
-        }
+        self.read_facts(None)
+    }
+
+    /// What [`Self::item_facts`] tells of `items`, and nothing of any other item.
+    pub fn item_facts_of(&self, items: &[ItemId]) -> Result<ItemFacts> {
+        self.read_facts(Some(&serde_json::to_string(items)?))
+    }
+
+    fn read_facts(&self, asked: Option<&str>) -> Result<ItemFacts> {
+        let positions = self.read_rows(
+            "SELECT item AS key, seconds, rowid FROM positions",
+            asked,
+            |row| {
+                let position = Position {
+                    seconds: row.get(1)?,
+                    played: row.get(2)?,
+                };
+                Ok((row.get::<_, String>(0)?.parse()?, position))
+            },
+        )?;
         Ok(ItemFacts {
-            dates: self.dates()?,
+            dates: self.read_dates(asked)?,
             positions,
-            marks: self.marks()?,
+            marks: self.read_marks(asked)?,
         })
     }
 

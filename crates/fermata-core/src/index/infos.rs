@@ -36,14 +36,19 @@ pub(super) fn rebuild(tx: &Transaction) -> Result<()> {
 }
 
 impl Workspace {
+    /// The items that YouTube files under gaming.
     pub(crate) fn gaming(&self) -> Result<HashSet<ItemId>> {
-        let mut statement = (self.db).prepare_cached("SELECT item FROM infos WHERE gaming")?;
-        let mut rows = statement.query([])?;
-        let mut found = HashSet::new();
-        while let Some(row) = rows.next()? {
-            found.insert(row.get::<_, String>(0)?.parse()?);
-        }
-        Ok(found)
+        self.read_gaming(None)
+    }
+
+    /// Those of `items` that YouTube files under gaming.
+    pub(crate) fn gaming_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
+        self.read_gaming(Some(&serde_json::to_string(items)?))
+    }
+
+    fn read_gaming(&self, asked: Option<&str>) -> Result<HashSet<ItemId>> {
+        let select = "SELECT item AS key FROM infos WHERE gaming";
+        self.read_rows(select, asked, |row| Ok(row.get::<_, String>(0)?.parse()?))
     }
 
     /// The tab of one item, as [`Marks::tab`](super::Marks::tab) holds it.

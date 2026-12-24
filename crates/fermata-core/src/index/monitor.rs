@@ -33,17 +33,23 @@ impl Workspace {
     /// Each broadcast's scheduled start, under the actual start its record keeps and over its
     /// publication date.
     pub fn dates(&self) -> Result<Dates> {
-        let mut statement = self
-            .db
-            .prepare("SELECT item, scheduled FROM broadcast_times WHERE scheduled IS NOT NULL")?;
-        let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut schedules = Vec::new();
-        for row in rows {
-            let (item, at) = row?;
-            schedules.push((item.parse()?, at.parse()?));
-        }
+        self.read_dates(None)
+    }
+
+    /// What [`Self::dates`] tells of `items`, and nothing of any other item.
+    pub fn dates_of(&self, items: &[ItemId]) -> Result<Dates> {
+        self.read_dates(Some(&serde_json::to_string(items)?))
+    }
+
+    pub(super) fn read_dates(&self, asked: Option<&str>) -> Result<Dates> {
+        let schedules: Vec<_> = self.read_rows(
+            "SELECT item AS key, scheduled FROM broadcast_times WHERE scheduled IS NOT NULL",
+            asked,
+            |row| {
+                let (item, at): (String, String) = (row.get(0)?, row.get(1)?);
+                Ok((item.parse()?, at.parse()?))
+            },
+        )?;
         Ok(Dates::new(schedules))
     }
 

@@ -12,7 +12,7 @@ mod tests;
 mod transcripts;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 use jiff::Timestamp;
@@ -23,7 +23,9 @@ use crate::archive::{
     Channel, ChannelEntry, ChannelId, ItemEntry, ItemId, Provider, Published, SourceId, Tab,
     UserWork,
 };
-use crate::channels::{Airing, Listed, airings, is_broadcast, local_thumbnail_file};
+use crate::channels::{
+    Airing, Listed, airings, is_broadcast, is_broadcast_by, live_videos, local_thumbnail_file,
+};
 use crate::index::{self, ItemFacts, Workspace};
 use crate::tags::{self, Tags};
 
@@ -408,15 +410,22 @@ fn query_words(folded: &str) -> Vec<&str> {
 
 /// The items with these IDs, in this order. An ID the Workspace does not hold is left out.
 pub fn items(workspace: &Workspace, ids: &[ItemId]) -> index::Result<Vec<LibraryItem>> {
-    let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let facts = workspace.item_facts()?;
+    let items = workspace.items_by_id(ids)?;
+    let owners = items.values().map(|entry| entry.owner).collect();
+    let channels = workspace.channels_by_id(&owners)?;
+    // Finding each video in the Live tabs themselves is slow for thousands of items of a channel.
+    let live: HashMap<_, HashSet<_>> = (channels.iter())
+        .map(|(id, entry)| (id, live_videos(&entry.record).collect()))
+        .collect();
+    let facts = workspace.item_facts_of(ids)?;
     Ok(ids
         .iter()
         .filter_map(|id| {
             let entry = items.get(id)?;
             let channel = channels.get(&entry.owner)?;
-            Some(library_item(entry, &channel.record, &facts))
+            let live = &live[&entry.owner];
+            let broadcast = is_broadcast_by(&entry.record, |video| live.contains(video));
+            Some(listed_item(entry, &channel.record, broadcast, &facts))
         })
         .collect())
 }
@@ -491,6 +500,15 @@ pub(super) fn youtube_items<'a>(
 }
 
 pub(crate) fn library_item(entry: &ItemEntry, channel: &Channel, facts: &ItemFacts) -> LibraryItem {
+    listed_item(entry, channel, is_broadcast(channel, &entry.record), facts)
+}
+
+fn listed_item(
+    entry: &ItemEntry,
+    channel: &Channel,
+    broadcast: bool,
+    facts: &ItemFacts,
+) -> LibraryItem {
     LibraryItem {
         id: entry.record.id(),
         title: entry.record.title.clone(),
@@ -502,7 +520,7 @@ pub(crate) fn library_item(entry: &ItemEntry, channel: &Channel, facts: &ItemFac
         media: MediaState::of(entry),
         has_thumbnail: local_thumbnail_file(&entry.record).is_some()
             || !entry.record.thumbnails.is_empty(),
-        broadcast: is_broadcast(channel, &entry.record),
+        broadcast,
         watched: facts.watched(&entry.record),
     }
 }
