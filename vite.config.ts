@@ -23,10 +23,23 @@ function rejectDesktopModules(): Plugin {
 }
 
 // index.html loads src/<mode>/main.tsx, so a build without a mode fails instead of picking a source.
+// Vite awaits the page's assets before its scripts, so while it reads the preloaded font, a script
+// that does not resolve would be an unhandled rejection. This fails the build before that.
+function requireEntry(mode: string): Plugin {
+  return {
+    name: "fermata:require-entry",
+    apply: "build",
+    async buildStart() {
+      const entry = `/src/${mode}/main.tsx`;
+      if (!(await this.resolve(entry))) this.error(`The mode "${mode}" has no ${entry}`);
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   build: { outDir: `dist/${mode}` },
   fmt: { ignorePatterns: generated },
   lint: { ignorePatterns: generated, options: { typeAware: true, typeCheck: true } },
   optimizeDeps: { exclude: ["@ui-sdk/core"] },
-  plugins: [solid(), mode === "preview" && rejectDesktopModules()],
+  plugins: [requireEntry(mode), solid(), mode === "preview" && rejectDesktopModules()],
 }));
