@@ -163,6 +163,8 @@ fn remux(ffmpeg: &Path, part: &Path, target: &Path, kind: MediaKind) -> Result<(
     let mut command = command(ffmpeg);
     command
         .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+        // The sound can start segments after the picture, and ffmpeg must read until it does.
+        .args(["-analyzeduration", "60M", "-probesize", "1G"])
         .args(["-fflags", "+discardcorrupt"])
         .arg("-i")
         .arg(part);

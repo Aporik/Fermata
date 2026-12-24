@@ -117,7 +117,8 @@ impl Recorder {
     }
 
     /// Has a recording that a storage error or a panic ended taken up again at once, unless its
-    /// last probe is too recent, since the live playlist reaches back only about 30 seconds.
+    /// last probe is too recent, since with DVR off the live playlist reaches back only about
+    /// 30 seconds.
     pub(super) fn broke_off(&self, library: &Library, item: ItemId, error: &str) {
         self.interrupted(library, item, error);
         let mut state = lock(&self.state);

@@ -2,6 +2,7 @@
 
 mod hls;
 mod jobs;
+mod pair;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use self::hls::{Mode, SEGMENT, Stream};
+use self::hls::{First, Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
 use super::probe::{Airing, Probe, Probed, Replay, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
@@ -85,11 +86,36 @@ impl Fixture {
 
     /// Makes a stream's segments in a folder of its own, and airs it until it has a few.
     fn stream(&self, name: &str, seconds: u32, window: Option<usize>) -> Arc<Stream> {
+        self.stream_with(name, seconds, window, None)
+    }
+
+    fn stream_with(
+        &self,
+        name: &str,
+        seconds: u32,
+        window: Option<usize>,
+        pair: Option<First>,
+    ) -> Arc<Stream> {
         let folder = self.dir.path().join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        let stream = Stream::start(&ffmpeg(), &folder, seconds, window);
+        let stream = Stream::start(&ffmpeg(), &folder, seconds, window, pair);
         stream.wait_for(3.0);
         stream
+    }
+
+    /// The capture the app runs, with yt-dlp's generic extractor reading the local `playlist`.
+    fn yt_dlp(&self, playlist: &str) -> Box<YtDlp> {
+        let tools = crate::test_tools();
+        let mut capture = YtDlp::new(
+            bundled(&tools, "yt-dlp").expect("bundled yt-dlp"),
+            &tools,
+            Quality::Best,
+            self.dir.path().join("temp"),
+            None,
+        )
+        .expect("bundled tools");
+        capture.page = format!("{playlist}?v=");
+        Box::new(capture)
     }
 
     fn finalize(&self, item: ItemId) -> Vec<Finalized> {
@@ -428,29 +454,18 @@ fn a_late_start_records_from_the_playlist_start() {
     assert!(!fixture.folder(item).exists(), "finalized parts leave");
 }
 
-/// The capture the app runs, with yt-dlp's generic extractor reading the local playlist.
 #[test]
 fn yt_dlp_writes_each_part_into_the_item_folder() {
     let fixture = Fixture::new();
     let item = fixture.item("yt-dlp");
     let stream = fixture.stream("yt-dlp", 40, None);
     stream.wait_for(5.0);
-    let tools = crate::test_tools();
-    let mut capture = YtDlp::new(
-        bundled(&tools, "yt-dlp").expect("bundled yt-dlp"),
-        &tools,
-        Quality::Best,
-        fixture.dir.path().join("temp"),
-        None,
-    )
-    .expect("bundled tools");
-    capture.page = format!("{}?v=", stream.url);
     let page = Arc::new(Page::new(&stream, true));
     let running = Running::with(
         &fixture,
         item,
         Arc::clone(&page),
-        Box::new(capture),
+        fixture.yt_dlp(&stream.url),
         // On a busy PC, yt-dlp alone takes longer to start than the limits of the other tests.
         Config::default(),
     );
@@ -469,8 +484,8 @@ fn yt_dlp_writes_each_part_into_the_item_folder() {
     assert!(spans[0].length >= 5.0, "{spans:?}");
 }
 
-/// YouTube's playlist lists about the last 30 seconds with DVR off as with it on, so a recording
-/// starts at its first segment either way.
+/// The playlists with DVR off list only the newest segments, so a recording starts at the first
+/// one listed.
 #[test]
 fn a_late_start_without_dvr_records_from_the_window_start() {
     let fixture = Fixture::new();

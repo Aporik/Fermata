@@ -523,7 +523,7 @@ fn run_part(
             ended,
         })
     };
-    let mut running = match capture.start(&target.video, index, folder, &stem) {
+    let mut running = match capture.start(&target.video, airing.dvr, index, folder, &stem) {
         Ok(running) => running,
         Err(_) => return finish(record, PartEnd::Failed, None, renumbered, None, observe),
     };
@@ -545,8 +545,8 @@ fn run_part(
     // Its measured place cannot be where it aired, so the wall clock places it, and its span is
     // estimated.
     let mut unplaced = false;
-    // The first part of a recording reports the start it misses as soon as it is placed, as
-    // a late one does, since the playlist lists only about its last 30 seconds.
+    // The first part of a recording reports the start it misses as soon as it is placed, as one
+    // does that starts later than the playlist reaches.
     let place = |record: &Record, at: f64, observe: &mut dyn FnMut(Event<'_>)| {
         observe(Event::Broadcast { part: number, at });
         if first && let Some(to) = missed_start(record) {
@@ -564,7 +564,13 @@ fn run_part(
             break PartEnd::Exited;
         };
         let learned = match line.as_deref().and_then(Line::parse) {
-            Some(Line::Opened(Some(sequence))) if !unplaced && record.first_sequence.is_none() => {
+            // Until media is written, each input opens its first segment, and the file starts at
+            // the earlier one.
+            Some(Line::Opened(Some(sequence)))
+                if !unplaced
+                    && record.received.is_none()
+                    && record.first_sequence.is_none_or(|first| sequence < first) =>
+            {
                 record.first_sequence = Some(sequence);
                 true
             }
@@ -604,6 +610,7 @@ fn run_part(
             saved = Instant::now();
         }
         if !placed
+            && record.received.is_some()
             && record.first_sequence.is_some()
             && let Some(at) = record.broadcast_at()
         {

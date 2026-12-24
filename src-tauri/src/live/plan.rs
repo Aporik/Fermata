@@ -39,8 +39,8 @@ pub struct Watch {
 impl Watch {
     /// Keeps what the probe at `start` said, which went out as `sent` had it, and whether the next
     /// one signs in. The first one that does is due at once: the page only asked for a sign-in, and
-    /// a live playlist reaches back only about 30 seconds. Later ones keep the cadence, since
-    /// someone without the membership gets the same page signed in.
+    /// with DVR off a live playlist reaches back only about 30 seconds. Later ones keep the
+    /// cadence, since someone without the membership gets the same page signed in.
     pub fn probed(&mut self, sent: &Self, start: Timestamp, verdict: LiveVerdict, signed_in: bool) {
         let turned = signed_in && !sent.signed_in;
         self.last = (!turned).then_some(start);
