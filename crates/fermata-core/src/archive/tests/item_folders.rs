@@ -13,8 +13,9 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// An Archive whose files were last changed an hour ago, and a Workspace with the rows of its item
 /// folders.
 struct Scans {
-    f: Fixture,
+    /// Before `f`, because Windows cannot delete its file in the folder of `f` while it is open.
     rows: Mutex<Workspace>,
+    f: Fixture,
 }
 
 impl Scans {
