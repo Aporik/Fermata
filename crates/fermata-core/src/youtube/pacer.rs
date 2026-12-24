@@ -1,9 +1,11 @@
 //! The InnerTube pacer, which the monitor's polls and sweeps share with live probes. The
 //! `Monitoring` row of the roadmap holds the spacing. A probe goes [`PROBE_SPACING`] after the
-//! last request, and every other request waits the mode's spacing after it. A probe that waits
-//! for a slot goes before the monitor's next task, except that after [`PROBES_IN_A_ROW`] probes
-//! the monitor may take the next slot. Playlist and Posts pages wait their turn like probes.
-//! Setlist reads take only slots that no probe waits for.
+//! last request, and every other request waits the mode's spacing after it.
+//!
+//! Playlist reads and one-time Posts batches wait here for each page. The monitor's own Posts
+//! polls and sweeps are its tasks. A probe or page that waits goes before the monitor's next
+//! task, but after [`IN_A_ROW`] of them the next slot is left to the monitor or a page, in turns.
+//! Setlist reads take only slots that no probe or page waits for.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -14,9 +16,9 @@ use crate::monitor::Mode;
 
 /// The longest single wait of a probe, so a stop or a mode change is seen soon.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
-/// Slots that probes take in a row before the monitor may take one, so many streams due at once
-/// do not stop the monitor.
-const PROBES_IN_A_ROW: u32 = 3;
+/// Slots that probes and pages take in a row before they leave one, so many streams due at once
+/// stop neither the monitor nor a page.
+const IN_A_ROW: u32 = 3;
 /// The least time from any request to a probe, in every mode, so the tray keeps the probe cadence.
 const PROBE_SPACING: SignedDuration = SignedDuration::from_secs(30);
 
@@ -32,17 +34,32 @@ pub(crate) struct State {
     last: Option<Timestamp>,
     /// Probes waiting for a slot.
     probes: u32,
-    /// Slots that probes took since the monitor last took one.
+    /// Playlist and Posts pages waiting for a slot.
+    pages: u32,
+    /// Slots that probes and pages took since the last one they left.
     streak: u32,
+    /// The next slot that they leave is a waiting page's, because the monitor had one since a
+    /// page last did.
+    page_next: bool,
     mode: Mode,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waiter {
+    Probe,
+    Page,
+}
+
 impl State {
-    /// When the monitor's InnerTube tasks may run. A waiting probe takes the next slot.
+    /// When the monitor's InnerTube tasks may run. A waiting probe or page takes the next slot,
+    /// unless it is left to the monitor.
     pub(crate) fn for_monitor(&self, now: Timestamp) -> Option<Timestamp> {
-        let held =
-            (self.probes > 0 && self.streak < PROBES_IN_A_ROW).then(|| now + self.mode.spacing());
-        self.spaced().max(held)
+        let held = if self.leaves_slot() {
+            self.page_next && self.pages > 0
+        } else {
+            self.probes + self.pages > 0
+        };
+        self.spaced().max(held.then(|| now + self.mode.spacing()))
     }
 
     /// The mode's spacing after the last request.
@@ -54,25 +71,55 @@ impl State {
     pub(crate) fn claim(&mut self, now: Timestamp) {
         self.last = Some(now);
         self.streak = 0;
+        self.page_next = true;
+    }
+
+    /// Whether probes and pages took enough slots in a row and leave the next one.
+    fn leaves_slot(&self) -> bool {
+        self.streak >= IN_A_ROW
     }
 
     fn for_probe(&self) -> Option<Timestamp> {
-        self.in_line(PROBE_SPACING)
-    }
-
-    fn for_page(&self) -> Option<Timestamp> {
-        self.in_line(self.mode.spacing())
-    }
-
-    /// `spacing` after the last request, or after the monitor's next slot once probes took
-    /// enough in a row.
-    fn in_line(&self, spacing: SignedDuration) -> Option<Timestamp> {
-        let after = if self.streak >= PROBES_IN_A_ROW {
+        let after = if self.leaves_slot() {
             self.spaced()
         } else {
             self.last
         };
-        Some(after? + spacing)
+        Some(after? + PROBE_SPACING)
+    }
+
+    fn for_page(&self) -> Option<Timestamp> {
+        let next = self.spaced()?;
+        Some(if self.leaves_slot() && !self.page_next {
+            next + self.mode.spacing()
+        } else {
+            next
+        })
+    }
+
+    fn waiting(&mut self, waiter: Waiter) -> &mut u32 {
+        match waiter {
+            Waiter::Probe => &mut self.probes,
+            Waiter::Page => &mut self.pages,
+        }
+    }
+
+    /// `waiter` sends a request now.
+    fn take(&mut self, waiter: Waiter, now: Timestamp) {
+        let page = waiter == Waiter::Page;
+        self.last = Some(now);
+        if !self.leaves_slot() {
+            self.streak += 1;
+        } else if page && self.page_next {
+            self.streak = 0;
+        } else {
+            // The monitor let its slot pass, which counts as its turn.
+            self.streak = 1;
+            self.page_next = true;
+        }
+        if page {
+            self.page_next = false;
+        }
     }
 }
 
@@ -99,28 +146,32 @@ impl Pacer {
     /// Waits for the next slot as a probe and takes it. Returns `false` without taking one once
     /// `stopped` returns `true`. `clock` gives the time.
     pub fn take(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
-        self.take_in_line(State::for_probe, clock, stopped)
+        self.wait(Waiter::Probe, clock, stopped)
     }
 
-    /// Like [`Self::take`], but waits the mode's spacing, as playlist and Posts pages do.
+    /// Like [`Self::take`], for a page of a playlist read or a one-time Posts batch.
     pub fn take_page(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
-        self.take_in_line(State::for_page, clock, stopped)
+        self.wait(Waiter::Page, clock, stopped)
     }
 
-    fn take_in_line(
+    fn wait(
         &self,
-        ready: fn(&State) -> Option<Timestamp>,
+        waiter: Waiter,
         clock: &dyn Fn() -> Timestamp,
         stopped: &dyn Fn() -> bool,
     ) -> bool {
         let mut state = self.lock();
-        state.probes += 1;
+        *state.waiting(waiter) += 1;
         let taken = loop {
             if stopped() {
                 break false;
             }
             let now = clock();
-            match ready(&state) {
+            let ready = match waiter {
+                Waiter::Probe => state.for_probe(),
+                Waiter::Page => state.for_page(),
+            };
+            match ready {
                 Some(ready) if ready > now => {
                     let left = Duration::try_from(now.duration_until(ready)).unwrap_or_default();
                     state = self
@@ -130,24 +181,18 @@ impl Pacer {
                         .0;
                 }
                 _ => {
-                    // The monitor let its slot pass, so the count starts again.
-                    let streak = if state.streak >= PROBES_IN_A_ROW {
-                        0
-                    } else {
-                        state.streak
-                    };
-                    state.claim(now);
-                    state.streak = streak + 1;
+                    state.take(waiter, now);
                     break true;
                 }
             }
         };
-        state.probes -= 1;
+        *state.waiting(waiter) -= 1;
         taken
     }
 
-    /// Waits for a slot that no probe waits for and takes it, without holding back the monitor,
-    /// as setlist reads do. Returns `false` without taking one once `stopped` returns `true`.
+    /// Waits for a slot that no probe or page waits for and takes it, without holding back the
+    /// monitor, as setlist reads do. Returns `false` without taking one once `stopped` returns
+    /// `true`.
     pub fn take_spare(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
         let mut state = self.lock();
         loop {
@@ -157,7 +202,7 @@ impl Pacer {
             let now = clock();
             let wait = match state.spaced() {
                 Some(ready) if ready > now => now.duration_until(ready),
-                _ if state.probes > 0 => state.mode.spacing(),
+                _ if state.probes + state.pages > 0 => state.mode.spacing(),
                 _ => {
                     state.last = Some(now);
                     return true;
