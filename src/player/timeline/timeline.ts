@@ -1,7 +1,7 @@
 import type { Range as RangeDto, TalkSegment as SegmentDto } from "../../desktop/bindings";
 import type { Row as SongRow } from "../setlists/setlists";
 import { playingAt, rowKey, trackKey, type Track } from "../tracks";
-import { holdsAll, matches } from "../transcripts/find";
+import { holdsAll, rowHolds } from "../transcripts/find";
 import type { Row } from "../transcripts/source";
 
 /** A stretch of the bar, start inclusive and end exclusive. */
@@ -250,7 +250,7 @@ export function find(entries: Entry[], words: string[]): Found[] {
       found.push({ entry: entry.key, row: undefined });
     if (!("rows" in entry)) continue;
     for (const row of entry.rows)
-      if (row.kind !== "skipped" && matches(row.text, words))
+      if (row.kind !== "skipped" && rowHolds(row, words))
         found.push({ entry: entry.key, row: row.key });
   }
   return found;

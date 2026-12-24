@@ -336,10 +336,10 @@ export function TimelineTab(props: {
     flush();
     // Starts from the first match at or after what plays.
     const at = props.playback.position();
-    const index = results().findIndex((found) => {
-      const entry = entries().find((candidate) => candidate.key === found.entry);
-      return entry !== undefined && "end" in entry && entry.end > at;
-    });
+    const ahead = new Set(
+      entries().flatMap((entry) => ("end" in entry && entry.end > at ? [entry.key] : [])),
+    );
+    const index = results().findIndex((found) => ahead.has(found.entry));
     setStep(0);
     goTo(index < 0 ? 0 : index);
   }
