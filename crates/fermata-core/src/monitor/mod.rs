@@ -433,12 +433,6 @@ impl Monitor {
     /// Records the outcome, and keeps the next page only while its sweep stays current.
     fn finished(&mut self, task: &Task, outcome: Outcome, now: Timestamp) {
         self.schedule.finished(task, outcome, now);
-        // A probe may have taken a later slot while the request ran.
-        if task.context() != Context::Rss {
-            let mut pacer = self.pacer.lock();
-            let ready = self.schedule.ready().max(pacer.ready());
-            pacer.set_ready(ready);
-        }
         self.prune_sweeps();
     }
 

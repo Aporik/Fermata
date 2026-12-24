@@ -1,20 +1,26 @@
 //! The InnerTube pacer, which the monitor's polls and sweeps share with live probes. The
-//! `Monitoring` row of the roadmap holds the spacing. A probe that waits for a slot goes before
-//! the monitor's next task, except that after [`PROBES_IN_A_ROW`] probes the monitor may take
-//! the next slot. Setlist reads take only slots that no probe waits for.
+//! `Monitoring` row of the roadmap holds the spacing. A probe goes [`PROBE_SPACING`] after the
+//! last request, and every other request waits the mode's spacing after it.
+//!
+//! Playlist reads and one-time Posts batches wait here for each page. The monitor's own Posts
+//! polls and sweeps are its tasks. A probe or page that waits goes before the monitor's next
+//! task, but after [`IN_A_ROW`] of them the next slot is left to the monitor or a page, in turns.
+//! Setlist reads take only slots that no probe or page waits for.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::monitor::Mode;
 
 /// The longest single wait of a probe, so a stop or a mode change is seen soon.
 const LONGEST_WAIT: Duration = Duration::from_secs(1);
-/// Slots that probes take in a row before the monitor may take one, so many streams due at once
-/// do not stop the monitor.
-const PROBES_IN_A_ROW: u32 = 3;
+/// Slots that probes and pages take in a row before they leave one, so many streams due at once
+/// stop neither the monitor nor a page.
+const IN_A_ROW: u32 = 3;
+/// The least time from any request to a probe, in every mode, so the tray keeps the probe cadence.
+const PROBE_SPACING: SignedDuration = SignedDuration::from_secs(30);
 
 #[derive(Default)]
 pub struct Pacer {
@@ -24,47 +30,96 @@ pub struct Pacer {
 
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    /// No InnerTube or signed-in request starts before this time.
-    ready: Option<Timestamp>,
+    /// When the last InnerTube or signed-in request took its slot.
+    last: Option<Timestamp>,
     /// Probes waiting for a slot.
     probes: u32,
-    /// Slots that probes took since the monitor last took one.
+    /// Playlist and Posts pages waiting for a slot.
+    pages: u32,
+    /// Slots that probes and pages took since the last one they left.
     streak: u32,
+    /// The next slot that they leave is a waiting page's, because the monitor had one since a
+    /// page last did.
+    page_next: bool,
     mode: Mode,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waiter {
+    Probe,
+    Page,
+}
+
 impl State {
-    /// When the monitor's InnerTube tasks may run. A waiting probe takes the next slot.
+    /// When the monitor's InnerTube tasks may run. A waiting probe or page takes the next slot,
+    /// unless it is left to the monitor.
     pub(crate) fn for_monitor(&self, now: Timestamp) -> Option<Timestamp> {
-        let held =
-            (self.probes > 0 && self.streak < PROBES_IN_A_ROW).then(|| now + self.mode.spacing());
-        self.ready.max(held)
+        let held = if self.leaves_slot() {
+            self.page_next && self.pages > 0
+        } else {
+            self.probes + self.pages > 0
+        };
+        self.spaced().max(held.then(|| now + self.mode.spacing()))
+    }
+
+    /// The mode's spacing after the last request.
+    fn spaced(&self) -> Option<Timestamp> {
+        Some(self.last? + self.mode.spacing())
     }
 
     /// The monitor sends a request now.
     pub(crate) fn claim(&mut self, now: Timestamp) {
-        self.ready = Some(now + self.mode.spacing());
+        self.last = Some(now);
         self.streak = 0;
+        self.page_next = true;
     }
 
-    /// When a probe may take a slot: one slot later once probes took enough in a row, which
-    /// leaves the monitor the slot in between.
+    /// Whether probes and pages took enough slots in a row and leave the next one.
+    fn leaves_slot(&self) -> bool {
+        self.streak >= IN_A_ROW
+    }
+
     fn for_probe(&self) -> Option<Timestamp> {
-        let ready = self.ready?;
-        Some(if self.streak >= PROBES_IN_A_ROW {
-            ready + self.mode.spacing()
+        let after = if self.leaves_slot() {
+            self.spaced()
         } else {
-            ready
+            self.last
+        };
+        Some(after? + PROBE_SPACING)
+    }
+
+    fn for_page(&self) -> Option<Timestamp> {
+        let next = self.spaced()?;
+        Some(if self.leaves_slot() && !self.page_next {
+            next + self.mode.spacing()
+        } else {
+            next
         })
     }
 
-    pub(crate) fn ready(&self) -> Option<Timestamp> {
-        self.ready
+    fn waiting(&mut self, waiter: Waiter) -> &mut u32 {
+        match waiter {
+            Waiter::Probe => &mut self.probes,
+            Waiter::Page => &mut self.pages,
+        }
     }
 
-    /// What the monitor's schedule decided once its task ended.
-    pub(crate) fn set_ready(&mut self, ready: Option<Timestamp>) {
-        self.ready = ready;
+    /// `waiter` sends a request now.
+    fn take(&mut self, waiter: Waiter, now: Timestamp) {
+        let page = waiter == Waiter::Page;
+        self.last = Some(now);
+        if !self.leaves_slot() {
+            self.streak += 1;
+        } else if page && self.page_next {
+            self.streak = 0;
+        } else {
+            // The monitor let its slot pass, which counts as its turn.
+            self.streak = 1;
+            self.page_next = true;
+        }
+        if page {
+            self.page_next = false;
+        }
     }
 }
 
@@ -91,14 +146,32 @@ impl Pacer {
     /// Waits for the next slot as a probe and takes it. Returns `false` without taking one once
     /// `stopped` returns `true`. `clock` gives the time.
     pub fn take(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
+        self.wait(Waiter::Probe, clock, stopped)
+    }
+
+    /// Like [`Self::take`], for a page of a playlist read or a one-time Posts batch.
+    pub fn take_page(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
+        self.wait(Waiter::Page, clock, stopped)
+    }
+
+    fn wait(
+        &self,
+        waiter: Waiter,
+        clock: &dyn Fn() -> Timestamp,
+        stopped: &dyn Fn() -> bool,
+    ) -> bool {
         let mut state = self.lock();
-        state.probes += 1;
+        *state.waiting(waiter) += 1;
         let taken = loop {
             if stopped() {
                 break false;
             }
             let now = clock();
-            match state.for_probe() {
+            let ready = match waiter {
+                Waiter::Probe => state.for_probe(),
+                Waiter::Page => state.for_page(),
+            };
+            match ready {
                 Some(ready) if ready > now => {
                     let left = Duration::try_from(now.duration_until(ready)).unwrap_or_default();
                     state = self
@@ -108,24 +181,18 @@ impl Pacer {
                         .0;
                 }
                 _ => {
-                    // The monitor let its slot pass, so the count starts again.
-                    let streak = if state.streak >= PROBES_IN_A_ROW {
-                        0
-                    } else {
-                        state.streak
-                    };
-                    state.claim(now);
-                    state.streak = streak + 1;
+                    state.take(waiter, now);
                     break true;
                 }
             }
         };
-        state.probes -= 1;
+        *state.waiting(waiter) -= 1;
         taken
     }
 
-    /// Waits for a slot that no probe waits for and takes it, without holding back the monitor,
-    /// as setlist reads do. Returns `false` without taking one once `stopped` returns `true`.
+    /// Waits for a slot that no probe or page waits for and takes it, without holding back the
+    /// monitor, as setlist reads do. Returns `false` without taking one once `stopped` returns
+    /// `true`.
     pub fn take_spare(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
         let mut state = self.lock();
         loop {
@@ -133,11 +200,11 @@ impl Pacer {
                 return false;
             }
             let now = clock();
-            let wait = match state.ready {
+            let wait = match state.spaced() {
                 Some(ready) if ready > now => now.duration_until(ready),
-                _ if state.probes > 0 => state.mode.spacing(),
+                _ if state.probes + state.pages > 0 => state.mode.spacing(),
                 _ => {
-                    state.ready = Some(now + state.mode.spacing());
+                    state.last = Some(now);
                     return true;
                 }
             };
@@ -159,10 +226,153 @@ impl Pacer {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::thread;
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + seconds).unwrap()
+    }
+
+    /// Waits as a probe that comes a millisecond before `slot`, and takes its slot at `slot`.
+    fn probe_at(pacer: &Pacer, slot: i64) {
+        let looks = std::cell::Cell::new(0);
+        let clock = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                at(slot) - SignedDuration::from_millis(1)
+            } else {
+                at(slot)
+            }
+        };
+        assert!(
+            pacer.take(&clock, &|| looks.get() > 1),
+            "the slot is later than {slot} s"
+        );
+        assert_eq!(looks.get(), 2, "the slot is earlier than {slot} s");
+    }
+
+    #[test]
+    fn a_probe_due_30_seconds_after_the_last_one_takes_its_slot_on_time_in_the_tray() {
+        let pacer = Pacer::new(Mode::Tray);
+        assert!(pacer.take(&|| at(-16), &|| false));
+        probe_at(&pacer, 14);
+    }
+
+    #[test]
+    fn in_the_tray_a_probe_goes_30_seconds_after_the_monitor_and_the_monitor_60_after_a_probe() {
+        let pacer = Pacer::new(Mode::Tray);
+        pacer.lock().claim(at(0));
+        assert_eq!(pacer.lock().for_monitor(at(0)), Some(at(60)));
+        probe_at(&pacer, 30);
+        assert_eq!(pacer.lock().for_monitor(at(30)), Some(at(90)));
+    }
+
+    #[test]
+    fn in_the_tray_a_probe_leaves_the_monitor_a_slot_after_three_in_a_row() {
+        let three_probes = || {
+            let pacer = Pacer::new(Mode::Tray);
+            assert!(pacer.take(&|| at(0), &|| false));
+            probe_at(&pacer, 30);
+            probe_at(&pacer, 60);
+            assert_eq!(pacer.lock().for_monitor(at(60)), Some(at(120)));
+            pacer
+        };
+        probe_at(&three_probes(), 150);
+
+        let pacer = three_probes();
+        pacer.lock().claim(at(120));
+        probe_at(&pacer, 150);
+        probe_at(&pacer, 180);
+    }
+
+    #[test]
+    fn in_the_tray_pages_and_spare_reads_keep_60_seconds_after_a_probe() {
+        for take in [Pacer::take_page, Pacer::take_spare] {
+            let pacer = Pacer::new(Mode::Tray);
+            assert!(pacer.take(&|| at(0), &|| false));
+            let looked = std::cell::Cell::new(false);
+            assert!(!take(&pacer, &|| at(59), &|| looked.replace(true)));
+            assert!(take(&pacer, &|| at(60), &|| false));
+        }
+    }
+
+    /// Who takes each slot in the tray over `seconds` after a monitor request, while a probe and a
+    /// page each wait again as soon as they took one, and so does the monitor if `monitor`.
+    fn tray_slots(seconds: i64, monitor: bool) -> Vec<(i64, &'static str)> {
+        let pacer = Pacer::new(Mode::Tray);
+        pacer.lock().claim(at(0));
+        let (now, done) = (AtomicI64::new(0), AtomicBool::new(false));
+        let looked = [AtomicI64::new(-1), AtomicI64::new(-1)];
+        let slots = Mutex::new(Vec::new());
+        thread::scope(|scope| {
+            for (name, take, looked) in [
+                ("probe", Pacer::take as fn(&_, &_, &_) -> _, &looked[0]),
+                ("page", Pacer::take_page, &looked[1]),
+            ] {
+                let (pacer, now, done, slots) = (&pacer, &now, &done, &slots);
+                scope.spawn(move || {
+                    let clock = || {
+                        let second = now.load(Ordering::SeqCst);
+                        looked.store(second, Ordering::SeqCst);
+                        at(second)
+                    };
+                    while take(pacer, &clock, &|| done.load(Ordering::SeqCst)) {
+                        let second = looked.load(Ordering::SeqCst);
+                        slots.lock().unwrap().push((second, name));
+                    }
+                });
+            }
+            let mut wake = at(0);
+            for second in (0..=seconds).step_by(10) {
+                now.store(second, Ordering::SeqCst);
+                while looked.iter().any(|at| at.load(Ordering::SeqCst) < second) {
+                    // Wakes the waiting threads.
+                    pacer.set_mode(Mode::Tray);
+                    thread::yield_now();
+                }
+                if monitor && wake <= at(second) {
+                    let mut state = pacer.lock();
+                    wake = state.for_monitor(at(second)).unwrap();
+                    if wake <= at(second) {
+                        state.claim(at(second));
+                        slots.lock().unwrap().push((second, "monitor"));
+                    }
+                }
+            }
+            done.store(true, Ordering::SeqCst);
+            pacer.set_mode(Mode::Tray);
+        });
+        let mut slots = slots.into_inner().unwrap();
+        slots.sort_unstable();
+        slots
+    }
+
+    #[test]
+    fn in_the_tray_a_page_and_the_monitor_each_get_a_slot_every_300_seconds_beside_probes() {
+        let expected = [
+            (30, "probe"),
+            (60, "probe"),
+            (90, "probe"),
+            (150, "page"),
+            (180, "probe"),
+            (210, "probe"),
+            (240, "probe"),
+            (300, "monitor"),
+            (330, "probe"),
+            (360, "probe"),
+            (390, "probe"),
+            (450, "page"),
+            (480, "probe"),
+            (510, "probe"),
+            (540, "probe"),
+            (600, "monitor"),
+        ];
+        assert_eq!(tray_slots(600, true), expected);
+        // Slots that the monitor lets pass cost a page nothing.
+        let pages: Vec<_> = (tray_slots(750, false).into_iter())
+            .filter(|(_, name)| *name == "page")
+            .collect();
+        assert_eq!(pages, [(150, "page"), (450, "page"), (750, "page")]);
     }
 
     #[test]
@@ -175,7 +385,6 @@ mod tests {
         assert!(probe);
         assert_eq!(pacer.lock().for_monitor(at(30)), Some(at(60)));
         // While a probe waits, the monitor waits a whole spacing after now.
-        pacer.lock().set_ready(None);
         pacer.lock().probes = 1;
         assert_eq!(pacer.lock().for_monitor(at(40)), Some(at(70)));
     }
@@ -220,7 +429,7 @@ mod tests {
         pacer.lock().probes = 0;
         assert!(pacer.take_spare(&|| at(30), &|| false));
         let state = pacer.lock();
-        assert_eq!((state.ready, state.streak), (Some(at(60)), 1));
+        assert_eq!((state.for_monitor(at(30)), state.streak), (Some(at(60)), 1));
     }
 
     #[test]
