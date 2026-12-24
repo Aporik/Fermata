@@ -10,7 +10,8 @@ use super::*;
 
 impl Archive {
     /// Moves items whose first save could not move them, as while a program had a file open.
-    pub(super) fn place_saved(&mut self) -> Result<()> {
+    /// Where only another scan can tell what they changed, `kept` is for that one.
+    pub(super) fn place_with(&mut self, kept: Option<Kept>) -> Result<()> {
         let waiting: Vec<_> = (self.catalog.items.iter())
             .filter(|(id, entry)| {
                 unplaced(&entry.folder, **id) && !entry.record.versions().is_empty()
@@ -28,10 +29,15 @@ impl Archive {
             return Ok(());
         }
         if !self.follow(&moves) {
-            return self.rescan();
+            return self.scan_again(kept);
         }
         // A disconnection looks like an empty trash.
         self.verify_root()
+    }
+
+    #[cfg(test)]
+    pub(super) fn place_saved(&mut self) -> Result<()> {
+        self.place_with(None)
     }
 
     /// Names the moved item folders in the last scan's problems and lists the trash again, as

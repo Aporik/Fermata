@@ -9,10 +9,13 @@ mod avatar;
 mod chat_pictures;
 mod clock;
 mod downloads;
+mod item_folders;
+mod item_folders_walk;
 mod layout;
 mod music;
 mod post_order;
 mod records;
+pub(super) mod same_catalog;
 mod staging;
 mod summary;
 mod transcript;
@@ -462,6 +465,7 @@ fn a_disconnected_archive_browses_its_index_and_writes_once_reconnected() {
     let mut archive = Archive::disconnected(&root, &fixture.workspace)
         .unwrap()
         .unwrap();
+    let mut workspace = Mutex::new(fixture.workspace);
     assert!(!archive.is_connected());
     assert_eq!(archive.catalog().items, items);
     assert_eq!(archive.catalog().channels, channels);
@@ -475,32 +479,48 @@ fn a_disconnected_archive_browses_its_index_and_writes_once_reconnected() {
         archive.update_item(id, None, &[], workspace, |item| item.title = "new".into())
     };
     assert!(matches!(
-        rename(&mut archive, &mut fixture.workspace),
+        rename(&mut archive, workspace.get_mut().unwrap()),
         Err(Error::Disconnected(_))
     ));
-    assert_eq!(archive.check_connection().unwrap(), Connection::Gone);
+    assert_eq!(
+        archive.check_connection(&workspace).unwrap(),
+        Connection::Gone
+    );
 
     // Plugged in again, possibly with changes made elsewhere.
     fs::rename(&away, &root).unwrap();
     assert!(matches!(
-        rename(&mut archive, &mut fixture.workspace),
+        rename(&mut archive, workspace.get_mut().unwrap()),
         Err(Error::Disconnected(_))
     ));
-    assert_eq!(archive.check_connection().unwrap(), Connection::Returned);
+    assert_eq!(
+        archive.check_connection(&workspace).unwrap(),
+        Connection::Returned
+    );
     assert!(archive.is_connected());
     assert!(matches!(Archive::open(&root), Err(Error::InUse(_))));
-    indexed(rename(&mut archive, &mut fixture.workspace));
-    assert_eq!(fixture.workspace.items().unwrap()[&id].record.title, "new");
+    indexed(rename(&mut archive, workspace.get_mut().unwrap()));
+    let items = workspace.get_mut().unwrap().items().unwrap();
+    assert_eq!(items[&id].record.title, "new");
 
     // Another Archive takes the path, so the lock goes.
     let marker = root.join(Marker::FILE);
     let bytes = fs::read(&marker).unwrap();
     fs::write(&marker, serialize(&Marker::new())).unwrap();
-    assert_eq!(archive.check_connection().unwrap(), Connection::Gone);
+    assert_eq!(
+        archive.check_connection(&workspace).unwrap(),
+        Connection::Gone
+    );
     assert!(!archive.is_connected());
     fs::write(&marker, bytes).unwrap();
-    assert_eq!(archive.check_connection().unwrap(), Connection::Returned);
-    assert_eq!(archive.check_connection().unwrap(), Connection::Here);
+    assert_eq!(
+        archive.check_connection(&workspace).unwrap(),
+        Connection::Returned
+    );
+    assert_eq!(
+        archive.check_connection(&workspace).unwrap(),
+        Connection::Here
+    );
 }
 
 #[test]

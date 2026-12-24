@@ -5,7 +5,7 @@
 //! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached transcript segments and caption
 //! cues survive while their stamps do. Saved translations stay until newer ones replace them.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
-//! records that a rebuild replaces.
+//! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
 mod detection;
 mod infos;
@@ -23,8 +23,10 @@ mod promotions;
 mod rebuild_tests;
 mod records;
 mod rules;
+mod scanned_folders;
 mod screenshots;
 pub(crate) use infos::Info;
+pub(crate) use scanned_folders::{ScanChanges, ScannedFolder};
 pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
@@ -60,7 +62,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 33;
+const SCHEMA_VERSION: i64 = 34;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -267,6 +269,9 @@ impl Workspace {
             tx.execute_batch(&format!(
                 "CREATE INDEX IF NOT EXISTS items_by_source ON items ({SOURCE});"
             ))?;
+        }
+        if version < 34 {
+            tx.execute_batch(scanned_folders::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
