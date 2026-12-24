@@ -679,10 +679,13 @@ fn put_channel(tx: &Transaction, entry: &ChannelEntry) -> Result<()> {
 }
 
 fn put_item(tx: &Transaction, entry: &ItemEntry) -> Result<()> {
+    // An update that sets `owner` writes its entry in `items_by_owner` even when it stays the same.
     tx.prepare_cached(
         "INSERT INTO items (id, owner, folder, record, missing) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, folder = excluded.folder,
-             record = excluded.record, missing = excluded.missing",
+             record = excluded.record, missing = excluded.missing
+         WHERE (owner, folder, record, missing)
+             <> (excluded.owner, excluded.folder, excluded.record, excluded.missing)",
     )?
     .execute(params![
         entry.record.id().to_string(),
