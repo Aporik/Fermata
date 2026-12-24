@@ -17,20 +17,24 @@ import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
-import {
-  commands,
-  type DownloadEventDto,
-  type EntryStatus,
-  type Found,
-  type PlayerEvent,
-  type PromotionDto,
-  type RecordingDto,
-  type RunningWorkDto,
-  type ScanEventDto,
-  type TranslationEvent,
-  type YtDlpStatus,
-} from "./bindings";
+import { commands, type EntryStatus, type Found, type PlayerEvent } from "./bindings";
 import { QuitDialog } from "./quit-dialog";
+
+/** The command as a source takes it, where it resolves to nothing instead of `null`. */
+function done<A extends unknown[]>(command: (...args: A) => Promise<null>) {
+  return async (...args: A): Promise<void> => {
+    await command(...args);
+  };
+}
+
+/** Opens an event channel of its own for every listener. */
+function follow<T>(subscribe: (channel: Channel<T>) => Promise<null> | Promise<void>) {
+  return async (listener: (event: T) => void): Promise<void> => {
+    const channel = new Channel<T>();
+    channel.onmessage = listener;
+    await subscribe(channel);
+  };
+}
 
 const source: ImportSource = {
   library: commands.importLibrary,
@@ -45,12 +49,8 @@ const source: ImportSource = {
     channel.onmessage = onStatus;
     return commands.startImport(plan, channel);
   },
-  cancel: async (batch, entry) => {
-    await commands.cancelImport(batch, entry);
-  },
-  open: async (item) => {
-    await commands.openItem(item);
-  },
+  cancel: done(commands.cancelImport),
+  open: done(commands.openItem),
 };
 
 /** Hands what one event channel brings to every listener, and opens it for the first of them. */
@@ -96,21 +96,13 @@ const channels: ChannelsSource = {
   },
   find: commands.findYoutubeChannels,
   register: commands.registerChannel,
-  remove: async (id) => {
-    await commands.removeChannel(id);
-  },
+  remove: done(commands.removeChannel),
   rename: commands.renameChannel,
   linkSource: commands.linkChannelSource,
-  refresh: async (id, full) => {
-    await commands.refreshChannel(id, full);
-  },
+  refresh: done(commands.refreshChannel),
   setAutomation: commands.setAutomation,
   refreshStatus: commands.refreshStatus,
-  subscribeEvents: async (listener) => {
-    const channel = new Channel<ScanEventDto>();
-    channel.onmessage = listener;
-    await commands.subscribeChannelEvents(channel);
-  },
+  subscribeEvents: follow(commands.subscribeChannelEvents),
   thumbnailUrl: (item) =>
     item.hasThumbnail || (item.hasMedia && !item.missingMedia)
       ? convertFileSrc(item.id, "thumb")
@@ -180,9 +172,7 @@ const channels: ChannelsSource = {
       progress.onmessage = (share) => onProgress(share ?? 0);
       return commands.exportClip(item, target, mode, folder, progress);
     },
-    cancelExport: async (id) => {
-      await commands.cancelExport(id);
-    },
+    cancelExport: done(commands.cancelExport),
     online: {
       signedIn: async () => {
         const found = await commands.accountStatus();
@@ -193,12 +183,8 @@ const channels: ChannelsSource = {
         events.onmessage = onEvent;
         await commands.openYoutubePlayer(video, start, title, events);
       },
-      control: async (command) => {
-        await commands.controlYoutubePlayer(command);
-      },
-      close: async () => {
-        await commands.closeYoutubePlayer();
-      },
+      control: done(commands.controlYoutubePlayer),
+      close: done(commands.closeYoutubePlayer),
       browse: async (video) => {
         await commands.openLink({ kind: "video", video });
       },
@@ -207,13 +193,9 @@ const channels: ChannelsSource = {
   posts: {
     list: commands.channelPosts,
     imageUrl: (post, file) => `${convertFileSrc("post", "thumb")}/${post}/${file}`,
-    openImage: async (post, file) => {
-      await commands.openPostImage(post, file);
-    },
+    openImage: done(commands.openPostImage),
     item: commands.youtubeItem,
-    open: async (link) => {
-      await commands.openLink(link);
-    },
+    open: done(commands.openLink),
   },
 };
 
@@ -248,9 +230,7 @@ const library: LibrarySource = {
   browsePlaylist: async ({ id }) => {
     await commands.openLink({ kind: "playlist", playlist: id });
   },
-  reveal: async (item) => {
-    await commands.revealItem(item);
-  },
+  reveal: done(commands.revealItem),
   thumbnailUrl: (item) =>
     item.hasThumbnail || item.media === "saved" ? convertFileSrc(item.id, "thumb") : undefined,
 };
@@ -262,15 +242,11 @@ const organize: OrganizeSource = {
   saveClip: commands.saveItemClip,
   deleteClip: commands.deleteItemClip,
   hidden: commands.hiddenItems,
-  hide: async (items, hidden) => {
-    await commands.hideItems(items, hidden);
-  },
+  hide: done(commands.hideItems),
   records: commands.myRecords,
   screenshotUrl: (id, size) =>
     `${convertFileSrc("screenshot", "thumb")}/${id}${size === "small" ? "/small" : ""}`,
-  revealScreenshot: async (id) => {
-    await commands.revealScreenshot(id);
-  },
+  revealScreenshot: done(commands.revealScreenshot),
   deleteScreenshots: commands.deleteScreenshots,
   // The range is only there to ask again once the clip moved.
   clipUrl: (item, { id, start, end }) =>
@@ -280,9 +256,7 @@ const organize: OrganizeSource = {
   collections: commands.listCollections,
   createCollection: commands.createCollection,
   updateCollection: commands.updateCollection,
-  deleteCollection: async (id) => {
-    await commands.deleteCollection(id);
-  },
+  deleteCollection: done(commands.deleteCollection),
 };
 
 const archive: ArchiveSource = {
@@ -291,142 +265,70 @@ const archive: ArchiveSource = {
   choose: commands.chooseArchive,
   reopen: commands.reopenArchive,
   connection: commands.archiveConnection,
-  relocate: async (folder) => {
-    await commands.relocateArchive(folder);
-  },
+  relocate: done(commands.relocateArchive),
 };
 
 const downloads: DownloadsSource = {
   itemResults: commands.itemResults,
   singingInputs: commands.singingInputs,
-  analyzeSinging: async (item, version) => {
-    await commands.analyzeSinging(item, version);
-  },
+  analyzeSinging: done(commands.analyzeSinging),
   singingJobs: commands.singingJobs,
-  cancelSinging: async (item) => {
-    await commands.cancelSinging(item);
-  },
-  dismissSinging: async (items) => {
-    await commands.dismissSinging(items);
-  },
+  cancelSinging: done(commands.cancelSinging),
+  dismissSinging: done(commands.dismissSinging),
   automaticDetection: commands.automaticDetection,
-  setAutomaticDetection: async (on) => {
-    await commands.setAutomaticDetection(on);
-  },
-  transcribe: async (item) => {
-    await commands.transcribe(item);
-  },
+  setAutomaticDetection: done(commands.setAutomaticDetection),
+  transcribe: done(commands.transcribe),
   transcriptJobs: commands.transcriptJobs,
-  cancelTranscript: async (item) => {
-    await commands.cancelTranscript(item);
-  },
-  dismissTranscripts: async (items) => {
-    await commands.dismissTranscripts(items);
-  },
+  cancelTranscript: done(commands.cancelTranscript),
+  dismissTranscripts: done(commands.dismissTranscripts),
   automaticTranscription: commands.automaticTranscription,
-  setAutomaticTranscription: async (on) => {
-    await commands.setAutomaticTranscription(on);
-  },
-  summarize: async (item, regenerate) => {
-    await commands.summarize(item, regenerate);
-  },
+  setAutomaticTranscription: done(commands.setAutomaticTranscription),
+  summarize: done(commands.summarize),
   summaryJobs: commands.summaryJobs,
-  cancelSummary: async (item) => {
-    await commands.cancelSummary(item);
-  },
-  dismissSummaries: async (items) => {
-    await commands.dismissSummaries(items);
-  },
+  cancelSummary: done(commands.cancelSummary),
+  dismissSummaries: done(commands.dismissSummaries),
   automaticSummary: commands.automaticSummary,
-  setAutomaticSummary: async (on) => {
-    await commands.setAutomaticSummary(on);
-  },
+  setAutomaticSummary: done(commands.setAutomaticSummary),
   languageModels: commands.languageModels,
-  chooseLanguageModel: async (purpose, id) => {
-    await commands.chooseLanguageModel(purpose, id);
-  },
-  chooseLanguageApi: async (purpose) => {
-    await commands.chooseLanguageApi(purpose);
-  },
+  chooseLanguageModel: done(commands.chooseLanguageModel),
+  chooseLanguageApi: done(commands.chooseLanguageApi),
   connectLanguageApi: commands.connectLanguageApi,
-  stopApiCheck: async () => {
-    await commands.stopApiCheck();
-  },
-  forgetApi: async () => {
-    await commands.forgetApi();
-  },
-  save: async (item, quality) => {
-    await commands.saveItem(item, quality);
-  },
-  saveChat: async (item) => {
-    await commands.saveChat(item);
-  },
-  cancel: async (item) => {
-    await commands.cancelSave(item);
-  },
-  cancelChat: async (item) => {
-    await commands.cancelChat(item);
-  },
+  stopApiCheck: done(commands.stopApiCheck),
+  forgetApi: done(commands.forgetApi),
+  save: done(commands.saveItem),
+  saveChat: done(commands.saveChat),
+  cancel: done(commands.cancelSave),
+  cancelChat: done(commands.cancelChat),
   running: commands.runningSaves,
-  subscribe: async (listener) => {
-    const channel = new Channel<DownloadEventDto>();
-    channel.onmessage = listener;
-    await commands.subscribeDownloadEvents(channel);
-  },
+  subscribe: follow(commands.subscribeDownloadEvents),
   promotions: commands.runningPromotions,
-  subscribePromotions: async (listener) => {
-    const channel = new Channel<PromotionDto>();
-    channel.onmessage = listener;
-    await commands.subscribePromotionEvents(channel);
-  },
+  subscribePromotions: follow(commands.subscribePromotionEvents),
 };
 
 const translation: TranslationSource = {
   modes: commands.watchModes,
-  setCaptionMode: async (mode) => {
-    await commands.setCaptionMode(mode);
-  },
-  setChatMode: async (mode) => {
-    await commands.setChatMode(mode);
-  },
-  subscribe: async (listener) => {
-    const channel = new Channel<TranslationEvent>();
-    channel.onmessage = listener;
-    await commands.subscribeTranslation(channel);
-  },
+  setCaptionMode: done(commands.setCaptionMode),
+  setChatMode: done(commands.setChatMode),
+  subscribe: follow(commands.subscribeTranslation),
   prepare: commands.prepareTranslation,
-  retry: async () => {
-    await commands.retryTranslation();
-  },
+  retry: done(commands.retryTranslation),
   captions: (item, clock, alone) =>
     commands.translatedCaptions(item, clock.on, lengthOf(clock), alone),
-  wantCaptions: async (wanted) => {
-    await commands.wantCaptions(wanted);
-  },
+  wantCaptions: commands.wantCaptions,
   chat: (item, index, from, to) =>
     index === null
       ? commands.translatedLiveChat(item, from, to)
       : commands.translatedChat(item, index, from, to),
-  wantChat: async (wanted) => {
-    await commands.wantChat(wanted);
-  },
+  wantChat: commands.wantChat,
 };
 
 const live: LiveSource = {
   recordings: commands.liveRecordings,
-  subscribe: async (listener) => {
-    const channel = new Channel<RecordingDto>();
-    channel.onmessage = listener;
-    await commands.subscribeLiveEvents(channel);
-  },
+  subscribe: follow(commands.subscribeLiveEvents),
   trash: commands.listTrash,
   deleteMedia: commands.deleteMedia,
-  restore: async (item, version) => {
-    await commands.restoreVersion(item, version);
-  },
-  deleteTrash: async (paths) => {
-    await commands.deleteTrash(paths);
-  },
+  restore: done(commands.restoreVersion),
+  deleteTrash: done(commands.deleteTrash),
 };
 
 const plans: PlansSource = {
@@ -444,14 +346,8 @@ const ytDlpSource: YtDlpSource = {
   check: commands.checkYtDlp,
   setChannel: commands.setYtDlpChannel,
   rollBack: commands.rollBackYtDlp,
-  openRelease: async () => {
-    await commands.openYtDlpRelease();
-  },
-  subscribe: async (listener) => {
-    const channel = new Channel<YtDlpStatus>();
-    channel.onmessage = listener;
-    await commands.subscribeYtDlpEvents(channel);
-  },
+  openRelease: done(commands.openYtDlpRelease),
+  subscribe: follow(commands.subscribeYtDlpEvents),
 };
 
 // One channel serves every subscriber, so revisiting the screen adds no listener in the app.
@@ -469,18 +365,12 @@ const account: AccountSource = {
     }
     return stop;
   },
-  signIn: async () => {
-    await commands.signIn();
-  },
+  signIn: done(commands.signIn),
   importFile: commands.importCookieFile,
-  signOut: async () => {
-    await commands.signOut();
-  },
+  signOut: done(commands.signOut),
   check: commands.checkAccount,
   channels: commands.listYoutubeChannels,
-  choose: async (pageId) => {
-    await commands.chooseYoutubeChannel(pageId);
-  },
+  choose: done(commands.chooseYoutubeChannel),
 };
 
 const frame: FrameSource = {
@@ -503,25 +393,14 @@ mount(() => (
         plans={plans}
         ytDlpSource={ytDlpSource}
         live={live}
-        openLogs={async () => {
-          await commands.openLogFolder();
-        }}
+        openLogs={done(commands.openLogFolder)}
         account={account}
         organize={organize}
         translation={translation}
       />
     </FirstRun>
     <ConfirmDialog />
-    <QuitDialog
-      subscribe={async (listener) => {
-        const channel = new Channel<RunningWorkDto>();
-        channel.onmessage = listener;
-        await commands.subscribeQuitRequests(channel);
-      }}
-      quit={async () => {
-        await commands.quitApp();
-      }}
-    />
+    <QuitDialog subscribe={follow(commands.subscribeQuitRequests)} quit={done(commands.quitApp)} />
     <ToastHost />
   </WindowFrame>
 ));
