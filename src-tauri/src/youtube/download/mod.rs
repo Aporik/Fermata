@@ -727,12 +727,17 @@ pub async fn save_item(
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
             let now = Timestamp::now();
-            rules::save(&archive, &mut workspace, item, quality.into(), now)
-                .map_err(|error| error.to_string())?
+            let saving = rules::save(&archive, &mut workspace, item, quality.into(), now)
+                .map_err(|error| error.to_string())?;
+            if let Saving::Queued(job) = &saving
+                && job.purpose == Purpose::Record
+            {
+                live::asked(&recorder, job);
+            }
+            saving
         };
         match saving {
             Saving::Queued(job) if job.purpose == Purpose::Record => {
-                live::asked(&recorder, &job);
                 downloads.emit(item, false, DownloadStatusDto::Dropped);
                 background.wake();
             }

@@ -38,6 +38,7 @@ use crate::diagnostics;
 use crate::media::{Library, Opened, lock};
 use plan::Watch;
 use recording::Context;
+use supervisor::RETRY;
 
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
@@ -59,12 +60,27 @@ struct Shared {
     generation: u64,
     watches: HashMap<ItemId, Watch>,
     active: HashMap<ItemId, Active>,
-    /// Items whose recording the person asked to end, until its job ends.
-    finish: HashSet<ItemId>,
+    /// Items whose recording the person asked to end, until the end of its job is written, with
+    /// when to try that again once a try was made.
+    finish: HashMap<ItemId, Option<Timestamp>>,
     /// Items whose parts are being finalized, which quitting does not wait for.
     finalizing: HashSet<ItemId>,
     /// The last state of each open job.
     states: HashMap<ItemId, RecordingStateDto>,
+}
+
+impl Shared {
+    /// When to conclude the item's job, if the person asked to end it. Once that is due, the try
+    /// after this one waits for [`RETRY`], so that one that keeps failing does not run without a
+    /// pause.
+    fn finishes(&mut self, item: ItemId, now: Timestamp) -> Option<Timestamp> {
+        let again = self.finish.get_mut(&item)?;
+        let at = again.unwrap_or(now);
+        if at <= now {
+            *again = Some(now + RETRY);
+        }
+        Some(at)
+    }
 }
 
 struct Active {
@@ -133,7 +149,7 @@ impl Recorder {
     /// Ends the item's recording, which keeps what it received, or its wait for the stream.
     pub(crate) fn finish(&self, item: ItemId) {
         self.change(|state| {
-            state.finish.insert(item);
+            state.finish.insert(item, None);
             if let Some(active) = state.active.get(&item) {
                 active.control.finish();
             }
@@ -219,7 +235,9 @@ impl Recorder {
 }
 
 /// Has the recorder take up `job`, the open recording of an item that the person saves. One that
-/// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber.
+/// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber. The
+/// caller still holds the Workspace's lock under which it queued the job. [`cancel`] runs under that
+/// lock too, so the later of the two presses counts.
 pub fn asked(recorder: &Recorder, job: &Job) {
     // One whose end could not be written is still running in the queue, and the press lifts its
     // hold too.
@@ -238,6 +256,12 @@ pub fn asked(recorder: &Recorder, job: &Job) {
         let watch = state.watches.entry(job.item).or_default();
         watch.asked = Some(Timestamp::now());
         watch.hold = None;
+        // A cancel whose end could not be written gives way to the press.
+        let ends = (state.active.get(&job.item))
+            .is_some_and(|active| !active.ended.load(Ordering::Relaxed));
+        if !ends {
+            state.finish.remove(&job.item);
+        }
     });
 }
 
