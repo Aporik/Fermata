@@ -389,6 +389,56 @@ fn looks_items_up_in_the_order_asked_and_leaves_out_unknown_ids() {
 }
 
 #[test]
+fn looks_items_up_without_reading_any_other() {
+    let mut fixture = library();
+    let source = SourceId::youtube("UC0123456789abcdefghij_-");
+    let moon = (fixture.archive.catalog())
+        .channel_by_source(&source)
+        .unwrap();
+    let _saved = fixture
+        .archive
+        .update_channel(moon, &mut fixture.workspace, |channel| {
+            channel.set_order(source.clone(), Tab::Live, vec!["bbbbbbbbbbb".into()]);
+        })
+        .unwrap();
+    let [piano, rehearsal, local] =
+        ["Piano Practice", "Rehearsal", "piano take 2"].map(|title| id_of(&fixture, title));
+    let _saved = fixture
+        .archive
+        .update_item(piano, None, &[], &mut fixture.workspace, |item| {
+            item.duration = Some(1200);
+        })
+        .unwrap();
+    let at: Timestamp = "2026-12-19T08:00:00Z".parse().unwrap();
+    fixture.workspace.note_schedule(piano, at).unwrap();
+    fixture.workspace.set_position(piano, 300.0).unwrap();
+
+    // Every other row is unreadable, and the channel of one asked item is gone.
+    let file = fixture.root.with_file_name("workspace.sqlite");
+    let db = rusqlite::Connection::open(file).unwrap();
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    let changed = db.execute(
+        "UPDATE items SET record = '' WHERE id NOT IN (?1, ?2, ?3)",
+        [piano, rehearsal, local].map(|id| id.to_string()),
+    );
+    assert_eq!(changed.unwrap(), 2);
+    let of = |id: ItemId| fixture.archive.catalog().items[&id].owner.to_string();
+    db.execute("DELETE FROM channels WHERE id = ?1", [of(local)])
+        .unwrap();
+    db.execute("INSERT INTO channels VALUES ('other', '', '')", [])
+        .unwrap();
+
+    assert!(fixture.workspace.items().is_err());
+    let found = items(&fixture.workspace, &[rehearsal, piano, local, rehearsal]).unwrap();
+    let ids: Vec<_> = found.iter().map(|item| item.id).collect();
+    assert_eq!(ids, [rehearsal, piano, rehearsal]);
+    assert!(found[1].broadcast && !found[0].broadcast);
+    assert_eq!(found[1].published, Some(Published::Exact { at }));
+    assert_eq!((found[1].watched, found[0].watched), (Some(25), None));
+    assert_eq!(found[0], found[2]);
+}
+
+#[test]
 fn a_tag_narrows_items_and_their_counts() {
     let mut fixture = library();
     edit(&mut fixture, "Rehearsal", |work| {

@@ -43,7 +43,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 
 pub use songs::SongLine;
 pub use source_names::SourceName;
@@ -133,6 +135,9 @@ const SCHEMA: &str = "
         missing TEXT NOT NULL
     ) STRICT;
 ";
+
+const CHANNELS: &str = "SELECT id AS key, folder, record FROM channels";
+const ITEMS: &str = "SELECT id AS key, owner, folder, record, missing FROM items";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -319,36 +324,39 @@ impl Workspace {
     }
 
     pub fn channels(&self) -> Result<BTreeMap<ChannelId, ChannelEntry>> {
-        let mut statement = self.db.prepare("SELECT folder, record FROM channels")?;
-        let mut rows = statement.query([])?;
-        let mut channels = BTreeMap::new();
-        while let Some(row) = rows.next()? {
-            let entry = ChannelEntry {
-                folder: row.get(0)?,
-                record: serde_json::from_str(&row.get::<_, String>(1)?)?,
-                avatar: None,
-            };
-            channels.insert(entry.record.id(), entry);
-        }
-        Ok(channels)
+        self.read_rows(CHANNELS, None, channel_entry)
+    }
+
+    /// The channels of `ids` that the index holds.
+    pub fn channels_by_id(
+        &self,
+        ids: &BTreeSet<ChannelId>,
+    ) -> Result<BTreeMap<ChannelId, ChannelEntry>> {
+        self.read_rows(CHANNELS, Some(&serde_json::to_string(ids)?), channel_entry)
     }
 
     pub fn items(&self) -> Result<BTreeMap<ItemId, ItemEntry>> {
-        let mut statement = self
-            .db
-            .prepare("SELECT owner, folder, record, missing FROM items")?;
-        let mut rows = statement.query([])?;
-        let mut items = BTreeMap::new();
-        while let Some(row) = rows.next()? {
-            let entry = ItemEntry {
-                owner: row.get::<_, String>(0)?.parse()?,
-                folder: row.get(1)?,
-                record: serde_json::from_str(&row.get::<_, String>(2)?)?,
-                missing: serde_json::from_str(&row.get::<_, String>(3)?)?,
-            };
-            items.insert(entry.record.id(), entry);
-        }
-        Ok(items)
+        self.read_rows(ITEMS, None, item_entry)
+    }
+
+    /// The items of `ids` that the index holds.
+    pub fn items_by_id(&self, ids: &[ItemId]) -> Result<BTreeMap<ItemId, ItemEntry>> {
+        self.read_rows(ITEMS, Some(&serde_json::to_string(ids)?), item_entry)
+    }
+
+    /// Reads every row of `select`, or only those whose `key` is in the JSON list `asked`.
+    fn read_rows<T, C: FromIterator<T>>(
+        &self,
+        select: &str,
+        asked: Option<&str>,
+        read: impl FnMut(&Row) -> Result<T>,
+    ) -> Result<C> {
+        // SQLite moves the condition into `select`, so it searches the tables by their keys.
+        let narrowed = asked.map_or("", |_| "WHERE key IN (SELECT value FROM json_each(?1))");
+        let mut statement = (self.db).prepare(&format!("SELECT * FROM ({select}) {narrowed}"))?;
+        statement
+            .query_and_then(params_from_iter(asked), read)?
+            .collect()
     }
 
     /// The `user.json` of each indexed item that has one.
@@ -514,6 +522,25 @@ fn provider_key(provider: Provider) -> &'static str {
     match provider {
         Provider::Youtube => "youtube",
     }
+}
+
+fn channel_entry(row: &Row) -> Result<(ChannelId, ChannelEntry)> {
+    let entry = ChannelEntry {
+        folder: row.get(1)?,
+        record: serde_json::from_str(&row.get::<_, String>(2)?)?,
+        avatar: None,
+    };
+    Ok((entry.record.id(), entry))
+}
+
+fn item_entry(row: &Row) -> Result<(ItemId, ItemEntry)> {
+    let entry = ItemEntry {
+        owner: row.get::<_, String>(1)?.parse()?,
+        folder: row.get(2)?,
+        record: serde_json::from_str(&row.get::<_, String>(3)?)?,
+        missing: serde_json::from_str(&row.get::<_, String>(4)?)?,
+    };
+    Ok((entry.record.id(), entry))
 }
 
 fn indexed_archive(tx: &Transaction) -> Result<Option<String>> {

@@ -93,7 +93,7 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
     let (mut playable, record, folder) = {
         let archive = lock(&library.archive);
         let dates = lock(&library.workspace)
-            .dates()
+            .dates_of(&[item])
             .map_err(|e| e.to_string())?;
         let catalog = archive.catalog();
         let entry = catalog

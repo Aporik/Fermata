@@ -46,12 +46,13 @@ pub(super) fn rebuild(tx: &Transaction) -> Result<()> {
 }
 
 impl Workspace {
-    /// The items with any mark. An item that no listing told of is for members when its
+    /// The items with any mark, all or only those of `asked` that have one, as
+    /// [`Self::read_rows`] takes them. An item that no listing told of is for members when its
     /// `info.json` says so, and the tab in its `info.json` outranks what a listing told.
-    pub(super) fn marks(&self) -> Result<HashMap<ItemId, Marks>> {
-        let mut statement = self.db.prepare_cached(
-            "SELECT item, members, collaboration, tab FROM (
-                SELECT marks.item AS item,
+    pub(super) fn read_marks(&self, asked: Option<&str>) -> Result<HashMap<ItemId, Marks>> {
+        self.read_rows(
+            "SELECT key, members, collaboration, tab FROM (
+                SELECT marks.item AS key,
                     COALESCE(marks.members, infos.members, 0) AS members,
                     COALESCE(collaboration, 0) AS collaboration,
                     COALESCE(infos.tab, marks.tab) AS tab
@@ -59,19 +60,17 @@ impl Workspace {
                 UNION ALL
                 SELECT item, members, 0, tab FROM infos WHERE item NOT IN (SELECT item FROM marks)
              ) WHERE members OR collaboration OR tab IS NOT NULL",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut found = HashMap::new();
-        while let Some(row) = rows.next()? {
-            let tab = row.get::<_, Option<String>>(3)?;
-            let marks = Marks {
-                members: row.get(1)?,
-                collaboration: row.get(2)?,
-                tab: tab.map(|tab| serde_json::from_str(&tab)).transpose()?,
-            };
-            found.insert(row.get::<_, String>(0)?.parse()?, marks);
-        }
-        Ok(found)
+            asked,
+            |row| {
+                let tab = row.get::<_, Option<String>>(3)?;
+                let marks = Marks {
+                    members: row.get(1)?,
+                    collaboration: row.get(2)?,
+                    tab: tab.map(|tab| serde_json::from_str(&tab)).transpose()?,
+                };
+                Ok((row.get::<_, String>(0)?.parse()?, marks))
+            },
+        )
     }
 
     /// Keeps what a listing showed of `item`. Returns whether it told anything new.
@@ -122,7 +121,7 @@ mod tests {
             .create_item(channel.id(), &item, None, &[], &mut workspace)
             .unwrap();
         let marks = |workspace: &Workspace| {
-            let found = workspace.marks().unwrap().get(&id).copied();
+            let found = workspace.read_marks(None).unwrap().get(&id).copied();
             found.map(|marks| (marks.members, marks.collaboration))
         };
         assert_eq!(marks(&workspace), None);
@@ -156,13 +155,19 @@ mod tests {
         assert!(!workspace.note_marks(id, short).unwrap());
         assert_eq!(marks(&workspace), Some((true, true)));
         assert_eq!(workspace.said_tab(id).unwrap(), Some(Tab::Shorts));
-        assert_eq!(workspace.marks().unwrap()[&id].tab, Some(Tab::Shorts));
+        assert_eq!(
+            workspace.read_marks(None).unwrap()[&id].tab,
+            Some(Tab::Shorts)
+        );
         let info = Info {
             tab: Some(Tab::Live),
             ..Info::default()
         };
         workspace.save_info(id, "info.json", info).unwrap();
         assert_eq!(workspace.said_tab(id).unwrap(), Some(Tab::Live));
-        assert_eq!(workspace.marks().unwrap()[&id].tab, Some(Tab::Live));
+        assert_eq!(
+            workspace.read_marks(None).unwrap()[&id].tab,
+            Some(Tab::Live)
+        );
     }
 }

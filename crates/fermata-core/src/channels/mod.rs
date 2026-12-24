@@ -314,11 +314,22 @@ pub fn channel_detail(
         .values()
         .filter(|e| e.owner == id)
         .collect();
-    let facts = workspace.item_facts()?;
+    let ids: Vec<_> = entries.iter().map(|entry| entry.record.id()).collect();
+    // Reading by ID costs more for each item, so it only pays for a small part of the library.
+    let (facts, known) = if ids.len() < archive.catalog().items.len() / 4 {
+        (
+            workspace.item_facts_of(&ids)?,
+            Tags::of_items(archive, workspace, &ids)?,
+        )
+    } else {
+        (
+            workspace.item_facts()?,
+            Tags::of_archive(archive, workspace)?,
+        )
+    };
     archive::order::sort_newest_first(record, &mut entries, |e| &e.record, &facts.dates);
     let airings = airings(workspace)?;
     let listed = Listed::index(record);
-    let known = Tags::of_archive(archive, workspace)?;
     let mut tags = BTreeMap::new();
     let items = (entries.into_iter())
         .map(|entry| {
@@ -370,13 +381,21 @@ pub fn item_view(
 /// Whether one item of `channel` can have a chat replay: Fermata recorded it, it holds chat, or a
 /// Live tab lists it.
 pub fn is_broadcast(channel: &Channel, item: &Item) -> bool {
+    is_broadcast_by(item, |video| live_videos(channel).any(|id| id == video))
+}
+
+/// As [`is_broadcast`], where `listed` tells whether a Live tab lists a video.
+pub(crate) fn is_broadcast_by(item: &Item, listed: impl FnOnce(&str) -> bool) -> bool {
     item.live.is_some()
         || (item.attachments().iter()).any(|attachment| attachment.kind == AttachmentKind::LiveChat)
-        || item.source().is_some_and(|video| {
-            (channel.orders().iter())
-                .filter(|order| order.tab == Tab::Live)
-                .any(|order| order.videos.contains(&video.id))
-        })
+        || item.source().is_some_and(|video| listed(&video.id))
+}
+
+/// The videos that the channel's Live tabs list.
+pub(crate) fn live_videos(channel: &Channel) -> impl Iterator<Item = &str> {
+    (channel.orders().iter())
+        .filter(|order| order.tab == Tab::Live)
+        .flat_map(|order| order.videos.iter().map(String::as_str))
 }
 
 pub fn preferred_thumbnail(item: &Item) -> Option<&str> {

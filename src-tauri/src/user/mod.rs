@@ -82,7 +82,7 @@ fn user_work_of(
         (catalog.items.get(&item)).ok_or_else(|| archive::Error::UnknownItem(item).to_string())?;
     let error = |error: fermata_core::index::Error| error.to_string();
     let kind = kind_of(archive, workspace, entry).map_err(error)?;
-    let mut tags = Tags::of_archive(archive, workspace)
+    let mut tags = Tags::of_items(archive, workspace, &[item])
         .map_err(error)?
         .of(&entry.record, kind);
     tags.retain(|tag| tag != SINGING);
