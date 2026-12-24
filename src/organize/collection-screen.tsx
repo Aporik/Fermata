@@ -188,7 +188,9 @@ function Collection(props: {
                 all={shown()}
                 onChoose={selection.setChosen}
                 actions={(end) => {
-                  const chosen = () => shown().filter((item) => selection.chosen()?.has(item));
+                  const chosen = createMemo(() =>
+                    shown().filter((item) => selection.chosen()?.has(item)),
+                  );
                   return (
                     <SelectionActions
                       list={id()}
