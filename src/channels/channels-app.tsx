@@ -202,7 +202,8 @@ export function ChannelsApp(props: {
     onSaved: (item) => {
       setSaves((count) => count + 1);
       live.leaveToSave(item);
-      reloads.soon();
+      // In the batch that drops the save's state, which stays until the read lands.
+      reloads.now();
     },
     // A save by hand shows a hidden item again.
     onAsked: (item) => hidden.set([item], false),
@@ -296,12 +297,9 @@ export function ChannelsApp(props: {
       return;
     }
     track(event);
-    if (
-      event.state === "finished" ||
-      event.state === "failed" ||
-      (event.state === "progress" && (event.created || event.updated))
-    )
-      reloads.soon(id);
+    // In the batch that ends the scan, so its end never shows before its last videos do.
+    if (event.state === "finished" || event.state === "failed") reloads.now(id);
+    else if (event.state === "progress" && (event.created || event.updated)) reloads.soon(id);
   }
   onSettled(() => {
     let disposed = false;

@@ -56,7 +56,10 @@ export function createReloads(options: {
       waiting.add(id);
       runWaiting();
     },
-    /** Reads again without a wait, as after an action by the person. */
+    /**
+     * Reads again without a wait, as after an action by the person. A state written in the same batch
+     * shows together with what the read brings.
+     */
     now(id?: ChannelId) {
       waiting.add(id);
       run();

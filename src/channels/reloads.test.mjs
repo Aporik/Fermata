@@ -77,7 +77,7 @@ test("one read covers every channel that waited, and only those", async (t) => {
   await pass(500);
   reloads.soon("c");
   reloads.soon("a");
-  // A save names no channel.
+  // No ID stands for any channel.
   reloads.soon();
   await pass(500);
   assert.deepEqual(covered().slice(2), [
