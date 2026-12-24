@@ -1,5 +1,3 @@
-mod channel;
-
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
@@ -10,7 +8,6 @@ use crate::{
 pub fn builder() -> Builder<tauri::Wry> {
     Builder::new()
         .commands(collect_commands![
-            channel::sample_channel,
             media::import_library,
             media::pick_import_sources,
             media::plan_import,

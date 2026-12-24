@@ -30,9 +30,9 @@ test("only the desktop build calls the Rust command", async () => {
 
 test("the preview accepts a type-only import of the bindings", async () => {
   const code = await bundle("preview", {
-    entry: `import type { ChannelDetails } from "./desktop/bindings";
-      const channel: ChannelDetails = { name: "type-only", items: [] };
-      console.log(channel);`,
+    entry: `import type { ChannelSummary } from "./desktop/bindings";
+      const name: ChannelSummary["name"] = "type-only";
+      console.log(name);`,
   });
   assert.match(code, /type-only/);
 });

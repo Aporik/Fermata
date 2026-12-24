@@ -3,8 +3,6 @@
 pub mod player;
 pub mod profile;
 mod session;
-#[cfg(all(debug_assertions, not(test)))]
-pub mod spike;
 mod store;
 mod webview;
 

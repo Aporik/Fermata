@@ -839,7 +839,7 @@ mod tests {
     #[test]
     fn only_the_main_webview_is_served() {
         assert!(served("main"));
-        for other in ["", "youtube-sign-in", "youtube-spike-watch", "Main"] {
+        for other in ["", "youtube-sign-in", "youtube-player", "Main"] {
             assert!(!served(other), "{other}");
         }
     }
