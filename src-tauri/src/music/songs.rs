@@ -18,7 +18,7 @@ fn read<T>(
     work: impl FnOnce(&Workspace, &Songs, Timestamp, Offset) -> fermata_core::index::Result<T>,
 ) -> Result<T, String> {
     let offset = Offset::from_seconds(offset.saturating_mul(60)).map_err(error)?;
-    let (workspace, songs) = refreshed(library)?;
+    let (workspace, songs) = refreshed(library, || Ok(()))?;
     work(&workspace, &songs, Timestamp::now(), offset).map_err(error)
 }
 
