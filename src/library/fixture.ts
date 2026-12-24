@@ -482,7 +482,12 @@ function source(
       const found = scoped(hits, scope, (hit) => hit.item);
       return { hits: found.shown, count: found.count, channels: found.channels };
     },
-    playlists: async () => structuredClone(allPlaylists.map((detail) => detail.playlist)),
+    playlists: async (publisher) =>
+      structuredClone(
+        allPlaylists
+          .map((detail) => detail.playlist)
+          .filter((playlist) => publisher === null || playlist.publisherChannel === publisher),
+      ),
     playlist: async (id) =>
       structuredClone(allPlaylists.find((detail) => detail.playlist.id === id) ?? null),
     open: async () => {

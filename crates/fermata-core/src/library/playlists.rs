@@ -7,14 +7,17 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::archive::{
-    ChannelEntry, ChannelId, ItemEntry, Playlist, PlaylistEntry, PlaylistId, SourceId,
-    playlist::Availability,
+    ChannelEntry, ChannelId, ItemEntry, ItemId, Playlist, PlaylistEntry, PlaylistId, SourceId,
+    playlist::{Availability, Entry},
 };
 use crate::index::{self, ItemFacts, Workspace};
 
 use super::{
     LibraryItem, MediaState, SearchScope, fold, library_item, youtube_channels, youtube_items,
 };
+
+/// How many entries the search for a playlist's cover reads first.
+const FIRST_READ: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -84,47 +87,45 @@ pub struct PlaylistDetail {
     pub removed: Vec<PlaylistRemovedEntry>,
 }
 
-/// Every followed playlist in the Workspace, sorted by name.
-pub fn playlists(workspace: &Workspace) -> index::Result<Vec<LibraryPlaylist>> {
+/// Every followed playlist in the Workspace, or only those that `publisher` published, sorted by
+/// name.
+pub fn playlists(
+    workspace: &Workspace,
+    publisher: Option<ChannelId>,
+) -> index::Result<Vec<LibraryPlaylist>> {
+    let _read = workspace.read()?;
     let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let playlists = workspace.playlists()?;
     let by_channel = youtube_channels(&channels);
-    let by_video = youtube_items(&channels, &items);
-    let facts = workspace.item_facts()?;
-    let mut rows: Vec<_> = playlists
-        .values()
-        .map(|entry| {
-            (
-                (fold(&entry.record.name), entry.record.id()),
-                summarize(
-                    &entry.record,
-                    &channels,
-                    &by_channel,
-                    &by_video,
-                    &facts,
-                    None,
-                ),
-            )
+    let mut found: Vec<_> = (workspace.playlists()?.into_values())
+        .map(|entry| entry.record)
+        .filter(|record| {
+            let published_by = || resolve_uploader(record.publisher.as_deref(), &by_channel).0;
+            publisher.is_none() || published_by() == publisher
         })
         .collect();
-    rows.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(rows.into_iter().map(|(_, playlist)| playlist).collect())
+    found.sort_by_cached_key(|record| (fold(&record.name), record.id()));
+    (found.iter())
+        .map(|record| {
+            let cover = read_cover(workspace, &channels, record.entries())?;
+            Ok(summarize(record, &by_channel, cover, None))
+        })
+        .collect()
 }
 
 /// One followed playlist in saved order, with removed entries most recently seen first.
 pub fn playlist(workspace: &Workspace, id: PlaylistId) -> index::Result<Option<PlaylistDetail>> {
-    let playlists = workspace.playlists()?;
-    let Some(entry) = playlists.get(&id) else {
+    let Some(PlaylistEntry { record, .. }) = workspace.playlist(id)? else {
         return Ok(None);
     };
     let channels = workspace.channels()?;
-    let items = workspace.items()?;
     let by_channel = youtube_channels(&channels);
+    let videos: Vec<_> = (record.entries().iter().map(|entry| entry.video.as_str()))
+        .chain(record.removed().iter().map(|entry| entry.video.as_str()))
+        .collect();
+    let (items, facts) = claimants(workspace, &videos)?;
     let by_video = youtube_items(&channels, &items);
-    let facts = workspace.item_facts()?;
-    let record = &entry.record;
-    let summary = summarize(record, &channels, &by_channel, &by_video, &facts, None);
+    let cover = cover(record.entries(), &channels, &by_video, &facts);
+    let summary = summarize(&record, &by_channel, cover, None);
     let entries = record
         .entries()
         .iter()
@@ -212,14 +213,8 @@ pub(super) fn search_playlists(
         .into_iter()
         .take(scope.limit())
         .map(|(_, record, matched_entry)| {
-            summarize(
-                record,
-                channels,
-                youtube_channels,
-                youtube_items,
-                facts,
-                matched_entry,
-            )
+            let cover = cover(record.entries(), channels, youtube_items, facts);
+            summarize(record, youtube_channels, cover, matched_entry)
         })
         .collect();
     (found, total)
@@ -289,12 +284,65 @@ fn matching_entry(
     None
 }
 
-fn summarize(
-    record: &Playlist,
+/// The first of `entries` that has a picture to show, or else the first that Fermata holds.
+fn cover(
+    entries: &[Entry],
     channels: &BTreeMap<ChannelId, ChannelEntry>,
-    youtube_channels: &HashMap<&str, (ChannelId, &str)>,
     youtube_items: &HashMap<&str, &ItemEntry>,
     facts: &ItemFacts,
+) -> Option<LibraryItem> {
+    let held = || {
+        let resolve = |entry: &Entry| resolve_item(&entry.video, channels, youtube_items, facts);
+        entries.iter().filter_map(resolve)
+    };
+    held().find(has_picture).or_else(|| held().next())
+}
+
+fn has_picture(item: &LibraryItem) -> bool {
+    item.has_thumbnail || item.media == MediaState::Saved
+}
+
+/// [`cover`], reading only as many items as it takes to find one. Each read takes twice the
+/// entries of the last, so a playlist that Fermata holds nothing of needs few reads too.
+fn read_cover(
+    workspace: &Workspace,
+    channels: &BTreeMap<ChannelId, ChannelEntry>,
+    entries: &[Entry],
+) -> index::Result<Option<LibraryItem>> {
+    let mut fallback = None;
+    let (mut rest, mut size) = (entries, FIRST_READ);
+    while !rest.is_empty() {
+        let (next, later) = rest.split_at(size.min(rest.len()));
+        let videos: Vec<_> = next.iter().map(|entry| entry.video.as_str()).collect();
+        let (items, facts) = claimants(workspace, &videos)?;
+        let found = cover(next, channels, &youtube_items(channels, &items), &facts);
+        if found.as_ref().is_some_and(has_picture) {
+            return Ok(found);
+        }
+        fallback = fallback.or(found);
+        (rest, size) = (later, size * 2);
+    }
+    Ok(fallback)
+}
+
+/// The items that claim one of `videos`, and what the Workspace knows of them beside their records.
+fn claimants(
+    workspace: &Workspace,
+    videos: &[&str],
+) -> index::Result<(BTreeMap<ItemId, ItemEntry>, ItemFacts)> {
+    let items = workspace.items_by_source(videos)?;
+    if items.is_empty() {
+        return Ok((items, ItemFacts::default()));
+    }
+    let ids: Vec<_> = items.keys().copied().collect();
+    let facts = workspace.item_facts_of(&ids)?;
+    Ok((items, facts))
+}
+
+fn summarize(
+    record: &Playlist,
+    youtube_channels: &HashMap<&str, (ChannelId, &str)>,
+    cover_item: Option<LibraryItem>,
     matched_entry: Option<String>,
 ) -> LibraryPlaylist {
     let (publisher_channel, publisher_name) =
@@ -302,19 +350,6 @@ fn summarize(
     let unavailable = (record.entries().iter())
         .filter(|entry| entry.availability == Availability::Unavailable)
         .count();
-    let cover_item = record
-        .entries()
-        .iter()
-        .find_map(|entry| {
-            let item = resolve_item(&entry.video, channels, youtube_items, facts)?;
-            (item.has_thumbnail || item.media == MediaState::Saved).then_some(item)
-        })
-        .or_else(|| {
-            record
-                .entries()
-                .iter()
-                .find_map(|entry| resolve_item(&entry.video, channels, youtube_items, facts))
-        });
     LibraryPlaylist {
         id: record.id(),
         name: record.name.clone(),
