@@ -104,9 +104,9 @@ fn open(root: &str, workspaces: &str, rounds: &Rounds) -> Result<(Archive, Works
         // The Archive's lock allows one at a time.
         drop(opened.take());
         let started = Instant::now();
-        let mut archive = Archive::open(root)?;
+        let mut archive = Archive::open_indexed(root, |id| workspace(id, workspaces).ok())?;
         times[1].push(started.elapsed());
-        let mut workspace = workspace(&archive, workspaces)?;
+        let mut workspace = workspace(archive.id(), workspaces)?;
         let indexing = Instant::now();
         archive.reindex(&mut workspace)?;
         times[2].push(indexing.elapsed());
@@ -337,7 +337,7 @@ pub fn source_of(archive: &Archive, id: ChannelId) -> Result<SourceId> {
 /// Opens the Archive with the Workspace file of an earlier seed.
 pub fn open_seeded(root: &str, workspaces: &str) -> Result<(Archive, Workspace)> {
     let mut archive = Archive::open(Path::new(root))?;
-    let mut workspace = workspace(&archive, workspaces)?;
+    let mut workspace = workspace(archive.id(), workspaces)?;
     archive.reindex(&mut workspace)?;
     Ok((archive, workspace))
 }

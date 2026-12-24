@@ -16,7 +16,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
-use crate::media::{ARCHIVE_VARIABLE, Library, Opened, check_root, lock};
+use crate::media::{ARCHIVE_VARIABLE, Library, Opened, check_root, lock, open_archive};
 
 /// Replaces the app's local data folder as the home of Workspaces, such as in development.
 const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
@@ -260,7 +260,7 @@ impl Home {
         }
         let archive = match intent {
             ArchiveIntent::Create => Archive::create(root),
-            ArchiveIntent::Open => Archive::open(root),
+            ArchiveIntent::Open => open_archive(root, &self.workspaces),
         }
         .map_err(|error| Refusal::of(root, &error))?;
         Library::new(archive, &self.workspaces).map_err(|detail| Refusal::other(root, detail))

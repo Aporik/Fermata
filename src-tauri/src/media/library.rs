@@ -81,7 +81,7 @@ impl Library {
         workspaces: &Path,
     ) -> Result<Self, String> {
         check_root(root, permitted)?;
-        let archive = match Archive::open(root) {
+        let archive = match open_archive(root, workspaces) {
             Err(archive::Error::NotAnArchive(_)) => Archive::create(root),
             Err(archive::Error::Io { path, source })
                 if cfg!(debug_assertions)
@@ -300,6 +300,16 @@ fn clear(leftovers: Leftovers) {
         kept: cleared.failures.len(),
         failure: cleared.failures.first().map(ToString::to_string),
     }));
+}
+
+/// Opens the Archive at `root` without parsing the transcripts that its Workspace under
+/// `workspaces` has cached. [`Library::new`] opens that Workspace again and reports its errors.
+pub(crate) fn open_archive(root: &Path, workspaces: &Path) -> archive::Result<Archive> {
+    Archive::open_indexed(root, |id| {
+        let file = workspace_file(workspaces, id);
+        let there = file.try_exists().unwrap_or(false);
+        there.then(|| Workspace::open(file).ok()).flatten()
+    })
 }
 
 fn workspace_file(workspaces: &Path, id: ArchiveId) -> PathBuf {

@@ -31,7 +31,7 @@ use std::path::Path;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{
-    Archive, Attachment, AttachmentKind, ChannelId, Download, Item, Origin,
+    Archive, ArchiveId, Attachment, AttachmentKind, ChannelId, Download, Item, Origin,
 };
 use fermata_core::index::Workspace;
 use fermata_core::music::UserSongs;
@@ -71,9 +71,9 @@ fn now() -> Timestamp {
     "2026-12-01T12:00:00Z".parse().expect("a timestamp")
 }
 
-fn workspace(archive: &Archive, workspaces: &str) -> Result<Workspace> {
+fn workspace(archive: ArchiveId, workspaces: &str) -> Result<Workspace> {
     fs::create_dir_all(workspaces)?;
-    let file = Path::new(workspaces).join(format!("{}.sqlite", archive.id()));
+    let file = Path::new(workspaces).join(format!("{archive}.sqlite"));
     Ok(Workspace::open(file)?)
 }
 

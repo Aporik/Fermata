@@ -12,7 +12,7 @@ use crate::{Result, now, save_with_media, workspace};
 pub fn seed(root: &str, workspaces: &str, images: &str, count: usize) -> Result {
     fs::create_dir_all(root)?;
     let mut archive = Archive::create(root)?;
-    let mut workspace = workspace(&archive, workspaces)?;
+    let mut workspace = workspace(archive.id(), workspaces)?;
     archive.reindex(&mut workspace)?;
     let mut thumbnails = Vec::new();
     for file in fs::read_dir(images)? {

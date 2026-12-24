@@ -231,7 +231,7 @@ fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
         assert!(create(&mut fixture).is_err(), "{step:?}");
         fixture.archive.interrupt = None;
 
-        let scanned = scan::scan(fixture.archive.root()).unwrap();
+        let scanned = scan::scan(fixture.archive.root(), &BTreeMap::new()).unwrap();
         assert!(scanned.items.contains_key(&earlier));
         if step == Step::RecordPublished {
             assert_eq!(scanned.items[&item.id()].record.title, "new");
@@ -420,7 +420,9 @@ fn a_failed_save_differs_from_a_stale_index() {
         Err(Error::Io { .. })
     ));
     let on_disk = |fixture: &Fixture| {
-        scan::scan(fixture.archive.root()).unwrap().items[&id]
+        scan::scan(fixture.archive.root(), &BTreeMap::new())
+            .unwrap()
+            .items[&id]
             .record
             .title
             .clone()
@@ -790,6 +792,76 @@ fn format_1_channels_and_items_stay_readable() {
 
     let unknown = metadata_only.replace("\"title\"", "\"owner\":\"x\",\"title\"");
     assert!(parse::<Item>(unknown.as_bytes()).is_err());
+}
+
+/// What [`parse`] makes of `json`, which must be what a JSON value in between makes of it.
+fn both_ways<R: Record + PartialEq + std::fmt::Debug>(
+    json: &str,
+) -> std::result::Result<R, String> {
+    let read = |result: std::result::Result<R, RecordError>| result.map_err(|e| e.to_string());
+    let parsed = read(parse(json.as_bytes()));
+    assert_eq!(parsed, read(record::parse_value(json.as_bytes())), "{json}");
+    parsed
+}
+
+#[test]
+fn a_record_reads_the_same_with_and_without_a_json_value_in_between() {
+    let id = "6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11";
+    let item = |format: &str, rest: &str| {
+        both_ways::<Item>(&format!(
+            r#"{{"format":{format},"id":"{id}","title":"Saved"{rest}}}"#
+        ))
+    };
+    let version = |origin: &str| {
+        format!(
+            r#","versions":[{{"id":"{id}","file":"Saved.mka","kind":"audio"{origin}}}],"representative":"{id}""#
+        )
+    };
+    // An item from before versions had an origin gets one.
+    let origin = |rest: &str| item("1", &version(rest)).unwrap().versions()[0].origin;
+    assert_eq!(origin(""), Origin::Download);
+    assert_eq!(origin(r#","origin":"import""#), Origin::Import);
+    assert!(item("2", r#","duration":60"#).is_ok());
+    // The last of a repeated key counts.
+    let repeated = item("1", r#","title":"Later""#).unwrap();
+    assert_eq!(repeated.title, "Later");
+    for (format, rest) in [
+        ("3", ""),
+        ("0", ""),
+        ("-1", ""),
+        ("1.0", ""),
+        ("null", ""),
+        ("1", r#","owner":1"#),
+        ("1", r#","duration":1e999"#),
+        ("1", r#","description":"\ud800""#),
+        ("1", r#","published":{"precision":"day"}"#),
+        ("1", "} "),
+    ] {
+        assert!(item(format, rest).is_err(), "{format} {rest}");
+    }
+    let newer = item("3", "").unwrap_err();
+    assert_eq!(newer, RecordError::Newer(3).to_string());
+
+    let work = |rest: &str| {
+        both_ways::<UserWork>(&format!(
+            r#"{{"format":1,"item":"{id}","edited":"2026-01-01T00:00:00Z"{rest}}}"#
+        ))
+    };
+    assert!(work(r#","favorite":[true]"#).is_ok());
+    assert!(work(r#","favorite":1e999"#).is_err());
+    assert!(work(r#","favorite":"\ud800""#).is_err());
+
+    // One item ID in two spellings, the first of them twice.
+    let (upper, day) = (id.to_uppercase(), |day| format!("2026-01-0{day}T00:00:00Z"));
+    let collection = both_ways::<Collection>(&format!(
+        r#"{{"format":2,"id":"{id}","name":"List","items":["{id}"],
+        "added":{{"{upper}":"{}","{id}":"{}","{upper}":"{}"}}}}"#,
+        day(1),
+        day(2),
+        day(3),
+    ));
+    let added: Vec<_> = collection.unwrap().added().values().copied().collect();
+    assert_eq!(added, [day(2).parse::<Timestamp>().unwrap()]);
 }
 
 #[test]
@@ -1307,21 +1379,73 @@ fn a_parallel_scan_matches_a_sequential_one() {
     fs::create_dir_all(root.join("trash")).unwrap();
     fs::write(root.join("trash").join("leftover.mkv"), "x").unwrap();
 
-    let sequential = scan::scan_with(&root, 1).unwrap();
-    assert!(sequential.problems.len() >= 6, "{:?}", sequential.problems);
-    assert!(!sequential.trash.is_empty());
-    for readers in [2, 8] {
-        let parallel = scan::scan_with(&root, readers).unwrap();
-        assert_eq!(parallel.channels, sequential.channels);
-        assert_eq!(parallel.items, sequential.items);
-        assert_eq!(parallel.problems, sequential.problems);
-        assert_eq!(parallel.trash, sequential.trash);
-        assert_eq!(parallel.unresolved_channels, sequential.unresolved_channels);
-        assert_eq!(parallel.unresolved_items, sequential.unresolved_items);
-        assert_eq!(parallel.unresolved_trash, sequential.unresolved_trash);
-        assert_eq!(parallel.channel_sources, sequential.channel_sources);
-        assert_eq!(parallel.item_sources, sequential.item_sources);
+    add_unreadable_records(&mut fixture);
+
+    let none = BTreeMap::new();
+    let sequential = scan::scan_with(&root, 1, &none).unwrap();
+    let reported = |folder: &str| {
+        let folders = sequential.problems.iter().flat_map(|p| &p.folders);
+        folders.filter(|found| found.contains(folder)).count()
+    };
+    for (folder, least) in [
+        ("channels/", 6),
+        ("/posts/", 2),
+        ("/chat-pictures/", 1),
+        ("playlists/", 3),
+        ("collections/", 2),
+        ("songs/", 2),
+    ] {
+        assert!(reported(folder) >= least, "{:?}", sequential.problems);
     }
+    assert!(!sequential.trash.is_empty());
+    let read = (
+        sequential.posts.len(),
+        sequential.playlists.len(),
+        sequential.collections.len(),
+        sequential.music.songs.len(),
+    );
+    assert_eq!(read, (6, 6, 6, 6));
+    for readers in [2, 8] {
+        let parallel = scan::scan_with(&root, readers, &none).unwrap();
+        assert_eq!(parallel, sequential, "{readers}");
+    }
+}
+
+/// Six posts, playlists, collections and songs that a scan reads, and beside them some that it
+/// reports.
+fn add_unreadable_records(f: &mut Fixture) {
+    let root = f.archive.root().to_owned();
+    for number in 0..6 {
+        let source = SourceId::youtube(format!("source{number}"));
+        let post = Post::new(
+            source.clone(),
+            post::Audience::Public,
+            Timestamp::UNIX_EPOCH,
+        );
+        indexed((f.archive).save_post(f.channel, &post, &[], &mut f.workspace));
+        let playlist = Playlist::new(source, format!("Mix {number}"));
+        indexed(f.archive.save_playlist(&playlist, &mut f.workspace));
+        let collection = Collection::new(format!("List {number}"), vec![], Timestamp::UNIX_EPOCH);
+        indexed((f.archive).create_collection(&collection, &mut f.workspace));
+        let (title, artist) = (format!("Song {number}"), "Group".into());
+        let song = super::music::UserSong::new(title, artist, Timestamp::UNIX_EPOCH);
+        indexed(f.archive.create_user_song(&song, &mut f.workspace));
+    }
+    for parent in [f.channel_dir().join("posts"), root.join("playlists")] {
+        for name in ["empty 1", "empty 2", "zz damaged"] {
+            fs::create_dir(parent.join(name)).unwrap();
+        }
+        fs::write(parent.join("zz damaged/post.json"), "[]").unwrap();
+        fs::write(parent.join("zz damaged/playlist.json"), "[]").unwrap();
+    }
+    for parent in ["collections", "songs"] {
+        fs::write(root.join(parent).join("a damaged.json"), "{").unwrap();
+        fs::write(root.join(parent).join("z damaged.json"), "{\"format\":9}").unwrap();
+        fs::write(root.join(parent).join("notes.txt"), "a person's file").unwrap();
+    }
+    let pictures = f.channel_dir().join("chat-pictures");
+    fs::create_dir(&pictures).unwrap();
+    fs::write(pictures.join("index.json"), "{").unwrap();
 }
 
 /// Times sequential and parallel scans of a large disposable Archive.
@@ -1354,7 +1478,7 @@ fn large_scan() {
         let mut times: Vec<_> = (0..5)
             .map(|_| {
                 let start = Instant::now();
-                let catalog = scan::scan_with(&root, readers).unwrap();
+                let catalog = scan::scan_with(&root, readers, &BTreeMap::new()).unwrap();
                 assert_eq!(catalog.items.len(), 30_000);
                 start.elapsed()
             })

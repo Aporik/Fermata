@@ -17,12 +17,58 @@ impl Archive {
             })
             .map(|(id, entry)| (*id, entry.folder.clone(), entry.record.clone()))
             .collect();
-        let mut moved = false;
-        for (id, folder, record) in waiting {
-            moved |= self.place(id, &record, &[])? != folder;
+        let mut moves = Vec::new();
+        for (id, from, record) in waiting {
+            let to = self.place(id, &record, &[])?;
+            if to != from {
+                moves.push((from, to));
+            }
         }
-        // Problems and the trash list name folders.
-        if moved { self.rescan() } else { Ok(()) }
+        if moves.is_empty() {
+            return Ok(());
+        }
+        if !self.follow(&moves) {
+            return self.rescan();
+        }
+        // A disconnection looks like an empty trash.
+        self.verify_root()
+    }
+
+    /// Names the moved item folders in the last scan's problems and lists the trash again, as
+    /// another scan would. Changes nothing and returns false where only a scan can tell.
+    fn follow(&mut self, moves: &[(String, String)]) -> bool {
+        // A move can take the place of an empty folder, which the scan reported as one without a
+        // record, and the trash may be readable now.
+        let taken: HashSet<_> = moves.iter().map(|(_, to)| names::folded(to)).collect();
+        let gone = (self.catalog.problems.iter())
+            .flat_map(|problem| &problem.folders)
+            .any(|folder| folder == trash::TRASH || taken.contains(&names::folded(folder)));
+        // Where the file system ignores case, the kind's folder can have another spelling.
+        let spelled = moves.iter().all(|(_, to)| {
+            let mut parts = to.rsplitn(3, '/').skip(1);
+            let (Some(shelf), Some(channel)) = (parts.next(), parts.next()) else {
+                return false;
+            };
+            scan::file_names(&self.root.join(channel)).is_ok_and(|names| names.contains(shelf))
+        });
+        if gone || !spelled {
+            return false;
+        }
+        let Ok(trash) = trash::list(&self.root, &self.catalog) else {
+            return false;
+        };
+        self.catalog.trash = trash;
+        let named = self.catalog.problems.iter_mut();
+        for folder in named.flat_map(|problem| &mut problem.folders) {
+            let moved = moves.iter().find_map(|(from, to)| {
+                let rest = folder.strip_prefix(from.as_str())?;
+                (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+            });
+            if let Some(moved) = moved {
+                *folder = moved;
+            }
+        }
+        true
     }
 
     /// Gives an item folder its readable name, once, and returns where the folder is. It stays
