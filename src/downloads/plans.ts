@@ -15,8 +15,8 @@ import type {
 
 /** Each channel's ordered rules for new items and one-time batches for old ones. */
 export interface PlansSource {
-  /** Every channel with a linked YouTube channel. */
-  list(): Promise<ChannelPlanDto[]>;
+  /** The rules and batches of a channel. `null` for one that is gone or links no YouTube channel. */
+  plan(channel: ChannelId): Promise<ChannelPlanDto | null>;
   /** Replaces a channel's rules, in order. */
   setRules(channel: ChannelId, rules: RuleInputDto[]): Promise<ChannelPlanDto>;
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
