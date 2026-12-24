@@ -1140,6 +1140,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "uuid",
+ "windows 0.101.0",
 ]
 
 [[package]]

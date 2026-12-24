@@ -23,6 +23,10 @@ unicode-segmentation = "1.13"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default", "gzip"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 
+[target.'cfg(windows)'.dependencies]
+# The version `process-wrap` uses.
+windows = { version = "0.101.0", default-features = false, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [features]
 # Derives TypeScript types for the import plan, which the desktop app sends both ways.
 specta = ["dep:specta"]
