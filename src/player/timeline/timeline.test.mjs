@@ -15,7 +15,8 @@ registerHooks({
 });
 const { entryOf, filtered, find, hitRows, playingEntry, sameEntries, timeline } =
   await import("./timeline.ts");
-const { queryWords } = await import("../transcripts/find.ts");
+const { fold } = await import("../../organize/fold.ts");
+const { marks, matches, queryWords } = await import("../transcripts/find.ts");
 
 /** A setlist line placed at `at`, or unplaced with `null`. */
 function song(line, title, at, extra = {}) {
@@ -302,6 +303,57 @@ test("find steps through headings and paragraphs with every word, then rows", ()
   assert.deepEqual(find(entries, queryWords("ケーキ")), [{ entry: "talk:1", row: "b" }]);
   assert.deepEqual(find(entries, queryWords("ケーキ 一人")), []);
   assert.deepEqual(find(entries, queryWords("語り")), [{ entry: "range:610000", row: "e" }]);
+});
+
+test("find reads each row as its marks do, on every query and after an edit", () => {
+  const texts = [
+    "ケーキを食べた、ＡＢＣ!",
+    "ｹﾞｰﾑと㍿…か\u3099",
+    "ΟΔΟΣ ΟΔΟΣ",
+    "\u1100\uFFC2 한국어",
+    "👩‍👩‍👧 ♪ Ｌｉｖｅ",
+  ];
+  const rows = texts.map((text, index) => row(`r${index}`, index, index + 1, text));
+  const list = (rows) => timeline({ songs: [], tracks: [], rows, talk: [], analyzed: [] });
+  const entries = list(rows);
+  const found = (entries, words) => find(entries, words).map((result) => result.row);
+  for (const query of [
+    "ケーキ",
+    "abc",
+    "ゲーム",
+    "株式会社",
+    "が",
+    "οδος",
+    "οδοσ",
+    "각",
+    "가",
+    "live",
+  ]) {
+    const words = queryWords(query);
+    const expected = rows.filter((row) => matches(row.text, words)).map((row) => row.key);
+    assert.deepEqual(found(entries, words), expected, query);
+  }
+  assert.deepEqual(found(entries, queryWords("ケーキ")), ["r0"]);
+  const edited = list([{ ...rows[0], text: "パンを食べた" }, ...rows.slice(1)]);
+  assert.deepEqual(found(edited, queryWords("ケーキ")), []);
+  assert.deepEqual(found(edited, queryWords("パン")), ["r0"]);
+});
+
+test("text folded in one call marks the same places as text folded by character", () => {
+  // `♪` folds to itself, and a text that holds it always folds by character.
+  // The long blocks of ideographs and Hangul syllables are uniform, so a sample covers them.
+  for (let code = 0x20; code < 0x10000; code += code >= 0x4e00 && code < 0xd790 ? 13 : 1) {
+    const character = String.fromCharCode(code);
+    if (character === "♪") continue;
+    const text = `カ${character}한${character}カa${character}カ`;
+    const words = ["か", "한", `a${fold(character)}`];
+    assert.deepEqual(marks(text, words), marks(`${text}♪`, words), `U+${code.toString(16)}`);
+  }
+  assert.deepEqual(marks("ＡＢ カタカナ ab", ["ab", "たか"]), [
+    { start: 0, end: 2 },
+    { start: 4, end: 6 },
+    { start: 8, end: 10 },
+  ]);
 });
 
 test("a split phrase from search reveals both rows, even across segments", () => {

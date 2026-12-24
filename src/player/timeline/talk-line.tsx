@@ -1,5 +1,5 @@
 import { Button } from "@ui-sdk/solid/button";
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import type { SummarySentence } from "../../desktop/bindings";
 import { IconButton } from "../../ui/components/button";
 import { PlayingBars } from "../../ui/components/playing-bars";
@@ -42,10 +42,10 @@ export function TalkLine(props: {
   const preview = () => rows().find((row) => row.kind !== "skipped" && row.text.trim())?.text;
   const at = () => start() ?? rows().find((row) => row.start.at != null)?.start.at ?? undefined;
   // Only a segment that holds every word, as find counts it, marks its heading and paragraph.
-  const holds = () => {
+  const holds = createMemo(() => {
     const found = segment();
     return found !== undefined && props.words.length > 0 && segmentHolds(found, props.words);
-  };
+  });
   const mark = (text: string) => (holds() ? marks(text, props.words) : undefined);
 
   return (
