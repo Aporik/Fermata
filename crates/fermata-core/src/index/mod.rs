@@ -511,19 +511,24 @@ impl Workspace {
             self.db.execute_batch("COMMIT").map_err(Error::from)?;
             Ok(value)
         });
-        if result.is_err() && !self.db.is_autocommit() {
+        if result.is_err() && self.in_transaction() {
             let _ = self.db.execute_batch("ROLLBACK");
         }
         result
     }
 
+    /// Whether a surrounding [`Self::atomically`] can still commit.
+    pub(crate) fn in_transaction(&self) -> bool {
+        !self.db.is_autocommit()
+    }
+
     /// Begins a write, which joins the transaction of a surrounding [`Self::atomically`].
     fn write(&mut self) -> Result<Transaction<'_>> {
-        Ok(if self.db.is_autocommit() {
+        Ok(if self.in_transaction() {
+            Transaction::Nested(self.db.savepoint()?)
+        } else {
             let immediate = TransactionBehavior::Immediate;
             Transaction::Outermost(self.db.transaction_with_behavior(immediate)?)
-        } else {
-            Transaction::Nested(self.db.savepoint()?)
         })
     }
 }

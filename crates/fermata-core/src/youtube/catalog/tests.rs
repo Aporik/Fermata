@@ -1066,3 +1066,24 @@ fn a_page_whose_commit_fails_leaves_a_stale_index_that_a_save_or_an_opening_repa
         assert_eq!(known(&fixture, "vid-older2"), (true, true));
     }
 }
+
+#[test]
+fn a_page_keeps_no_discoveries_when_its_rows_end_the_transaction() {
+    let mut fixture = Fixture::new();
+    let now = Timestamp::now();
+    fixture.workspace.subscribe(fixture.owner, now).unwrap();
+    // The disk is too full for the channel's row. The page rebuilds the stale index and fails at
+    // the same row, where SQLite rolls back the whole transaction.
+    fixture.workspace.stop_growing();
+    let saved =
+        (fixture.archive).update_channel(fixture.owner, &mut fixture.workspace, |channel| {
+            channel.name = "x".repeat(100_000);
+        });
+    assert!(matches!(saved, Ok(Saved::IndexStale(_))));
+    let failed = list_videos(&mut fixture, &mut Replay::upstream());
+    assert!(matches!(failed, Err(Error::Workspace(_))));
+    assert_eq!(fixture.archive.catalog().items.len(), 3);
+    for video in ["vid-recent1", "vid-older2", "vid-older3"] {
+        assert_eq!(known(&fixture, video), (false, false));
+    }
+}

@@ -87,9 +87,13 @@ impl Batch<'_> {
     ) -> index::Result<T> {
         let Self { archive, rows, .. } = self;
         let committed = workspace.atomically(|workspace| {
-            if !rows.is_empty() {
-                // `note` does not need rows that fail here, and the next save repairs them.
-                let _saved = archive.index_items(&rows, workspace);
+            // `note` does not need rows that fail here, and the next save repairs them. It does
+            // need the transaction, which SQLite itself ends for some errors of the disk.
+            if !rows.is_empty()
+                && let Saved::IndexStale(error) = archive.index_items(&rows, workspace)
+                && !workspace.in_transaction()
+            {
+                return Err(error);
             }
             Ok(note(workspace))
         });

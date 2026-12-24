@@ -6,6 +6,12 @@ impl Workspace {
     pub(crate) fn fail_fast_when_blocked(&self) {
         self.db.busy_timeout(Duration::ZERO).unwrap();
     }
+
+    /// Makes a write that needs another page fail as on a full disk.
+    pub(crate) fn stop_growing(&self) {
+        let set = "PRAGMA max_page_count = 1";
+        let _pages: u32 = self.db.query_row(set, [], |row| row.get(0)).unwrap();
+    }
 }
 
 #[test]
