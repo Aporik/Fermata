@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::process::{Command, Stdio};
 
 use super::*;
+use crate::import::MediaTool;
 use crate::test_media::{clip, duration, ffmpeg, ffprobe, fragmented, sound, truncated};
 
 fn checked(file: &Path) -> Option<Defect> {
@@ -99,6 +100,34 @@ fn a_file_ffprobe_cannot_read_cannot_be_checked() {
     let text = dir.path().join("text.mkv");
     fs::write(&text, "not media").unwrap();
     assert!(check(&ffprobe(), &text).is_err());
+}
+
+#[test]
+fn one_run_of_ffprobe_finds_what_each_check_finds() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = MediaTool::in_folder(&crate::test_tools()).unwrap();
+    let same = |name: &str, make: &dyn Fn(&Path), sound: bool| {
+        let file = dir.path().join(name);
+        make(&file);
+        let facts = tool.facts(&file).unwrap();
+        assert_eq!(facts.seekable, checked(&file).is_none(), "{name}");
+        assert_eq!(facts.length, Some(duration(&file)), "{name}");
+        assert_eq!(facts.sound, sound, "{name}");
+    };
+    same("clip.mkv", &|file| clip(file, 0), true);
+    same("late.mkv", &|file| clip(file, 100), true);
+    same("late.mka", &|file| sound(file, 100), true);
+    same("cut.mkv", &truncated, true);
+    same("fragmented.mp4", &fragmented, true);
+    let silent = "-f lavfi -i testsrc=duration=2:size=64x48:rate=10 -c:v mpeg4";
+    same(
+        "silent.mkv",
+        &|file| crate::test_media::run(silent, file),
+        false,
+    );
+    let text = dir.path().join("text.mkv");
+    fs::write(&text, "not media").unwrap();
+    assert_eq!(tool.facts(&text), None);
 }
 
 #[test]

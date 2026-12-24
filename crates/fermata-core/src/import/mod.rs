@@ -39,7 +39,7 @@ pub use plan::{EntryId, Found, ImportPlan, PlanEntry, PlanGroup, Target, Unsuppo
 use sidecar::Names;
 pub use sidecar::Sidecar;
 use tool::Event;
-pub use tool::{MediaTool, Probe, Stream, StreamKind};
+pub use tool::{Facts, MediaTool, Probe, Stream, StreamKind};
 
 /// How often a running copy checks for cancellation.
 const POLL: Duration = Duration::from_millis(100);

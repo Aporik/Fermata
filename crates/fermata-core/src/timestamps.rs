@@ -33,11 +33,19 @@ pub enum Defect {
 
 /// What a file's timestamps need. `Err` when the file or ffprobe's report of it cannot be read.
 pub(crate) fn check(ffprobe: &Path, file: &Path) -> io::Result<Option<Defect>> {
+    if let Some(defect) = container(file)? {
+        return Ok(Some(defect));
+    }
+    Ok(first_timestamp(ffprobe, file)?.and_then(offset))
+}
+
+/// What the container alone shows is wrong with a file, without ffprobe.
+pub fn container(file: &Path) -> io::Result<Option<Defect>> {
     let mut reader = BufReader::new(File::open(file)?);
     let length = reader.get_ref().metadata()?.len();
     let mut magic = [0; 8];
     let read = read_up_to(&mut reader, &mut magic)?;
-    let container = match &magic[..read] {
+    Ok(match &magic[..read] {
         [0x1A, 0x45, 0xDF, 0xA3, ..] => {
             (!matroska_complete(&mut reader, length)?).then_some(Defect::Truncated)
         }
@@ -45,14 +53,12 @@ pub(crate) fn check(ffprobe: &Path, file: &Path) -> io::Result<Option<Defect>> {
             mp4_fragmented(&mut reader, length)?.then_some(Defect::Fragmented)
         }
         _ => None,
-    };
-    if container.is_some() {
-        return Ok(container);
-    }
-    let first = first_timestamp(ffprobe, file)?;
-    Ok(first
-        .filter(|seconds| seconds.abs() > TOLERANCE)
-        .map(Defect::Offset))
+    })
+}
+
+/// What a first audio or video timestamp of `seconds` shows is wrong with a file.
+pub(crate) fn offset(seconds: f64) -> Option<Defect> {
+    (seconds.abs() > TOLERANCE).then_some(Defect::Offset(seconds))
 }
 
 /// Copies every stream of `source` into a new Matroska file at `target`. Without `-copyts`,
@@ -236,13 +242,22 @@ fn first_timestamp(ffprobe: &Path, file: &Path) -> io::Result<Option<f64>> {
         return Err(io::Error::other("ffprobe could not read the file"));
     }
     let report: Report = serde_json::from_slice(&output.stdout).map_err(io::Error::other)?;
-    Ok(report
-        .streams
-        .iter()
-        .filter(|stream| matches!(stream.codec_type.as_deref(), Some("audio" | "video")))
-        .filter_map(|stream| stream.start_time.as_deref()?.parse::<f64>().ok())
+    let streams = report.streams.iter();
+    Ok(earliest(streams.map(|stream| {
+        (stream.codec_type.as_deref(), stream.start_time.as_deref())
+    })))
+}
+
+/// The earliest start among the audio and video streams, from ffprobe's `codec_type` and
+/// `start_time` of each stream.
+pub(crate) fn earliest<'a>(
+    streams: impl Iterator<Item = (Option<&'a str>, Option<&'a str>)>,
+) -> Option<f64> {
+    streams
+        .filter(|(kind, _)| matches!(kind, Some("audio" | "video")))
+        .filter_map(|(_, start)| start?.parse::<f64>().ok())
         .filter(|seconds| seconds.is_finite())
-        .reduce(f64::min))
+        .reduce(f64::min)
 }
 
 #[cfg(test)]

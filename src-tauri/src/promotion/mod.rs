@@ -155,19 +155,10 @@ pub(crate) fn program(library: &Library, record: &Item, folder: &Path) -> Option
     ))
 }
 
-/// Seconds of a version's file, read once per run.
+/// Seconds of a version's file.
 pub(crate) fn length(library: &Library, folder: &Path, version: &Version) -> Option<f64> {
-    if let Some(&seconds) = lock(&library.lengths).get(&version.id) {
-        return Some(seconds);
-    }
-    let tool = library.importer.as_ref().ok()?.tool();
-    let seconds = tool
-        .probe(&folder.join(version.file_name()))
-        .ok()?
-        .duration?;
-    let seconds = seconds.as_secs_f64();
-    lock(&library.lengths).insert(version.id, seconds);
-    Some(seconds)
+    let file = folder.join(version.file_name());
+    library.last_facts(version.id, &file)?.length
 }
 
 /// The Archive's trash: discarded versions, which Fermata deletes 7 days after their discard,

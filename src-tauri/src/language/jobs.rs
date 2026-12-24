@@ -16,7 +16,7 @@ use fermata_core::diagnostics::{
     self, DetectionFailure as Failure, DetectionOutcome as Outcome, Event, LanguageApi,
     RuntimeOutcome,
 };
-use fermata_core::import::{Cancel, StreamKind};
+use fermata_core::import::Cancel;
 use fermata_core::index::{SummaryRequest, Workspace};
 use fermata_core::language::{Error, Gemma, Model};
 use fermata_core::music::On;
@@ -131,9 +131,6 @@ pub(crate) fn next(
 }
 
 pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Audio> {
-    let Ok(importer) = &library.importer else {
-        return vec![];
-    };
     let files: Vec<_> = {
         let archive = lock(&library.archive);
         let Some(entry) = archive.catalog().items.get(&item) else {
@@ -152,13 +149,9 @@ pub(super) fn audio(library: &Library, item: ItemId, cancel: &Cancel) -> Vec<Aud
         .into_iter()
         .take_while(|_| !cancel.is_cancelled())
         .filter_map(|(version, path)| {
-            let probe = importer.tool().probe(&path).ok()?;
-            let length = probe.duration?.as_secs_f64();
-            probe
-                .streams
-                .iter()
-                .any(|s| s.kind == StreamKind::Audio)
-                .then_some(Audio { version, length })
+            let facts = library.facts(version, &path)?;
+            let length = facts.length?;
+            facts.sound.then_some(Audio { version, length })
         })
         .collect()
 }
