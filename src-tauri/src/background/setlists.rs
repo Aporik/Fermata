@@ -16,7 +16,7 @@ use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::setlists::{Failed, Paced, Refused, Sent, Stats};
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Background, RECONNECT, RETRY};
+use super::{Background, RETRY};
 use crate::account::Account;
 use crate::diagnostics;
 use crate::media::{Library, lock};
@@ -45,18 +45,9 @@ impl Background {
     ) {
         let mut session = None;
         while !self.is_stopping() {
-            let (state, generation) = self.snapshot();
-            let library = state.library.clone();
-            let automatic = state.automation;
-            drop(state);
-            let Some(library) = library else {
-                self.wait(generation, None);
+            let Some((library, automatic, generation)) = self.connected() else {
                 continue;
             };
-            if !library.refresh_connection() {
-                self.wait(generation, Some(Timestamp::now() + RECONNECT));
-                continue;
-            }
             let synced = {
                 let archive = lock(&library.archive);
                 let mut workspace = lock(&library.workspace);

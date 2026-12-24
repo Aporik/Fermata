@@ -39,7 +39,7 @@ use crate::diagnostics;
 use crate::live::Recorder;
 use crate::media::{Library, lock, run_blocking};
 use crate::tools::YtDlp;
-use crate::youtube::download::Downloads;
+use crate::youtube::download::{Attempt, Downloads};
 
 /// A step that wakes this much later than planned slept through it, so every source catches up.
 const SLEPT: SignedDuration = SignedDuration::from_mins(2);
@@ -288,6 +288,60 @@ impl Background {
         (state, generation)
     }
 
+    /// The open library once its Archive is connected, whether automation is on, and the
+    /// generation to wait after. Returns `None` after a wait without one, so work waits and
+    /// spends nothing.
+    fn connected(&self) -> Option<(Arc<Library>, bool, u64)> {
+        let (state, generation) = self.snapshot();
+        let (library, automatic) = (state.library.clone(), state.automation);
+        drop(state);
+        let Some(library) = library else {
+            self.wait(generation, None);
+            return None;
+        };
+        if !library.refresh_connection() {
+            self.wait(generation, Some(Timestamp::now() + RECONNECT));
+            return None;
+        }
+        Some((library, automatic, generation))
+    }
+
+    /// Runs one attempt of a job with `work`. `None` leaves the job queued, as a cancel does while
+    /// the app quits. A failure whose reason is not among `limits` counts as interrupted when the
+    /// Archive went away during the attempt.
+    fn attempt(
+        &self,
+        library: &Library,
+        limits: &[FailureReason],
+        work: impl FnOnce() -> Option<(Outcome, Attempt)>,
+    ) -> Option<(Outcome, Context, Run)> {
+        let drops = library.drops();
+        let start = Timestamp::now();
+        let (outcome, used) = work()?;
+        let end = Timestamp::now();
+        let outcome = match outcome {
+            Outcome::Cancelled if self.is_stopping() => return None,
+            // yt-dlp or Fermata failing to write to a vanished Archive looks like any other
+            // failure, so a disconnection during the attempt explains it.
+            Outcome::Failed { reason, .. }
+                if !limits.contains(&reason)
+                    && (!library.refresh_connection() || library.drops() != drops) =>
+            {
+                Outcome::Interrupted
+            }
+            outcome => outcome,
+        };
+        let run = Run {
+            start,
+            end,
+            yt_dlp: used.yt_dlp,
+            cookies: used.cookies,
+            bytes: used.bytes,
+            outcome: (&outcome).into(),
+        };
+        Some((outcome, used.context, run))
+    }
+
     /// Reads what tags and a channel's tabs need of saved `info.json` files, soon after each save.
     fn read_infos(&self, library: &Library, runtime: &ChannelRuntime) {
         while !self.is_stopping() {
@@ -445,18 +499,9 @@ impl Background {
         let mut swept: Option<Timestamp> = None;
         let mut posts = posts::Runner::default();
         while !self.is_stopping() {
-            let (state, generation) = self.snapshot();
-            let library = state.library.clone();
-            drop(state);
-            let Some(library) = library else {
-                self.wait(generation, None);
+            let Some((library, _, generation)) = self.connected() else {
                 continue;
             };
-            if !library.refresh_connection() {
-                // Jobs wait and spend nothing.
-                self.wait(generation, Some(Timestamp::now() + RECONNECT));
-                continue;
-            }
             if swept.is_none_or(|at| at + TRASH_SWEEP <= Timestamp::now()) {
                 swept = Some(Timestamp::now());
                 sweep_trash(&library);
@@ -479,17 +524,7 @@ impl Background {
                     eprintln!("queue: {error}");
                 }
             }
-            let current = queue::Account::session(&**account);
-            if session != Some(current) {
-                session = Some(current);
-                if let Err(error) = queue::account_changed(
-                    &mut lock(&library.workspace),
-                    &**account,
-                    Timestamp::now(),
-                ) {
-                    eprintln!("queue: {error}");
-                }
-            }
+            follow_session(&library, account, &mut session);
             // A promotion cannot compare without ffmpeg, so it waits for an Archive opened with it.
             let held: &[Purpose] = if library.comparator.is_none() {
                 &[Purpose::Promote]
@@ -505,33 +540,11 @@ impl Background {
                 held,
                 Timestamp::now,
                 |job| {
-                    let drops = library.drops();
-                    let start = Timestamp::now();
-                    let (outcome, used) = downloads.run(&library, yt_dlp, job)?;
-                    let end = Timestamp::now();
-                    let outcome = match outcome {
-                        Outcome::Cancelled if self.is_stopping() => None,
-                        // yt-dlp or Fermata failing to write to a vanished Archive looks like
-                        // any other failure, so a disconnection during the attempt explains it.
-                        Outcome::Failed { reason, .. }
-                            if !matches!(
-                                reason,
-                                FailureReason::Limited | FailureReason::BotCheck
-                            ) && (!library.refresh_connection() || library.drops() != drops) =>
-                        {
-                            Some(Outcome::Interrupted)
-                        }
-                        outcome => Some(outcome),
-                    }?;
-                    attempt = Some(Run {
-                        start,
-                        end,
-                        yt_dlp: used.yt_dlp,
-                        cookies: used.cookies,
-                        bytes: used.bytes,
-                        outcome: (&outcome).into(),
-                    });
-                    Some((outcome, used.context))
+                    let limits = [FailureReason::Limited, FailureReason::BotCheck];
+                    let work = || downloads.run(&library, yt_dlp, job);
+                    let (outcome, context, run) = self.attempt(&library, &limits, work)?;
+                    attempt = Some(run);
+                    Some((outcome, context))
                 },
             );
             match next {
@@ -581,28 +594,10 @@ impl Background {
     ) {
         let mut session = None;
         while !self.is_stopping() {
-            let (state, generation) = self.snapshot();
-            let library = state.library.clone();
-            drop(state);
-            let Some(library) = library else {
-                self.wait(generation, None);
+            let Some((library, _, generation)) = self.connected() else {
                 continue;
             };
-            if !library.refresh_connection() {
-                self.wait(generation, Some(Timestamp::now() + RECONNECT));
-                continue;
-            }
-            let current = queue::Account::session(&**account);
-            if session != Some(current) {
-                session = Some(current);
-                if let Err(error) = queue::account_changed(
-                    &mut lock(&library.workspace),
-                    &**account,
-                    Timestamp::now(),
-                ) {
-                    eprintln!("queue: {error}");
-                }
-            }
+            follow_session(&library, account, &mut session);
             let mut attempt = None;
             let next = queue::run_chat(
                 &library.workspace,
@@ -612,29 +607,11 @@ impl Background {
                 context,
                 Timestamp::now,
                 |job| {
-                    let drops = library.drops();
-                    let start = Timestamp::now();
-                    let (outcome, used) = downloads.run_chat(&library, job)?;
-                    let end = Timestamp::now();
-                    let outcome = match outcome {
-                        Outcome::Cancelled if self.is_stopping() => None,
-                        Outcome::Failed { reason, .. }
-                            if reason != FailureReason::ChatLimited
-                                && (!library.refresh_connection() || library.drops() != drops) =>
-                        {
-                            Some(Outcome::Interrupted)
-                        }
-                        outcome => Some(outcome),
-                    }?;
-                    attempt = Some(Run {
-                        start,
-                        end,
-                        yt_dlp: None,
-                        cookies: used.cookies,
-                        bytes: used.bytes,
-                        outcome: (&outcome).into(),
-                    });
-                    Some((outcome, used.context))
+                    let work = || downloads.run_chat(&library, job);
+                    let (outcome, context, run) =
+                        self.attempt(&library, &[FailureReason::ChatLimited], work)?;
+                    attempt = Some(run);
+                    Some((outcome, context))
                 },
             );
             match next {
@@ -669,6 +646,20 @@ impl Background {
         self.change(|state| state.automation = on);
         diagnostics::emit(Event::App(App::Automation { on }));
         Ok(())
+    }
+}
+
+/// Runs jobs that waited for a sign-in again once the account's session is not `seen`, the last
+/// one that the calling thread saw.
+fn follow_session(library: &Library, account: &Account, seen: &mut Option<u64>) {
+    let current = queue::Account::session(account);
+    if *seen == Some(current) {
+        return;
+    }
+    *seen = Some(current);
+    let changed = queue::account_changed(&mut lock(&library.workspace), account, Timestamp::now());
+    if let Err(error) = changed {
+        eprintln!("queue: {error}");
     }
 }
 
