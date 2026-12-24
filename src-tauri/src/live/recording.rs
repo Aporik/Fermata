@@ -159,7 +159,7 @@ impl Recorder {
         let outcome = match ended {
             Ok(live::Ended::Stopped) => return,
             Err(error) => {
-                self.interrupted(library, item, &error.to_string());
+                self.broke_off(library, item, &error.to_string());
                 return;
             }
             Ok(ended) => {

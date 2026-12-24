@@ -87,6 +87,13 @@ impl Fixture {
             .map(|purpose| workspace.job(self.item, purpose).unwrap())
             .map(|job| job.map(|job| job.state))
     }
+
+    /// What the supervisor plans at `now` for the waiting job, whose stream is listed as live.
+    fn look(&self, watch: &Watch, parts: bool, now: Timestamp) -> Plan {
+        let jobs = live_jobs::open(&lock(&self.library.workspace)).unwrap();
+        assert_eq!(jobs[0].state, State::Waiting);
+        plan(&jobs[0], Some(&Broadcast::Live), parts, watch, now)
+    }
 }
 
 #[test]
@@ -202,11 +209,7 @@ fn a_job_whose_thread_panics_is_taken_up_again_at_once_but_not_without_a_pause()
         assert!(shared.active.is_empty() && shared.finalizing.is_empty());
         shared.watches[&item].clone()
     };
-    let look = |watch: &Watch, parts: bool, now: Timestamp| {
-        let jobs = live_jobs::open(&lock(&library.workspace)).unwrap();
-        assert_eq!(jobs[0].state, State::Waiting);
-        plan(&jobs[0], Some(&Broadcast::Live), parts, watch, now)
-    };
+    let look = |watch: &Watch, parts, now| fixture.look(watch, parts, now);
 
     // A recording that ran for an hour resumes at once.
     let now = Timestamp::now();
@@ -236,6 +239,50 @@ fn a_job_whose_thread_panics_is_taken_up_again_at_once_but_not_without_a_pause()
     };
     assert!(again >= now + RETRY);
     assert_eq!(look(&watch, true, again), Plan::Finish);
+}
+
+#[test]
+fn a_recording_that_a_storage_error_ends_is_probed_again_soon_with_or_without_parts() {
+    let fixture = Fixture::new();
+    let (recorder, library, item) = (&fixture.recorder, &fixture.library, fixture.item);
+    // Has `fail` end a recording last probed at `last`, and returns what the supervisor then knows.
+    let ends = |last: Timestamp, fail: fn(&Recorder, &Library, ItemId, &str)| -> Watch {
+        live_jobs::running(&mut lock(&library.workspace), item).unwrap();
+        recorder.emit(item, capturing());
+        let watch = Watch {
+            last: Some(last),
+            ..Watch::default()
+        };
+        lock(&recorder.state).watches.insert(item, watch);
+        fail(recorder, library, item, "the disk is full");
+        lock(&recorder.state).watches[&item].clone()
+    };
+
+    // One that fails right after its probe, as on a full disk, waits until 30 seconds after it,
+    // and one that ran for an hour is due at once.
+    let now = Timestamp::now();
+    let (recent, long_ago) = (
+        now - SignedDuration::from_secs(5),
+        now - SignedDuration::from_hours(1),
+    );
+    let soon = recent + SignedDuration::from_secs(30);
+    for parts in [false, true] {
+        let watch = ends(recent, Recorder::broke_off);
+        assert_eq!(fixture.look(&watch, parts, now), Plan::Probe(soon));
+        let due = fixture.look(&watch, parts, soon);
+        assert!(matches!(due, Plan::Probe(at) if at <= soon), "{due:?}");
+
+        let watch = ends(long_ago, Recorder::broke_off);
+        let now = Timestamp::now();
+        let due = fixture.look(&watch, parts, now);
+        assert!(matches!(due, Plan::Probe(at) if at <= now), "{due:?}");
+    }
+
+    // A conclusion, whose stream may be over, keeps the cadence.
+    let watch = ends(recent, Recorder::interrupted);
+    assert_eq!((watch.airs, watch.hold), (None, None));
+    let cadence = Plan::Probe(recent + SignedDuration::from_mins(2));
+    assert_eq!(fixture.look(&watch, false, now), cadence);
 }
 
 #[test]
