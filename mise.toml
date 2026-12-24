@@ -137,6 +137,10 @@ run = "node tools/live-study/main.mjs selftest"
 description = "Time opening a channel that channel-check seeded, given a debug fermata.exe, see tools/channel-check/page.mjs"
 run = "node tools/channel-check/page.mjs"
 
+[tasks."check:scale"]
+description = "Time the app's reads and small saves on a disposable library of 30,000 items, after `-- seed-many`, then `-- time` and `-- write`, see tools/channel-check/main.rs"
+run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example channel-check --"
+
 [tasks."check:catalog"]
 description = "Scan a public YouTube channel into a disposable Archive, kill it, and rescan"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example catalog-check -- live"
