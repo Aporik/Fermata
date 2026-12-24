@@ -3,10 +3,14 @@
 //! copied.
 
 use std::f32::consts::TAU;
+use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
+
+use super::cache;
 
 /// Samples per second of generated sound. ffmpeg resamples it when it encodes.
 pub(crate) const RATE: usize = 8000;
@@ -326,7 +330,8 @@ pub(crate) const VOD: Encoding = Encoding {
     video: None,
 };
 
-/// Encodes `samples` into `path`, in stereo at 48 kHz.
+/// Encodes `samples` into `path`, in stereo at 48 kHz. Tests that ask for the same encoding of the
+/// same samples share one run of ffmpeg, and each gets a file of its own.
 pub(crate) fn encode(ffmpeg: &Path, samples: &[f32], encoding: Encoding, path: &Path) {
     let mut command = Command::new(ffmpeg);
     command
@@ -349,23 +354,35 @@ pub(crate) fn encode(ffmpeg: &Path, samples: &[f32], encoding: Encoding, path: &
             "-b:a",
             encoding.bitrate,
         ])
-        .arg(path)
         .stdin(Stdio::piped());
+    // Filled in place, which an unoptimized build does faster than it collects bytes.
+    let mut input = vec![0; samples.len() * 4];
+    for (bytes, sample) in input.as_chunks_mut().0.iter_mut().zip(samples) {
+        *bytes = sample.clamp(-1.0, 1.0).to_le_bytes();
+    }
+
+    let program = fs::metadata(ffmpeg).expect("ffmpeg is bundled");
+    let mut hasher = DefaultHasher::new();
+    (ffmpeg, program.len(), program.modified().unwrap()).hash(&mut hasher);
+    command.get_args().for_each(|arg| arg.hash(&mut hasher));
+    input.hash(&mut hasher);
+    // ffmpeg picks the container by the extension.
+    let extension = path.extension().unwrap().display();
+    let name = format!("{:016x}.{extension}", hasher.finish());
+    let shared = cache::file(&name, |path| run(command.arg(path), input));
+    // Written anew, because a copy would keep the time of the shared file.
+    fs::write(path, fs::read(shared).unwrap()).unwrap();
+}
+
+/// Runs `command` with `input` as its standard input.
+fn run(command: &mut Command, input: Vec<u8>) {
     let mut child = command.spawn().expect("ffmpeg starts");
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let bytes: Vec<u8> = samples
-        .iter()
-        .flat_map(|sample| sample.clamp(-1.0, 1.0).to_le_bytes())
-        .collect();
-    let writer = thread::spawn(move || stdin.write_all(&bytes));
+    let writer = thread::spawn(move || stdin.write_all(&input));
     let status = child.wait().expect("ffmpeg runs");
     writer
         .join()
         .expect("the writer does not panic")
         .expect("ffmpeg reads its input");
-    assert!(
-        status.success(),
-        "ffmpeg could not write {}",
-        path.display()
-    );
+    assert!(status.success(), "{command:?} failed");
 }
