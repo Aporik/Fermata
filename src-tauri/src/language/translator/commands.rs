@@ -22,7 +22,7 @@ use super::plan::{CaptionTrack, known, text};
 use super::{TRACKS, TranslationState, Translator};
 use crate::chat::MOST_LINES;
 use crate::chat::live::{self, ChatPlace};
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock, run_blocking};
 use crate::speech::transcript::caption_track;
 
 #[derive(Clone, Serialize, Type)]
@@ -328,7 +328,7 @@ pub async fn set_chat_mode(mode: ChatMode, opened: State<'_, Opened>) -> Result<
 pub async fn retry_translation(translator: State<'_, Arc<Translator>>) -> Result<(), String> {
     let translator = translator.inner().clone();
     // Can touch the disk.
-    (tauri::async_runtime::spawn_blocking(move || translator.retry()).await)
-        .map_err(|error| error.to_string())?
+    run_blocking(move || translator.retry())
+        .await?
         .map_err(|error| error.to_string())
 }

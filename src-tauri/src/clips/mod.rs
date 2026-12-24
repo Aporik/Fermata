@@ -18,7 +18,7 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::media::{Library, Opened, blocking, cache, lock};
+use crate::media::{Library, Opened, blocking, cache, lock, run_blocking};
 use crate::promotion::{self, ProgramDto};
 
 /// Where a clip plays now.
@@ -378,7 +378,7 @@ pub async fn pick_export_folder(
     from: Option<String>,
     app: AppHandle,
 ) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let mut dialog = app.dialog().file();
         if let Some(from) = from {
             dialog = dialog.set_directory(from);
@@ -389,7 +389,6 @@ pub async fn pick_export_folder(
             .map(|path| path.display().to_string())
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// Writes a clip or a song to a new file in `folder`, which may not be inside the Archive. The
@@ -428,15 +427,14 @@ pub async fn export_clip(
     if !started {
         return Err("Fermata is quitting".to_owned());
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         receive.recv().unwrap_or_else(|_| {
             Ok(Exported::Failed {
                 detail: "the export stopped".to_owned(),
             })
         })
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 /// A clip's place in [`Library::exports`], held until its export ends however it ends.

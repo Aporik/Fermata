@@ -16,7 +16,9 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
-use crate::media::{ARCHIVE_VARIABLE, Library, Opened, check_root, lock, open_archive};
+use crate::media::{
+    ARCHIVE_VARIABLE, Library, Opened, check_root, lock, open_archive, run_blocking,
+};
 
 /// Replaces the app's local data folder as the home of Workspaces, such as in development.
 const WORKSPACE_VARIABLE: &str = "FERMATA_WORKSPACE";
@@ -508,9 +510,7 @@ fn status(app: &AppHandle, launcher: &Launcher) -> ArchiveStatus {
 #[tauri::command]
 #[specta::specta]
 pub async fn archive_status(app: AppHandle) -> Result<ArchiveStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || status(&app, &app.state::<Launcher>()))
-        .await
-        .map_err(|error| error.to_string())
+    run_blocking(move || status(&app, &app.state::<Launcher>())).await
 }
 
 /// Whether the open Archive is connected, and if not, why.
@@ -518,9 +518,7 @@ pub async fn archive_status(app: AppHandle) -> Result<ArchiveStatus, String> {
 #[specta::specta]
 pub async fn archive_connection(opened: tauri::State<'_, Opened>) -> Result<Connection, String> {
     let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || connection(&library))
-        .await
-        .map_err(|error| error.to_string())
+    run_blocking(move || connection(&library)).await
 }
 
 /// Opens the Archive at `folder` in place of the disconnected one, which moved or changed its
@@ -530,7 +528,7 @@ pub async fn archive_connection(opened: tauri::State<'_, Opened>) -> Result<Conn
 pub async fn relocate_archive(folder: String, app: AppHandle) -> Result<(), String> {
     let opened = app.try_state::<Opened>().ok_or("no Archive is open")?;
     let library = opened.inner().clone()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         if library.refresh_connection() {
             return Err("the Archive is connected".to_owned());
         }
@@ -538,15 +536,14 @@ pub async fn relocate_archive(folder: String, app: AppHandle) -> Result<(), Stri
         app.request_restart();
         Ok(())
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 /// Asks for a folder. `None` when the person closes the dialog.
 #[tauri::command]
 #[specta::specta]
 pub async fn pick_archive_folder(app: AppHandle) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         app.dialog()
             .file()
             .blocking_pick_folder()
@@ -554,7 +551,6 @@ pub async fn pick_archive_folder(app: AppHandle) -> Result<Option<String>, Strin
             .map(|path| path.display().to_string())
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 /// Opens or creates the Archive at `folder` for the rest of this run and for later launches.
@@ -595,7 +591,7 @@ async fn attempt(
     app: AppHandle,
     run: impl FnOnce(&Home, &mut Failures) -> Option<Library> + Send + 'static,
 ) -> Result<ArchiveStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    run_blocking(move || {
         let launcher = app.state::<Launcher>();
         launcher.launched.wait();
         let choosing = lock(&launcher.choosing);
@@ -610,5 +606,4 @@ async fn attempt(
         status(&app, &launcher)
     })
     .await
-    .map_err(|error| error.to_string())
 }

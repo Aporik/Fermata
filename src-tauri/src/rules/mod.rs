@@ -22,7 +22,8 @@ pub async fn channel_playlists(
     background: State<'_, Arc<Background>>,
 ) -> Result<Vec<(String, String)>, String> {
     let background = background.inner().clone();
-    blocking(move || playlists::choices(&mut background.playlist_transport(None), &source.id)).await
+    run_blocking(move || playlists::choices(&mut background.playlist_transport(None), &source.id))
+        .await?
 }
 
 fn normalize(condition: &mut Condition) -> Result<(), String> {
@@ -36,7 +37,7 @@ fn normalize(condition: &mut Condition) -> Result<(), String> {
     Ok(())
 }
 use crate::channels::LinkedSourceDto;
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, error, lock, run_blocking};
 use crate::youtube::download::{Downloads, QualityDto};
 
 /// The preview lists at most this many items, and counts the rest.
@@ -220,10 +221,6 @@ pub struct PlaylistStateDto {
     read: bool,
 }
 
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
-
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -272,14 +269,6 @@ fn plan(library: &Library, channel: ChannelId) -> Result<ChannelPlanDto, String>
     })
 }
 
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(error)?
-}
-
 /// The rules and batches of a channel. `None` for one that is gone or links no YouTube channel.
 #[tauri::command]
 #[specta::specta]
@@ -287,8 +276,7 @@ pub async fn download_plan(
     channel: ChannelId,
     opened: State<'_, Opened>,
 ) -> Result<Option<ChannelPlanDto>, String> {
-    let library = opened.inner().clone()?;
-    blocking(move || linked_plan(&library, channel)).await
+    blocking(opened, move |library| linked_plan(&library, channel)).await
 }
 
 fn linked_plan(library: &Library, channel: ChannelId) -> Result<Option<ChannelPlanDto>, String> {
@@ -306,9 +294,8 @@ pub async fn set_rules(
     opened: State<'_, Opened>,
     background: State<'_, Arc<Background>>,
 ) -> Result<ChannelPlanDto, String> {
-    let library = opened.inner().clone()?;
     let background = background.inner().clone();
-    blocking(move || {
+    blocking(opened, move |library| {
         let mut rules: Vec<Rule> = rules
             .into_iter()
             .map(|rule| Rule {
@@ -337,8 +324,7 @@ pub async fn preview_condition(
     condition: ConditionDto,
     opened: State<'_, Opened>,
 ) -> Result<PreviewDto, String> {
-    let library = opened.inner().clone()?;
-    blocking(move || {
+    blocking(opened, move |library| {
         let archive = lock(&library.archive);
         let workspace = lock(&library.workspace);
         let mut condition = Condition::from(condition);
@@ -400,10 +386,9 @@ pub async fn start_batches(
     background: State<'_, Arc<Background>>,
     signed_in: State<'_, Arc<SignedIn>>,
 ) -> Result<ChannelPlanDto, String> {
-    let library = opened.inner().clone()?;
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
     let signed_in = signed_in.inner().clone();
-    blocking(move || {
+    blocking(opened, move |library| {
         let batches = batches
             .into_iter()
             .map(|batch| {
@@ -490,9 +475,8 @@ pub async fn stop_batch(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<ChannelPlanDto, String> {
-    let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    blocking(move || {
+    blocking(opened, move |library| {
         let (channel, cancelled) = {
             let mut workspace = lock(&library.workspace);
             let batch = workspace
@@ -515,8 +499,7 @@ pub async fn remove_batch(
     batch: BatchId,
     opened: State<'_, Opened>,
 ) -> Result<ChannelPlanDto, String> {
-    let library = opened.inner().clone()?;
-    blocking(move || {
+    blocking(opened, move |library| {
         let channel = {
             let mut workspace = lock(&library.workspace);
             let channel = workspace

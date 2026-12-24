@@ -31,7 +31,7 @@ use crate::account::Account;
 use crate::background::Background;
 use crate::diagnostics;
 use crate::live::{self, Recorder};
-use crate::media::{Library, Opened, lock};
+use crate::media::{Library, Opened, blocking, lock};
 use crate::tools::YtDlp;
 
 mod dto;
@@ -719,10 +719,10 @@ pub async fn save_item(
     background: State<'_, Arc<Background>>,
     recorder: State<'_, Arc<Recorder>>,
 ) -> Result<(), String> {
-    let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
+    let downloads = downloads.inner().clone();
     let background = background.inner().clone();
     let recorder = recorder.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let saving = {
             let archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
@@ -754,7 +754,6 @@ pub async fn save_item(
         Ok(())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Queues a save of an item's full chat replay beside its earlier chat files, with the same
@@ -767,9 +766,9 @@ pub async fn save_chat(
     downloads: State<'_, Arc<Downloads>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<(), String> {
-    let (library, downloads) = (opened.inner().clone()?, downloads.inner().clone());
+    let downloads = downloads.inner().clone();
     let background = background.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         // A chat job saves no media, so its quality is unused.
         let job = queue::enqueue(
             &mut lock(&library.workspace),
@@ -784,7 +783,6 @@ pub async fn save_chat(
         Ok(())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Stops the queued or running media save of an item, before it queues the chat replay. Its
@@ -797,9 +795,8 @@ pub async fn cancel_save(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
-    let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let cancelled = downloads.cancel(&library, item, Purpose::Media)?;
         // Not through `ended`, which would take the cancel noted for a running save.
         if let Some(job) = cancelled {
@@ -809,7 +806,6 @@ pub async fn cancel_save(
         Ok(())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Stops the queued or running chat replay of an item, and drops what its fetch received. The
@@ -821,16 +817,14 @@ pub async fn cancel_chat(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
-    let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         if downloads.cancel(&library, item, Purpose::Chat)?.is_some() {
             downloads.emit(item, true, DownloadStatusDto::Cancelled { quality: None });
         }
         Ok(())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 impl Downloads {
@@ -895,9 +889,8 @@ pub async fn running_saves(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<Vec<DownloadEventDto>, String> {
-    let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let (jobs, hidden) = {
             let workspace = lock(&library.workspace);
             let jobs = queue::open_jobs(&workspace).map_err(|error| error.to_string())?;
@@ -928,7 +921,6 @@ pub async fn running_saves(
             .collect())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 /// Sends the states of saves and chat replays, those that change together as one message.
@@ -950,9 +942,8 @@ pub async fn running_promotions(
     opened: State<'_, Opened>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<Vec<PromotionDto>, String> {
-    let library = opened.inner().clone()?;
     let downloads = downloads.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(opened, move |library| {
         let items: HashSet<ItemId> = {
             let workspace = lock(&library.workspace);
             let promotions = workspace.promotions().map_err(|error| error.to_string())?;
@@ -976,7 +967,6 @@ pub async fn running_promotions(
             .collect())
     })
     .await
-    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

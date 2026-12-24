@@ -23,7 +23,7 @@ use tauri::State;
 
 use crate::background::Background;
 use crate::library::turns::{Searches, Turn};
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, error, lock};
 
 /// The app-local music folder, shared by every Workspace.
 pub struct SongDb {
@@ -147,10 +147,6 @@ impl SongDb {
             users: UserSongs::new(songs.values()),
         }
     }
-}
-
-pub(super) fn error(error: impl ToString) -> String {
-    error.to_string()
 }
 
 /// The setlist an item shows, and the songs on the bar its watch page plays, on the clock it

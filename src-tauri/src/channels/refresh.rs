@@ -15,9 +15,9 @@ use serde::Serialize;
 use specta::Type;
 use tauri::ipc::Channel as Events;
 
-use super::{avatar, count, error};
+use super::{avatar, count};
 use crate::diagnostics;
-use crate::media::{Library, lock};
+use crate::media::{Library, error, lock};
 
 #[derive(Clone, Serialize, Type)]
 #[serde(

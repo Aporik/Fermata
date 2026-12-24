@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use fermata_core::music::{Answers, Cached, LookupError, Transport};
 
-use super::setlists::{error, refreshed};
-use crate::media::{Library, lock};
+use super::setlists::refreshed;
+use crate::media::{Library, error, lock};
 
 #[derive(Debug)]
 pub enum Pass {

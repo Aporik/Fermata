@@ -1,9 +1,5 @@
 use super::*;
 
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
-
 fn target(
     library: &Library,
     item: ItemId,

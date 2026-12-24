@@ -37,7 +37,7 @@ use crate::account::{Account, Signing};
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::live::Recorder;
-use crate::media::{Library, lock};
+use crate::media::{Library, lock, run_blocking};
 use crate::tools::YtDlp;
 use crate::youtube::download::Downloads;
 
@@ -709,9 +709,7 @@ pub async fn set_automation(
     background: State<'_, Arc<Background>>,
 ) -> Result<bool, String> {
     let background = background.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || background.set_automation(on).map(|()| on))
-        .await
-        .map_err(|error| error.to_string())?
+    run_blocking(move || background.set_automation(on).map(|()| on)).await?
 }
 
 #[cfg(test)]

@@ -7,11 +7,7 @@ use tauri::State;
 
 use super::Speech;
 use super::jobs::{TranscriptStage, waiting};
-use crate::media::{Opened, blocking, lock};
-
-fn error(e: impl ToString) -> String {
-    e.to_string()
-}
+use crate::media::{Opened, blocking, error, lock};
 
 /// `스크립트 생성` or `다시 생성` for the item's representative.
 #[tauri::command]
