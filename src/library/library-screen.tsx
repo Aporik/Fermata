@@ -18,7 +18,9 @@ import type {
   LibraryItem,
   LibraryPlaylist,
   LibraryPost,
+  LibraryQuery,
   LibraryResults,
+  SearchScope,
   SongHit,
   SongResults,
   SungLine,
@@ -49,6 +51,7 @@ import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
 import { libraryVideo, Videos, videoStatus, watchedPart } from "../videos/video-actions";
 import { VideoMenuItems } from "../videos/video-menu";
+import { latestOnly } from "./latest-only";
 import { searchTabs, type Search, type SearchTab } from "./search";
 import { SearchBar } from "./search-bar";
 import type { LibrarySource } from "./source";
@@ -98,10 +101,14 @@ export function LibraryScreen(props: {
   const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts asked for", listed, PAGE);
   const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
 
+  // Typing can ask faster than a large library answers.
+  const search = latestOnly((query: LibraryQuery) => props.source.search(query));
+  const searchSongs = latestOnly((scope: SearchScope) => props.source.songs(scope));
+  const searchTranscripts = latestOnly((scope: SearchScope) => props.source.transcripts(scope));
   const results = createMemo(() => {
     hidden.revision();
     deletion.changed();
-    return props.source.search({
+    return search({
       scope: scope(limit()),
       filter: filter(),
       kind: kind(),
@@ -111,11 +118,11 @@ export function LibraryScreen(props: {
   const tags = createMemo(() => props.source.tags());
   const songs = createMemo(() => {
     hidden.revision();
-    return props.source.songs(scope(songLimit()));
+    return searchSongs(scope(songLimit()));
   });
   const transcripts = createMemo(() => {
     hidden.revision();
-    return props.source.transcripts(scope(transcriptLimit()));
+    return searchTranscripts(scope(transcriptLimit()));
   });
   return (
     <Panel>

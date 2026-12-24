@@ -11,7 +11,8 @@ import {
   Show,
   untrack,
 } from "solid-js";
-import type { ItemId, LibraryItem } from "../../desktop/bindings";
+import type { ItemId, LibraryItem, LibraryQuery } from "../../desktop/bindings";
+import { latestOnly } from "../../library/latest-only";
 import type { LibrarySource } from "../../library/source";
 import { Button } from "../../ui/components/button";
 import { Dialog } from "../../ui/components/dialog";
@@ -286,8 +287,9 @@ function Found(props: { library: LibrarySource; text: string }) {
       return youtubeId(item) && words.every((word) => name.includes(word));
     });
   };
+  const search = latestOnly((query: LibraryQuery) => props.library.search(query));
   const results = createMemo(() =>
-    props.library.search({
+    search({
       scope: { text: props.text, channel: null, sort: "newest", limit: 200 },
       filter: "saved",
       kind: null,
