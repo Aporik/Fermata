@@ -9,12 +9,12 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use uuid::Uuid;
 
 use super::catalog::Cached;
 use super::matching::variants;
 use super::{artist_pieces, key, live_base};
+use crate::youtube::http::config;
 
 /// Bump when the rules that turn MusicBrainz answers into [`Found`] change. Older entries drop.
 const CACHE_VERSION: u32 = 2;
@@ -154,14 +154,7 @@ struct Https {
 impl Default for MusicBrainz {
     fn default() -> Self {
         Self(Paced(Https {
-            agent: Agent::config_builder()
-                .tls_config(
-                    TlsConfig::builder()
-                        .provider(TlsProvider::NativeTls)
-                        .root_certs(RootCerts::PlatformVerifier)
-                        .build(),
-                )
-                .timeout_global(Some(Duration::from_secs(30)))
+            agent: config(Duration::from_secs(30))
                 // A redirect would send an unpaced request.
                 .max_redirects(0)
                 .https_only(true)

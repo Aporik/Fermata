@@ -3,17 +3,11 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use ureq::Agent;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+use crate::youtube::http::config;
 
 static IMAGES: LazyLock<Agent> = LazyLock::new(|| {
-    Agent::config_builder()
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .timeout_global(Some(Duration::from_secs(15)))
+    config(Duration::from_secs(15))
         .max_redirects(0)
         .build()
         .into()

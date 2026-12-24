@@ -29,7 +29,10 @@ pub(crate) fn no_redirect_agent() -> Agent {
         .into()
 }
 
-fn config(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+/// The options that every agent shares, for one with options of its own.
+pub(crate) fn config(
+    timeout: Duration,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
         .root_certs(RootCerts::PlatformVerifier)
