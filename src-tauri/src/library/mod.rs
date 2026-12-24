@@ -29,7 +29,7 @@ pub async fn search_library(
 ) -> Result<LibraryResults, String> {
     let arrived = searches.library.arrive(turn);
     blocking(opened, move |library| {
-        let (workspace, _) = refreshed(&library)?;
+        let (workspace, _) = refreshed(&library, || arrived.check())?;
         arrived.check()?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
     })
