@@ -68,24 +68,29 @@ impl Workspace {
         .collect()
     }
 
-    /// Inserts `job` under a new ID, or replaces the job with its ID.
+    /// Inserts `job` under a new ID, or replaces the job with its ID. A failure stores
+    /// nothing and leaves `job` as it was.
     pub(crate) fn put_job(&mut self, job: &mut Job) -> Result<()> {
-        if job.id == JobId::NEW {
-            self.db.execute(
+        let tx = self.write()?;
+        let mut stored = job.clone();
+        if stored.id == JobId::NEW {
+            tx.execute(
                 "INSERT INTO jobs (item, purpose, record, state) VALUES (?1, ?2, '', '')",
-                params![job.item.to_string(), job.purpose.as_str()],
+                params![stored.item.to_string(), stored.purpose.as_str()],
             )?;
-            job.id = JobId(self.db.last_insert_rowid());
+            stored.id = JobId(tx.last_insert_rowid());
         }
-        self.db.execute(
+        tx.execute(
             "UPDATE jobs SET record = ?2, state = ?3, at = ?4 WHERE id = ?1",
             params![
-                job.id.0,
-                serde_json::to_string(&job)?,
-                job.state.as_str(),
-                job.at.map(|at| at.to_string()),
+                stored.id.0,
+                serde_json::to_string(&stored)?,
+                stored.state.as_str(),
+                stored.at.map(|at| at.to_string()),
             ],
         )?;
+        tx.commit()?;
+        job.id = stored.id;
         Ok(())
     }
 
