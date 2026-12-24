@@ -79,6 +79,7 @@ impl Process {
         }
         #[cfg(not(windows))]
         wrapped.wrap(process_wrap::std::ProcessGroup::leader());
+        // Outermost, directly around `JobObject`, which `stop` looks for there.
         wrapped.wrap(KillOnDrop);
         wrapped.spawn().map(Self)
     }
@@ -91,8 +92,9 @@ impl Process {
         self.0.stderr().take()
     }
 
-    /// Stops the program and everything it started, and waits for them, so that nothing holds
-    /// their files and folders any more.
+    /// Stops the program and everything it started, and waits until those processes no longer hold
+    /// their files and folders. On Windows, a process that starts during the call is stopped too,
+    /// but the call may return before it is gone.
     pub fn stop(&mut self) {
         #[cfg(windows)]
         let tree = job::Tree::of(self.0.inner());
@@ -154,7 +156,7 @@ mod job {
             let child: &dyn Any = child;
             let child = child
                 .downcast_ref::<JobObjectChild>()
-                .expect("a process runs in a job");
+                .expect("`spawn` puts `KillOnDrop` directly around `JobObject`");
             let job = HANDLE(child.job_handle().as_handle().as_raw_handle());
             let mut list = Ids {
                 assigned: 0,
@@ -162,7 +164,7 @@ mod job {
                 ids: [0; 64],
             };
             // SAFETY: `child` keeps the job open, and `list` has the size given.
-            let _ = unsafe {
+            let read = unsafe {
                 QueryInformationJobObject(
                     Some(job),
                     JobObjectBasicProcessIdList,
@@ -171,6 +173,12 @@ mod job {
                     None,
                 )
             };
+            debug_assert!(
+                read.is_ok() && list.assigned == list.listed,
+                "listed {} of {} processes: {read:?}",
+                list.listed,
+                list.assigned
+            );
             let ids = &list.ids[..list.listed as usize];
             Self(ids.iter().filter_map(|id| open(job, *id as u32)).collect())
         }
