@@ -242,11 +242,12 @@ impl Workspace {
     pub fn source_scanned_at(&self, source: &SourceId) -> Result<Option<Timestamp>> {
         let at: Option<String> = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT completed_at FROM scanned_sources WHERE provider = ?1 AND source_id = ?2",
-                [provider_key(source.provider), &source.id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row([provider_key(source.provider), &source.id], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(at.map(|at| at.parse()).transpose()?)
     }
@@ -255,11 +256,12 @@ impl Workspace {
     pub fn source_recent_at(&self, source: &SourceId) -> Result<Option<Timestamp>> {
         let at: Option<Option<String>> = self
             .db
-            .query_row(
+            .prepare_cached(
                 "SELECT recent_at FROM watched_sources WHERE provider = ?1 AND source_id = ?2",
-                [provider_key(source.provider), &source.id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row([provider_key(source.provider), &source.id], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(at.flatten().map(|at| at.parse()).transpose()?)
     }
@@ -283,13 +285,12 @@ impl Workspace {
         let column = checkpoint_column(feed);
         let videos: Option<Option<String>> = self
             .db
-            .query_row(
-                &format!(
-                    "SELECT {column} FROM watched_sources WHERE provider = ?1 AND source_id = ?2"
-                ),
-                [provider_key(source.provider), &source.id],
-                |row| row.get(0),
-            )
+            .prepare_cached(&format!(
+                "SELECT {column} FROM watched_sources WHERE provider = ?1 AND source_id = ?2"
+            ))?
+            .query_row([provider_key(source.provider), &source.id], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(videos
             .flatten()

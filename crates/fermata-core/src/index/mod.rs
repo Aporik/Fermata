@@ -531,6 +531,12 @@ impl Workspace {
         result
     }
 
+    /// Holds one read transaction until the result drops, so reads that follow one another take
+    /// the file lock once. Not for use inside another transaction.
+    pub(crate) fn read(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(self.db.unchecked_transaction()?)
+    }
+
     /// Whether a surrounding [`Self::atomically`] can still commit.
     pub(crate) fn in_transaction(&self) -> bool {
         !self.db.is_autocommit()

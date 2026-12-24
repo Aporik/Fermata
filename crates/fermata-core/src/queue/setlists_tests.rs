@@ -70,10 +70,11 @@ impl Checks {
         let seen = Seen {
             airing,
             recorded: ended,
-            listed: None,
         };
         let look = |_: &Workspace| Ok(seen);
-        observe(&mut workspace, item(), existing.as_ref(), on, look, now).unwrap();
+        let listed_end = |_: &Workspace| unreachable!("the end is known");
+        let existing = existing.as_ref();
+        observe(&mut workspace, item(), existing, on, look, listed_end, now).unwrap();
     }
 
     fn check(&self) -> Check {
@@ -481,6 +482,17 @@ fn sync_checks_new_tagged_broadcasts_only() {
     let checks = library.sync(after(4));
     assert!(!checks[&baseline].on);
     assert_eq!(checks[&baseline].next(true), None);
+}
+
+#[test]
+fn a_broadcast_found_after_its_end_goes_by_its_scheduled_start() {
+    let mut library = Library::new();
+    // Published at -120 minutes, and an hour long.
+    let live = library.add("【歌枠】Live", "live0000001", true);
+    library.sight(live, true, Some(Broadcast::Live));
+    library.sight(live, true, None);
+    library.workspace.note_schedule(live, after(-90)).unwrap();
+    assert_eq!(library.sync(after(2))[&live].ended, Some(after(-30)));
 }
 
 #[test]

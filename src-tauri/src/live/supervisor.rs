@@ -2,6 +2,7 @@
 //! recording once a probe says live.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use fermata_core::archive::ItemId;
@@ -43,14 +44,38 @@ impl Recorder {
         }
     }
 
+    /// Runs `work` on a thread of its own, then has the supervisor reap it at once. A wake from
+    /// within `work` would come too early, since the supervisor skips an item that is active.
+    pub(super) fn spawn(
+        self: &Arc<Self>,
+        control: Arc<Control>,
+        work: impl FnOnce(&Self) + Send + 'static,
+    ) -> Active {
+        let ended = Arc::new(AtomicBool::new(false));
+        let (recorder, over) = (self.clone(), ended.clone());
+        let thread = thread::spawn(move || {
+            work(&recorder);
+            over.store(true, Ordering::Relaxed);
+            recorder.wake();
+        });
+        Active {
+            control,
+            ended,
+            thread,
+        }
+    }
+
     /// Forgets recordings whose threads ended.
-    fn reap(&self) {
+    pub(super) fn reap(&self) {
         let ended: Vec<Active> = {
             let mut state = lock(&self.state);
             let done: Vec<_> = state
                 .active
                 .iter()
-                .filter(|(_, active)| active.thread.is_finished())
+                // Only a thread that panicked finishes without saying that it ended.
+                .filter(|(_, active)| {
+                    active.ended.load(Ordering::Relaxed) || active.thread.is_finished()
+                })
                 .map(|(item, _)| *item)
                 .collect();
             done.iter()
@@ -176,16 +201,16 @@ impl Recorder {
         job: &Job,
         outcome: Outcome,
     ) {
-        let (recorder, library, context, job) =
-            (self.clone(), library.clone(), context.clone(), job.clone());
+        let (library, context, job) = (library.clone(), context.clone(), job.clone());
         let item = job.item;
         let mut state = lock(&self.state);
         if self.is_stopping() {
             return;
         }
-        let thread = thread::spawn(move || recorder.conclude(&library, &context, &job, &outcome));
-        let control = Arc::new(Control::default());
-        state.active.insert(item, Active { control, thread });
+        let active = self.spawn(Arc::default(), move |recorder| {
+            recorder.conclude(&library, &context, &job, &outcome);
+        });
+        state.active.insert(item, active);
     }
 
     fn waiting(
@@ -318,29 +343,25 @@ impl Recorder {
             airing,
         };
         let control = Arc::new(Control::default());
-        let thread = {
-            let (recorder, library, context, control) = (
-                self.clone(),
-                library.clone(),
-                context.clone(),
-                control.clone(),
-            );
-            let job = job.clone();
-            thread::spawn(move || recorder.run(&library, &context, &job, &stream, target, &control))
+        let active = {
+            let (library, context, job) = (library.clone(), context.clone(), job.clone());
+            self.spawn(control.clone(), move |recorder| {
+                recorder.run(&library, &context, &job, &stream, target, &control);
+            })
         };
         let mut state = lock(&self.state);
         // A recording that starts as the app quits stops at once, and the next launch resumes it.
         if self.is_stopping() {
             drop(state);
-            control.stop();
-            let _ = thread.join();
+            active.control.stop();
+            let _ = active.thread.join();
             return;
         }
         // The person cancelled while the probe ran.
         if state.finish.contains(&item) {
-            control.finish();
+            active.control.finish();
         }
-        state.active.insert(item, Active { control, thread });
+        state.active.insert(item, active);
     }
 }
 

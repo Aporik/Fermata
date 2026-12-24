@@ -1,3 +1,5 @@
+use std::sync::mpsc;
+
 use fermata_core::archive::{Item, SourceId};
 use fermata_core::queue::{Origin, State};
 use fermata_core::youtube::download::Quality;
@@ -9,7 +11,7 @@ use crate::channels::tests::{open, registered};
 /// An Archive with one item whose recording job waits.
 struct Fixture {
     library: Arc<Library>,
-    recorder: Recorder,
+    recorder: Arc<Recorder>,
     item: ItemId,
     _dir: tempfile::TempDir,
 }
@@ -25,7 +27,7 @@ impl Fixture {
             .create_item(channel, &item, None, &[], &mut workspace)
             .unwrap();
         drop(workspace);
-        let recorder = Recorder::default();
+        let recorder = Arc::new(Recorder::default());
         let fixture = Self {
             library,
             recorder,
@@ -94,10 +96,7 @@ fn only_a_stream_being_captured_counts_as_recording() {
 fn a_cancel_while_a_missed_recording_concludes_leaves_no_save() {
     let fixture = Fixture::new();
     // The concluding thread, which no longer looks at its control.
-    let concluding = Active {
-        control: Arc::default(),
-        thread: thread::spawn(|| {}),
-    };
+    let concluding = fixture.recorder.spawn(Arc::default(), |_| {});
     lock(&fixture.recorder.state)
         .active
         .insert(fixture.item, concluding);
@@ -112,6 +111,39 @@ fn a_cancel_outlasts_a_storage_error() {
     fixture.cancel();
     (fixture.recorder).interrupted(&fixture.library, fixture.item, "the drive went away");
     assert!(lock(&fixture.recorder.state).finish.contains(&fixture.item));
+}
+
+#[test]
+fn a_job_that_waits_again_is_looked_at_as_soon_as_its_thread_ends() {
+    let fixture = Fixture::new();
+    let (recorder, item) = (&fixture.recorder, fixture.item);
+    live_jobs::running(&mut lock(&fixture.library.workspace), item).unwrap();
+    let (waits, waiting) = mpsc::channel();
+    let (end, ending) = mpsc::channel::<()>();
+    let library = fixture.library.clone();
+    let active = recorder.spawn(Arc::default(), move |recorder| {
+        recorder.interrupted(&library, item, "the drive went away");
+        waits.send(()).unwrap();
+        let _ = ending.recv();
+    });
+    lock(&recorder.state).active.insert(item, active);
+    waiting.recv().unwrap();
+    assert_eq!(fixture.states(), [Some(State::Waiting), None, None]);
+
+    // The supervisor finds the thread alive, so it skips the job and has nothing to wake it.
+    let seen = lock(&recorder.state).generation;
+    recorder.reap();
+    assert!(lock(&recorder.state).active.contains_key(&item));
+    let (looks, looked) = mpsc::channel();
+    let supervisor = recorder.clone();
+    thread::spawn(move || {
+        supervisor.wait(seen, None);
+        supervisor.reap();
+        let skipped = lock(&supervisor.state).active.contains_key(&item);
+        looks.send(skipped).unwrap();
+    });
+    end.send(()).unwrap();
+    assert_eq!(looked.recv_timeout(LONGEST_WAIT / 3), Ok(false));
 }
 
 #[test]

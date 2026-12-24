@@ -144,6 +144,10 @@ pub enum Purpose {
     Promote,
 }
 
+/// What the save runner of [`run_next`] runs. A promotion runs there too, since it saves through
+/// the same tools at the same pace. Recordings and chat replays have runners of their own.
+const SAVES: [Purpose; 3] = [Purpose::Media, Purpose::Attachments, Purpose::Promote];
+
 impl Purpose {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -153,13 +157,6 @@ impl Purpose {
             Self::Record => "record",
             Self::Promote => "promote",
         }
-    }
-
-    /// Whether the save runner of [`run_next`] runs it. A promotion runs there too, since it
-    /// saves through the same tools at the same pace. Recordings and chat replays have runners of
-    /// their own.
-    pub fn is_save(self) -> bool {
-        matches!(self, Self::Media | Self::Attachments | Self::Promote)
     }
 
     /// What saving `item` means: recording it when a channel's Live tab lists it as live or
@@ -772,8 +769,18 @@ pub fn run_next(
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
 ) -> Result<Next> {
-    let takes = |job: &Job, _| job.purpose.is_save() && !held.contains(&job.purpose);
-    run(workspace, anonymous, signed_in, account, takes, clock, work)
+    let waiting = |workspace: &Workspace, _: &RetryTimes| {
+        let mut jobs = Vec::new();
+        for purpose in SAVES {
+            if !held.contains(&purpose) {
+                jobs.extend(workspace.jobs_of(purpose, &[State::Waiting])?);
+            }
+        }
+        Ok(jobs)
+    };
+    run(
+        workspace, anonymous, signed_in, account, waiting, clock, work,
+    )
 }
 
 /// Claims the chat replay that is due first among those that start in `context`, and runs it
@@ -788,19 +795,25 @@ pub fn run_chat(
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
 ) -> Result<Next> {
-    let takes = |job: &Job, start| job.purpose == Purpose::Chat && start == context;
-    run(workspace, anonymous, signed_in, account, takes, clock, work)
+    let waiting = |workspace: &Workspace, times: &RetryTimes| {
+        let mut jobs = workspace.jobs_of(Purpose::Chat, &[State::Waiting])?;
+        jobs.retain(|job| times.start(job) == context);
+        Ok(jobs)
+    };
+    run(
+        workspace, anonymous, signed_in, account, waiting, clock, work,
+    )
 }
 
-/// Runs the due job that `takes`, given the context the job would start in. The jobs of a hidden
-/// item that [`Job::is_held`] names are never due. A batch's job runs only when nothing else is
-/// due, so a long batch never holds back a new item or a save by hand.
+/// Runs the due job of those that `read_waiting` gives. The jobs of a hidden item that
+/// [`Job::is_held`] names are never due. A batch's job runs only when nothing else is due, so a
+/// long batch never holds back a new item or a save by hand.
 fn run(
     workspace: &Mutex<Workspace>,
     anonymous: &Mutex<Backoff>,
     signed_in: &Mutex<Backoff>,
     account: &dyn Account,
-    takes: impl Fn(&Job, Context) -> bool,
+    read_waiting: impl Fn(&Workspace, &RetryTimes) -> Result<Vec<Job>>,
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Job) -> Option<(Outcome, Context)>,
 ) -> Result<Next> {
@@ -812,12 +825,13 @@ fn run(
     let times = RetryTimes::new(started, account, anonymous, signed_in);
     let job = {
         let mut workspace = lock(workspace);
-        let mut waiting = workspace.jobs_in(&[State::Waiting])?;
-        waiting.retain(|job| takes(job, times.start(job)));
+        let read = workspace.read()?;
+        let mut waiting = read_waiting(&workspace, &times)?;
         if waiting.iter().any(Job::waits_while_hidden) {
             let hidden = workspace.hidden()?;
             waiting.retain(|job| !job.is_held(&hidden));
         }
+        drop(read);
         let due = (waiting.iter())
             .filter(|job| job.at.is_some_and(|at| at <= started) && times.backoff(job).is_none())
             .min_by_key(|job| (matches!(job.origin, Origin::Batch(_)), job.at, job.id));
