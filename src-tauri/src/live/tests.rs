@@ -1,6 +1,8 @@
 use std::sync::mpsc;
 
-use fermata_core::archive::{Item, SourceId};
+use fermata_core::MediaKind;
+use fermata_core::archive::{self, Item, SourceId};
+use fermata_core::live::Ended;
 use fermata_core::queue::{Origin, State};
 use fermata_core::youtube::catalog::Broadcast;
 use fermata_core::youtube::download::Quality;
@@ -9,7 +11,7 @@ use jiff::SignedDuration;
 use super::plan::{Miss, Outcome, Plan, Watch, plan};
 use super::supervisor::RETRY;
 use super::*;
-use crate::channels::tests::{open, registered};
+use crate::channels::tests::{on_workspace, open, registered};
 
 /// An Archive with one item whose recording job waits.
 struct Fixture {
@@ -65,6 +67,19 @@ impl Fixture {
         ended.unwrap();
     }
 
+    /// Has the Workspace refuse to write jobs, as on a full disk, until [`Self::allow_ends`].
+    fn refuse_ends(&self) {
+        on_workspace(
+            &self.dir,
+            "CREATE TRIGGER full BEFORE UPDATE ON jobs
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+        );
+    }
+
+    fn allow_ends(&self) {
+        on_workspace(&self.dir, "DROP TRIGGER full");
+    }
+
     fn states(&self) -> [Option<State>; 3] {
         let workspace = lock(&self.library.workspace);
         [Purpose::Record, Purpose::Media, Purpose::Promote]
@@ -105,7 +120,11 @@ fn a_cancel_outlasts_a_storage_error() {
     let fixture = Fixture::new();
     fixture.cancel();
     (fixture.recorder).interrupted(&fixture.library, fixture.item, "the drive went away");
-    assert!(lock(&fixture.recorder.state).finish.contains(&fixture.item));
+    assert!(
+        lock(&fixture.recorder.state)
+            .finish
+            .contains_key(&fixture.item)
+    );
 }
 
 #[test]
@@ -222,17 +241,7 @@ fn a_job_whose_thread_panics_is_taken_up_again_at_once_but_not_without_a_pause()
 fn a_job_whose_end_cannot_be_written_is_not_tried_again_without_a_pause() {
     let fixture = Fixture::new();
     live_jobs::running(&mut lock(&fixture.library.workspace), fixture.item).unwrap();
-    let file = std::fs::read_dir(fixture.dir.path().join("workspaces"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|kind| kind == "sqlite"));
-    rusqlite::Connection::open(file.unwrap())
-        .unwrap()
-        .execute_batch(
-            "CREATE TRIGGER full BEFORE UPDATE ON jobs
-             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
-        )
-        .unwrap();
+    fixture.refuse_ends();
     let now = Timestamp::now();
     let missed = Outcome::Missed(Miss::Ended);
     let (ended, _) = (fixture.recorder).end(&fixture.library, fixture.item, &missed, 0, 0);
@@ -246,6 +255,122 @@ fn a_job_whose_end_cannot_be_written_is_not_tried_again_without_a_pause() {
         .unwrap();
     asked(&fixture.recorder, &job.unwrap());
     assert_eq!(hold(), None);
+}
+
+#[test]
+fn a_cancel_whose_end_cannot_be_written_is_kept_and_tried_again_after_a_pause() {
+    // One that was recording, and one that only waited.
+    for (outcome, stays) in [
+        (Outcome::Ended(Ended::Finished), State::Running),
+        (Outcome::Finished, State::Waiting),
+    ] {
+        let fixture = Fixture::new();
+        let (recorder, item) = (&fixture.recorder, fixture.item);
+        if stays == State::Running {
+            live_jobs::running(&mut lock(&fixture.library.workspace), item).unwrap();
+        }
+        recorder.airs(item, true);
+        let finishes = |now| lock(&recorder.state).finishes(item, now);
+        let end = || recorder.end(&fixture.library, item, &outcome, 0, 0).0;
+        let now = Timestamp::now();
+        assert_eq!(finishes(now), None);
+        fixture.cancel();
+        assert_eq!(finishes(now), Some(now));
+
+        fixture.refuse_ends();
+        let before = Timestamp::now();
+        assert!(end().is_err());
+        assert_eq!(fixture.states(), [Some(stays), None, None]);
+        let again = finishes(before).unwrap();
+        assert!(again >= before + RETRY);
+        assert!(lock(&recorder.state).watches[&item].signed_in);
+        // It is concluded once the pause ends, and a try that is interrupted is paced too.
+        assert_eq!(finishes(again), Some(again));
+        assert_eq!(finishes(again), Some(again + RETRY));
+        // Another cancel does not wait.
+        fixture.cancel();
+        assert_eq!(finishes(now), Some(now));
+
+        fixture.allow_ends();
+        end().unwrap();
+        assert_eq!(fixture.states(), [Some(State::Cancelled), None, None]);
+        let state = lock(&recorder.state);
+        assert!(state.finish.is_empty() && state.watches.is_empty());
+    }
+}
+
+#[test]
+fn a_save_by_hand_outranks_a_cancel_whose_end_could_not_be_written() {
+    let fixture = Fixture::new();
+    fixture.cancel();
+    fixture.refuse_ends();
+    let end = || {
+        let finished = Outcome::Finished;
+        (fixture.recorder).end(&fixture.library, fixture.item, &finished, 0, 0)
+    };
+    assert!(end().0.is_err());
+    fixture.allow_ends();
+    fixture.record(Quality::Audio);
+    let state = lock(&fixture.recorder.state);
+    assert!(state.finish.is_empty());
+    assert_eq!(state.watches[&fixture.item].hold, None);
+    drop(state);
+
+    // A cancel that a thread is still carrying out stays.
+    let (go, going) = mpsc::channel::<()>();
+    let concluding = (fixture.recorder).spawn(Arc::default(), move |_| {
+        let _ = going.recv();
+    });
+    lock(&fixture.recorder.state)
+        .active
+        .insert(fixture.item, concluding);
+    fixture.cancel();
+    fixture.record(Quality::Audio);
+    assert!(!lock(&fixture.recorder.state).finish.is_empty());
+    drop(go);
+}
+
+#[test]
+fn a_recording_saved_before_its_end_could_be_written_is_promoted_by_the_next_try() {
+    let fixture = Fixture::new();
+    let (library, item) = (&fixture.library, fixture.item);
+    live_jobs::running(&mut lock(&library.workspace), item).unwrap();
+    {
+        let mut archive = lock(&library.archive);
+        let recording = archive::Origin::Recording;
+        let mut media = archive.stage_media(MediaKind::Audio, recording).unwrap();
+        media.set_map(vec![archive::Span {
+            at: 0.0,
+            broadcast: 0.0,
+            length: 60.0,
+            estimated: false,
+        }]);
+        std::fs::write(media.path(), b"payload").unwrap();
+        let _saved = archive
+            .update_item(
+                item,
+                Some(&media),
+                &[],
+                &mut lock(&library.workspace),
+                |item| {
+                    item.live = Some(archive::Live::Provisional);
+                },
+            )
+            .unwrap();
+    }
+    fixture.cancel();
+    fixture.refuse_ends();
+    let finished = Outcome::Ended(Ended::Finished);
+    let (ended, _) = fixture.recorder.end(library, item, &finished, 1, 0);
+    assert!(ended.is_err());
+    fixture.allow_ends();
+    // The first try turned the parts into versions, so this one finds none.
+    let (ended, _) = (fixture.recorder).end(library, item, &Outcome::Finished, 0, 0);
+    ended.unwrap();
+    assert_eq!(
+        fixture.states(),
+        [Some(State::Done), None, Some(State::Waiting)]
+    );
 }
 
 #[test]

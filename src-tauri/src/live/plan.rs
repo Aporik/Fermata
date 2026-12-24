@@ -30,6 +30,8 @@ pub struct Watch {
     /// Nothing is done about the job before this, after its thread panicked or its end could not
     /// be written, so that one that keeps failing is not tried again without a pause.
     pub hold: Option<Timestamp>,
+    /// The versions saved from this recording before its end could not be written.
+    pub saved: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

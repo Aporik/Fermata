@@ -133,7 +133,7 @@ impl Recorder {
         };
         // A cancel still ends the job of a hidden item.
         let finish = lock(&self.state).finish.clone();
-        jobs.retain(|job| finish.contains(&job.item) || !held(library, job, &hidden));
+        jobs.retain(|job| finish.contains_key(&job.item) || !held(library, job, &hidden));
         self.forget(&jobs);
         let mut wake: Option<Timestamp> = None;
         let mut due: Option<(Timestamp, Job, Watch)> = None;
@@ -142,17 +142,20 @@ impl Recorder {
             if self.is_stopping() {
                 return Ok(None);
             }
-            let (active, finish) = {
+            let finishes = {
                 let mut state = lock(&self.state);
-                let active = state.active.contains_key(&item);
-                // An active one reads it once it ends.
-                (active, !active && state.finish.remove(&item))
+                if state.active.contains_key(&item) {
+                    // It reads whether to finish once it ends.
+                    continue;
+                }
+                state.finishes(item, now)
             };
-            if active {
-                continue;
-            }
-            if finish {
-                self.conclude_apart(library, context, &job, Outcome::Finished);
+            if let Some(at) = finishes {
+                if at <= now {
+                    self.conclude_apart(library, context, &job, Outcome::Finished);
+                } else {
+                    wake = Some(wake.map_or(at, |wake| wake.min(at)));
+                }
                 continue;
             }
             let parts = has_parts(library, item);
@@ -274,7 +277,7 @@ impl Recorder {
         };
         let due = Timestamp::now();
         // A cancel while the probe waits for a slot ends the wait, and the next step the job.
-        let stopped = || self.is_stopping() || lock(&self.state).finish.contains(&item);
+        let stopped = || self.is_stopping() || lock(&self.state).finish.contains_key(&item);
         let Some(probed) = context
             .prober
             .probe(&stream.video, watch.signed_in, &stopped)
@@ -390,7 +393,7 @@ impl Recorder {
             return;
         }
         // The person cancelled while the probe ran.
-        if state.finish.contains(&item) {
+        if state.finish.contains_key(&item) {
             active.control.finish();
         }
         state.active.insert(item, active);

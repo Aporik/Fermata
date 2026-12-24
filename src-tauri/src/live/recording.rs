@@ -356,7 +356,8 @@ impl Recorder {
 
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
     /// lock, as [`super::cancel`] tells it, so a cancel is either seen here or finds the save that
-    /// follows. A job whose end cannot be written stays open and is tried again after [`RETRY`].
+    /// follows. A job whose end cannot be written stays open and is tried again after [`RETRY`],
+    /// with the person's cancel and the versions that this try saved.
     pub(super) fn end(
         &self,
         library: &Library,
@@ -367,28 +368,38 @@ impl Recorder {
     ) -> (queue::Result<live_jobs::End>, Concluded) {
         let archive = lock(&library.archive);
         let mut workspace = lock(&library.workspace);
-        let (finished, signed_in) = {
-            let mut state = lock(&self.state);
+        let (finished, signed_in, saved) = {
+            let state = lock(&self.state);
             let watch = state.watches.get(&item);
-            let signed_in = watch.is_some_and(|watch| watch.signed_in);
-            (state.finish.remove(&item), signed_in)
+            (
+                state.finish.contains_key(&item),
+                watch.is_some_and(|watch| watch.signed_in),
+                versions + watch.map_or(0, |watch| watch.saved),
+            )
         };
         let context = if signed_in {
             queue::Context::SignedIn
         } else {
             queue::Context::Anonymous
         };
-        let (ending, concluded) =
-            plan::conclusion(outcome, finished, versions, unfinalized, context);
+        let (ending, concluded) = plan::conclusion(outcome, finished, saved, unfinalized, context);
         let ended = live_jobs::end(&archive, &mut workspace, item, ending, Timestamp::now());
         let mut state = lock(&self.state);
-        state.watches.remove(&item);
-        if ended.is_err() {
+        if ended.is_ok() {
+            state.watches.remove(&item);
+            state.finish.remove(&item);
+        } else {
+            let again = Some(Timestamp::now() + RETRY);
             let watch = Watch {
-                hold: Some(Timestamp::now() + RETRY),
+                hold: again,
+                signed_in,
+                saved,
                 ..Watch::default()
             };
             state.watches.insert(item, watch);
+            if let Some(finish) = state.finish.get_mut(&item) {
+                *finish = again;
+            }
         }
         (ended, concluded)
     }
