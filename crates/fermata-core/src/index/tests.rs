@@ -684,3 +684,42 @@ fn a_write_inside_a_transaction_undoes_only_itself_and_lasts_with_it() {
     workspace.atomically(write).unwrap();
     assert_eq!(kept(&workspace), [true, false, true]);
 }
+
+#[test]
+fn a_job_that_fails_halfway_leaves_no_row() {
+    use crate::queue::{Origin, Purpose, State, enqueue};
+    use crate::youtube::download::Quality;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    let item = Item::new("Video", None).id();
+    let queue = |w: &mut Workspace| {
+        let (quality, at) = (Quality::Best, Timestamp::UNIX_EPOCH);
+        enqueue(w, item, Purpose::Chat, quality, Origin::User, at)
+    };
+    let rows = |w: &Workspace| -> u32 {
+        (w.db)
+            .query_row("SELECT count(*) FROM jobs", [], |row| row.get(0))
+            .unwrap()
+    };
+    let refuse = "CREATE TEMP TRIGGER full BEFORE UPDATE ON jobs
+                  BEGIN SELECT RAISE(ABORT, 'full'); END";
+    w.db.execute_batch(refuse).unwrap();
+    assert!(matches!(queue(&mut w), Err(Error::Database(_))));
+    assert_eq!(rows(&w), 0);
+    assert_eq!(w.job(item, Purpose::Chat).unwrap(), None);
+
+    // A transaction around it that handles the error keeps no part of the job either.
+    w.atomically(|w| {
+        assert!(queue(w).is_err());
+        w.set_setting("theme", "dark")
+    })
+    .unwrap();
+    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
+    assert_eq!(rows(&w), 0);
+
+    w.db.execute_batch("DROP TRIGGER full").unwrap();
+    let job = queue(&mut w).unwrap();
+    assert_eq!(w.job(item, Purpose::Chat).unwrap(), Some(job.clone()));
+    assert_eq!(w.jobs_in(&[State::Waiting]).unwrap(), [job]);
+}
