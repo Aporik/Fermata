@@ -40,11 +40,15 @@ impl Workspace {
     }
 
     pub(crate) fn put_setlist_check(&mut self, check: &Check) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO setlist_checks (item, record) VALUES (?1, ?2)
-             ON CONFLICT (item) DO UPDATE SET record = excluded.record",
-            params![check.item.to_string(), serde_json::to_string(check)?],
-        )?;
+        self.db
+            .prepare_cached(
+                "INSERT INTO setlist_checks (item, record) VALUES (?1, ?2)
+                 ON CONFLICT (item) DO UPDATE SET record = excluded.record",
+            )?
+            .execute(params![
+                check.item.to_string(),
+                serde_json::to_string(check)?
+            ])?;
         Ok(())
     }
 

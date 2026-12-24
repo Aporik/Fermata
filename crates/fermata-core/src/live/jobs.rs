@@ -16,8 +16,7 @@ pub const WAIT: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// Every waiting and running recording job, oldest first.
 pub fn open(workspace: &Workspace) -> Result<Vec<Job>> {
-    let mut jobs = workspace.jobs_in(&[State::Waiting, State::Running])?;
-    jobs.retain(|job| job.purpose == Purpose::Record);
+    let mut jobs = workspace.jobs_of(Purpose::Record, &[State::Waiting, State::Running])?;
     jobs.sort_by_key(|job| job.id);
     Ok(jobs)
 }

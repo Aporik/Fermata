@@ -36,11 +36,8 @@ impl Workspace {
     pub fn promotion(&self, item: ItemId) -> Result<Option<Progress>> {
         let record: Option<String> = self
             .db
-            .query_row(
-                "SELECT record FROM promotions WHERE item = ?1",
-                [item.to_string()],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT record FROM promotions WHERE item = ?1")?
+            .query_row([item.to_string()], |row| row.get(0))
             .optional()?;
         Ok(record
             .map(|record| serde_json::from_str(&record))

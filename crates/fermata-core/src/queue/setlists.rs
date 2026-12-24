@@ -13,8 +13,8 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Account, Context, Failure, Purpose, Result, State, lock, next_retry};
-use crate::archive::{Archive, ItemId, Tab, order};
-use crate::discovery::Class;
+use crate::archive::order::{self, Dates};
+use crate::archive::{Archive, Item, ItemId, Tab};
 use crate::index::Workspace;
 use crate::promotion;
 use crate::youtube::Backoff;
@@ -189,7 +189,7 @@ pub enum Manual {
     Failed { failure: Failure, retrying: bool },
 }
 
-/// What a broadcast's sync found.
+/// What the Archive and the Workspace say of a broadcast.
 struct Seen {
     airing: bool,
     /// When its recording ended.
@@ -197,7 +197,6 @@ struct Seen {
     /// The end that its start, else its publication date, and its length imply, for a broadcast
     /// found after its end.
     listed: Option<Timestamp>,
-    on: bool,
 }
 
 /// Records each broadcast's end and effective `singing` tag, and forgets checks of items that
@@ -205,6 +204,10 @@ struct Seen {
 /// automatically when the person turned its tag on, or when it was found new or has saved
 /// media, and its title suggests the tag.
 pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<()> {
+    workspace.atomically(|workspace| observe_all(archive, workspace, now))
+}
+
+fn observe_all(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<()> {
     let catalog = archive.catalog();
     let checks: HashMap<ItemId, Check> = workspace
         .setlist_checks()?
@@ -236,47 +239,53 @@ pub fn sync(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Res
         if !singing && existing.is_none() {
             continue;
         }
-        let discovery = workspace.discovery(*id)?;
-        let eligible = explicit == Some(true)
-            || !item.versions().is_empty()
-            || discovery.as_ref().is_some_and(|d| d.class == Class::New);
-        let progress = workspace.promotion(*id)?;
-        let recorded = progress.as_ref().map(|progress| progress.ended);
-        let recording = (workspace.job(*id, Purpose::Record)?)
-            .is_some_and(|record| record.state == State::Running);
-        // A capture holds checks until it is ready for analysis. A recording ended its broadcast
-        // even when no listing showed that.
-        let airing = recording
-            || !promotion::ready(item, progress.as_ref())
-            || (recorded.is_none() && discovery.as_ref().is_some_and(|d| d.broadcast.is_some()));
-        let listed = (dates.of(item))
-            .and_then(|date| order::earliest(&date))
-            .zip(item.duration)
-            .map(|(start, seconds)| start + SignedDuration::from_secs(i64::from(seconds)));
-        let seen = Seen {
-            airing,
-            recorded,
-            listed,
-            on: singing && eligible,
-        };
-        observe(workspace, *id, existing, &seen, now)?;
+        let on = singing
+            && (explicit == Some(true) || !item.versions().is_empty() || workspace.is_new(*id)?);
+        let look = |workspace: &Workspace| look(workspace, item, &dates);
+        observe(workspace, *id, existing, on, look, now)?;
     }
     Ok(())
 }
 
+fn look(workspace: &Workspace, item: &Item, dates: &Dates) -> Result<Seen> {
+    let discovery = workspace.discovery(item.id())?;
+    let progress = workspace.promotion(item.id())?;
+    let recorded = progress.as_ref().map(|progress| progress.ended);
+    let recording = (workspace.job(item.id(), Purpose::Record)?)
+        .is_some_and(|record| record.state == State::Running);
+    // A capture holds checks until it is ready for analysis. A recording ended its broadcast
+    // even when no listing showed that.
+    let airing = recording
+        || !promotion::ready(item, progress.as_ref())
+        || (recorded.is_none() && discovery.is_some_and(|d| d.broadcast.is_some()));
+    let listed = (dates.of(item))
+        .and_then(|date| order::earliest(&date))
+        .zip(item.duration)
+        .map(|(start, seconds)| start + SignedDuration::from_secs(i64::from(seconds)));
+    Ok(Seen {
+        airing,
+        recorded,
+        listed,
+    })
+}
+
+/// Records whether the tag is `on`, and calls `look` only while the check waits for its
+/// broadcast's end.
 fn observe(
     workspace: &mut Workspace,
     item: ItemId,
     existing: Option<&Check>,
-    seen: &Seen,
+    on: bool,
+    look: impl FnOnce(&Workspace) -> Result<Seen>,
     now: Timestamp,
 ) -> Result<()> {
-    if existing.is_none() && !seen.on {
+    if existing.is_none() && !on {
         return Ok(());
     }
     let mut check = existing.cloned().unwrap_or_else(|| Check::new(item));
     // A check by hand records nothing until the tag turns on. A scheduled one never restarts.
-    if !check.scheduled && (seen.on || check.airing) {
+    if !check.scheduled && (on || check.airing) {
+        let seen = look(workspace)?;
         if seen.airing {
             check.airing = true;
         } else if check.airing {
@@ -294,7 +303,7 @@ fn observe(
             }
         }
     }
-    check.on = seen.on;
+    check.on = on;
     if existing != Some(&check) {
         workspace.put_setlist_check(&check)?;
     }

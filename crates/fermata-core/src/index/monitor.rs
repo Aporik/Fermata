@@ -185,14 +185,21 @@ impl Workspace {
 
     pub fn discovery(&self, item: ItemId) -> Result<Option<Discovery>> {
         self.db
-            .query_row(
+            .prepare_cached(
                 "SELECT item, channel, class, first_seen, broadcast FROM discoveries
                  WHERE item = ?1",
-                [item.to_string()],
-                read_discovery,
-            )
+            )?
+            .query_row([item.to_string()], read_discovery)
             .optional()?
             .transpose()
+    }
+
+    /// Whether [`Self::discovery`] is [`Class::New`].
+    pub(crate) fn is_new(&self, item: ItemId) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT 1 FROM discoveries WHERE item = ?1 AND class = ?2")?
+            .exists([&item.to_string(), Class::New.as_str()])?)
     }
 
     /// Every discovery, newest first.

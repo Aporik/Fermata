@@ -1,21 +1,23 @@
 //! Rows of the job queue. [`crate::queue`] decides what they hold.
 
-use jiff::Timestamp;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Rows, params};
 
 use super::{Result, Workspace};
 use crate::archive::ItemId;
-use crate::queue::{Job, JobId, Origin, Purpose, State};
+use crate::queue::{Job, JobId, Purpose, State};
+
+/// Added by schema 30. Ended jobs stay, so they outnumber the open ones that the runners read.
+pub(super) const BY_STATE: &str =
+    "CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, purpose);";
 
 impl Workspace {
     pub fn job(&self, item: ItemId, purpose: Purpose) -> Result<Option<Job>> {
         let record: Option<String> = self
             .db
-            .query_row(
-                "SELECT record FROM jobs WHERE item = ?1 AND purpose = ?2",
-                params![item.to_string(), purpose.as_str()],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT record FROM jobs WHERE item = ?1 AND purpose = ?2")?
+            .query_row(params![item.to_string(), purpose.as_str()], |row| {
+                row.get(0)
+            })
             .optional()?;
         Ok(record
             .map(|record| serde_json::from_str(&record))
@@ -48,33 +50,34 @@ impl Workspace {
         Ok(())
     }
 
-    /// The waiting job that is due first at `now` among those that `runnable` lets run. A
-    /// batch's job runs only when nothing else is due, so a long batch never holds back a new
-    /// item or a save by hand.
-    pub(crate) fn due_job(
-        &self,
-        now: Timestamp,
-        runnable: impl Fn(&Job) -> bool,
-    ) -> Result<Option<Job>> {
-        let waiting = self.jobs_in(&[State::Waiting])?;
-        Ok(waiting
-            .into_iter()
-            .filter(|job| job.at.is_some_and(|at| at <= now))
-            .filter(|job| runnable(job))
-            .min_by_key(|job| (matches!(job.origin, Origin::Batch(_)), job.at, job.id)))
-    }
-
     pub(crate) fn jobs_in(&self, states: &[State]) -> Result<Vec<Job>> {
         let mut jobs = Vec::new();
         let mut statement = self
             .db
             .prepare_cached("SELECT record FROM jobs WHERE state = ?1 ORDER BY id")?;
         for state in states {
-            let rows = statement.query_map([state.as_str()], |row| row.get::<_, String>(0))?;
-            for record in rows {
-                jobs.push(serde_json::from_str(&record?)?);
-            }
+            read_jobs(statement.query([state.as_str()])?, &mut jobs)?;
         }
         Ok(jobs)
     }
+
+    /// [`Self::jobs_in`] for `purpose` alone.
+    pub(crate) fn jobs_of(&self, purpose: Purpose, states: &[State]) -> Result<Vec<Job>> {
+        let mut jobs = Vec::new();
+        let mut statement = self.db.prepare_cached(
+            "SELECT record FROM jobs WHERE state = ?1 AND purpose = ?2 ORDER BY id",
+        )?;
+        for state in states {
+            let rows = statement.query([state.as_str(), purpose.as_str()])?;
+            read_jobs(rows, &mut jobs)?;
+        }
+        Ok(jobs)
+    }
+}
+
+fn read_jobs(mut rows: Rows<'_>, jobs: &mut Vec<Job>) -> Result<()> {
+    while let Some(row) = rows.next()? {
+        jobs.push(serde_json::from_str(&row.get::<_, String>(0)?)?);
+    }
+    Ok(())
 }

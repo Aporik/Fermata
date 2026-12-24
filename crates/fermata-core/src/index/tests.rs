@@ -456,6 +456,41 @@ fn schema_28_gains_source_names_that_last_while_a_channel_links_the_source() {
 }
 
 #[test]
+fn schema_29_keeps_its_jobs_and_finds_them_by_state() {
+    use crate::queue::{Origin, Purpose, State, enqueue};
+    use crate::youtube::download::Quality;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let item = Item::new("Video", None).id();
+    let [save, mut record] = [Purpose::Media, Purpose::Record].map(|purpose| {
+        let (quality, at) = (Quality::Best, Timestamp::UNIX_EPOCH);
+        enqueue(&mut w, item, purpose, quality, Origin::User, at).unwrap()
+    });
+    record.state = State::Running;
+    w.put_job(&mut record).unwrap();
+    w.db.execute_batch("DROP INDEX jobs_by_state; PRAGMA user_version=29;")
+        .unwrap();
+    drop(w);
+    let w = Workspace::open(&path).unwrap();
+    let open = [State::Waiting, State::Running];
+    assert_eq!(w.jobs_in(&open).unwrap(), [save, record.clone()]);
+    assert_eq!(w.jobs_of(Purpose::Record, &open).unwrap(), [record]);
+    for (condition, terms) in [
+        ("state = ''", "(state=?)"),
+        ("state = '' AND purpose = ''", "(state=? AND purpose=?)"),
+    ] {
+        let query = format!("SELECT record FROM jobs WHERE {condition} ORDER BY id");
+        let plan: String = (w.db)
+            .query_row(&format!("EXPLAIN QUERY PLAN {query}"), [], |row| row.get(3))
+            .unwrap();
+        let expected = format!("SEARCH jobs USING INDEX jobs_by_state {terms}");
+        assert_eq!(plan, expected);
+    }
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");
