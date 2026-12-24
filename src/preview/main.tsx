@@ -3,8 +3,6 @@ import { ChannelsApp } from "../channels/channels-app";
 import { channelFixtures } from "../channels/fixture";
 import { downloadsFixture } from "../downloads/fixture";
 import { workFixture } from "../downloads/work-fixture";
-import sample from "../fixtures/channel.json";
-import longNames from "../fixtures/long-names.json";
 import { importFixtures } from "../import/fixture";
 import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
@@ -16,29 +14,14 @@ import { chatFixture } from "../player/chat/fixture";
 import { translationFixture } from "../player/translation/fixture";
 import { ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
-import { ChannelScreen } from "../ui/channel-screen";
-import type { ChannelSource } from "../ui/channel-source";
 import { ConfirmDialog } from "../ui/components/dialog";
+import { Empty } from "../ui/components/empty";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
 import { Gallery } from "./gallery";
 import { SceneSwitch } from "./scene-switch";
 import { slow } from "./slow";
-
-let attempts = 0;
-
-const channels: Record<string, ChannelSource> = {
-  sample: { load: async () => sample },
-  "long-names": { load: async () => longNames },
-  loading: { load: () => new Promise(() => {}) },
-  "fails-once": {
-    load: async () => {
-      if (attempts++ === 0) throw new Error("Fixture failure");
-      return sample;
-    },
-  },
-};
 
 const search = new URLSearchParams(location.search);
 const variant = search.get("variant") ?? "channels";
@@ -225,5 +208,5 @@ function Preview() {
   }
   const imports = importFixtures[variant]?.();
   if (imports) return <ImportScreen source={imports} />;
-  return <ChannelScreen source={channels[variant]} />;
+  return <Empty icon="warning" title={`No preview is named "${variant}"`} />;
 }

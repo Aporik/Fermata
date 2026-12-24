@@ -24,7 +24,7 @@ Opening an Archive needs write access and creates an empty `fermata.lock` when a
 
 ## P03 · UI preview and desktop boundary
 
-The [channel screen](../src/ui/channel-screen.tsx) accepts a [fixture](../src/preview/main.tsx) or a [desktop command](../src/desktop/main.tsx). `dev:ui` opens the app on fixtures. Add `?variant=components` for the component gallery, or `sample`, `long-names`, `loading`, or `fails-once` for the channel screen. Open `?variant=downloads#downloads` for work that moves by itself, with `&scene=` as `busy`, `failure`, `long`, `idle`, `empty`, `loading` or `error`. `?theme=light` and `?theme=dark` work everywhere. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
+[ChannelsApp](../src/channels/channels-app.tsx) accepts [fixtures](../src/preview/main.tsx) or [desktop commands](../src/desktop/main.tsx). `dev:ui` opens the app on fixtures. Add `?variant=components` for the component gallery. Open `?variant=downloads#downloads` for work that moves by itself, with `&scene=` as `busy`, `failure`, `long`, `idle`, `empty`, `loading` or `error`. `?theme=light` and `?theme=dark` work everywhere. The [preview tests](../tools/dev/preview.test.mjs) reject desktop code at runtime.
 
 After changing the [Rust commands](../src-tauri/src/ipc/mod.rs), run `mise run bindings` and commit the [generated types](../src/desktop/bindings.ts). `check:desktop` checks for drift.
 

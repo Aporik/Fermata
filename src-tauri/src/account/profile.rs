@@ -50,7 +50,7 @@ pub fn sign_in_window<'a>(
 }
 
 /// Whether a window on the profile may navigate to `url`.
-pub fn allowed(url: &Url) -> bool {
+fn allowed(url: &Url) -> bool {
     if url.as_str() == "about:blank" {
         return true;
     }

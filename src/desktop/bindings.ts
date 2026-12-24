@@ -4,8 +4,6 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
-	/**  The sample channel the UI preview also shows. */
-	sampleChannel: () => __TAURI_INVOKE<ChannelDetails>("sample_channel"),
 	/**  The channels that can receive an import, by name. */
 	importLibrary: () => __TAURI_INVOKE<ImportLibrary>("import_library"),
 	/**  Asks for files, or for one folder, to import. Empty when the person closes the dialog. */
@@ -781,20 +779,7 @@ export type ChannelDetail = {
 	tags: { [key in ItemId]: string[] },
 };
 
-export type ChannelDetails = {
-	name: string,
-	items: ChannelItem[],
-};
-
 export type ChannelId = string;
-
-export type ChannelItem = {
-	id: string,
-	title: string,
-	/**  Calendar date as `YYYY-MM-DD`. */
-	publishedOn: string,
-	durationSeconds: number,
-};
 
 export type ChannelItemView = {
 	id: ItemId,

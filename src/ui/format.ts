@@ -1,9 +1,3 @@
-const dateFormat = new Intl.DateTimeFormat("ko-KR", { dateStyle: "long", timeZone: "UTC" });
-
-export function formatDate(isoDate: string) {
-  return dateFormat.format(new Date(isoDate));
-}
-
 const today = new Intl.DateTimeFormat("ko-KR", { timeStyle: "short" });
 const thisYear = new Intl.DateTimeFormat("ko-KR", {
   month: "long",

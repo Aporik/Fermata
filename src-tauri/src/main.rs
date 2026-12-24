@@ -95,10 +95,6 @@ fn main() {
             app.manage(Arc::new(quit::Quit::default()));
             tray::install(app.handle())?;
             workspace::Launcher::start(app.handle())?;
-            #[cfg(debug_assertions)]
-            if let Ok(spike) = std::env::var(account::spike::VARIABLE) {
-                account::spike::open(app.handle(), &spike)?;
-            }
             Ok(())
         })
         .on_window_event(tray::on_window_event)
