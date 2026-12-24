@@ -11,13 +11,12 @@ use jiff::{SignedDuration, Timestamp};
 use super::{Background, RETRY};
 use crate::media::lock;
 use crate::music::lookup::{self, Pass};
-use crate::music::setlists::SongDb;
 
 /// How often an idle thread derives the lines again, for new setlists and catalog changes.
 const RESYNC: SignedDuration = SignedDuration::from_mins(1);
 
 impl Background {
-    pub(super) fn run_musicbrainz(self: &Arc<Self>, db: &SongDb) {
+    pub(super) fn run_musicbrainz(self: &Arc<Self>) {
         let transport = MusicBrainz::default();
         let mut failures = 0;
         let mut retry: Option<Timestamp> = None;
@@ -39,7 +38,7 @@ impl Background {
                     && state.automation
                     && (state.library.as_ref()).is_some_and(|open| Arc::ptr_eq(open, &library))
             };
-            match lookup::pass(&library, db, &transport, &allowed) {
+            match lookup::pass(&library, &transport, &allowed) {
                 Ok(Pass::Idle) => self.wait(generation, Some(Timestamp::now() + RESYNC)),
                 Ok(Pass::Looked) => {
                     failures = 0;

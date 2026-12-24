@@ -25,6 +25,11 @@ pub struct Library {
     /// The chat of the video that plays online.
     pub online: crate::chat::online::Online,
     pub songs: crate::music::setlists::SongDb,
+    /// Held while song lines are brought up to date. Never wait for it while holding the Archive or
+    /// Workspace.
+    pub deriving: Mutex<()>,
+    /// What the last MusicBrainz pass left answered.
+    pub answered: Mutex<Option<crate::music::lookup::Answered>>,
     pub summaries: Mutex<crate::language::jobs::Jobs>,
     pub transcription: Mutex<crate::speech::jobs::Jobs>,
     pub detection: crate::music::detection::Detection,
@@ -153,6 +158,8 @@ impl Library {
             songs: crate::music::setlists::SongDb::new(
                 workspaces.parent().unwrap_or(workspaces).join("music"),
             ),
+            deriving: Mutex::default(),
+            answered: Mutex::default(),
             summaries: Mutex::default(),
             transcription: Mutex::default(),
             detection: crate::music::detection::Detection::new(

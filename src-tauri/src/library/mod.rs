@@ -1,7 +1,6 @@
 //! Finding items across every channel, and showing their folders.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use fermata_core::archive::{AttachmentKind, Channel, Item, ItemId, PlaylistId, SourceId};
 use fermata_core::index::{self, Workspace};
@@ -14,7 +13,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock, shell};
-use crate::music::setlists::{SongDb, refreshed};
+use crate::music::setlists::refreshed;
 
 /// Searches the Workspace.
 #[tauri::command]
@@ -22,11 +21,9 @@ use crate::music::setlists::{SongDb, refreshed};
 pub async fn search_library(
     query: LibraryQuery,
     opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
 ) -> Result<LibraryResults, String> {
-    let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        let workspace = refreshed(&library, &db)?;
+        let (workspace, _) = refreshed(&library)?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
     })
     .await

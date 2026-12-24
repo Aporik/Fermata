@@ -96,6 +96,10 @@ impl Workspace {
     where
         R::Id: ToString,
     {
+        // The person's songs reach the lines through the catalog's stamp.
+        if R::KIND != UserSong::KIND {
+            self.touch_song_lines(record.id().to_string());
+        }
         let tx = self.write()?;
         require_archive(&tx, archive)?;
         put(&tx, record)?;

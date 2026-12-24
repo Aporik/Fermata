@@ -20,7 +20,7 @@ pub use catalog::{
     WorkLink, resolve,
 };
 pub use matching::{Layout, Match, SUGGESTIONS, Side, match_body, suggest};
-pub use online::{Cache, LookupError, MusicBrainz, Paced, Query, Transport};
+pub use online::{Answers, Cache, LookupError, MusicBrainz, Paced, Query, Transport};
 pub use parse::{Entry, Talk, parse};
 pub use placement::{On, place, remote_version};
 pub use refine::{Display, Refined, Status, refine};

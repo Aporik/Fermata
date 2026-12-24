@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use fermata_core::archive::music::{SongKind, SongLink, UserSong, UserSongId};
 use fermata_core::archive::{self, ItemId, Tab};
@@ -27,12 +27,40 @@ use crate::media::{Library, Opened, blocking, lock};
 /// The app-local music folder, shared by every Workspace.
 pub struct SongDb {
     folder: PathBuf,
+    /// Reading the answers takes longer with each one, so they are kept until the file changes.
+    answers: Mutex<Option<Kept>>,
+}
+
+/// The MusicBrainz answers as last read, with the connection that tells whether the file changed.
+struct Kept {
+    cache: Cache,
+    version: i64,
+    layer: Arc<Cached>,
+    stamp: String,
+}
+
+impl Kept {
+    fn read(cache: Cache) -> rusqlite::Result<Self> {
+        // Read first, so an answer cached meanwhile counts as a change.
+        let version = cache.version()?;
+        let (layer, stamp) = cache.layer()?;
+        Ok(Self {
+            cache,
+            version,
+            layer: Arc::new(layer),
+            stamp,
+        })
+    }
+
+    fn is_current(&self) -> bool {
+        (self.cache.version()).is_ok_and(|version| version == self.version)
+    }
 }
 
 /// The catalog layers of one request, and a stamp that changes with their contents.
-pub(super) struct Songs {
+pub(crate) struct Songs {
     installed: Option<Installed>,
-    cached: Option<Cached>,
+    pub(super) cached: Option<Arc<Cached>>,
     users: UserSongs,
     stamp: String,
 }
@@ -44,7 +72,7 @@ impl Songs {
             layers.push(installed);
         }
         if let Some(cached) = &self.cached {
-            layers.push(cached);
+            layers.push(cached.as_ref());
         }
         layers.push(&self.users);
         Layers(layers)
@@ -57,17 +85,39 @@ const CHANGED: &str = "changed";
 
 impl SongDb {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+        Self {
+            folder,
+            answers: Mutex::default(),
+        }
     }
 
-    fn cache_path(&self) -> PathBuf {
+    pub(super) fn cache_path(&self) -> PathBuf {
         self.folder.join("musicbrainz.sqlite")
     }
 
     /// The MusicBrainz answer cache, created on first use.
     pub(super) fn cache(&self) -> Result<Cache, Box<dyn std::error::Error>> {
         std::fs::create_dir_all(&self.folder)?;
-        Ok(Cache::open(&self.cache_path())?)
+        let path = self.cache_path();
+        Ok(Cache::open(&path).or_else(|_| {
+            // Windows cannot replace a damaged file while the kept connection holds it.
+            *lock(&self.answers) = None;
+            Cache::open(&path)
+        })?)
+    }
+
+    /// The cached hits as a layer, and its stamp. `None` without a readable file.
+    pub(super) fn answers(&self) -> Option<(Arc<Cached>, String)> {
+        let path = self.cache_path();
+        let mut kept = lock(&self.answers);
+        if !path.is_file() {
+            *kept = None;
+        } else if !kept.as_ref().is_some_and(Kept::is_current) {
+            // Closed first, so that opening can replace a damaged file.
+            *kept = None;
+            *kept = Cache::open(&path).and_then(Kept::read).ok();
+        }
+        (kept.as_ref()).map(|kept| (Arc::clone(&kept.layer), kept.stamp.clone()))
     }
 
     /// A missing or unreadable database leaves user songs and saved links.
@@ -77,12 +127,7 @@ impl SongDb {
         let installed = version
             .map(|v| super::database(&folder, v))
             .and_then(|path| Installed::open(&path).ok());
-        let path = self.cache_path();
-        let (cached, cache) = path
-            .is_file()
-            .then(|| Cache::open(&path).and_then(|cache| cache.layer()).ok())
-            .flatten()
-            .unzip();
+        let (cached, cache) = self.answers().unzip();
         let users = UserSongs::new(songs.values());
         let stamp = format!(
             "db {:?} cache {:?} users {}",
@@ -282,15 +327,10 @@ impl Played {
     }
 }
 
-fn view_of(
-    library: &Library,
-    db: &SongDb,
-    item: ItemId,
-    played: &Played,
-) -> Result<SetlistView, String> {
+fn view_of(library: &Library, item: ItemId, played: &Played) -> Result<SetlistView, String> {
     let (mut view, songs) = {
         let archive = lock(&library.archive);
-        let (mut view, songs) = shown(&archive, db, played)?;
+        let (mut view, songs) = shown(&archive, &library.songs, played)?;
         let catalog = archive.catalog();
         // The title suggests the tag only on a broadcast.
         if let Some(entry) = catalog.items.get(&item)
@@ -303,8 +343,8 @@ fn view_of(
     };
     let Heard { tracks, analyzed } = played.heard(&lock(&library.workspace), &view, &songs)?;
     // The marks are a nicety. A failed refresh leaves them out.
-    let firsts = refresh(&mut lock(&library.workspace), &songs)
-        .and_then(|workspace| workspace.first_performances(item));
+    let firsts = refreshed(library)
+        .and_then(|(workspace, _)| workspace.first_performances(item).map_err(error));
     match firsts {
         Ok(firsts) => {
             for row in &mut view.rows {
@@ -320,17 +360,8 @@ fn view_of(
     })
 }
 
-pub(super) fn refresh<'a>(
-    workspace: &'a mut Workspace,
-    songs: &Songs,
-) -> Result<&'a mut Workspace, fermata_core::index::Error> {
-    workspace.refresh_song_lines(&songs.layers(), &songs.stamp)?;
-    Ok(workspace)
-}
-
 fn edit(
     library: &Library,
-    db: &SongDb,
     item: ItemId,
     revision: u32,
     edit: Edit,
@@ -347,7 +378,7 @@ fn edit(
         if setlist.map_or(0, |s| s.revision()) != u64::from(revision) {
             return Err(CHANGED.into());
         }
-        let songs = db.open(&catalog.music.songs);
+        let songs = library.songs.open(&catalog.music.songs);
         let draft = music::apply(
             &entry.record,
             catalog.music.sources.get(&item),
@@ -367,11 +398,12 @@ fn edit(
                 other => other.to_string(),
             })?;
     }
-    view_of(library, db, item, &played)
+    view_of(library, item, &played)
 }
 
-fn suggest(library: &Library, db: &SongDb, query: &str) -> Result<Vec<SongLink>, String> {
-    let songs = db.open(&lock(&library.archive).catalog().music.songs);
+fn suggest(library: &Library, query: &str) -> Result<Vec<SongLink>, String> {
+    let users = lock(&library.archive).catalog().music.songs.clone();
+    let songs = library.songs.open(&users);
     music::suggest(query, &songs.layers()).map_err(error)
 }
 
@@ -393,19 +425,28 @@ fn create(library: &Library, title: &str, artist: &str) -> Result<SongLink, Stri
     })
 }
 
-/// The Workspace with its song lines brought up to date.
-pub(crate) fn refreshed<'a>(
-    library: &'a Library,
-    db: &SongDb,
-) -> Result<MutexGuard<'a, Workspace>, String> {
-    let mut workspace = lock(&library.workspace);
-    let songs = db.open(&workspace.user_songs().map_err(error)?);
-    refresh(&mut workspace, &songs).map_err(error)?;
-    Ok(workspace)
+/// The Workspace with its song lines brought up to date, and the catalog they match. Deriving them
+/// all after a catalog change takes seconds, so it runs without the Workspace. The caller must hold
+/// neither the Archive nor the Workspace.
+pub(crate) fn refreshed(library: &Library) -> Result<(MutexGuard<'_, Workspace>, Songs), String> {
+    // A second request waits here for the lines instead of deriving them too.
+    let _turn = lock(&library.deriving);
+    loop {
+        let mut workspace = lock(&library.workspace);
+        let songs = (library.songs).open(&workspace.user_songs().map_err(error)?);
+        let stale = workspace.stale_song_lines(&songs.stamp).map_err(error)?;
+        if stale.is_empty() {
+            return Ok((workspace, songs));
+        }
+        drop(workspace);
+        let fresh = stale.derive(&songs.layers()).map_err(error)?;
+        (lock(&library.workspace).save_song_lines(&fresh)).map_err(error)?;
+        // Records or the catalog may have changed meanwhile, so check again.
+    }
 }
 
-fn search(library: &Library, db: &SongDb, scope: &SearchScope) -> Result<SongResults, String> {
-    let workspace = refreshed(library, db)?;
+fn search(library: &Library, scope: &SearchScope) -> Result<SongResults, String> {
+    let (workspace, _) = refreshed(library)?;
     library::search_songs(&workspace, scope).map_err(error)
 }
 
@@ -418,11 +459,9 @@ pub async fn item_setlist(
     on: On,
     length: Option<f64>,
     opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
 ) -> Result<SetlistView, String> {
-    let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        view_of(&library, &db, item, &played(&library, item, on, length)?)
+        view_of(&library, item, &played(&library, item, on, length)?)
     })
     .await
 }
@@ -431,10 +470,6 @@ pub async fn item_setlist(
 /// when the setlist changed meanwhile. A changed `singing` tag starts or stops checks at once.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one per command argument and state"
-)]
 pub async fn edit_setlist(
     item: ItemId,
     revision: u32,
@@ -442,13 +477,11 @@ pub async fn edit_setlist(
     on: On,
     length: Option<f64>,
     opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<SetlistView, String> {
-    let db = Arc::clone(&db);
     let tagged = matches!(change, Edit::Singing { .. });
     let view = blocking(opened, move |library| {
-        edit(&library, &db, item, revision, change, on, length)
+        edit(&library, item, revision, change, on, length)
     })
     .await?;
     if tagged {
@@ -501,10 +534,8 @@ pub async fn setlist_check(item: ItemId, opened: State<'_, Opened>) -> Result<Ma
 pub async fn suggest_songs(
     query: String,
     opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
 ) -> Result<Vec<SongLink>, String> {
-    let db = Arc::clone(&db);
-    blocking(opened, move |library| suggest(&library, &db, &query)).await
+    blocking(opened, move |library| suggest(&library, &query)).await
 }
 
 /// Saves a song the person names, and returns its link.
@@ -525,10 +556,8 @@ pub async fn create_song(
 pub async fn search_song_lines(
     scope: SearchScope,
     opened: State<'_, Opened>,
-    db: State<'_, Arc<SongDb>>,
 ) -> Result<SongResults, String> {
-    let db = Arc::clone(&db);
-    blocking(opened, move |library| search(&library, &db, &scope)).await
+    blocking(opened, move |library| search(&library, &scope)).await
 }
 
 #[cfg(test)]

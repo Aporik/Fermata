@@ -298,3 +298,141 @@ fn authored_lines_never_go_to_the_online_lookup() {
     assert_eq!(f.workspace.song_lines().unwrap()[&item].len(), 1);
     assert!(misses(&f).is_empty());
 }
+
+/// The items whose lines a refresh with `stamp` would derive again.
+fn stale(f: &mut Fixture, stamp: &str) -> Vec<String> {
+    let found = f.workspace.stale_song_lines(stamp).unwrap();
+    (found.changed.into_iter().map(|item| item.item))
+        .chain(found.gone)
+        .collect()
+}
+
+#[test]
+fn a_refresh_sees_every_write_since_the_last_one() {
+    let mut f = Fixture::new();
+    let (first, hash) = f.broadcast("first", 1000, "0:10 Sora / Kumo\n3:00 Ame / Kumo");
+    let (second, _) = f.broadcast("second", 2000, "0:10 Kaze / Fuu");
+    f.refresh("none");
+    assert!(stale(&mut f, "none").is_empty());
+    assert_eq!(stale(&mut f, "other catalog").len(), 2);
+
+    // The item's record, then its setlist.
+    let _ = (f.archive)
+        .update_item(first, None, &[], &mut f.workspace, |item| {
+            item.title = "Renamed".into();
+        })
+        .unwrap();
+    assert_eq!(stale(&mut f, "none"), [first.to_string()]);
+    f.refresh("none");
+    let mut edit = Setlist::new(first);
+    edit.corrections.push(Correction {
+        removed: true,
+        ..correction(&hash, 1)
+    });
+    let _ = (f.archive)
+        .save_setlist(edit, at(9000), &mut f.workspace)
+        .unwrap();
+    assert_eq!(stale(&mut f, "none"), [first.to_string()]);
+    f.refresh("none");
+    assert!(f.titles("sora").is_empty());
+
+    // New sources of a new item.
+    let (third, _) = f.broadcast("third", 3000, "0:10 Sora / Kumo");
+    assert_eq!(stale(&mut f, "none"), [third.to_string()]);
+    f.refresh("none");
+    assert_eq!(f.titles("sora"), ["third:Sora"]);
+
+    // An item that left the Archive leaves through a rebuild.
+    let folder = f.archive.item_folder(second).unwrap();
+    std::fs::rename(&folder, f._dir.path().join("moved")).unwrap();
+    f.archive.rescan().unwrap();
+    f.archive.reindex(&mut f.workspace).unwrap();
+    assert_eq!(stale(&mut f, "none"), [second.to_string()]);
+    f.refresh("none");
+    assert!(!f.workspace.song_lines().unwrap().contains_key(&second));
+}
+
+#[test]
+fn a_refresh_without_a_write_reads_no_item_until_another_connection_commits() {
+    let mut f = Fixture::new();
+    let (item, _) = f.broadcast("v", 1000, "0:10 Sora / Kumo");
+    f.refresh("none");
+    let written = f.workspace.song_lines_written();
+    // Behind the back of the methods that say what they write.
+    let forget = "UPDATE setlist_lines SET stamp = '', lines = '[]'";
+    f.workspace.db.execute(forget, []).unwrap();
+    f.refresh("none");
+    assert!(f.titles("sora").is_empty());
+    assert_eq!(f.workspace.song_lines_written(), written);
+
+    let other = rusqlite::Connection::open(f._dir.path().join("workspace.db")).unwrap();
+    let damage = "UPDATE setlist_lines SET stamp = 'other'";
+    other.execute(damage, []).unwrap();
+    f.refresh("none");
+    assert_eq!(f.titles("sora"), ["v:Sora"]);
+    assert_ne!(f.workspace.song_lines_written(), written);
+    other
+        .execute("DELETE FROM music WHERE id = ?1", [item.to_string()])
+        .unwrap();
+    f.refresh("none");
+    assert!(f.workspace.song_lines().unwrap().is_empty());
+}
+
+#[test]
+fn lines_derived_without_the_workspace_never_hide_a_write_made_meanwhile() {
+    let mut f = Fixture::new();
+    let (item, hash) = f.broadcast("v", 1000, "0:10 Sora / Kumo\n3:00 Ame / Kumo");
+    f.refresh("none");
+    let remove = |f: &mut Fixture, line| {
+        let mut edit = Setlist::new(item);
+        if let Some(saved) = f.archive.catalog().music.setlists.get(&item) {
+            edit = saved.clone();
+        }
+        edit.corrections = vec![Correction {
+            removed: true,
+            ..correction(&hash, line)
+        }];
+        let _ = (f.archive)
+            .save_setlist(edit, at(9000), &mut f.workspace)
+            .unwrap();
+    };
+    for catalog in ["none", "other catalog"] {
+        remove(&mut f, 2);
+        let read = f.workspace.stale_song_lines(catalog).unwrap();
+        remove(&mut f, 1);
+        // Another request brings the lines up to date before the older ones arrive.
+        f.refresh(catalog);
+        let older = read.derive(&UserSongs::new([])).unwrap();
+        f.workspace.save_song_lines(&older).unwrap();
+        assert_eq!(f.titles("sora"), ["v:Sora"]);
+        f.refresh(catalog);
+        assert!(f.titles("sora").is_empty());
+    }
+}
+
+#[test]
+fn saved_lines_are_checked_again_only_after_a_write() {
+    let mut f = Fixture::new();
+    let (first, _) = f.broadcast("first", 1000, "0:10 Sora / Kumo");
+    let (second, _) = f.broadcast("second", 2000, "0:10 Kaze / Fuu");
+    // Lines that were not saved stay stale.
+    assert_eq!(stale(&mut f, "none").len(), 2);
+    assert_eq!(stale(&mut f, "none").len(), 2);
+
+    let read = f.workspace.stale_song_lines("none").unwrap();
+    let _ = (f.archive)
+        .update_item(first, None, &[], &mut f.workspace, |item| {
+            item.title = "Renamed".into();
+        })
+        .unwrap();
+    let fresh = read.derive(&UserSongs::new([])).unwrap();
+    f.workspace.save_song_lines(&fresh).unwrap();
+    // Behind the back of the methods that say what they write.
+    let forget = "UPDATE setlist_lines SET stamp = ''";
+    f.workspace.db.execute(forget, []).unwrap();
+    assert_eq!(stale(&mut f, "none"), [first.to_string()]);
+    // A full check sees both.
+    f.workspace.checked = None;
+    assert_eq!(stale(&mut f, "none").len(), 2);
+    assert!(f.workspace.song_lines().unwrap().contains_key(&second));
+}
