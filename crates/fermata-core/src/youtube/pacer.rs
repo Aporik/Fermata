@@ -181,6 +181,7 @@ impl Pacer {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::thread;
 
     fn at(seconds: i64) -> Timestamp {
@@ -248,6 +249,85 @@ mod tests {
             assert!(!take(&pacer, &|| at(59), &|| looked.replace(true)));
             assert!(take(&pacer, &|| at(60), &|| false));
         }
+    }
+
+    /// Who takes each slot in the tray over `seconds` after a monitor request, while a probe and a
+    /// page each wait again as soon as they took one, and so does the monitor if `monitor`.
+    fn tray_slots(seconds: i64, monitor: bool) -> Vec<(i64, &'static str)> {
+        let pacer = Pacer::new(Mode::Tray);
+        pacer.lock().claim(at(0));
+        let (now, done) = (AtomicI64::new(0), AtomicBool::new(false));
+        let looked = [AtomicI64::new(-1), AtomicI64::new(-1)];
+        let slots = Mutex::new(Vec::new());
+        thread::scope(|scope| {
+            for (name, take, looked) in [
+                ("probe", Pacer::take as fn(&_, &_, &_) -> _, &looked[0]),
+                ("page", Pacer::take_page, &looked[1]),
+            ] {
+                let (pacer, now, done, slots) = (&pacer, &now, &done, &slots);
+                scope.spawn(move || {
+                    let clock = || {
+                        let second = now.load(Ordering::SeqCst);
+                        looked.store(second, Ordering::SeqCst);
+                        at(second)
+                    };
+                    while take(pacer, &clock, &|| done.load(Ordering::SeqCst)) {
+                        let second = looked.load(Ordering::SeqCst);
+                        slots.lock().unwrap().push((second, name));
+                    }
+                });
+            }
+            let mut wake = at(0);
+            for second in (0..=seconds).step_by(10) {
+                now.store(second, Ordering::SeqCst);
+                while looked.iter().any(|at| at.load(Ordering::SeqCst) < second) {
+                    // Wakes the waiting threads.
+                    pacer.set_mode(Mode::Tray);
+                    thread::yield_now();
+                }
+                if monitor && wake <= at(second) {
+                    let mut state = pacer.lock();
+                    wake = state.for_monitor(at(second)).unwrap();
+                    if wake <= at(second) {
+                        state.claim(at(second));
+                        slots.lock().unwrap().push((second, "monitor"));
+                    }
+                }
+            }
+            done.store(true, Ordering::SeqCst);
+            pacer.set_mode(Mode::Tray);
+        });
+        let mut slots = slots.into_inner().unwrap();
+        slots.sort_unstable();
+        slots
+    }
+
+    #[test]
+    fn in_the_tray_a_page_and_the_monitor_each_get_a_slot_every_300_seconds_beside_probes() {
+        let expected = [
+            (30, "probe"),
+            (60, "probe"),
+            (90, "probe"),
+            (150, "page"),
+            (180, "probe"),
+            (210, "probe"),
+            (240, "probe"),
+            (300, "monitor"),
+            (330, "probe"),
+            (360, "probe"),
+            (390, "probe"),
+            (450, "page"),
+            (480, "probe"),
+            (510, "probe"),
+            (540, "probe"),
+            (600, "monitor"),
+        ];
+        assert_eq!(tray_slots(600, true), expected);
+        // Slots that the monitor lets pass cost a page nothing.
+        let pages: Vec<_> = (tray_slots(750, false).into_iter())
+            .filter(|(_, name)| *name == "page")
+            .collect();
+        assert_eq!(pages, [(150, "page"), (450, "page"), (750, "page")]);
     }
 
     #[test]
