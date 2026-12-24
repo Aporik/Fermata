@@ -42,6 +42,8 @@ fn update(folder: &Path, version: i64, fault: Fault) -> Result<Duration> {
     assert_ne!(key.verifying_key(), asset::pinned_key());
     let path = folder.join("fixture.sqlite");
     let db = Connection::open(&path)?;
+    // Its bytes are read right after, so it needs no commit that survives a power loss.
+    db.execute_batch("PRAGMA synchronous = OFF; BEGIN")?;
     db.execute_batch(include_str!("../../../tools/songdb/schema.sql"))?;
     db.execute("INSERT INTO meta VALUES (?, ?)", (version, version / 100))?;
     if fault == Fault::WrongVersion {
@@ -53,6 +55,7 @@ fn update(folder: &Path, version: i64, fault: Fault) -> Result<Duration> {
     if fault == Fault::MissingTable {
         db.execute_batch("DROP TABLE title_key")?;
     }
+    db.execute_batch("COMMIT")?;
     drop(db);
     let mut bytes = fs::read(&path)?;
     fs::remove_file(path)?;

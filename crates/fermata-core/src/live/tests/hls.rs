@@ -59,22 +59,33 @@ impl Stream {
         seconds: u32,
         window: Option<usize>,
     ) -> Arc<Self> {
-        let status = Command::new(ffmpeg)
-            .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+        let run = |command: &mut Command| {
+            let status = command.status().expect("ffmpeg runs");
+            assert!(status.success(), "{command:?} failed");
+        };
+        let quiet = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
+        // The picture costs most to encode, and no test looks at it, so it repeats every 10
+        // seconds. The sound does not repeat, because its frames do not fill 10 seconds exactly.
+        let picture = folder.join("picture.mkv");
+        run(Command::new(ffmpeg)
+            .args(quiet)
             .args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25"])
-            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
-            .args(["-t", &seconds.to_string()])
+            .args(["-t", "10"])
             // ffmpeg writes its output in 256 KiB blocks, so a low bitrate would look stalled.
             .args(["-c:v", "libopenh264", "-b:v", "6M", "-pix_fmt", "yuv420p"])
             .args(["-force_key_frames", "expr:gte(t,n_forced*1)"])
-            .args(["-c:a", "aac", "-ac", "1"])
+            .arg(&picture));
+        run(Command::new(ffmpeg)
+            .args(quiet)
+            .args(["-stream_loop", "-1", "-i"])
+            .arg(&picture)
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+            .args(["-t", &seconds.to_string()])
+            .args(["-c:v", "copy", "-c:a", "aac", "-ac", "1"])
             .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"])
             .arg("-hls_segment_filename")
             .arg(folder.join("seg-%04d.ts"))
-            .arg(folder.join("all.m3u8"))
-            .status()
-            .expect("ffmpeg runs");
-        assert!(status.success(), "ffmpeg made the segments");
+            .arg(folder.join("all.m3u8")));
         let mut segments = Vec::new();
         while let Ok(bytes) = std::fs::read(folder.join(format!("seg-{:04}.ts", segments.len()))) {
             segments.push(bytes);
