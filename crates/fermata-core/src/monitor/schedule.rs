@@ -50,7 +50,7 @@ impl Mode {
         }
     }
 
-    /// The least time between two InnerTube requests.
+    /// The least time from an InnerTube request to the next one that is not a live probe.
     pub fn spacing(self) -> SignedDuration {
         match self {
             Self::Foreground => SignedDuration::from_secs(30),
@@ -317,11 +317,6 @@ impl Schedule {
 
     pub fn mode(&self) -> Mode {
         self.mode
-    }
-
-    /// When the InnerTube pacer lets the next InnerTube or signed-in task run.
-    pub(crate) fn ready(&self) -> Option<Timestamp> {
-        self.ready
     }
 
     /// Takes the pacer's slot from the pacer it shares with live probes.

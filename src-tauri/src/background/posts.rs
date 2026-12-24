@@ -132,7 +132,7 @@ impl Runner {
         };
         if !background
             .pacer
-            .take(&Timestamp::now, &|| background.is_stopping())
+            .take_page(&Timestamp::now, &|| background.is_stopping())
         {
             self.one_time = Some(active);
             return Work::Wait(None);

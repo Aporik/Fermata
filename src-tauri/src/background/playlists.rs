@@ -24,7 +24,7 @@ impl Transport for Paced<'_> {
                 })
         };
         if lock(&bg.backoff).until(Timestamp::now()).is_some()
-            || !bg.pacer.take(&Timestamp::now, &stopped)
+            || !bg.pacer.take_page(&Timestamp::now, &stopped)
         {
             return Err("playlist read paused".into());
         }
