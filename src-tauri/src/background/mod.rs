@@ -325,6 +325,9 @@ impl Background {
             let slept = planned.is_some_and(|planned| planned + SLEPT < now);
             if automatic && (mem::take(&mut paused) || slept) {
                 monitor.catch_up(now);
+                // The recorder waits up to a minute for a disconnected Archive, and a catch-up poll
+                // that changes no sighting would not wake it.
+                recorder.wake();
             }
             let stepped = monitor.step(
                 now,

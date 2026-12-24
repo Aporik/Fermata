@@ -194,9 +194,6 @@ struct Seen {
     airing: bool,
     /// When its recording ended.
     recorded: Option<Timestamp>,
-    /// The end that its start, else its publication date, and its length imply, for a broadcast
-    /// found after its end without a recording.
-    listed: Option<Timestamp>,
 }
 
 /// Records each broadcast's end and effective `singing` tag, and forgets checks of items that
@@ -241,14 +238,14 @@ fn observe_all(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> 
         }
         let on = singing
             && (explicit == Some(true) || !item.versions().is_empty() || workspace.is_new(*id)?);
-        let look = |workspace: &Workspace| look(workspace, item, &mut dates);
-        observe(workspace, *id, existing, on, look, now)?;
+        let look = |workspace: &Workspace| look(workspace, item);
+        let listed_end = |workspace: &Workspace| listed_end(workspace, item, &mut dates);
+        observe(workspace, *id, existing, on, look, listed_end, now)?;
     }
     Ok(())
 }
 
-/// Reads only what the result still depends on, and `dates` once for all items.
-fn look(workspace: &Workspace, item: &Item, dates: &mut Option<Dates>) -> Result<Seen> {
+fn look(workspace: &Workspace, item: &Item) -> Result<Seen> {
     let progress = workspace.promotion(item.id())?;
     let recorded = progress.as_ref().map(|progress| progress.ended);
     let recording = (workspace.job(item.id(), Purpose::Record)?)
@@ -259,33 +256,37 @@ fn look(workspace: &Workspace, item: &Item, dates: &mut Option<Dates>) -> Result
         || !promotion::ready(item, progress.as_ref())
         || (recorded.is_none()
             && (workspace.discovery(item.id())?).is_some_and(|d| d.broadcast.is_some()));
-    let listed = match item.duration {
-        Some(seconds) if !airing && recorded.is_none() => {
-            let dates = match dates {
-                Some(dates) => dates,
-                None => dates.insert(workspace.dates()?),
-            };
-            (dates.of(item))
-                .and_then(|date| order::earliest(&date))
-                .map(|start| start + SignedDuration::from_secs(i64::from(seconds)))
-        }
-        _ => None,
-    };
-    Ok(Seen {
-        airing,
-        recorded,
-        listed,
-    })
+    Ok(Seen { airing, recorded })
 }
 
-/// Records whether the tag is `on`, and calls `look` only while the check waits for its
-/// broadcast's end.
+/// The end that `item`'s start, else its publication date, and its length imply. Reads `dates`
+/// once for all items.
+fn listed_end(
+    workspace: &Workspace,
+    item: &Item,
+    dates: &mut Option<Dates>,
+) -> Result<Option<Timestamp>> {
+    let Some(seconds) = item.duration else {
+        return Ok(None);
+    };
+    let dates = match dates {
+        Some(dates) => dates,
+        None => dates.insert(workspace.dates()?),
+    };
+    Ok((dates.of(item))
+        .and_then(|date| order::earliest(&date))
+        .map(|start| start + SignedDuration::from_secs(i64::from(seconds))))
+}
+
+/// Records whether the tag is `on`. Calls `look` only while the check waits for its broadcast's
+/// end, and `listed_end` only for a broadcast found after its end without a recording.
 fn observe(
     workspace: &mut Workspace,
     item: ItemId,
     existing: Option<&Check>,
     on: bool,
     look: impl FnOnce(&Workspace) -> Result<Seen>,
+    listed_end: impl FnOnce(&Workspace) -> Result<Option<Timestamp>>,
     now: Timestamp,
 ) -> Result<()> {
     if existing.is_none() && !on {
@@ -303,7 +304,11 @@ fn observe(
             check.schedule(ended.unwrap_or(now), now);
         } else {
             // Found after the end.
-            match seen.recorded.or(seen.listed) {
+            let ended = match seen.recorded {
+                Some(ended) => Some(ended),
+                None => listed_end(workspace)?,
+            };
+            match ended {
                 Some(ended) => check.schedule(ended, now),
                 None => {
                     check.scheduled = true;

@@ -70,10 +70,11 @@ impl Checks {
         let seen = Seen {
             airing,
             recorded: ended,
-            listed: None,
         };
         let look = |_: &Workspace| Ok(seen);
-        observe(&mut workspace, item(), existing.as_ref(), on, look, now).unwrap();
+        let listed_end = |_: &Workspace| unreachable!("the end is known");
+        let existing = existing.as_ref();
+        observe(&mut workspace, item(), existing, on, look, listed_end, now).unwrap();
     }
 
     fn check(&self) -> Check {
