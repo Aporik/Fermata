@@ -13,7 +13,7 @@ use serde::Serialize;
 use specta::Type;
 use tauri::State;
 
-use crate::media::{Library, Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock, shell};
 use crate::music::setlists::{SongDb, refreshed};
 
 /// Searches the Workspace.
@@ -187,16 +187,18 @@ pub async fn get_playlist(
 /// Opens the item folder in the file manager.
 #[tauri::command]
 #[specta::specta]
-pub fn reveal_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
-    let library = opened.inner().clone()?;
-    let folder = {
-        let archive = lock(&library.archive);
-        let entry = archive
-            .catalog()
-            .items
-            .get(&item)
-            .ok_or("the item is not in the Archive")?;
-        archive.root().join(&entry.folder)
-    };
-    tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|error| error.to_string())
+pub async fn reveal_item(item: ItemId, opened: State<'_, Opened>) -> Result<(), String> {
+    blocking(opened, move |library| {
+        let folder = {
+            let archive = lock(&library.archive);
+            let entry = archive
+                .catalog()
+                .items
+                .get(&item)
+                .ok_or("the item is not in the Archive")?;
+            archive.root().join(&entry.folder)
+        };
+        shell::open_folder(&folder)
+    })
+    .await
 }
