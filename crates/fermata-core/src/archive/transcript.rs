@@ -382,6 +382,11 @@ pub struct Transcript {
     pub edits: Option<TranscriptEdits>,
 }
 
+impl Transcript {
+    /// The names of both record files in the item's folder.
+    pub const FILES: [&str; 2] = [GeneratedTranscript::FILE, TranscriptEdits::FILE];
+}
+
 /// A record file's bytes if it is there, or why they cannot be read.
 type Bytes = std::result::Result<Option<Vec<u8>>, ProblemKind>;
 

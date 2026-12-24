@@ -1126,8 +1126,14 @@ fn an_unchanged_item_does_not_read_its_transcript_again() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
     let first = introduced(&f, "Sora Ch.", "空音");
     assert_eq!(f.search_later(None), first);
+    // Another name of the same size and at the same time shows a reading.
     let record = f.folder().join("transcript-generated.json");
-    fs::rename(&record, f.dir.path().join("away.json")).unwrap();
+    let at = fs::metadata(&record).unwrap().modified().unwrap();
+    let text = fs::read_to_string(&record).unwrap();
+    fs::write(&record, text.replace("空音", "海音")).unwrap();
+    let file = fs::File::options().write(true).open(&record).unwrap();
+    file.set_modified(at).unwrap();
+    drop(file);
     assert_eq!(f.search_later(None), first);
     // Not even once the item's turn comes again.
     f.glossary(f.another(), None);
@@ -1206,6 +1212,8 @@ fn new_captions_or_another_spoken_language_change_the_search() {
     // Only the file changes.
     fs::write(f.folder().join("info.json"), r#"{"language":"ja"}"#).unwrap();
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
+    fs::write(f.folder().join("subtitles.ja.srt"), srt("海の音")).unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海の音"));
 }
 
 #[test]
@@ -1259,6 +1267,40 @@ fn a_transcript_that_could_not_be_read_is_read_again() {
     assert_eq!(f.search_later(None), none);
     fs::write(&record, bytes).unwrap();
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+}
+
+#[test]
+fn a_transcript_that_was_away_or_edited_outside_the_app_is_read_again() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let record = f.folder().join("transcript-generated.json");
+    let away = f.dir.path().join("away.json");
+    fs::rename(&record, &away).unwrap();
+    let none = Host::new("Sora Ch.", &[]).key(&f.translator.engine().unwrap().model);
+    assert_eq!(f.search_later(None), none);
+    fs::rename(&away, &record).unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+
+    let text = fs::read_to_string(&record).unwrap();
+    fs::write(&record, text.replace("空音", "海の音")).unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海の音"));
+}
+
+/// The catalog has no stamp of a transcript beside a caption file that cannot be read.
+#[test]
+fn a_new_transcript_beside_an_unreadable_caption_file_changes_the_search() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let automatic = AttachmentKind::AutomaticCaptions("ja".into());
+    f.update(&[("automatic.ja.srt", automatic, "")], |_| {});
+    let captions = f.folder().join("automatic.ja.srt");
+    fs::remove_file(&captions).unwrap();
+    fs::create_dir(&captions).unwrap();
+    for host in ["海音", "海空"] {
+        f.transcribe(&[(1., 3., &format!("{host}です。"))]);
+        let archive = lock(&f.library.archive);
+        assert_eq!(archive.catalog().transcripts.get(&f.item), None);
+        drop(archive);
+        assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", host));
+    }
 }
 
 #[test]

@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime};
 
-use fermata_core::archive::{AttachmentKind, ItemId};
+use fermata_core::archive::{AttachmentKind, ItemId, Transcript};
 use fermata_core::music::On;
+use fermata_core::transcripts::caption_files;
 use fermata_core::transcripts::original::{CaptionCue, Track};
 use fermata_core::translation::host::{Host, Name};
 use fermata_core::translation::{Glossary, Key, Model, Writer};
@@ -52,30 +53,27 @@ struct Origin {
 #[derive(PartialEq)]
 struct Files {
     played: Played,
-    /// The catalog's stamp of both transcript records and the caption files.
-    transcripts: Option<String>,
-    /// The size and modification time of the `info.json` that tells the spoken language.
-    info: Option<(u64, Option<SystemTime>)>,
+    /// The size and modification time on disk of both transcript records, the caption files, and
+    /// the `info.json` that tells the spoken language. `None` for a file that is not there.
+    stamps: Vec<Option<(u64, Option<SystemTime>)>>,
 }
 
 impl Files {
     /// Taken before the cues are read, so what changes meanwhile counts as changed.
     fn of(library: &Library, played: Played) -> Self {
-        let item = played.record.id();
-        let (transcripts, folder) = {
-            let archive = lock(&library.archive);
-            let transcripts = archive.catalog().transcripts.get(&item).cloned();
-            (transcripts, archive.item_folder(item))
-        };
-        let info = (played.record.attachments().iter().rev())
-            .find(|attachment| attachment.kind == AttachmentKind::Info)
-            .and_then(|info| std::fs::metadata(folder.ok()?.join(&info.file)).ok())
-            .map(|found| (found.len(), found.modified().ok()));
-        Self {
-            played,
-            transcripts,
-            info,
-        }
+        let record = &played.record;
+        let folder = lock(&library.archive).item_folder(record.id());
+        let info = (record.attachments().iter().rev())
+            .find(|attachment| attachment.kind == AttachmentKind::Info);
+        let attached = caption_files(record).chain(info);
+        let stamps = (Transcript::FILES.into_iter())
+            .chain(attached.map(|attachment| attachment.file.as_str()))
+            .map(|file| {
+                let found = std::fs::metadata(folder.as_ref().ok()?.join(file)).ok()?;
+                Some((found.len(), found.modified().ok()))
+            })
+            .collect();
+        Self { played, stamps }
     }
 
     /// The captions, and whether every file that is there could be read.
