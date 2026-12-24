@@ -184,7 +184,7 @@ export function createWork(options: {
     }),
     ({ ids: joined, changes, looks }, before) => {
       if (joined === undefined) return;
-      const ids = joined ? joined.split(" ") : [];
+      const ids = split(joined);
       const changed =
         changes !== undefined && (changes !== before?.changes || looks !== before.looks);
       // Work that ends leaves only known videos, so it asks for none. A read under way may drop
@@ -200,7 +200,7 @@ export function createWork(options: {
     await Promise.all([
       downloads.listed() === "failed" && downloads.list(),
       live.listed() === "failed" && live.list(),
-      unnamed() && readVideos(items().split(" "), false),
+      unnamed() && readVideos(split(items()), false),
     ]);
   }
   createEffect(
@@ -376,3 +376,6 @@ export function createWork(options: {
 
 const settled = <T>(result: PromiseSettledResult<T>, last: T) =>
   result.status === "fulfilled" ? result.value : last;
+
+/** The IDs in a joined list. An empty list names none, where a plain split gives one empty ID. */
+const split = (joined: string): ItemId[] => (joined ? joined.split(" ") : []);
