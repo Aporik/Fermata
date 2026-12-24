@@ -1,5 +1,5 @@
 name: Checkout paths
-description: Keeps development data on the workspace drive and outputs this checkout's Cargo targets relative to the workspace, as rust-cache expects.
+description: Keeps development data and temporary folders on the workspace drive and outputs this checkout's Cargo targets relative to the workspace, as rust-cache expects.
 outputs:
   target:
     description: The target that `run.mjs cargo` builds into.
@@ -10,11 +10,17 @@ outputs:
 runs:
   using: composite
   steps:
-    # Builds on the workspace drive, which is faster than the system drive on Windows runners.
+    # Builds and tests on the workspace drive, which is faster than the system drive on Windows
+    # runners. The temporary folder must exist, or the check for leftovers in it finds nothing.
     - id: paths
       shell: bash
       run: |
-        echo "FERMATA_DEV_HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
+        mkdir -p "$RUNNER_TEMP/tests"
+        {
+          echo "FERMATA_DEV_HOME=$RUNNER_TEMP"
+          echo "TEMP=$RUNNER_TEMP\\tests"
+          echo "TMP=$RUNNER_TEMP\\tests"
+        } >> "$GITHUB_ENV"
         FERMATA_DEV_HOME=$RUNNER_TEMP node tools/dev/run.mjs paths | node -e '
           const { isAbsolute, relative } = require("node:path");
           const paths = JSON.parse(require("node:fs").readFileSync(0, "utf8"));

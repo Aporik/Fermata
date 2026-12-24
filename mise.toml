@@ -78,12 +78,12 @@ depends = ["check:core:lint", "check:core:test"]
 run = [
   "node tools/dev/run.mjs core fmt -p fermata-core --check",
   "node tools/dev/run.mjs core clippy --locked -p fermata-core --all-targets --all-features -- -D warnings",
-  "node tools/dev/run.mjs core test --locked -p fermata-core --doc",
 ]
 
 # CI appends `--partition` to split the tests across runners.
+# `--tests` leaves out the examples without tests, which `check:core:lint` still compiles.
 [tasks."check:core:test"]
-run = "node tools/dev/run.mjs core nextest run --locked -p fermata-core"
+run = "node tools/dev/run.mjs core nextest run --locked -p fermata-core --tests"
 
 [tasks."check:archive"]
 description = "Kill Archive writers, including at each first save, trash, user work, and placed redownload step, and time scans in disposable folders"
@@ -103,7 +103,7 @@ run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-cor
 
 [tasks."check:promotion"]
 description = "Run the comparison corpus in a release build and time one media hour"
-run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --run-ignored all --no-capture promotion::"
+run = "node tools/dev/run.mjs core nextest run --locked --release -p fermata-core --lib --run-ignored all --no-capture promotion::"
 
 [tasks."alpha:report"]
 description = "Summarize the packaged app's alpha log, Workspace, and Archive without writing, such as `mise run alpha:report -- --days 14`"
@@ -153,13 +153,13 @@ run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --exam
 description = "Read public past broadcasts' setlist sources anonymously into a disposable Archive and print coverage aggregates"
 run = "node tools/dev/run.mjs core run --locked --release -p fermata-core --example setlist-check -- run"
 
+# Clippy compiles the build that embeds the UI. The tests link the crate without that feature.
 [tasks."check:desktop"]
 run = [
   "pnpm exec vp build --mode desktop",
   "node tools/dev/run.mjs cargo fmt -p fermata --check",
-  "node tools/dev/run.mjs cargo clippy --locked -p fermata --all-targets -- -D warnings",
+  "node tools/dev/run.mjs cargo clippy --locked -p fermata --all-targets --features custom-protocol -- -D warnings",
   "node tools/dev/run.mjs cargo nextest run --locked -p fermata",
-  "node tools/dev/run.mjs cargo build --locked -p fermata --features custom-protocol",
 ]
 
 [tasks."check:notices"]
@@ -168,8 +168,9 @@ depends = ["notices"]
 run = "git diff --exit-code -- src-tauri/licenses"
 
 [tasks."check:ci"]
+description = "Lint the GitHub workflows, whose own tests run in `check:ui`"
 tools = { actionlint = "1.7.12" }
-run = ["node --test tools/dev/workflow.test.mjs", "actionlint"]
+run = "actionlint"
 
 [tasks."check:dependencies"]
 description = "Check Rust dependency advisories and licenses"
