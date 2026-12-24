@@ -21,7 +21,8 @@ use jiff::Timestamp;
 use tauri::{AppHandle, Manager};
 
 use super::dto::GapDto;
-use super::plan::{self, Concluded, Outcome};
+use super::plan::{self, Concluded, Outcome, Watch};
+use super::supervisor::RETRY;
 use super::{Recorder, RecordingStateDto};
 use crate::account::{Account, Signing};
 use crate::background::Background;
@@ -341,11 +342,7 @@ impl Recorder {
         if missed {
             record(item, RecordingEvent::Missed);
         }
-        {
-            let mut state = lock(&self.state);
-            state.watches.remove(&item);
-            state.finalizing.remove(&item);
-        }
+        lock(&self.state).finalizing.remove(&item);
         library.pictures.collect(item);
         // Before the recording's end, so the window shows no gap between them.
         context.downloads.promotion_changed(library, item);
@@ -359,7 +356,7 @@ impl Recorder {
 
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
     /// lock, as [`super::cancel`] tells it, so a cancel is either seen here or finds the save that
-    /// follows.
+    /// follows. A job whose end cannot be written stays open and is tried again after [`RETRY`].
     pub(super) fn end(
         &self,
         library: &Library,
@@ -384,6 +381,15 @@ impl Recorder {
         let (ending, concluded) =
             plan::conclusion(outcome, finished, versions, unfinalized, context);
         let ended = live_jobs::end(&archive, &mut workspace, item, ending, Timestamp::now());
+        let mut state = lock(&self.state);
+        state.watches.remove(&item);
+        if ended.is_err() {
+            let watch = Watch {
+                hold: Some(Timestamp::now() + RETRY),
+                ..Watch::default()
+            };
+            state.watches.insert(item, watch);
+        }
         (ended, concluded)
     }
 }

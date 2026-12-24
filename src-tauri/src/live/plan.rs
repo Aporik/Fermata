@@ -20,12 +20,16 @@ pub struct Watch {
     pub found: Option<Timestamp>,
     /// When this run first saw the Live tab not list the stream, which opens a window too.
     pub left: Option<Timestamp>,
-    /// When a save found the stream live, which opens a window too, whatever the listings show.
+    /// When a save found the stream live, or the thread that recorded it panicked, which opens a
+    /// window too, whatever the listings show.
     pub airs: Option<Timestamp>,
     /// When the person last asked for the stream, which probes one listed as live soon.
     pub asked: Option<Timestamp>,
     /// Probes sign in, after an anonymous one asked for a sign-in.
     pub signed_in: bool,
+    /// Nothing is done about the job before this, after its thread panicked or its end could not
+    /// be written, so that one that keeps failing is not tried again without a pause.
+    pub hold: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +161,8 @@ pub enum Concluded {
 }
 
 /// When to probe the stream of `job`, given what its channel's Live tab shows and whether
-/// parts of an earlier run wait in its item folder.
+/// parts of an earlier run wait in its item folder. A held job says to
+/// probe when its hold ends, and is planned again then.
 pub fn plan(
     job: &Job,
     broadcast: Option<&Broadcast>,
@@ -165,6 +170,9 @@ pub fn plan(
     watch: &Watch,
     now: Timestamp,
 ) -> Plan {
+    if let Some(at) = watch.hold.filter(|at| *at > now) {
+        return Plan::Probe(at);
+    }
     if parts {
         let opens = watch.found.unwrap_or(now);
         return watch::next(opens, watch.last).map_or(Plan::Finish, Plan::Probe);
@@ -328,6 +336,22 @@ mod tests {
             ..found
         };
         assert_eq!(plan(&job, None, true, &closed, at(162)), Plan::Finish);
+    }
+
+    #[test]
+    fn a_held_job_is_left_alone_until_its_hold_ends() {
+        let job = job(Some(at(0)));
+        let week = 7 * 24 * 60;
+        let held = Watch {
+            hold: Some(at(week + 1)),
+            ..Watch::default()
+        };
+        let next = |parts, now| plan(&job, Some(&Broadcast::Live), parts, &held, now);
+        for parts in [false, true] {
+            assert_eq!(next(parts, at(week)), Plan::Probe(at(week + 1)));
+        }
+        assert_eq!(next(false, at(week + 1)), Plan::Miss(Miss::NeverAired));
+        assert_eq!(next(true, at(week + 1)), Plan::Probe(at(week + 1)));
     }
 
     #[test]
