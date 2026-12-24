@@ -2,10 +2,9 @@ import { createSignal, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
 import { Dialog, CancelButton } from "../ui/components/dialog";
 import { Button } from "../ui/components/button";
-import { Alert } from "../ui/components/alert";
 import { YoutubeLookup } from "./youtube-lookup";
 import { toLink, type ChannelsSource } from "./source";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import styles from "./channels-app.module.css";
 
 export function LinkSourceDialog(props: {
@@ -57,11 +56,7 @@ export function LinkSourceDialog(props: {
           onVisit={props.onVisit}
         />
         <Show when={problem()}>
-          {(message) => (
-            <Alert tone="danger" title="채널을 연결하지 못했어요">
-              <ErrorText error={message()} />
-            </Alert>
-          )}
+          {(message) => <Failed title="채널을 연결하지 못했어요" error={message()} />}
         </Show>
       </div>
     </Dialog>

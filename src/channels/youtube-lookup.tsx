@@ -1,10 +1,9 @@
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
 import { createSignal, For, onSettled, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Field } from "../ui/components/field";
 import { formatCount } from "../ui/format";
 import type { ChannelsSource } from "./source";
@@ -86,11 +85,7 @@ export function YoutubeLookup(props: {
         </Button>
       </form>
       <Show when={problem()}>
-        {(message) => (
-          <Alert tone="danger" title="채널을 찾지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="채널을 찾지 못했어요" error={message()} />}
       </Show>
       <Show when={found()}>
         {(channels) => (

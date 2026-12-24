@@ -8,9 +8,8 @@ import { createScans } from "../channels/scans";
 import type { ChannelsSource } from "../channels/source";
 import type { ChannelId } from "../desktop/bindings";
 import type { PlansSource } from "../downloads/plans";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Icon } from "../ui/components/icon";
 import styles from "./setup.module.css";
 import { Window } from "./window";
@@ -173,11 +172,7 @@ function ChannelStep(props: {
         </Show>
       </div>
       <Show when={failure()}>
-        {(message) => (
-          <Alert tone="danger" title="요청을 처리하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="요청을 처리하지 못했어요" error={message()} />}
       </Show>
       <Show
         when={setup.channel()}

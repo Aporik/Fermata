@@ -4,10 +4,8 @@ import type { LibrarySource } from "../library/source";
 import { SingingTiles } from "../songs/facts";
 import { playSong } from "../songs/play";
 import { ArtistRanks, RanksSkeleton, SongRankRow, SongRanks } from "../songs/ranks";
-import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { SectionHead } from "../ui/components/heading";
 import { Segmented } from "../ui/components/segmented";
 import { Bar } from "../ui/components/skeleton";
@@ -27,13 +25,7 @@ export function ChannelStatsTab(props: { channel: ChannelId; library: LibrarySou
   return (
     <Errored
       fallback={(error, retry) => (
-        <Alert
-          tone="danger"
-          title="통계를 불러오지 못했어요"
-          action={<Button onClick={retry}>다시 시도</Button>}
-        >
-          <ErrorText error={error()} />
-        </Alert>
+        <Failed title="통계를 불러오지 못했어요" error={error()} onRetry={retry} />
       )}
     >
       <Loading on={props.channel} fallback={<StatsSkeleton />}>

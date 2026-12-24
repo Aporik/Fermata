@@ -8,9 +8,9 @@ import type {
   RuleInputDto,
 } from "../desktop/bindings";
 import { PublishedDate } from "../videos/published-date";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Field } from "../ui/components/field";
 import { Icon } from "../ui/components/icon";
 import { Segmented } from "../ui/components/segmented";
@@ -256,9 +256,10 @@ export function ConditionEditor(props: {
       </Show>
       <Show when={problem()}>
         {(message) => (
-          <Alert tone="danger" title={batch() ? "다운로드하지 못했어요" : "저장하지 못했어요"}>
-            <ErrorText error={message()} />
-          </Alert>
+          <Failed
+            title={batch() ? "다운로드하지 못했어요" : "저장하지 못했어요"}
+            error={message()}
+          />
         )}
       </Show>
       <section class={styles.preview} aria-label="맞는 항목">

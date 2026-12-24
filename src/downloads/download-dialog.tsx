@@ -20,7 +20,7 @@ import type {
 import { Alert } from "../ui/components/alert";
 import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Menu, MenuItem, MenuSeparator } from "../ui/components/menu";
 import { Progress } from "../ui/components/progress";
 import { Bar } from "../ui/components/skeleton";
@@ -105,21 +105,13 @@ export function DownloadDialog(props: {
       <Show when={problem()}>
         {(message) => (
           <div class={styles.notice}>
-            <Alert tone="danger" title="요청을 처리하지 못했어요">
-              <ErrorText error={message()} />
-            </Alert>
+            <Failed title="요청을 처리하지 못했어요" error={message()} />
           </div>
         )}
       </Show>
       <Errored
         fallback={(error, retry) => (
-          <Alert
-            tone="danger"
-            title="불러오지 못했어요"
-            action={<Button onClick={retry}>다시 시도</Button>}
-          >
-            <ErrorText error={error()} />
-          </Alert>
+          <Failed title="불러오지 못했어요" error={error()} onRetry={retry} />
         )}
       >
         <Loading fallback={editing() ? <EditorSkeleton /> : <RulesSkeleton />}>

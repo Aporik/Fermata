@@ -15,6 +15,7 @@ import type { EntryId, ImportPlan, ImportStatus, Target } from "../desktop/bindi
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Kbd } from "../ui/components/kbd";
 import { Popover } from "../ui/components/popover";
 import { Icon } from "../ui/components/icon";
@@ -45,17 +46,12 @@ export function ImportScreen(props: ImportProps) {
       <Panel fixed>
         <Errored
           fallback={(error, retry) => (
-            <Alert
+            <Failed
               title="아카이브를 열지 못했어요"
-              tone="danger"
-              action={
-                <Button icon="refresh" onClick={retry}>
-                  다시 시도
-                </Button>
-              }
-            >
-              <ErrorText error={error()} />
-            </Alert>
+              error={error()}
+              icon="refresh"
+              onRetry={retry}
+            />
           )}
         >
           <Loading
@@ -234,11 +230,7 @@ function Importer(props: ImportProps) {
         )}
       </Show>
       <Show when={problem()}>
-        {(message) => (
-          <Alert tone="danger" title="요청을 처리하지 못했어요">
-            <ErrorText error={message()} />
-          </Alert>
-        )}
+        {(message) => <Failed title="요청을 처리하지 못했어요" error={message()} />}
       </Show>
       <Switch>
         <Match when={stage().kind === "idle"}>

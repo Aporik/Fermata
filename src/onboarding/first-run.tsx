@@ -23,6 +23,7 @@ import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Icon, type IconName } from "../ui/components/icon";
 import { reasonOf, reasons } from "./cause";
 import { ArchiveConnected } from "./connection";
@@ -132,17 +133,12 @@ export function FirstRun(props: {
       fallback={(error, retry) => (
         <Window>
           <div class={styles.banner}>
-            <Alert
-              tone="danger"
+            <Failed
               title="아카이브 상태를 불러오지 못했어요"
-              action={
-                <Button icon="refresh" onClick={retry}>
-                  다시 시도
-                </Button>
-              }
-            >
-              <ErrorText error={error()} />
-            </Alert>
+              error={error()}
+              icon="refresh"
+              onRetry={retry}
+            />
           </div>
         </Window>
       )}
@@ -199,9 +195,7 @@ export function FirstRun(props: {
                 <Show when={failure()}>
                   {(message) => (
                     <div class={styles.banner}>
-                      <Alert tone="danger" title="요청을 처리하지 못했어요">
-                        <ErrorText error={message()} />
-                      </Alert>
+                      <Failed title="요청을 처리하지 못했어요" error={message()} />
                     </div>
                   )}
                 </Show>

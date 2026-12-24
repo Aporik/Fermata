@@ -1,8 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpStatus } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { Segmented } from "../ui/components/segmented";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
@@ -49,13 +48,11 @@ export function EnginePane(props: { state: SettingsState }) {
       <Show when={ytDlp().problem()}>
         {(message) => (
           <div class={styles.problem}>
-            <Alert
-              tone="danger"
+            <Failed
               title="요청을 처리하지 못했어요"
-              action={<Button onClick={() => ytDlp().dismiss()}>닫기</Button>}
-            >
-              <ErrorText error={message()} />
-            </Alert>
+              error={message()}
+              onDismiss={() => ytDlp().dismiss()}
+            />
           </div>
         )}
       </Show>

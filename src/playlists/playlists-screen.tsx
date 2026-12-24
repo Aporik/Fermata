@@ -4,9 +4,7 @@ import type { LibrarySource } from "../library/source";
 import { CollectionGrid } from "../organize/collection-grid";
 import { NewCollectionButton } from "../organize/new-collection";
 import type { Organizer } from "../organize/organizer";
-import { Alert } from "../ui/components/alert";
-import { Button } from "../ui/components/button";
-import { ErrorText } from "../ui/components/error-text";
+import { Failed } from "../ui/components/failed";
 import { PageTitle, SectionHead } from "../ui/components/heading";
 import { Page, Panel } from "../ui/layout/panel";
 import { VideoCard } from "../ui/layout/video-card";
@@ -35,13 +33,7 @@ function Followed(props: { library: LibrarySource }) {
       fallback={(error, retry) => (
         <section class={styles.section}>
           <SectionHead>YouTube 재생목록</SectionHead>
-          <Alert
-            tone="danger"
-            title="재생목록을 불러오지 못했어요"
-            action={<Button onClick={retry}>다시 시도</Button>}
-          >
-            <ErrorText error={error()} />
-          </Alert>
+          <Failed title="재생목록을 불러오지 못했어요" error={error()} onRetry={retry} />
         </section>
       )}
     >
