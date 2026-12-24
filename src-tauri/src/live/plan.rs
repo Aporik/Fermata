@@ -12,7 +12,8 @@ use specta::Type;
 /// What this run knows about the stream of one waiting job.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Watch {
-    /// The last probe.
+    /// The last probe that the next one is spaced from. `None` also right after the page that made
+    /// probes sign in, so the first signed-in one is due at once.
     pub last: Option<Timestamp>,
     /// What the last probe said.
     pub verdict: Option<LiveVerdict>,
@@ -20,18 +21,32 @@ pub struct Watch {
     pub found: Option<Timestamp>,
     /// When this run first saw the Live tab not list the stream, which opens a window too.
     pub left: Option<Timestamp>,
-    /// When a save found the stream live, or the thread that recorded it panicked, which opens a
-    /// window too, whatever the listings show.
+    /// When a save found the stream live, or its recording broke off, which opens a window too,
+    /// whatever the listings show.
     pub airs: Option<Timestamp>,
     /// When the person last asked for the stream, which probes one listed as live soon.
     pub asked: Option<Timestamp>,
     /// Probes sign in, after an anonymous one asked for a sign-in.
     pub signed_in: bool,
-    /// Nothing is done about the job before this, after its thread panicked or its end could not
-    /// be written, so that one that keeps failing is not tried again without a pause.
+    /// Nothing is done about the job before this, after its recording broke off, its thread
+    /// panicked or its end could not be written, so that one that keeps failing is not tried again
+    /// without a pause.
     pub hold: Option<Timestamp>,
     /// The versions saved from this recording before its end could not be written.
     pub saved: u32,
+}
+
+impl Watch {
+    /// Keeps what the probe at `start` said, which went out as `sent` had it, and whether the next
+    /// one signs in. The first one that does is due at once: the page only asked for a sign-in, and
+    /// a live playlist reaches back only about 30 seconds. Later ones keep the cadence, since
+    /// someone without the membership gets the same page signed in.
+    pub fn probed(&mut self, sent: &Self, start: Timestamp, verdict: LiveVerdict, signed_in: bool) {
+        let turned = signed_in && !sent.signed_in;
+        self.last = (!turned).then_some(start);
+        self.verdict = Some(verdict);
+        self.signed_in = signed_in;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -525,6 +540,35 @@ mod tests {
         assert_eq!(next(LiveVerdict::Ended, None), soon);
         assert_eq!(next(LiveVerdict::Network, Some(at(6))), soon);
         assert_eq!(next(LiveVerdict::Network, Some(at(4))), Plan::Probe(at(7)));
+    }
+
+    #[test]
+    fn the_first_signed_in_probe_follows_the_sign_in_page_at_once_and_later_ones_the_cadence() {
+        let job = job(Some(at(0)));
+        // What the recorder knows once a probe at minute 5, sent as `sent` had it, got the page.
+        let asked_to_sign_in = |sent: &Watch, session| {
+            let page = Status::Unknown(live::Unknown::SignIn);
+            let signed_in = signs_in(&page, sent.signed_in, session);
+            let mut watch = sent.clone();
+            watch.probed(sent, at(5), LiveVerdict::from(&page), signed_in);
+            watch
+        };
+        let next = |watch: &Watch| plan(&job, Some(&Broadcast::Live), false, watch, at(5));
+        let cadence = Plan::Probe(at(7));
+        for last in [None, Some(at(3))] {
+            let anonymous = Watch {
+                last,
+                ..Watch::default()
+            };
+            let signs_in = asked_to_sign_in(&anonymous, true);
+            assert!(signs_in.signed_in);
+            let due = next(&signs_in);
+            assert!(matches!(due, Plan::Probe(due) if due <= at(5)), "{due:?}");
+            // Signed in without the membership.
+            assert_eq!(next(&asked_to_sign_in(&signs_in, true)), cadence);
+            // Nobody is signed in.
+            assert_eq!(next(&asked_to_sign_in(&anonymous, false)), cadence);
+        }
     }
 
     #[test]

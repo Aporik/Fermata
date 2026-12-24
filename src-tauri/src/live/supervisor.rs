@@ -93,9 +93,8 @@ impl Recorder {
         }
     }
 
-    /// Has a job whose thread panicked taken up again. A recording resumes at once, unless its
-    /// last probe is too recent, since the live playlist reaches back only about 30 seconds. A
-    /// conclusion, which loses nothing by waiting, is tried again after [`RETRY`].
+    /// Has a job whose thread panicked taken up again. A conclusion, which loses nothing by
+    /// waiting, is tried again after [`RETRY`].
     fn panicked(&self, library: &Library, item: ItemId) {
         let (recorded, found) = {
             let state = lock(&self.state);
@@ -105,18 +104,27 @@ impl Recorder {
                 state.watches.get(&item).and_then(|watch| watch.found),
             )
         };
-        self.interrupted(library, item, "its thread panicked");
+        let error = "its thread panicked";
+        if recorded {
+            return self.broke_off(library, item, error);
+        }
+        self.interrupted(library, item, error);
         let mut state = lock(&self.state);
         let watch = state.watches.entry(item).or_default();
-        if recorded {
-            // It may hold no part yet, which would open a window by itself.
-            watch.airs = Some(Timestamp::now());
-            watch.hold = Some(watch::soon(watch.last));
-        } else {
-            // A window that closed stays closed, so its parts are finalized without new probes.
-            watch.found = found;
-            watch.hold = Some(Timestamp::now() + RETRY);
-        }
+        // A window that closed stays closed, so its parts are finalized without new probes.
+        watch.found = found;
+        watch.hold = Some(Timestamp::now() + RETRY);
+    }
+
+    /// Has a recording that a storage error or a panic ended taken up again at once, unless its
+    /// last probe is too recent, since the live playlist reaches back only about 30 seconds.
+    pub(super) fn broke_off(&self, library: &Library, item: ItemId, error: &str) {
+        self.interrupted(library, item, error);
+        let mut state = lock(&self.state);
+        let watch = state.watches.entry(item).or_default();
+        // It may hold no part yet, which would open a window by itself.
+        watch.airs = Some(Timestamp::now());
+        watch.hold = Some(watch::soon(watch.last));
     }
 
     /// Looks at every open `record` job once, and probes the one that has been due longest.
@@ -294,10 +302,8 @@ impl Recorder {
             record(item, RecordingEvent::Probe { verdict });
         }
         let signed_in = plan::signs_in(&probed.status, watch.signed_in, context.is_signed_in());
-        if let Some(watch) = lock(&self.state).watches.get_mut(&item) {
-            watch.last = Some(probed.start);
-            watch.verdict = Some(verdict);
-            watch.signed_in = signed_in;
+        if let Some(kept) = lock(&self.state).watches.get_mut(&item) {
+            kept.probed(watch, probed.start, verdict, signed_in);
         }
         match plan::after(&probed.status, watch.verdict) {
             After::Record(airing) => self.begin(library, context, job, stream, airing, signed_in),
