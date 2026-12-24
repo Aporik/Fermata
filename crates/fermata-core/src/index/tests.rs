@@ -492,6 +492,70 @@ fn schema_29_keeps_its_jobs_and_finds_them_by_state() {
 }
 
 #[test]
+fn schema_30_keeps_its_discoveries_and_finds_the_new_and_airing_ones() {
+    use crate::discovery::{Class, Listing, Sighting};
+    use crate::queue::{Origin, Purpose, enqueue};
+    use crate::youtube::catalog::Broadcast;
+    use crate::youtube::download::Quality;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let [followed, removed] = [0, 1].map(|_| Channel::new("Channel", vec![]).id());
+    let at = Timestamp::UNIX_EPOCH;
+    w.subscribe(followed, at).unwrap();
+    let live = Some(Some(Broadcast::Live));
+    let list = |w: &mut Workspace, channel, scanned, broadcast| {
+        let item = Item::new("Video", None).id();
+        let listing = Listing {
+            channel,
+            subscribed: at,
+            scanned,
+        };
+        let sighting = Sighting {
+            published: None,
+            broadcast,
+            seen: at,
+        };
+        for changed in [true, false] {
+            let writes = w.db.total_changes();
+            let recorded = w.record_discovery(&listing, item, &sighting).unwrap();
+            assert_eq!(recorded.changed(), changed);
+            assert_eq!(w.db.total_changes() - writes, u64::from(changed));
+        }
+        enqueue(w, item, Purpose::Media, Quality::Best, Origin::User, at).unwrap();
+        item
+    };
+    let baseline = list(&mut w, followed, false, None);
+    let airing = list(&mut w, followed, false, live);
+    let new = list(&mut w, followed, true, live);
+    let elsewhere = list(&mut w, removed, true, live);
+    w.broadcast_ended(new).unwrap();
+    w.db.execute_batch("DROP INDEX airing_discoveries; PRAGMA user_version=30;")
+        .unwrap();
+    drop(w);
+
+    let w = Workspace::open(&path).unwrap();
+    let read = |item| w.discovery(item).unwrap().unwrap();
+    assert_eq!(read(baseline).class, Class::Baseline);
+    assert_eq!(w.airing_discoveries().unwrap(), [read(airing)]);
+    let mut found = w.new_and_airing_discoveries().unwrap();
+    found.sort_by_key(|discovery| discovery.item != airing);
+    assert_eq!(found, [read(airing), read(new)]);
+    let saves = w.waiting_saves_of_airing().unwrap();
+    let saves: Vec<_> = saves.iter().map(|job| job.item).collect();
+    assert_eq!(saves, [airing, elsewhere]);
+    let plan: String = (w.db)
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT item FROM discoveries WHERE broadcast IS NOT NULL",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(plan.ends_with("INDEX airing_discoveries"), "{plan}");
+}
+
+#[test]
 fn schema_27_keeps_its_marks_and_gains_their_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("workspace.db");

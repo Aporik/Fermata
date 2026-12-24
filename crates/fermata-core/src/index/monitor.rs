@@ -2,7 +2,7 @@
 //! broadcast's scheduled start, and the IDs of each source's last public and members feeds.
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, params};
 
 use super::{Error, Result, Workspace, provider_key};
 use crate::archive::order::Dates;
@@ -17,6 +17,9 @@ pub(super) const SCHEMA: &str = "
         SELECT item, broadcast ->> '$.scheduled' FROM discoveries
         WHERE broadcast ->> '$.scheduled' IS NOT NULL;
 ";
+/// Added by schema 31. A handful of discoveries air, and screens and each monitor step ask which.
+pub(super) const AIRING: &str = "CREATE INDEX IF NOT EXISTS airing_discoveries
+    ON discoveries (item) WHERE broadcast IS NOT NULL;";
 
 impl Workspace {
     /// Keeps the latest scheduled start of `item`'s broadcast.
@@ -155,6 +158,10 @@ impl Workspace {
                 None => before.and_then(|(_, broadcast)| broadcast),
             },
         };
+        // Most sightings of a poll change nothing, and even a write of the same row takes a lock.
+        if !recorded.changed() {
+            return Ok(recorded);
+        }
         let pending = recorded.became_new() && self.automation()?;
         self.db.execute(
             "INSERT INTO discoveries (item, channel, class, first_seen, broadcast, pending)
@@ -208,13 +215,26 @@ impl Workspace {
             .exists([&item.to_string(), Class::New.as_str()])?)
     }
 
-    /// Every discovery, newest first.
-    pub fn discoveries(&self) -> Result<Vec<Discovery>> {
-        let mut statement = self.db.prepare(
+    /// The discoveries of subscribed channels that have a broadcast state, in no order. Nothing
+    /// keeps up those of a removed channel.
+    pub(crate) fn airing_discoveries(&self) -> Result<Vec<Discovery>> {
+        self.followed_discoveries("broadcast IS NOT NULL", [])
+    }
+
+    /// [`Self::airing_discoveries`], and those that are [`Class::New`].
+    pub(crate) fn new_and_airing_discoveries(&self) -> Result<Vec<Discovery>> {
+        self.followed_discoveries(
+            "(broadcast IS NOT NULL OR class = ?1)",
+            [Class::New.as_str()],
+        )
+    }
+
+    fn followed_discoveries(&self, wanted: &str, params: impl Params) -> Result<Vec<Discovery>> {
+        let mut statement = self.db.prepare_cached(&format!(
             "SELECT item, channel, class, first_seen, broadcast FROM discoveries
-             ORDER BY first_seen DESC, item",
-        )?;
-        let rows = statement.query_map([], read_discovery)?;
+             WHERE {wanted} AND channel IN (SELECT channel FROM subscriptions)"
+        ))?;
+        let rows = statement.query_map(params, read_discovery)?;
         rows.map(|row| row?).collect()
     }
 
