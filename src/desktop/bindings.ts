@@ -393,7 +393,7 @@ export const commands = {
 	/**  Turns background polling on or off, and returns the new state. A fresh Workspace starts off. */
 	setAutomation: (on: boolean) => __TAURI_INVOKE<boolean>("set_automation", { on }),
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
-	/**  The open Archive, or why none is open. */
+	/**  The open Archive, or why none is open. Answers once the launch is over. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
 	/**  Whether the open Archive is connected, and if not, why. */
 	archiveConnection: () => __TAURI_INVOKE<Connection>("archive_connection"),

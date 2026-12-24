@@ -4,9 +4,10 @@
 mod tests;
 
 use std::ffi::OsString;
-use std::fs;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::{fs, io, thread};
 
 use fermata_core::archive::{self, Archive, ArchiveId, ProblemKind, RecordError};
 use serde::{Deserialize, Serialize};
@@ -301,37 +302,90 @@ struct Failures {
     choosing: Option<Refusal>,
 }
 
-/// Chooses the Archive. Lives for the whole run.
+/// Opens the Archive at launch or as the person chooses. Lives for the whole run.
 pub struct Launcher {
     home: Home,
     failures: Mutex<Failures>,
     /// Held while a choice opens an Archive, so two choices cannot both claim the run.
     choosing: Mutex<()>,
+    /// Set once the launch opened the Archive of the last run or found that it cannot. Until
+    /// then, that no Archive is open means nothing.
+    launched: OnceLock<()>,
+    /// Whether quitting began.
+    quitting: Mutex<bool>,
 }
 
 impl Launcher {
-    /// Opens the Archive of the last run, if any, and manages it as [`Opened`].
-    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
-    pub fn start(app: &AppHandle, home: Home) -> Self {
-        let problem = match home.reopen() {
-            Ok(Some(library)) => {
-                let library = Arc::new(library);
-                app.manage::<Opened>(Ok(library.clone()));
-                Background::start(app, library);
-                None
-            }
-            Ok(None) => None,
-            Err(refusal) => Some(refusal),
-        };
+    pub fn new(home: Home) -> Self {
         Self {
             home,
-            failures: Mutex::new(Failures {
-                reopening: problem,
-                choosing: None,
-            }),
+            failures: Mutex::default(),
             choosing: Mutex::default(),
+            launched: OnceLock::new(),
+            quitting: Mutex::default(),
         }
     }
+
+    /// Opens the Archive of the last run, if any, on its own thread, since reading a large one
+    /// takes seconds to minutes and the window has to respond meanwhile. Everything that
+    /// [`Background::start`] looks up has to be managed before, as does the launcher.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn start(app: &AppHandle) -> io::Result<()> {
+        let app = app.clone();
+        thread::Builder::new()
+            .name("open-archive".to_owned())
+            .spawn(move || {
+                let launcher = app.state::<Self>();
+                let launch = || launcher.launch(|library| manage(&app, library));
+                // Nothing would ever answer the window after a panic, so it ends the app.
+                if panic::catch_unwind(AssertUnwindSafe(launch)).is_err() {
+                    app.exit(101);
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Hands `open` the Archive of the last run, if any, and ends the launch.
+    fn launch(&self, open: impl FnOnce(Library)) {
+        match self.home.reopen() {
+            Ok(Some(library)) => self.unless_quitting(|| open(library)),
+            Ok(None) => {}
+            Err(refusal) => lock(&self.failures).reopening = Some(refusal),
+        }
+        let _ = self.launched.set(());
+    }
+
+    /// Runs `open`, and makes [`Self::quit`] wait for its end, unless quitting began.
+    fn unless_quitting(&self, open: impl FnOnce()) {
+        let quitting = lock(&self.quitting);
+        if !*quitting {
+            open();
+        }
+    }
+
+    /// Lets no Archive open for this run from now on. One that is being read is left to the
+    /// exit, which the next launch recovers from as from a crash.
+    pub fn quit(&self) {
+        // The exit still has to stop the background work after a panic while the Archive opened.
+        *self.quitting.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    }
+
+    fn closed(&self) -> ArchiveStatus {
+        let chosen = self.home.chosen().ok().flatten();
+        let failures = lock(&self.failures).clone();
+        ArchiveStatus::Closed {
+            chosen: chosen.map(|chosen| chosen.root.display().to_string()),
+            problem: failures.reopening,
+            refused: failures.choosing,
+        }
+    }
+}
+
+/// Opens `library` for the rest of this run and starts its background work.
+fn manage(app: &AppHandle, library: Library) {
+    let library = Arc::new(library);
+    app.manage::<Opened>(Ok(library.clone()));
+    Background::start(app, library);
 }
 
 #[derive(Serialize, Type)]
@@ -441,22 +495,16 @@ fn connection(library: &Library) -> Connection {
     Connection { connected, away }
 }
 
+/// Waits until the launch is over.
 fn status(app: &AppHandle, launcher: &Launcher) -> ArchiveStatus {
+    launcher.launched.wait();
     match app.try_state::<Opened>().as_deref() {
         Some(Ok(library)) => open_status(library),
-        _ => {
-            let chosen = launcher.home.chosen().ok().flatten();
-            let failures = lock(&launcher.failures).clone();
-            ArchiveStatus::Closed {
-                chosen: chosen.map(|chosen| chosen.root.display().to_string()),
-                problem: failures.reopening,
-                refused: failures.choosing,
-            }
-        }
+        _ => launcher.closed(),
     }
 }
 
-/// The open Archive, or why none is open.
+/// The open Archive, or why none is open. Answers once the launch is over.
 #[tauri::command]
 #[specta::specta]
 pub async fn archive_status(app: AppHandle) -> Result<ArchiveStatus, String> {
@@ -549,13 +597,12 @@ async fn attempt(
 ) -> Result<ArchiveStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let launcher = app.state::<Launcher>();
+        launcher.launched.wait();
         let choosing = lock(&launcher.choosing);
         if app.try_state::<Opened>().is_none() {
             let mut failures = lock(&launcher.failures).clone();
             if let Some(library) = run(&launcher.home, &mut failures) {
-                let library = Arc::new(library);
-                app.manage::<Opened>(Ok(library.clone()));
-                Background::start(&app, library);
+                launcher.unless_quitting(|| manage(&app, library));
             }
             *lock(&launcher.failures) = failures;
         }
