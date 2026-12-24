@@ -6,7 +6,7 @@ mod tests;
 use std::ffi::OsString;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::{fs, io, thread};
 
 use fermata_core::archive::{self, Archive, ArchiveId, ProblemKind, RecordError};
@@ -366,7 +366,8 @@ impl Launcher {
     /// Lets no Archive open for this run from now on. One that is being read is left to the
     /// exit, which the next launch recovers from as from a crash.
     pub fn quit(&self) {
-        *lock(&self.quitting) = true;
+        // The exit still has to stop the background work after a panic while the Archive opened.
+        *self.quitting.lock().unwrap_or_else(PoisonError::into_inner) = true;
     }
 
     fn closed(&self) -> ArchiveStatus {

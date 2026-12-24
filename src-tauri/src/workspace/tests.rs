@@ -291,6 +291,16 @@ fn an_archive_read_when_quitting_began_does_not_open() {
 }
 
 #[test]
+fn quitting_works_after_a_panic_while_an_archive_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = launcher(dir.path(), &dir.path().join("archive"));
+
+    let launch = || launcher.launch(|_| panic!("the Archive does not open"));
+    assert!(panic::catch_unwind(AssertUnwindSafe(launch)).is_err());
+    launcher.quit();
+}
+
+#[test]
 fn records_that_claim_one_identity_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("archive");
