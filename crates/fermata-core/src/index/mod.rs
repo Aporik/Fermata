@@ -57,7 +57,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -135,6 +135,9 @@ const SCHEMA: &str = "
         missing TEXT NOT NULL
     ) STRICT;
 ";
+
+/// Added by schema 32. With the ID, finding the song lines of a channel reads no item.
+const BY_OWNER: &str = "CREATE INDEX IF NOT EXISTS items_by_owner ON items (owner, id);";
 
 const CHANNELS: &str = "SELECT id AS key, folder, record FROM channels";
 const ITEMS: &str = "SELECT id AS key, owner, folder, record, missing FROM items";
@@ -250,6 +253,10 @@ impl Workspace {
         if version < 31 {
             tx.execute_batch(monitor::AIRING)?;
         }
+        if version < 32 {
+            tx.execute_batch(BY_OWNER)?;
+            songs::upgrade(&tx)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -357,6 +364,13 @@ impl Workspace {
     /// The items of `ids` that the index holds.
     pub fn items_by_id(&self, ids: &[ItemId]) -> Result<BTreeMap<ItemId, ItemEntry>> {
         self.read_rows(ITEMS, Some(&serde_json::to_string(ids)?), item_entry)
+    }
+
+    /// The items of `channel`.
+    pub fn items_of(&self, channel: ChannelId) -> Result<BTreeMap<ItemId, ItemEntry>> {
+        (self.db.prepare(&format!("{ITEMS} WHERE owner = ?1"))?)
+            .query_and_then([channel.to_string()], item_entry)?
+            .collect()
     }
 
     /// Reads every row of `select`, or only those whose `key` is in the JSON list `asked`.

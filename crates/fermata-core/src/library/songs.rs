@@ -64,59 +64,57 @@ pub(super) fn matching(
     workspace: &Workspace,
     words: &[&str],
 ) -> index::Result<HashMap<ItemId, Vec<index::SongLine>>> {
-    if words.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let mut found = HashMap::new();
-    for (id, mut lines) in workspace.song_lines()? {
-        lines.retain(|line| {
-            let mut haystack = fold(&line.raw);
-            for song in &line.songs {
-                haystack.push('\n');
-                haystack.push_str(&fold(&song.title));
-                if let Some(artist) = &song.artist {
-                    haystack.push('\n');
-                    haystack.push_str(&fold(artist));
-                }
-            }
-            words.iter().all(|word| haystack.contains(word))
-        });
-        if !lines.is_empty() {
-            found.insert(id, lines);
-        }
-    }
-    Ok(found)
+    let mut places = workspace.song_places(words)?;
+    let ids: Vec<ItemId> = places.keys().copied().collect();
+    let lines = workspace.song_lines_by_id(&ids)?;
+    Ok((lines.into_iter())
+        .filter_map(|(id, lines)| Some((id, at(lines, &places.remove(&id)?).collect())))
+        .collect())
+}
+
+/// The lines at `places`, which are sorted.
+fn at(lines: Vec<index::SongLine>, places: &[usize]) -> impl Iterator<Item = index::SongLine> {
+    (lines.into_iter().enumerate())
+        .filter(|(place, _)| places.binary_search(place).is_ok())
+        .map(|(_, line)| line)
 }
 
 /// Lines whose raw text, titles or artists hold every word, without those of hidden items. Blank
 /// finds nothing.
 pub fn search_songs(workspace: &Workspace, scope: &SearchScope) -> index::Result<SongResults> {
     let folded = fold(&scope.text);
-    let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let facts = workspace.item_facts()?;
+    let mut places = workspace.song_places(&query_words(&folded))?;
     let hidden = workspace.hidden()?;
+    places.retain(|id, _| !hidden.contains(id));
+    let ids: Vec<ItemId> = places.keys().copied().collect();
+    let items = workspace.items_by_id(&ids)?;
+    let owners = items.values().map(|entry| entry.owner).collect();
+    let channels = workspace.channels_by_id(&owners)?;
+    let facts = workspace.item_facts_of(&ids)?;
     let mut found_channels = BTreeSet::new();
     let mut found = Vec::new();
-    for (id, lines) in matching(workspace, &query_words(&folded))? {
-        let Some(entry) = items.get(&id).filter(|_| !hidden.contains(&id)) else {
-            continue;
-        };
+    for (id, entry) in &items {
         let Some(channel) = channels.get(&entry.owner) else {
             continue;
         };
         found_channels.insert(entry.owner);
         if scope.holds(entry.owner) {
-            found.push((entry, channel, lines));
+            found.push((entry, channel, &places[id]));
         }
     }
     found.sort_by_cached_key(|(entry, _, _)| {
         (scope.by_date(facts.at(&entry.record)), entry.record.id())
     });
-    let count = found.iter().map(|(_, _, lines)| lines.len()).sum::<usize>();
+    let places = found.iter().map(|(_, _, places)| places.len());
+    let count = places.sum::<usize>();
+    // Each found item has a line, so the shown lines are on no more items than lines.
+    found.truncate(scope.limit());
+    let shown = found.iter().map(|(entry, _, _)| entry.record.id());
+    let mut lines = workspace.song_lines_by_id(&shown.collect::<Vec<_>>())?;
     let lines = (found.into_iter())
-        .flat_map(|(entry, channel, lines)| {
-            (lines.into_iter()).map(move |line| (entry, channel, line))
+        .flat_map(|(entry, channel, places)| {
+            let lines = lines.remove(&entry.record.id()).unwrap_or_default();
+            at(lines, places).map(move |line| (entry, channel, line))
         })
         .take(scope.limit())
         .map(|(entry, channel, line)| SongHit {
