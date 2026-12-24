@@ -45,8 +45,9 @@ impl Fixture {
 
     /// Saves the item by hand while a Live tab lists it.
     fn record(&self, quality: Quality) {
+        let mut workspace = lock(&self.library.workspace);
         let job = queue::enqueue(
-            &mut lock(&self.library.workspace),
+            &mut workspace,
             self.item,
             Purpose::Record,
             quality,
@@ -365,8 +366,12 @@ fn a_recording_saved_before_its_end_could_be_written_is_promoted_by_the_next_try
     assert!(ended.is_err());
     fixture.allow_ends();
     // The first try turned the parts into versions, so this one finds none.
-    let (ended, _) = (fixture.recorder).end(library, item, &Outcome::Finished, 0, 0);
+    let (ended, shown) = (fixture.recorder).end(library, item, &Outcome::Finished, 0, 0);
     ended.unwrap();
+    assert!(matches!(
+        shown,
+        RecordingStateDto::Ended { versions: 1, .. }
+    ));
     assert_eq!(
         fixture.states(),
         [Some(State::Done), None, Some(State::Waiting)]

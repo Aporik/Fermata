@@ -235,7 +235,9 @@ impl Recorder {
 }
 
 /// Has the recorder take up `job`, the open recording of an item that the person saves. One that
-/// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber.
+/// waits for a stream listed as live probes it soon. Its states arrive on every live subscriber. The
+/// caller still holds the Workspace's lock under which it queued the job. [`cancel`] runs under that
+/// lock too, so the later of the two presses counts.
 pub fn asked(recorder: &Recorder, job: &Job) {
     // One whose end could not be written is still running in the queue, and the press lifts its
     // hold too.

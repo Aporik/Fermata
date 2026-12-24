@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use tauri::{AppHandle, Manager};
 
 use super::dto::GapDto;
-use super::plan::{self, Concluded, Outcome, Watch};
+use super::plan::{self, Outcome, Watch};
 use super::supervisor::RETRY;
 use super::{Recorder, RecordingStateDto};
 use crate::account::{Account, Signing};
@@ -325,8 +325,7 @@ impl Recorder {
                 },
             );
         }
-        let (ended, concluded) = self.end(library, item, outcome, versions, unfinalized);
-        let missed = matches!(concluded, Concluded::Missed(_));
+        let (ended, state) = self.end(library, item, outcome, versions, unfinalized);
         match ended {
             Ok(end) => {
                 if let Some(next) = end.next {
@@ -339,17 +338,14 @@ impl Recorder {
             }
             Err(error) => eprintln!("live: {error}"),
         }
-        if missed {
+        if matches!(state, RecordingStateDto::Missed { .. }) {
             record(item, RecordingEvent::Missed);
         }
         lock(&self.state).finalizing.remove(&item);
         library.pictures.collect(item);
         // Before the recording's end, so the window shows no gap between them.
         context.downloads.promotion_changed(library, item);
-        self.emit(
-            item,
-            RecordingStateDto::concluded(concluded, versions, unfinalized),
-        );
+        self.emit(item, state);
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
     }
@@ -357,7 +353,8 @@ impl Recorder {
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
     /// lock, as [`super::cancel`] tells it, so a cancel is either seen here or finds the save that
     /// follows. A job whose end cannot be written stays open and is tried again after [`RETRY`],
-    /// with the person's cancel and the versions that this try saved.
+    /// with the person's cancel and the versions that this try saved. Returns what the window shows,
+    /// which counts the versions of every try.
     pub(super) fn end(
         &self,
         library: &Library,
@@ -365,7 +362,7 @@ impl Recorder {
         outcome: &Outcome,
         versions: u32,
         unfinalized: u32,
-    ) -> (queue::Result<live_jobs::End>, Concluded) {
+    ) -> (queue::Result<live_jobs::End>, RecordingStateDto) {
         let archive = lock(&library.archive);
         let mut workspace = lock(&library.workspace);
         let (finished, signed_in, saved) = {
@@ -401,6 +398,7 @@ impl Recorder {
                 *finish = again;
             }
         }
+        let concluded = RecordingStateDto::concluded(concluded, saved, unfinalized);
         (ended, concluded)
     }
 }
