@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, onSettled, type ComponentProps } from "solid-js";
+import { createMemo, For, onSettled, type ComponentProps } from "solid-js";
 import { SortableList } from "../components/sortable-list";
 import styles from "./row-list.module.css";
 import type { RowSelection } from "./row-selection";
@@ -28,8 +28,10 @@ export function RowList(props: {
     virtual: () => NonNullable<ComponentProps<typeof VideoRow>["virtual"]>,
   ) => JSX.Element;
 }) {
+  // A store changes its array in place, and a drag tells by another array that the list changed.
+  const keys = createMemo(() => [...props.keys]);
   const rows = createVirtualRows({
-    keys: () => props.keys,
+    keys,
     height: ROW,
     gap: GAP,
     stops: (key) => props.stops?.(key) ?? true,
@@ -44,14 +46,14 @@ export function RowList(props: {
       }}
       class={`${styles.rows} ${props.class}`}
       onMove={props.onMove}
-      virtual={{ keys: props.keys, pitch: rows.pitch, length: rows.length() }}
+      virtual={{ keys: keys(), pitch: rows.pitch, length: rows.length() }}
     >
       <For each={rows.rows()}>
         {(key) =>
           props.children(key, () => ({
             top: rows.topOf(key),
             place: rows.placeOf(key),
-            count: props.keys.length,
+            count: keys().length,
           }))
         }
       </For>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { placesOf, topOf, windowOf } from "./rows.ts";
+import { anchorOf, placesOf, topOf, windowOf } from "./rows.ts";
 
 const rows = (count, height = () => 100) => ({ count, gap: 10, height });
 
@@ -56,4 +56,17 @@ test("Tab finds the row it would reach if every row were there", () => {
     [0, 1, 2],
   );
   assert.deepEqual(placesOf({ from: 0, to: 0, count: 0 }, [], every), []);
+});
+
+test("the view holds on to the first of its rows that is left", () => {
+  const before = new Map(Array.from({ length: 40 }, (_, place) => [place, place]));
+  const without = (from, to) =>
+    new Map([...before.keys()].filter((key) => key < from || key > to).map((key, i) => [key, i]));
+  // Rows 10 to 14 are in view.
+  const anchor = (after) => anchorOf(before, after, { place: 10, top: -30 }, 500, 100);
+  assert.deepEqual(anchor(without(2, 5)), { place: 6, top: -30 });
+  assert.deepEqual(anchor(without(2, 12)), { place: 2, top: 270 });
+  // Every row in view went, so the next one takes the place of the first.
+  assert.deepEqual(anchor(without(8, 30)), { place: 8, top: -30 });
+  assert.equal(anchor(without(8, 39)), undefined);
 });

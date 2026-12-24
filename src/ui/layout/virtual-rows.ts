@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, flush, onSettled, untrack } from "solid-js";
 import { shiftScroll } from "../smooth-wheel";
-import { placesOf, windowOf, type Rows } from "./rows";
+import { anchorOf, placesOf, windowOf, type Rows } from "./rows";
 
 /** Rows to keep ready on each side of the view. */
 const SPARE = 6;
@@ -34,8 +34,8 @@ export function createVirtualRows<K extends string | number>(options: {
   const pitch = height + gap;
   let list: HTMLElement | undefined;
   let found: HTMLElement | undefined;
-  /** The first row in view, and where it was in it. */
-  let first: { key: K; top: number } | undefined;
+  /** The first row in view, where it was in it, and the places of all rows then. */
+  let first: { place: number; top: number; places: ReadonlyMap<K, number> } | undefined;
   const [shown, setShown] = createSignal<Shown<K>>(
     { from: 0, to: 0, held: [] },
     {
@@ -69,8 +69,9 @@ export function createVirtualRows<K extends string | number>(options: {
     const top = topIn(view);
     const { from, to } = windowOf(size(), top, view.clientHeight, SPARE);
     const place = Math.floor(-top / pitch);
-    const key = untrack(() => options.keys()[place]);
-    first = key === undefined ? undefined : { key, top: top + place * pitch };
+    const now = untrack(places);
+    first =
+      place < 0 || place >= now.size ? undefined : { place, top: top + place * pitch, places: now };
     const keys = untrack(rows);
     const held = [...list.children].flatMap((row, index) =>
       row.contains(document.activeElement) || row.matches("[data-lifted]")
@@ -89,12 +90,12 @@ export function createVirtualRows<K extends string | number>(options: {
     if (view && at !== undefined && view.scrollTop !== at) view.scrollTop = at;
   }
 
-  /** Keeps the first row in view where it is as rows above it come or go. */
+  /** Keeps the rows in view where they are as others come or go. */
   function follow() {
     const view = viewOf();
-    const place = first && untrack(places).get(first.key);
-    if (view && first && place !== undefined)
-      shiftScroll(view, topIn(view) + place * pitch - first.top);
+    const anchor =
+      view && first && anchorOf(first.places, untrack(places), first, view.clientHeight, pitch);
+    if (view && anchor) shiftScroll(view, topIn(view) + anchor.place * pitch - anchor.top);
     update();
   }
 
