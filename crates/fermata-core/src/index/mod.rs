@@ -40,11 +40,12 @@ pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
 
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Deref;
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{
-    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+    Connection, OptionalExtension, Row, Savepoint, TransactionBehavior, params, params_from_iter,
 };
 
 pub use songs::{FreshLines, SongLine, StaleLines};
@@ -497,7 +498,8 @@ impl Workspace {
         Ok(tx.commit()?)
     }
 
-    /// Runs `change` in one transaction, which rolls back when it or the commit fails.
+    /// Runs `change` in one transaction, which rolls back when it or the commit fails. Not for use
+    /// inside another transaction.
     pub(crate) fn atomically<T, E: From<Error>>(
         &mut self,
         change: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
@@ -509,22 +511,58 @@ impl Workspace {
             self.db.execute_batch("COMMIT").map_err(Error::from)?;
             Ok(value)
         });
-        if result.is_err() && !self.db.is_autocommit() {
+        if result.is_err() && self.in_transaction() {
             let _ = self.db.execute_batch("ROLLBACK");
         }
         result
     }
 
+    /// Whether a surrounding [`Self::atomically`] can still commit.
+    pub(crate) fn in_transaction(&self) -> bool {
+        !self.db.is_autocommit()
+    }
+
+    /// Begins a write, which joins the transaction of a surrounding [`Self::atomically`].
     fn write(&mut self) -> Result<Transaction<'_>> {
-        Ok(self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+        Ok(if self.in_transaction() {
+            Transaction::Nested(self.db.savepoint()?)
+        } else {
+            let immediate = TransactionBehavior::Immediate;
+            Transaction::Outermost(self.db.transaction_with_behavior(immediate)?)
+        })
+    }
+}
+
+/// One write, which rolls back unless it commits. The commit of a nested one lasts only once the
+/// transaction around it commits.
+enum Transaction<'a> {
+    Outermost(rusqlite::Transaction<'a>),
+    Nested(Savepoint<'a>),
+}
+
+impl Transaction<'_> {
+    fn commit(self) -> rusqlite::Result<()> {
+        match self {
+            Self::Outermost(tx) => tx.commit(),
+            Self::Nested(savepoint) => savepoint.commit(),
+        }
+    }
+}
+
+impl Deref for Transaction<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Outermost(tx) => tx,
+            Self::Nested(savepoint) => savepoint,
+        }
     }
 }
 
 /// Schema 8 reads job records that name the context of their next attempt and the sign-in of
 /// their last one. Older jobs start anonymous, as each of their attempts did.
-fn upgrade_jobs(tx: &Transaction) -> Result<()> {
+fn upgrade_jobs(tx: &Connection) -> Result<()> {
     let rows = tx
         .prepare("SELECT id, record FROM jobs")?
         .query_map([], |row| {

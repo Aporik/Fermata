@@ -6,6 +6,12 @@ impl Workspace {
     pub(crate) fn fail_fast_when_blocked(&self) {
         self.db.busy_timeout(Duration::ZERO).unwrap();
     }
+
+    /// Makes a write that needs another page fail as on a full disk.
+    pub(crate) fn stop_growing(&self) {
+        let set = "PRAGMA max_page_count = 1";
+        let _pages: u32 = self.db.query_row(set, [], |row| row.get(0)).unwrap();
+    }
 }
 
 #[test]
@@ -646,4 +652,35 @@ fn facts_by_id_tell_what_all_facts_tell_of_those_items() {
             .collect();
         assert_eq!(w.gaming_of(&ids).unwrap(), expected);
     }
+}
+
+#[test]
+fn a_write_inside_a_transaction_undoes_only_itself_and_lasts_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    let add = |workspace: &mut Workspace, key: &str, commit: bool| -> Result<()> {
+        let tx = workspace.write()?;
+        tx.execute("INSERT INTO settings VALUES (?1, '')", [key])?;
+        if commit {
+            tx.commit()?;
+        }
+        Ok(())
+    };
+    let kept = |workspace: &Workspace| {
+        ["before", "undone", "after"].map(|key| workspace.setting(key).unwrap().is_some())
+    };
+    let write = |workspace: &mut Workspace| {
+        add(workspace, "before", true)?;
+        add(workspace, "undone", false)?;
+        add(workspace, "after", true)
+    };
+    let failed = workspace.atomically(|workspace| {
+        write(workspace)?;
+        assert_eq!(kept(workspace), [true, false, true]);
+        Err::<(), _>(Error::DifferentArchive)
+    });
+    assert!(failed.is_err());
+    assert_eq!(kept(&workspace), [false; 3]);
+    workspace.atomically(write).unwrap();
+    assert_eq!(kept(&workspace), [true, false, true]);
 }

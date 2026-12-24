@@ -930,3 +930,160 @@ fn a_scan_ends_with_the_newest_members_only_uploads_and_goes_without_them() {
     assert_eq!(class("mem-recent1"), Some(Class::Seen));
     assert_eq!(class("mem-older2"), None);
 }
+
+/// How many commits changed the Workspace so far, which SQLite counts at byte 24 of the file.
+fn commits(fixture: &Fixture) -> u32 {
+    let file = fs::read(fixture._dir.path().join("workspace.db")).unwrap();
+    u32::from_be_bytes(file[24..28].try_into().unwrap())
+}
+
+/// Saves the first page of the Videos tab as `upstream` answers it.
+fn list_videos(fixture: &mut Fixture, upstream: &mut Replay) -> Result<Page, Error> {
+    let source = SourceId::youtube(CHANNEL);
+    let scan = Scan::with_mode(fixture.owner, &source, ScanMode::Recent).without_feeds();
+    let fetched = (scan.prepare(&fixture.archive)?.unwrap()).fetch(upstream)?;
+    let (page, _) = fetched.commit(&mut fixture.archive, &mut fixture.workspace)?;
+    Ok(page)
+}
+
+/// Whether `video` has a row that matches its record, and a discovery.
+fn known(fixture: &Fixture, video: &str) -> (bool, bool) {
+    let source = SourceId::youtube(video);
+    let Some(id) = fixture.archive.catalog().item_by_source(&source) else {
+        return (false, false);
+    };
+    let row = fixture.workspace.items().unwrap().get(&id).cloned();
+    (
+        row.as_ref() == fixture.archive.catalog().items.get(&id),
+        fixture.workspace.discovery(id).unwrap().is_some(),
+    )
+}
+
+#[test]
+fn a_page_commits_its_rows_once_and_a_known_page_commits_nothing() {
+    let mut fixture = Fixture::new();
+    let now = Timestamp::now();
+    fixture.workspace.subscribe(fixture.owner, now).unwrap();
+    let mut upstream = Replay::upstream();
+
+    let before = commits(&fixture);
+    let page = list_videos(&mut fixture, &mut upstream).unwrap();
+    assert_eq!((page.created, page.sightings.len()), (3, 3));
+    // The rows of the page, and then the order of the tab with the channel's record.
+    assert_eq!(commits(&fixture) - before, 2);
+
+    let before = commits(&fixture);
+    list_videos(&mut fixture, &mut upstream).unwrap();
+    assert_eq!(commits(&fixture), before);
+}
+
+#[test]
+fn a_page_that_fails_in_the_middle_keeps_the_rows_of_the_items_before() {
+    let mut fixture = Fixture::new();
+    let now = Timestamp::now();
+    fixture.workspace.subscribe(fixture.owner, now).unwrap();
+    let mut upstream = Replay::upstream();
+    // The feed saves the first video of the tab, which the tab then lists second.
+    let mut feed = Scan::new(fixture.owner, &SourceId::youtube(CHANNEL));
+    feed.step(&mut upstream, &mut fixture.archive, &mut fixture.workspace)
+        .unwrap();
+    let videos = Request::BrowseFirst {
+        channel: CHANNEL.to_owned(),
+        tab: Tab::Videos,
+    };
+    let body = upstream.responses.get_mut(&videos).unwrap();
+    let mut listing: serde_json::Value = serde_json::from_str(body).unwrap();
+    let rows = "/contents/twoColumnBrowseResultsRenderer/tabs/1/tabRenderer/content/richGridRenderer/contents";
+    let rows = listing.pointer_mut(rows).unwrap().as_array_mut().unwrap();
+    rows.swap(0, 1);
+    *body = listing.to_string();
+
+    let stored = fixture.item("vid-recent1").clone();
+    let obstacle = (fixture.archive.root())
+        .join(&stored.folder)
+        .join("item.json.tmp");
+    fs::create_dir(&obstacle).unwrap();
+    let failed = list_videos(&mut fixture, &mut upstream);
+    assert!(
+        matches!(failed, Err(Error::Archive(archive::Error::Io { .. }))),
+        "{failed:?}"
+    );
+    assert_eq!(known(&fixture, "vid-older2"), (true, true));
+    assert_eq!(*fixture.item("vid-recent1"), stored);
+    assert_eq!(known(&fixture, "vid-recent1"), (true, true));
+    assert_eq!(known(&fixture, "vid-older3"), (false, false));
+
+    fs::remove_dir(&obstacle).unwrap();
+    let page = list_videos(&mut fixture, &mut upstream).unwrap();
+    assert_eq!((page.created, page.updated), (1, 1));
+    for video in ["vid-older2", "vid-recent1", "vid-older3"] {
+        assert_eq!(known(&fixture, video), (true, true));
+    }
+}
+
+#[test]
+fn a_page_whose_commit_fails_leaves_a_stale_index_that_a_save_or_an_opening_repairs() {
+    for reopen in [false, true] {
+        let mut fixture = Fixture::new();
+        let now = Timestamp::now();
+        fixture.workspace.subscribe(fixture.owner, now).unwrap();
+        let mut upstream = Replay::upstream();
+        // Another reader lets the page write its rows and refuses only the commit.
+        let database = fixture._dir.path().join("workspace.db");
+        let reader = rusqlite::Connection::open(&database).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM items;")
+            .unwrap();
+        fixture.workspace.fail_fast_when_blocked();
+        let failed = list_videos(&mut fixture, &mut upstream);
+        assert!(matches!(failed, Err(Error::Workspace(_))), "{failed:?}");
+        drop(reader);
+        // The Archive holds the page, and the Workspace nothing of it.
+        assert_eq!(fixture.archive.catalog().items.len(), 3);
+        assert!(fixture.workspace.items().unwrap().is_empty());
+        assert_eq!(known(&fixture, "vid-older2"), (false, false));
+
+        if reopen {
+            let root = fixture.archive.root().to_owned();
+            drop(fixture.archive);
+            fixture.archive = Archive::open(root).unwrap();
+            fixture.archive.reindex(&mut fixture.workspace).unwrap();
+        } else {
+            let source = SourceId::youtube("UC-other");
+            let _saved = (fixture.archive)
+                .link_channel_source(fixture.owner, source, &mut fixture.workspace)
+                .unwrap();
+        }
+        assert_eq!(known(&fixture, "vid-older2"), (true, false));
+        assert_eq!(
+            fixture.workspace.items().unwrap(),
+            fixture.archive.catalog().items
+        );
+
+        // The next listing finds the items and records what the failed commit took along.
+        let page = list_videos(&mut fixture, &mut upstream).unwrap();
+        assert_eq!((page.created, page.sightings.len()), (0, 3));
+        assert_eq!(known(&fixture, "vid-older2"), (true, true));
+    }
+}
+
+#[test]
+fn a_page_keeps_no_discoveries_when_its_rows_end_the_transaction() {
+    let mut fixture = Fixture::new();
+    let now = Timestamp::now();
+    fixture.workspace.subscribe(fixture.owner, now).unwrap();
+    // The disk is too full for the channel's row. The page rebuilds the stale index and fails at
+    // the same row, where SQLite rolls back the whole transaction.
+    fixture.workspace.stop_growing();
+    let saved =
+        (fixture.archive).update_channel(fixture.owner, &mut fixture.workspace, |channel| {
+            channel.name = "x".repeat(100_000);
+        });
+    assert!(matches!(saved, Ok(Saved::IndexStale(_))));
+    let failed = list_videos(&mut fixture, &mut Replay::upstream());
+    assert!(matches!(failed, Err(Error::Workspace(_))));
+    assert_eq!(fixture.archive.catalog().items.len(), 3);
+    for video in ["vid-recent1", "vid-older2", "vid-older3"] {
+        assert_eq!(known(&fixture, video), (false, false));
+    }
+}

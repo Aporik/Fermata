@@ -1,6 +1,9 @@
 //! Times small saves that the app makes often. The records stay valid. The new videos, with what
 //! the rules make of them, and one item's resume position outlast a run.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::time::Instant;
 
 use fermata_core::rules;
@@ -20,6 +23,8 @@ pub fn run(root: &str, workspaces: &str, rounds: usize) -> Result {
         .ok_or("the Archive has no channel")?
         .0;
     let source = source_of(&archive, largest)?;
+    let database = Path::new(workspaces).join(format!("{}.sqlite", archive.id()));
+    let mut commits = [0; 2];
     let mut times = [(); 5].map(|()| Vec::with_capacity(rounds));
     for _ in 0..rounds {
         // No earlier run listed these.
@@ -35,9 +40,11 @@ pub fn run(root: &str, workspaces: &str, rounds: usize) -> Result {
         for (known, expected) in [(0, PAGE), (1, 0)] {
             let scan = (largest, &source);
             let fetched = youtube::fetch(&archive, scan, ScanMode::Recent, page.clone(), now())?;
+            let before = commits_of(&database)?;
             let started = Instant::now();
             let (saved, _) = fetched.commit(&mut archive, &mut workspace)?;
             times[known].push(started.elapsed());
+            commits[known] = commits_of(&database)? - before;
             if (saved.created, saved.updated) != (expected, 0) {
                 return Err(format!("the page saved other videos: {saved:?}").into());
             }
@@ -67,10 +74,21 @@ pub fn run(root: &str, workspaces: &str, rounds: usize) -> Result {
         }
     }
     let [new, known, position, on, off] = &mut times;
-    report("catalog page, 30 new videos", new, "");
-    report("catalog page, the same videos", known, "");
+    let [made, repeated] = commits.map(|count| format!("{count} commits"));
+    report("catalog page, 30 new videos", new, &made);
+    report("catalog page, the same videos", known, &repeated);
     report("save a position", position, "");
     report("add a tag", on, "");
     report("remove a tag", off, "");
     Ok(())
+}
+
+/// How many commits changed the database file so far, which its header counts at byte 24 while it
+/// uses a rollback journal.
+fn commits_of(database: &Path) -> Result<u32> {
+    let mut count = [0; 4];
+    let mut file = File::open(database)?;
+    file.seek(SeekFrom::Start(24))?;
+    file.read_exact(&mut count)?;
+    Ok(u32::from_be_bytes(count))
 }

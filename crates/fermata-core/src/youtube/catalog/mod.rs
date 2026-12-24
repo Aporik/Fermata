@@ -19,9 +19,9 @@ use std::mem;
 
 use jiff::Timestamp;
 
-use crate::archive::{self, Archive, ChannelId, Item, ItemId, Published, SourceId};
-use crate::discovery::{Recorded, Sighting};
-use crate::index::{Seen, SourceName, Workspace};
+use crate::archive::{self, Archive, Batch, ChannelId, Item, ItemId, Published, SourceId};
+use crate::discovery::{self, Recorded, Sighting};
+use crate::index::{self, Seen, SourceName, Workspace};
 
 pub use http::Http;
 use merge::merge;
@@ -618,7 +618,9 @@ impl Target {
         Ok(channel)
     }
 
-    /// Saves what a listing showed. `tabs` says the listing shows broadcast state.
+    /// Saves what a listing showed. `tabs` says the listing shows broadcast state. The Archive
+    /// comes first, then one transaction writes the rows of every item saved, also when the save
+    /// of a later one fails.
     fn save(
         &self,
         observations: &[Observation],
@@ -633,69 +635,117 @@ impl Target {
             ..Page::default()
         };
         let listing = workspace.listing(self.owner, &self.source)?;
-        for seen in observations {
-            let (id, title, counted) = match archive.catalog().item_by_source(&seen.video) {
-                None => {
-                    let mut item = Item::new("", Some(seen.video.clone()));
-                    merge(&mut item, seen);
-                    page.created += 1;
-                    let _saved = archive.create_item(self.owner, &item, None, &[], workspace)?;
-                    (item.id(), item.title, true)
-                }
-                Some(id) => match archive.catalog().items.get(&id) {
-                    None => {
-                        page.skipped += 1;
-                        continue;
-                    }
-                    Some(entry) => {
-                        let mut candidate = entry.record.clone();
-                        merge(&mut candidate, seen);
-                        let changed = candidate != entry.record;
-                        if changed {
-                            page.updated += 1;
-                            let _saved = archive
-                                .update_item(id, None, &[], workspace, |item| merge(item, seen))?;
-                        }
-                        (id, candidate.title, changed)
-                    }
-                },
-            };
-            if workspace.note_marks(id, seen.marks)? && !counted {
-                page.updated += 1;
-            }
-            if tabs
-                && let Some(Broadcast::Upcoming {
-                    scheduled: Some(at),
-                }) = seen.broadcast
-            {
-                workspace.note_schedule(id, at)?;
-            }
-            // A stream that airs or is scheduled has no date, and would count as old in a listing
-            // that does not show its state. The Live tab classifies it.
-            if let Some(listing) = &listing
-                && (tabs || seen.published.is_some())
-            {
-                let sighting = Sighting {
-                    published: seen.published.clone(),
-                    broadcast: tabs.then_some(seen.broadcast),
-                    seen: seen.seen,
-                };
-                let recorded = workspace.record_discovery(listing, id, &sighting)?;
-                if recorded.became_new() {
-                    page.new.push(id);
-                }
-                if recorded.changed() {
-                    page.sightings.push(Sighted {
-                        item: id,
-                        title,
-                        published: seen.published.clone(),
-                        recorded,
-                    });
-                }
-            }
-        }
+        let mut batch = archive.batch(self.owner);
+        let mut listed = Vec::with_capacity(observations.len());
+        let saved = observations.iter().try_for_each(|seen| {
+            listed.extend(save_item(seen, &mut batch, &mut page)?);
+            Ok(())
+        });
+        let noted = batch.index(workspace, |workspace| {
+            (listed.into_iter())
+                .try_for_each(|item| note(item, tabs, listing.as_ref(), workspace, &mut page))
+        });
+        saved.map_err(Error::Archive)?;
+        noted?;
         Ok(page)
     }
+}
+
+/// An item that a listing showed, as it is in the Archive now.
+struct Listed<'a> {
+    item: ItemId,
+    title: String,
+    /// The page counts it as created or updated.
+    counted: bool,
+    seen: &'a Observation,
+}
+
+/// Creates the item of `seen` or adds what the listing told of it. `None` when its record or owner
+/// is ambiguous.
+fn save_item<'a>(
+    seen: &'a Observation,
+    batch: &mut Batch,
+    page: &mut Page,
+) -> archive::Result<Option<Listed<'a>>> {
+    let Some(item) = batch.catalog().item_by_source(&seen.video) else {
+        let mut item = Item::new("", Some(seen.video.clone()));
+        merge(&mut item, seen);
+        page.created += 1;
+        batch.create_item(&item)?;
+        return Ok(Some(Listed {
+            item: item.id(),
+            title: item.title,
+            counted: true,
+            seen,
+        }));
+    };
+    let Some(entry) = batch.catalog().items.get(&item) else {
+        page.skipped += 1;
+        return Ok(None);
+    };
+    let mut candidate = entry.record.clone();
+    merge(&mut candidate, seen);
+    let counted = candidate != entry.record;
+    if counted {
+        page.updated += 1;
+        batch.update_item(item, |item| merge(item, seen))?;
+    }
+    Ok(Some(Listed {
+        item,
+        title: candidate.title,
+        counted,
+        seen,
+    }))
+}
+
+/// Records what the listing told of an item beside its record.
+fn note(
+    listed: Listed,
+    tabs: bool,
+    listing: Option<&discovery::Listing>,
+    workspace: &mut Workspace,
+    page: &mut Page,
+) -> index::Result<()> {
+    let Listed {
+        item,
+        title,
+        counted,
+        seen,
+    } = listed;
+    if workspace.note_marks(item, seen.marks)? && !counted {
+        page.updated += 1;
+    }
+    if tabs
+        && let Some(Broadcast::Upcoming {
+            scheduled: Some(at),
+        }) = seen.broadcast
+    {
+        workspace.note_schedule(item, at)?;
+    }
+    // A stream that airs or is scheduled has no date, and would count as old in a listing that
+    // does not show its state. The Live tab classifies it.
+    if let Some(listing) = listing
+        && (tabs || seen.published.is_some())
+    {
+        let sighting = Sighting {
+            published: seen.published.clone(),
+            broadcast: tabs.then_some(seen.broadcast),
+            seen: seen.seen,
+        };
+        let recorded = workspace.record_discovery(listing, item, &sighting)?;
+        if recorded.became_new() {
+            page.new.push(item);
+        }
+        if recorded.changed() {
+            page.sightings.push(Sighted {
+                item,
+                title,
+                published: seen.published.clone(),
+                recorded,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// How far the members listing got.
