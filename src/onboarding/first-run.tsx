@@ -70,8 +70,9 @@ export function FirstRun(props: {
   // The background threads look at the Archive's folder. This only shows what they found.
   onSettled(() => {
     const timer = setInterval(async () => {
-      if (status().kind !== "open") return;
       try {
+        // Reading the status throws while the app still opens the Archive.
+        if (status().kind !== "open") return;
         setFound(await props.source.connection());
       } catch {
         // The next tick asks again.

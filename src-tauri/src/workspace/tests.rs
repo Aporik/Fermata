@@ -229,6 +229,67 @@ fn a_development_build_without_fermata_archive_opens_nothing() {
     assert!(home.reopen().is_err());
 }
 
+/// A launcher whose last run had the empty Archive at `root` open.
+fn launcher(dir: &Path, root: &Path) -> Launcher {
+    fs::create_dir(root).unwrap();
+    let home = release(dir);
+    drop(home.choose(root, ArchiveIntent::Create).unwrap());
+    Launcher::new(home)
+}
+
+#[test]
+fn a_launch_is_over_once_its_archive_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    let launcher = launcher(dir.path(), &root);
+
+    let mut opened = None;
+    launcher.launch(|library| {
+        assert!(launcher.launched.get().is_none());
+        opened = Some(lock(&library.archive).root().to_owned());
+    });
+    assert_eq!(opened, Some(root));
+    assert!(launcher.launched.get().is_some());
+}
+
+#[test]
+fn a_launch_that_opens_nothing_is_over_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("archive");
+    let launcher = launcher(dir.path(), &root);
+    fs::remove_file(root.join("archive.json")).unwrap();
+    for entry in fs::read_dir(&launcher.home.workspaces).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|kind| kind == "sqlite") {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    launcher.launch(|_| panic!("nothing opens"));
+    assert!(launcher.launched.get().is_some());
+    let ArchiveStatus::Closed {
+        chosen,
+        problem,
+        refused,
+    } = launcher.closed()
+    else {
+        panic!("no Archive is open");
+    };
+    assert_eq!(chosen, Some(root.display().to_string()));
+    assert_eq!(problem.unwrap().cause, Cause::NotAnArchive);
+    assert!(refused.is_none());
+}
+
+#[test]
+fn an_archive_read_when_quitting_began_does_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = launcher(dir.path(), &dir.path().join("archive"));
+
+    launcher.quit();
+    launcher.launch(|_| panic!("nothing opens"));
+    assert!(launcher.launched.get().is_some());
+}
+
 #[test]
 fn records_that_claim_one_identity_are_reported() {
     let dir = tempfile::tempdir().unwrap();

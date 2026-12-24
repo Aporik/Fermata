@@ -91,10 +91,10 @@ fn main() {
             app.manage(Arc::new(youtube::download::Downloads::new(
                 recorder, account, signed_in, anonymous,
             )));
-            let launcher = workspace::Launcher::start(app.handle(), home);
-            app.manage(launcher);
+            app.manage(workspace::Launcher::new(home));
             app.manage(Arc::new(quit::Quit::default()));
             tray::install(app.handle())?;
+            workspace::Launcher::start(app.handle())?;
             #[cfg(debug_assertions)]
             if let Ok(spike) = std::env::var(account::spike::VARIABLE) {
                 account::spike::open(app.handle(), &spike)?;
@@ -109,6 +109,7 @@ fn main() {
             if !matches!(event, tauri::RunEvent::Exit) {
                 return;
             }
+            app.state::<workspace::Launcher>().quit();
             // Waiting lets each save and import remove its own staged files.
             if let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref() {
                 // A save that quitting cancels stays queued for the next launch.
