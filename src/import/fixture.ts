@@ -167,7 +167,6 @@ function fixture(library: ImportLibrary, ending: Ending): ImportSource {
         .filter((group) => group.target.kind !== "unassigned")
         .flatMap((group) => group.entries.filter(includesEntry).map((entry) => ({ entry, group })));
       const report = (entry: number, status: ImportStatus) => onStatus({ entry, status });
-      for (const { entry } of jobs) report(entry.id, { state: "queued" });
       void (async () => {
         for (const { entry, group } of jobs) {
           await run(entry, group.target, batch, report);

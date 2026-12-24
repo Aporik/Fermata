@@ -279,7 +279,7 @@ fn cancelling_a_batch_stops_the_running_entry_and_the_queued_ones() {
     let (_, cancel) = batch.jobs().find(|(id, _)| *id == second).unwrap();
     cancel.cancel();
     let states = fixture.run(&batch);
-    assert_eq!(states[&second], ["Queued", "Cancelled"]);
+    assert_eq!(states[&second], ["Cancelled"]);
     assert_eq!(fixture.item_count(), 2);
 
     let batch = everything(fixture.plan(&[&folder.join("2.mp4")]));
@@ -292,7 +292,7 @@ fn cancelling_a_batch_stops_the_running_entry_and_the_queued_ones() {
     assert_eq!(states.values().next().unwrap().last().unwrap(), "Cancelled");
     more.cancel().cancel();
     let states = fixture.run(&more);
-    assert_eq!(states.values().next().unwrap(), &["Queued", "Cancelled"]);
+    assert_eq!(states.values().next().unwrap(), &["Cancelled"]);
     more = everything(fixture.plan(&[&fixture.sources().join("clip.mp4")]));
     fixture.run(&more);
     assert_eq!(fixture.item_count(), 3);

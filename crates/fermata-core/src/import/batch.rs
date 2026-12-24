@@ -91,8 +91,8 @@ impl Batch {
 }
 
 impl Importer {
-    /// Reports `Queued` for every entry, then runs them one at a time. Every entry ends in
-    /// `Done`, `Cancelled`, or `Failed`.
+    /// Runs the entries one at a time and reports nothing for one before its turn. Every entry
+    /// ends in `Done`, `Cancelled`, or `Failed`.
     pub fn run_batch(
         &self,
         archive: &Mutex<Archive>,
@@ -100,9 +100,6 @@ impl Importer {
         batch: &Batch,
         mut report: impl FnMut(EntryId, &Status),
     ) {
-        for (id, _) in batch.jobs() {
-            report(id, &Status::Queued);
-        }
         for group in &batch.groups {
             for job in &group.jobs {
                 let id = job.entry.id;

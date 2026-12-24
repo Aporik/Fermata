@@ -83,8 +83,6 @@ pub struct Request {
 /// One import moves through these states in order and ends in one of the last three.
 #[derive(Debug)]
 pub enum Status {
-    /// Waiting for earlier entries of its batch.
-    Queued,
     Probing,
     Copying {
         position: Duration,
