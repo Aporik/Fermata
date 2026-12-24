@@ -104,6 +104,22 @@ impl Fixture {
         apply(&self.archive, &mut self.workspace, start()).unwrap()
     }
 
+    /// Gives `item` a job for `purpose` that got to `state`.
+    fn queue(&mut self, item: ItemId, purpose: Purpose, state: State) {
+        let workspace = &mut self.workspace;
+        let queued = queue::enqueue(
+            workspace,
+            item,
+            purpose,
+            Quality::Best,
+            Origin::User,
+            start(),
+        );
+        let mut job = queued.unwrap();
+        job.state = state;
+        workspace.put_job(&mut job).unwrap();
+    }
+
     fn job(&self, item: ItemId) -> Option<Job> {
         self.workspace.job(item, Purpose::Media).unwrap()
     }
@@ -678,4 +694,61 @@ fn what_rules_would_save_of_a_hidden_item_waits_until_it_shows_again() {
     hide(&mut fixture, early, false);
     let (_fixture, ran) = run(fixture);
     assert_eq!(ran, [queued, early]);
+}
+
+#[test]
+fn a_preview_offers_what_no_save_recording_or_promotion_got() {
+    let mut fixture = Fixture::new();
+    let items: Vec<ItemId> = ["one", "two", "three", "four", "five", "six"]
+        .iter()
+        .map(|title| fixture.item(title, Some(Tab::Videos)))
+        .collect();
+    let jobs = [
+        (Purpose::Media, State::Cancelled),
+        (Purpose::Record, State::Ended),
+        (Purpose::Promote, State::Waiting),
+        (Purpose::Chat, State::Waiting),
+    ];
+    for (item, (purpose, state)) in items.iter().zip(jobs) {
+        fixture.queue(*item, purpose, state);
+    }
+    let (archive, workspace) = (&fixture.archive, &fixture.workspace);
+    let found = preview(archive, workspace, fixture.channel, &Condition::default()).unwrap();
+    assert_eq!(found.matched, items);
+    assert_eq!(found.queueable, items[3..]);
+}
+
+#[test]
+fn a_batch_counts_a_blocked_save_as_open_and_one_that_is_gone_as_failed() {
+    let mut fixture = Fixture::new();
+    let items: Vec<ItemId> = ["one", "two", "three", "four", "five", "six"]
+        .iter()
+        .map(|title| fixture.item(title, Some(Tab::Videos)))
+        .collect();
+    let states = [
+        State::Done,
+        State::Waiting,
+        State::Blocked,
+        State::Ended,
+        State::Cancelled,
+    ];
+    for (item, state) in items.iter().zip(states) {
+        fixture.queue(*item, Purpose::Media, state);
+    }
+    // Another job of the item whose save is gone says nothing of its save.
+    fixture.queue(items[5], Purpose::Chat, State::Done);
+    let batch = Batch {
+        id: BatchId(1),
+        channel: fixture.channel,
+        condition: Condition::default(),
+        quality: Quality::Best,
+        created: start(),
+        items,
+    };
+    let expected = Progress {
+        done: 1,
+        failed: 3,
+        open: 2,
+    };
+    assert_eq!(progress(&fixture.workspace, &batch).unwrap(), expected);
 }

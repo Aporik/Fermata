@@ -40,11 +40,12 @@ pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
 
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::Deref;
 use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{
-    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+    Connection, OptionalExtension, Row, Savepoint, TransactionBehavior, params, params_from_iter,
 };
 
 pub use songs::{FreshLines, SongLine, StaleLines};
@@ -57,7 +58,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -135,6 +136,9 @@ const SCHEMA: &str = "
         missing TEXT NOT NULL
     ) STRICT;
 ";
+
+/// Added by schema 32. With the ID, finding the song lines of a channel reads no item.
+const BY_OWNER: &str = "CREATE INDEX IF NOT EXISTS items_by_owner ON items (owner, id);";
 
 const CHANNELS: &str = "SELECT id AS key, folder, record FROM channels";
 const ITEMS: &str = "SELECT id AS key, owner, folder, record, missing FROM items";
@@ -250,6 +254,10 @@ impl Workspace {
         if version < 31 {
             tx.execute_batch(monitor::AIRING)?;
         }
+        if version < 32 {
+            tx.execute_batch(BY_OWNER)?;
+            songs::upgrade(&tx)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -357,6 +365,13 @@ impl Workspace {
     /// The items of `ids` that the index holds.
     pub fn items_by_id(&self, ids: &[ItemId]) -> Result<BTreeMap<ItemId, ItemEntry>> {
         self.read_rows(ITEMS, Some(&serde_json::to_string(ids)?), item_entry)
+    }
+
+    /// The items of `channel`.
+    pub fn items_of(&self, channel: ChannelId) -> Result<BTreeMap<ItemId, ItemEntry>> {
+        (self.db.prepare(&format!("{ITEMS} WHERE owner = ?1"))?)
+            .query_and_then([channel.to_string()], item_entry)?
+            .collect()
     }
 
     /// Reads every row of `select`, or only those whose `key` is in the JSON list `asked`.
@@ -497,7 +512,8 @@ impl Workspace {
         Ok(tx.commit()?)
     }
 
-    /// Runs `change` in one transaction, which rolls back when it or the commit fails.
+    /// Runs `change` in one transaction, which rolls back when it or the commit fails. Not for use
+    /// inside another transaction.
     pub(crate) fn atomically<T, E: From<Error>>(
         &mut self,
         change: impl FnOnce(&mut Self) -> std::result::Result<T, E>,
@@ -509,28 +525,64 @@ impl Workspace {
             self.db.execute_batch("COMMIT").map_err(Error::from)?;
             Ok(value)
         });
-        if result.is_err() && !self.db.is_autocommit() {
+        if result.is_err() && self.in_transaction() {
             let _ = self.db.execute_batch("ROLLBACK");
         }
         result
     }
 
     /// Holds one read transaction until the result drops, so reads that follow one another take
-    /// the file lock once. Drop it before a write that begins its own transaction.
-    pub(crate) fn read(&self) -> Result<Transaction<'_>> {
+    /// the file lock once. Not for use inside another transaction.
+    pub(crate) fn read(&self) -> Result<rusqlite::Transaction<'_>> {
         Ok(self.db.unchecked_transaction()?)
     }
 
+    /// Whether a surrounding [`Self::atomically`] can still commit.
+    pub(crate) fn in_transaction(&self) -> bool {
+        !self.db.is_autocommit()
+    }
+
+    /// Begins a write, which joins the transaction of a surrounding [`Self::atomically`].
     fn write(&mut self) -> Result<Transaction<'_>> {
-        Ok(self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+        Ok(if self.in_transaction() {
+            Transaction::Nested(self.db.savepoint()?)
+        } else {
+            let immediate = TransactionBehavior::Immediate;
+            Transaction::Outermost(self.db.transaction_with_behavior(immediate)?)
+        })
+    }
+}
+
+/// One write, which rolls back unless it commits. The commit of a nested one lasts only once the
+/// transaction around it commits.
+enum Transaction<'a> {
+    Outermost(rusqlite::Transaction<'a>),
+    Nested(Savepoint<'a>),
+}
+
+impl Transaction<'_> {
+    fn commit(self) -> rusqlite::Result<()> {
+        match self {
+            Self::Outermost(tx) => tx.commit(),
+            Self::Nested(savepoint) => savepoint.commit(),
+        }
+    }
+}
+
+impl Deref for Transaction<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Outermost(tx) => tx,
+            Self::Nested(savepoint) => savepoint,
+        }
     }
 }
 
 /// Schema 8 reads job records that name the context of their next attempt and the sign-in of
 /// their last one. Older jobs start anonymous, as each of their attempts did.
-fn upgrade_jobs(tx: &Transaction) -> Result<()> {
+fn upgrade_jobs(tx: &Connection) -> Result<()> {
     let rows = tx
         .prepare("SELECT id, record FROM jobs")?
         .query_map([], |row| {

@@ -333,11 +333,11 @@ mod tests {
                 &format!("{long} [-_abcdefghi]"),
                 Origin::PostLive,
                 "mka",
-                |n| !n.contains("123456"),
+                |n| !n.contains("1234"),
             );
             assert!(file.len() <= BYTES, "{file}");
             assert!(
-                file.ends_with(" (post-live 123456) [-_abcdefghi].mka"),
+                file.ends_with(" (post-live 1234) [-_abcdefghi].mka"),
                 "{file}"
             );
         }

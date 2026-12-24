@@ -66,10 +66,10 @@ export function plansFixture(
     batches: structuredClone(batches.get(channel.id) ?? []),
   });
   return {
-    list: async () =>
-      channels()
-        .filter((channel) => channel.sources.length)
-        .map(plan),
+    plan: async (id) => {
+      const channel = channels().find((c) => c.id === id);
+      return channel?.sources.length ? plan(channel) : null;
+    },
     setRules: async (id, list) => {
       rules.set(
         id,

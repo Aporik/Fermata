@@ -95,7 +95,7 @@ export function ChannelView(props: {
     );
     if (waits) return true;
     try {
-      const plan = (await props.plans.list()).find((plan) => plan.id === id);
+      const plan = await props.plans.plan(id);
       return !!plan && plan.rules.length + plan.batches.length > 0;
     } catch {
       return true;

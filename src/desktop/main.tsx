@@ -336,7 +336,7 @@ const live: LiveSource = {
 };
 
 const plans: PlansSource = {
-  list: commands.downloadPlans,
+  plan: commands.downloadPlan,
   setRules: commands.setRules,
   preview: commands.previewCondition,
   channelPlaylists: commands.channelPlaylists,

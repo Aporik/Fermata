@@ -463,8 +463,15 @@ export const commands = {
 	restoreVersion: (item: ItemId, version: VersionId) => __TAURI_INVOKE<null>("restore_version", { item, version }),
 	/**  Deletes the trash entries at `paths` now, as the person asks. */
 	deleteTrash: (paths: string[]) => __TAURI_INVOKE<null>("delete_trash", { paths }),
-	/**  Every channel with a linked YouTube channel, by name, with its rules and batches. */
-	downloadPlans: () => __TAURI_INVOKE<ChannelPlanDto_Serialize[]>("download_plans"),
+	/**  The rules and batches of a channel. `None` for one that is gone or links no YouTube channel. */
+	downloadPlan: (channel: ChannelId) => __TAURI_INVOKE<{
+	id: ChannelId,
+	name: string,
+	sources: LinkedSourceDto[],
+	rules: RuleDto_Serialize[],
+	/**  Newest first. */
+	batches: BatchDto_Serialize[],
+} | null>("download_plan", { channel }),
 	channelPlaylists: (source: SourceId) => __TAURI_INVOKE<([string, string])[]>("channel_playlists", { source }),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
 	setRules: (channel: ChannelId, rules: RuleInputDto_Deserialize[]) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("set_rules", { channel, rules }),
@@ -823,10 +830,10 @@ export type ChannelName = {
 	name: string,
 };
 
-/**  One entry of the Downloads screen. */
+/**  What the download dialog shows of a channel. */
 export type ChannelPlanDto = ChannelPlanDto_Serialize | ChannelPlanDto_Deserialize;
 
-/**  One entry of the Downloads screen. */
+/**  What the download dialog shows of a channel. */
 export type ChannelPlanDto_Deserialize = {
 	id: ChannelId,
 	name: string,
@@ -836,7 +843,7 @@ export type ChannelPlanDto_Deserialize = {
 	batches: BatchDto_Deserialize[],
 };
 
-/**  One entry of the Downloads screen. */
+/**  What the download dialog shows of a channel. */
 export type ChannelPlanDto_Serialize = {
 	id: ChannelId,
 	name: string,

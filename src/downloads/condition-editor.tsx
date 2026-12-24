@@ -1,5 +1,6 @@
-import { createMemo, createSignal, Errored, For, Loading, Repeat, Show } from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, onSettled, Repeat, Show } from "solid-js";
 import type {
+  ChannelId,
   ChannelPlanDto,
   ConditionDto,
   KindDto,
@@ -7,6 +8,7 @@ import type {
   RuleDto,
   RuleInputDto,
 } from "../desktop/bindings";
+import { latestOnly } from "../library/latest-only";
 import { PublishedDate } from "../videos/published-date";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
@@ -46,6 +48,9 @@ export type Editing = {
   condition: ConditionDto;
 };
 
+/** The preview waits this long after typing. */
+const PAUSE_MS = 150;
+
 function toggle<T>(list: T[], value: T, on: boolean) {
   const rest = list.filter((other) => other !== value);
   return on ? [...rest, value] : rest;
@@ -78,6 +83,15 @@ export function ConditionEditor(props: {
   );
   const [playlists, setPlaylists] = createSignal<string[]>(initial.playlists ?? []);
   const [words, setWords] = createSignal(initial.words.join(", "));
+  /** The words the preview looks for, which follow `words` once typing pauses. */
+  const [settledWords, setSettledWords] = createSignal(initial.words.join(", "));
+  let timer: number | undefined;
+  onSettled(() => () => window.clearTimeout(timer));
+  function type(value: string) {
+    setWords(value);
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => setSettledWords(value), PAUSE_MS);
+  }
   const [action, setAction] = createSignal<ActionChoice>(rule ? actionChoice(rule.action) : "best");
   const choices = createPlaylistChoices({
     source: () => props.source,
@@ -88,8 +102,8 @@ export function ConditionEditor(props: {
 
   const onlyPosts = () =>
     scope() === "channel" && chosenKinds().length === 1 && chosenKinds()[0] === "posts";
-  const condition = createMemo<ConditionDto>(() => {
-    const list = words()
+  function condition(text: string): ConditionDto {
+    const list = text
       .split(",")
       .map((word) => word.trim())
       .filter(Boolean);
@@ -103,13 +117,20 @@ export function ConditionEditor(props: {
       kinds: everyItem && !chosen.includes("posts") ? [] : chosen,
       words: onlyPosts() ? [] : list,
     };
-  });
+  }
   const valid = () =>
     scope() === "playlists"
       ? playlists().length > 0
       : chosenKinds().length > 0 && (everySource() || pickedIds().length > 0);
+  const previewed = createMemo(() => condition(settledWords()), {
+    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  });
+  const find = latestOnly((asked: { channel: ChannelId; condition: ConditionDto }) =>
+    props.source.preview(asked.channel, asked.condition),
+  );
+  // Reading the plan also asks again after each finished save, which changes what a batch takes.
   const preview = createMemo(() =>
-    valid() ? props.source.preview(props.plan.id, condition()) : null,
+    valid() ? find({ channel: props.plan.id, condition: previewed() }) : null,
   );
   const batch = () => mode() === "batch";
   const quality = (): QualityChoice => {
@@ -123,7 +144,7 @@ export function ConditionEditor(props: {
     try {
       if (batch()) {
         await props.source.startBatches(props.plan.id, [
-          { condition: condition(), quality: qualityOf(quality()), recent: null },
+          { condition: condition(words()), quality: qualityOf(quality()), recent: null },
         ]);
       } else {
         const list: RuleInputDto[] = props.plan.rules.map(({ id, condition, action }) => ({
@@ -133,7 +154,7 @@ export function ConditionEditor(props: {
         }));
         const changed: RuleInputDto = {
           id: rule?.id ?? null,
-          condition: condition(),
+          condition: condition(words()),
           action: actionOf(action()),
         };
         const place = props.editing.rule;
@@ -233,7 +254,7 @@ export function ConditionEditor(props: {
         placeholder="쉼표로 나눠 입력"
         value={words()}
         disabled={onlyPosts()}
-        onValueChange={(value: string) => setWords(value)}
+        onValueChange={type}
       />
       <Show
         when={batch()}

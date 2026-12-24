@@ -87,8 +87,11 @@ pub enum Match {
 
 impl Condition {
     pub(crate) fn takes_title(&self, title: &str) -> bool {
+        if self.words.is_empty() {
+            return true;
+        }
         let title = fold(title);
-        self.words.is_empty() || self.words.iter().any(|word| title.contains(&fold(word)))
+        self.words.iter().any(|word| title.contains(&fold(word)))
     }
 
     /// Whether this condition explicitly asks to collect community posts.
@@ -360,23 +363,29 @@ pub fn preview(
         .collect();
     let dates = workspace.dates()?;
     archive::order::sort_newest_first(record, &mut entries, |entry| &entry.record, &dates);
-    let mut queueable = Vec::new();
-    for entry in &entries {
-        let id = entry.record.id();
-        // A recording or its promotion already gets the item its media.
-        let mut queued = false;
-        for purpose in [Purpose::Media, Purpose::Record, Purpose::Promote] {
-            queued |= workspace.job(id, purpose)?.is_some();
-        }
-        if entry.record.versions().is_empty() && !queued {
-            queueable.push(id);
-        }
-    }
+    let matched: Vec<ItemId> = entries.iter().map(|entry| entry.record.id()).collect();
     Ok(Preview {
         unregistered: 0,
-        matched: entries.iter().map(|entry| entry.record.id()).collect(),
-        queueable,
+        queueable: queueable(archive, workspace, &matched)?,
+        matched,
     })
+}
+
+/// Those of `items` that are in the catalog without media and were never queued, in their order.
+pub(crate) fn queueable(
+    archive: &Archive,
+    workspace: &Workspace,
+    items: &[ItemId],
+) -> Result<Vec<ItemId>> {
+    let known = &archive.catalog().items;
+    let mut unsaved: Vec<ItemId> = (items.iter().copied())
+        .filter(|item| (known.get(item)).is_some_and(|entry| entry.record.versions().is_empty()))
+        .collect();
+    // A recording or its promotion already gets the item its media.
+    let gets_media = [Purpose::Media, Purpose::Record, Purpose::Promote];
+    let queued = workspace.queued_among(&unsaved, &gets_media)?;
+    unsaved.retain(|item| !queued.contains(item));
+    Ok(unsaved)
 }
 
 /// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
@@ -466,13 +475,19 @@ pub struct Progress {
 }
 
 pub fn progress(workspace: &Workspace, batch: &Batch) -> Result<Progress> {
-    let mut progress = Progress::default();
-    for item in &batch.items {
-        match workspace.job(*item, Purpose::Media)?.map(|job| job.state) {
-            Some(State::Done) => progress.done += 1,
-            Some(state) if state.is_open() => progress.open += 1,
-            _ => progress.failed += 1,
-        }
+    // An item whose job is gone counts as failed too.
+    let mut progress = Progress {
+        failed: u32::try_from(batch.items.len()).unwrap_or(u32::MAX),
+        ..Progress::default()
+    };
+    for (state, count) in workspace.count_jobs(&batch.items, Purpose::Media)? {
+        let kept = match state {
+            State::Done => &mut progress.done,
+            state if state.is_open() => &mut progress.open,
+            _ => continue,
+        };
+        *kept += count;
+        progress.failed -= count;
     }
     Ok(progress)
 }

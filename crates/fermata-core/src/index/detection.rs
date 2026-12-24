@@ -140,7 +140,7 @@ impl Workspace {
     }
 }
 
-/// Every saved audio result, read at once for counts across the Archive.
+/// Saved audio results, read at once for counts across many items.
 #[derive(Debug, Default)]
 pub struct AudioResults(HashMap<(String, String), Analysis>);
 
@@ -151,11 +151,17 @@ impl AudioResults {
 }
 
 impl Workspace {
-    pub fn audio_results(&self) -> Result<AudioResults> {
+    /// The saved results of `inputs`.
+    pub fn audio_results(
+        &self,
+        inputs: impl IntoIterator<Item = AudioInput>,
+    ) -> Result<AudioResults> {
+        let inputs: Vec<String> = inputs.into_iter().map(|input| input.key().0).collect();
         let mut query = self.db.prepare(
-            "SELECT input, revision, result FROM singing_audio WHERE result IS NOT NULL",
+            "SELECT input, revision, result FROM singing_audio
+             WHERE result IS NOT NULL AND input IN (SELECT value FROM json_each(?1))",
         )?;
-        let mut rows = query.query([])?;
+        let mut rows = query.query([serde_json::to_string(&inputs)?])?;
         let mut found = HashMap::new();
         while let Some(row) = rows.next()? {
             let result: AudioResult = serde_json::from_str(&row.get::<_, String>(2)?)?;

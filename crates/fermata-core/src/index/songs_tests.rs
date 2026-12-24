@@ -194,6 +194,106 @@ fn an_item_found_only_by_a_song_carries_its_first_matching_line() {
     assert_eq!(lines.lines[0].item.id, named);
 }
 
+#[test]
+fn a_song_search_reads_each_line_folded_and_apart() {
+    let mut f = Fixture::new();
+    f.broadcast(
+        "v",
+        1000,
+        "0:10 ｱｲﾄﾞﾙ / ＹＯＡＳＯＢＩ\n3:00 カブトムシ / aiko\n6:00 ㌔ \"100%\" / Café",
+    );
+    // A song title may hold a line break. Its line still takes one place.
+    let broken = UserSong::new("Two\nLines".into(), "Kumo".into(), at(1));
+    let _ = (f.archive)
+        .create_user_song(&broken, &mut f.workspace)
+        .unwrap();
+    let (item, hash) = f.broadcast("w", 500, "0:10 Broken / Kumo\n3:00 夜に駆ける / Yoasobi");
+    let link = SongLink {
+        kind: crate::archive::music::SongKind::User,
+        id: broken.id().to_string(),
+        title: broken.title.clone(),
+        artist: broken.artist.clone(),
+        recording: None,
+    };
+    let mut edit = Setlist::new(item);
+    edit.corrections = vec![Correction {
+        links: Some(vec![link]),
+        ..correction(&hash, 1)
+    }];
+    let _ = (f.archive)
+        .save_setlist(edit, at(9000), &mut f.workspace)
+        .unwrap();
+    f.refresh("none");
+    let raw = |query: &str| -> Vec<String> {
+        let found = search_songs(&f.workspace, &SearchScope::new(query)).unwrap();
+        assert_eq!(found.count as usize, found.lines.len(), "{query}");
+        (found.lines.iter())
+            .map(|hit| hit.line.songs[0].title.clone())
+            .collect()
+    };
+    assert_eq!(raw("アイドル"), ["ｱｲﾄﾞﾙ"]);
+    assert_eq!(raw("yoasobi あいどる"), ["ｱｲﾄﾞﾙ"]);
+    assert_eq!(raw("yoasobi"), ["ｱｲﾄﾞﾙ", "夜に駆ける"]);
+    assert_eq!(raw("かぶとむし ＡＩＫＯ"), ["カブトムシ"]);
+    assert_eq!(raw("キロ \"100% CAFE\u{301}"), ["㌔ \"100%\""]);
+    assert_eq!(raw("lines two"), ["Two\nLines"]);
+    // Both words are on the item, but on no one line.
+    assert!(raw("アイドル aiko").is_empty());
+    assert!(raw("カフトムシ").is_empty());
+}
+
+#[test]
+fn schema_31_fills_the_columns_that_searches_filter_by() {
+    let mut f = Fixture::new();
+    let (kept, _) = f.broadcast("kept", 1000, "0:10 ソラ / Kumo\n3:00 Ame / Kumo");
+    let (older, _) = f.broadcast("older", 2000, "0:10 Kaze / Fuu");
+    f.refresh("none");
+    let lines = f.workspace.song_lines().unwrap();
+    f.workspace
+        .db
+        .execute_batch(
+            "ALTER TABLE setlist_lines DROP COLUMN keys;
+             ALTER TABLE setlist_lines DROP COLUMN folded;
+             DROP INDEX items_by_owner; PRAGMA user_version = 31;",
+        )
+        .unwrap();
+    // Lines of a shape that this version cannot read.
+    f.workspace
+        .db
+        .execute(
+            "UPDATE setlist_lines SET stamp = 'old', lines = '[{\"raw\":\"\"}]' WHERE item = ?1",
+            [older.to_string()],
+        )
+        .unwrap();
+    f.workspace = Workspace::open(f._dir.path().join("workspace.db")).unwrap();
+
+    assert_eq!(stale(&mut f, "none"), [older.to_string()]);
+    assert_eq!(f.workspace.song_lines().unwrap()[&kept], lines[&kept]);
+    assert_eq!(f.titles("そら"), ["kept:ソラ"]);
+    let key = &lines[&kept][1].songs[0].key;
+    assert!((f.workspace.song_lines_with(key).unwrap().keys()).eq([&kept]));
+    f.refresh("none");
+    assert_eq!(f.workspace.song_lines().unwrap(), lines);
+    assert_eq!(firsts(&f, older), [1]);
+
+    let plan: Vec<String> = (f.workspace.db)
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT lines FROM setlist_lines
+             WHERE item IN (SELECT id FROM items WHERE owner = '')",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let index = "SEARCH items USING COVERING INDEX items_by_owner (owner=?)";
+    assert!(plan.iter().any(|step| step == index), "{plan:?}");
+    assert!(
+        plan.iter().all(|step| !step.starts_with("SCAN")),
+        "{plan:?}"
+    );
+}
+
 fn misses(f: &Fixture) -> Vec<(String, String)> {
     (f.workspace.song_misses().unwrap().into_iter())
         .map(|query| (query.title, query.artist))

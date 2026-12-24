@@ -47,16 +47,18 @@ export function DownloadDialog(props: {
   preset?: ConditionDto;
   onClose: () => void;
 }) {
-  const plans = createMemo(() => props.source.list());
-  const plan = () => plans().find((plan) => plan.id === props.channel);
+  const plan = createMemo(() => props.source.plan(props.channel));
   const [editing, setEditing] = createSignal<Editing | undefined>(() =>
     props.preset ? { condition: props.preset } : undefined,
   );
   const [problem, setProblem] = createSignal<string>();
+  // The first run only reads the revision the memo already loaded with.
+  let loaded = false;
   createEffect(
     () => props.revision,
     () => {
-      void refresh(plans);
+      if (loaded) void refresh(plan);
+      loaded = true;
     },
   );
 
@@ -64,7 +66,7 @@ export function DownloadDialog(props: {
     setProblem(undefined);
     try {
       await run();
-      void refresh(plans);
+      void refresh(plan);
     } catch (error) {
       setProblem(String(error));
     }
@@ -249,7 +251,7 @@ export function DownloadDialog(props: {
                     onBack={() => setEditing(undefined)}
                     onSaved={() => {
                       setEditing(undefined);
-                      void refresh(plans);
+                      void refresh(plan);
                     }}
                   />
                 )}

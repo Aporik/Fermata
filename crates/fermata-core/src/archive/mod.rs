@@ -41,6 +41,7 @@
 //! deletions, and [`Archive::delete_collection`] delete files.
 
 mod avatar;
+mod batch;
 mod chat_pictures;
 mod layout;
 pub mod music;
@@ -73,6 +74,7 @@ use crate::MediaKind;
 use crate::index::{self, Workspace};
 
 pub use avatar::Avatar;
+pub(crate) use batch::Batch;
 pub use layout::Pin;
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
@@ -235,6 +237,13 @@ impl StagedAttachment {
     pub fn attachment(&self) -> &Attachment {
         &self.attachment
     }
+}
+
+/// An item whose record is on disk and in the catalog, and whose row the index lacks.
+struct Unindexed {
+    id: ItemId,
+    /// What its transcript cache holds now, or `None` when that did not change.
+    transcript: Option<Option<Cached>>,
 }
 
 /// The points at which an interruption leaves different files behind.
@@ -628,27 +637,45 @@ impl Archive {
         attachments: &[StagedAttachment],
         workspace: &mut Workspace,
     ) -> Result<Saved> {
+        self.require_new(item)?;
+        self.verify_root()?;
+        self.verify_owner(owner)?;
+        let row = self.add_item(owner, item, media, attachments)?;
+        Ok(self.index_items(&[row], workspace))
+    }
+
+    fn require_new(&self, item: &Item) -> Result<()> {
         let id = item.id();
         if self.catalog.items.contains_key(&id) || self.catalog.unresolved_items.contains(&id) {
             return Err(Error::ItemExists(id));
         }
-        if let Some(existing) = item
-            .source()
-            .and_then(|source| self.catalog.item_by_source(source))
-        {
-            return Err(Error::ItemExists(existing));
+        match (item.source()).and_then(|source| self.catalog.item_by_source(source)) {
+            Some(existing) => Err(Error::ItemExists(existing)),
+            None => Ok(()),
         }
-        self.verify_root()?;
-        let channel = self
-            .catalog
-            .channels
-            .get(&owner)
-            .ok_or(Error::UnknownChannel(owner))?;
-        let channel_dir = self.root.join(&channel.folder);
-        if read_record::<Channel>(&channel_dir, owner)?.is_none() {
-            return Err(Error::Changed(channel_dir));
-        }
+    }
 
+    /// Whether `owner` still holds its record, so an item may join its folder.
+    fn verify_owner(&self, owner: ChannelId) -> Result<()> {
+        let channel = (self.catalog.channels.get(&owner)).ok_or(Error::UnknownChannel(owner))?;
+        let dir = self.root.join(&channel.folder);
+        match read_record::<Channel>(&dir, owner)? {
+            Some(_) => Ok(()),
+            None => Err(Error::Changed(dir)),
+        }
+    }
+
+    /// Saves the record of an item that the Archive does not hold, under a verified root and
+    /// owner.
+    fn add_item(
+        &mut self,
+        owner: ChannelId,
+        item: &Item,
+        media: Option<&StagedMedia>,
+        attachments: &[StagedAttachment],
+    ) -> Result<Unindexed> {
+        let id = item.id();
+        let channel = (self.catalog.channels.get(&owner)).ok_or(Error::UnknownChannel(owner))?;
         let by_id = format!("{}/{}/{id}", channel.folder, names::CATALOG);
         let folder = match media {
             Some(staged) => match staged.folder.get() {
@@ -659,13 +686,13 @@ impl Archive {
                 }
             },
             None => {
-                ensure_dir(&channel_dir.join(names::CATALOG))?;
+                ensure_dir(&self.root.join(&channel.folder).join(names::CATALOG))?;
                 by_id
             }
         };
         ensure_dir(&self.root.join(&folder))?;
         self.reached(Step::Folder)?;
-        self.save_item(owner, folder, item.clone(), media, attachments, workspace)
+        self.save_item(owner, folder, item.clone(), media, attachments)
     }
 
     /// Edits the record as it is on disk and keeps the replaced record in `history`.
@@ -679,7 +706,8 @@ impl Archive {
     ) -> Result<Saved> {
         let (owner, folder, _, mut item) = self.read_item(id)?;
         edit(&mut item);
-        self.save_item(owner, folder, item, media, attachments, workspace)
+        let row = self.save_item(owner, folder, item, media, attachments)?;
+        Ok(self.index_items(&[row], workspace))
     }
 
     /// Keeps `at` as the actual start of `id`'s broadcast unless its record holds one, which
@@ -804,9 +832,17 @@ impl Archive {
 
     /// The item as it is on disk, with its bytes.
     fn read_item(&self, id: ItemId) -> Result<(ChannelId, String, Vec<u8>, Item)> {
+        if !self.catalog.items.contains_key(&id) {
+            return Err(Error::UnknownItem(id));
+        }
+        self.verify_root()?;
+        self.read_item_here(id)
+    }
+
+    /// As [`Self::read_item`], under a root that is verified.
+    fn read_item_here(&self, id: ItemId) -> Result<(ChannelId, String, Vec<u8>, Item)> {
         let entry = self.catalog.items.get(&id).ok_or(Error::UnknownItem(id))?;
         let (owner, folder) = (entry.owner, entry.folder.clone());
-        self.verify_root()?;
         let dir = self.root.join(&folder);
         let (bytes, record) = read_record::<Item>(&dir, id)?.ok_or(Error::Changed(dir))?;
         Ok((owner, folder, bytes, record))
@@ -912,8 +948,7 @@ impl Archive {
         mut record: Item,
         media: Option<&StagedMedia>,
         attachments: &[StagedAttachment],
-        workspace: &mut Workspace,
-    ) -> Result<Saved> {
+    ) -> Result<Unindexed> {
         let id = record.id();
         let mut dir = self.root.join(&folder);
         let (previous, first) = match read_record::<Item>(&dir, id)? {
@@ -979,7 +1014,7 @@ impl Archive {
         if let Some(source) = record.source() {
             self.catalog.item_sources.insert(source.clone(), id);
         }
-        Ok(self.saved_item(owner, folder, record, workspace))
+        Ok(self.catalog_item(owner, folder, record))
     }
 
     /// Puts a record that is complete on disk into the catalog and the index.
@@ -990,6 +1025,13 @@ impl Archive {
         record: Item,
         workspace: &mut Workspace,
     ) -> Saved {
+        let row = self.catalog_item(owner, folder, record);
+        self.index_items(&[row], workspace)
+    }
+
+    /// Puts a record that is complete on disk into the catalog, and leaves its row to
+    /// [`Self::index_items`].
+    fn catalog_item(&mut self, owner: ChannelId, folder: String, record: Item) -> Unindexed {
         let id = record.id();
         let dir = self.root.join(&folder);
         let captions = |item: &Item| -> Vec<Attachment> {
@@ -1011,12 +1053,18 @@ impl Archive {
         self.catalog.items.insert(id, entry);
         // Caption files change what the item's transcript cache holds.
         let transcript = captioned.then(|| self.cache_transcript(id, &dir));
+        Unindexed { id, transcript }
+    }
+
+    fn index_items(&mut self, rows: &[Unindexed], workspace: &mut Workspace) -> Saved {
         self.index(workspace, |workspace, archive| {
-            workspace.save_item(archive.id, &archive.catalog.items[&id])?;
-            match transcript {
-                Some(read) => workspace.save_transcript(archive.id, id, read.as_ref()),
-                None => Ok(()),
+            for Unindexed { id, transcript } in rows {
+                workspace.save_item(archive.id, &archive.catalog.items[id])?;
+                if let Some(read) = transcript {
+                    workspace.save_transcript(archive.id, *id, read.as_ref())?;
+                }
             }
+            Ok(())
         })
     }
 

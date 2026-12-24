@@ -21,8 +21,7 @@ const link = (id, name, handle = null) => ({ source: youtube(id), name, handle }
 const labels = (linked) => linked.map(({ source }) => sourceLabel(source.id, linked));
 
 test("the fixture's linked channels show names, and the ID of the one without a name", async () => {
-  const plans = await channelFixtures.channels().plans.list();
-  const { sources } = plans.find((plan) => plan.id === "studio");
+  const { sources } = await channelFixtures.channels().plans.plan("studio");
   assert.deepEqual(labels(sources), [
     "달빛 작업실",
     "달빛 라디오 (@moonradio)",
