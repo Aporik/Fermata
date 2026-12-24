@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use crate::youtube::{array, logged_out};
+
 /// One page of a replay in one view.
 #[derive(Debug)]
 pub(super) struct Page {
@@ -212,10 +214,6 @@ pub(super) fn live(body: &str) -> Result<Live, String> {
         .ok_or_else(|| "the response has no liveChatContinuation".to_owned())
 }
 
-fn logged_out(data: &Value) -> bool {
-    data.pointer("/responseContext/mainAppWebResponseContext/loggedOut") == Some(&Value::Bool(true))
-}
-
 fn live_chat(chat: &mut Value, logged_out: bool) -> Live {
     let actions = match chat.get_mut("actions").map(Value::take) {
         Some(Value::Array(actions)) => actions,
@@ -278,8 +276,4 @@ pub(crate) fn assigned(html: &str, name: &str) -> Option<Value> {
             .ok()
             .filter(Value::is_object)
     })
-}
-
-fn array(value: Option<&Value>) -> &[Value] {
-    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }

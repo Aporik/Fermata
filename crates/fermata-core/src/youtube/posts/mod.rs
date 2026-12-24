@@ -5,9 +5,9 @@
 use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
-use super::catalog::browse::ago;
-use super::percent_decode;
-use crate::archive::{Published, TimeUnit};
+use super::catalog::browse::approximate;
+use super::{array, percent_decode};
+use crate::archive::Published;
 
 pub mod collect;
 #[cfg(test)]
@@ -276,13 +276,7 @@ fn renderer(value: &Value, body: &str, seen: Timestamp) -> Result<Post, String> 
         // `N days ago`, `N days ago (edited)`, or `shared N days ago` on a repost.
         published: value.get("publishedTimeText").map(text).and_then(|time| {
             let time = time.strip_suffix(" (edited)").unwrap_or(&time);
-            let (ago, unit) =
-                ago(time).or_else(|| time.ends_with(" ago").then_some((0, TimeUnit::Unknown)))?;
-            Some(Published::Approximate {
-                ago,
-                unit,
-                observed: seen,
-            })
+            approximate(time, seen)
         }),
     })
 }
@@ -455,10 +449,6 @@ fn text(value: &Value) -> String {
         },
         str::to_owned,
     )
-}
-
-fn array(value: Option<&Value>) -> &[Value] {
-    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
 fn keys(value: &Value) -> Vec<&String> {

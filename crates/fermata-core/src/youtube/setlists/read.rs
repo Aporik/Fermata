@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::archive::music::Stamp;
-use crate::youtube::chat;
+use crate::youtube::{array, chat, logged_out};
 
 /// What a watch page says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,11 +147,6 @@ fn token(item: &Value) -> Option<String> {
                 .as_str()
         })
         .map(str::to_owned)
-}
-
-fn logged_out(response: &Value) -> bool {
-    response.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
-        == Some(&Value::Bool(true))
 }
 
 /// A page of top-level comments.
@@ -302,8 +297,4 @@ fn find<'a>(value: &'a Value, matches: &dyn Fn(&Value) -> bool) -> Option<&'a Va
         Value::Array(values) => values.iter().find_map(|value| find(value, matches)),
         _ => None,
     }
-}
-
-fn array(value: Option<&Value>) -> &[Value] {
-    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }

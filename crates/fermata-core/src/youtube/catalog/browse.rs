@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::{Broadcast, Listing, Observation, Tab, Token, canonical_thumbnail};
 use crate::archive::{Published, SourceId, TimeUnit};
 use crate::index::{Seen, SourceName};
-use crate::youtube::percent_decode;
+use crate::youtube::{array, percent_decode};
 
 pub(super) fn following(tab: Tab) -> Option<Tab> {
     match tab {
@@ -83,12 +83,18 @@ fn selected(response: &Value, tab: Tab, seen: Timestamp) -> Result<Listing, Stri
 
 pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
     let response = json(body)?;
+    let items = appended(&response)?.ok_or("missing continuation action")?;
+    listing(items, seen)
+}
+
+/// The items that a continuation adds, or `None` when it has no action that adds any.
+pub(super) fn appended(response: &Value) -> Result<Option<Vec<&Value>>, String> {
     let mut actions = array(response.get("onResponseReceivedActions"))
         .iter()
         .filter_map(|action| action.get("appendContinuationItemsAction"))
         .peekable();
     if actions.peek().is_none() {
-        return Err("missing continuation action".into());
+        return Ok(None);
     }
     let mut items = Vec::new();
     for action in actions {
@@ -99,15 +105,11 @@ pub(super) fn next(body: &str, seen: Timestamp) -> Result<Listing, String> {
                 .ok_or("missing continuation items")?,
         );
     }
-    listing(items, seen)
+    Ok(Some(items))
 }
 
 pub(super) fn json(body: &str) -> Result<Value, String> {
     serde_json::from_str(body).map_err(|error| error.to_string())
-}
-
-pub(super) fn array(value: Option<&Value>) -> &[Value] {
-    value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
 fn listing<'a>(
@@ -203,17 +205,7 @@ pub(super) fn video(lockup: &Value, seen: Timestamp) -> Result<Option<Observatio
         title: string(metadata, "/title/content")?.to_owned(),
         original_title: false,
         description: None,
-        published: parts
-            .iter()
-            .filter_map(|text| {
-                ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))
-            })
-            .next()
-            .map(|(ago, unit)| Published::Approximate {
-                ago,
-                unit,
-                observed: seen,
-            }),
+        published: parts.iter().find_map(|text| approximate(text, seen)),
         duration: badges.into_iter().filter_map(clock).next(),
         thumbnails: thumbnails(image),
         broadcast,
@@ -270,8 +262,19 @@ fn thumbnails(image: &Value) -> Vec<String> {
     urls
 }
 
+/// The date that `text`, such as `3 weeks ago`, showed at `seen`. `None` when it names none.
+pub(in crate::youtube) fn approximate(text: &str, seen: Timestamp) -> Option<Published> {
+    let (ago, unit) =
+        ago(text).or_else(|| text.ends_with(" ago").then_some((0, TimeUnit::Unknown)))?;
+    Some(Published::Approximate {
+        ago,
+        unit,
+        observed: seen,
+    })
+}
+
 /// Reads English relative text such as `3 weeks ago` or `Streamed 1 day ago`.
-pub(crate) fn ago(text: &str) -> Option<(u32, TimeUnit)> {
+fn ago(text: &str) -> Option<(u32, TimeUnit)> {
     let words: Vec<_> = text.split_whitespace().collect();
     let [.., count, unit, "ago"] = words[..] else {
         return None;
