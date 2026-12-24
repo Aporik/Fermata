@@ -1,7 +1,6 @@
 //! Pending post-image retries and one-time Posts tab batches run by the job thread.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use fermata_core::archive::{ChannelId, Error as ArchiveError, SourceId};
 use fermata_core::youtube::catalog::members::{SignedBrowse, SignedIn};
@@ -179,7 +178,6 @@ impl Runner {
                 }
             }
         };
-        background.requests.fetch_add(1, Ordering::Relaxed);
         let outcome = active.scan.apply_page(
             &body,
             now,

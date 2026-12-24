@@ -15,7 +15,7 @@ mod setlists;
 
 use std::mem;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -61,8 +61,6 @@ pub struct Background {
     backoff: Arc<Mutex<Backoff>>,
     /// The InnerTube pacer, which the monitor shares with live probes.
     pacer: Arc<Pacer>,
-    /// Background requests sent since launch.
-    requests: AtomicU64,
     /// The app is quitting, so a cancelled job stays queued.
     stopping: AtomicBool,
     /// The job runner and the chat runners.
@@ -207,10 +205,6 @@ impl Background {
 
     pub fn automation(&self) -> bool {
         lock(&self.state).automation
-    }
-
-    pub fn requests(&self) -> u64 {
-        self.requests.load(Ordering::Relaxed)
     }
 
     fn is_stopping(&self) -> bool {
@@ -426,10 +420,8 @@ impl Background {
             }
             if let Some(probed) = &stepped.probed {
                 diagnostics::probed(probed, stepped.error.as_ref(), now);
-                self.requests.fetch_add(1, Ordering::Relaxed);
             }
             if let Some(ran) = stepped.ran {
-                self.requests.fetch_add(1, Ordering::Relaxed);
                 if let Some(url) = ran.page.as_ref().and_then(|page| page.avatar.as_deref()) {
                     runtime.save_avatar(&library, ran.channel, ran.source(), url);
                 }

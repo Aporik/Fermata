@@ -1,8 +1,5 @@
 use std::collections::{HashMap, VecDeque, hash_map::Entry};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -71,8 +68,6 @@ impl ScanEventDto {
 pub struct RefreshStatusDto {
     /// Background polling and automatic queueing are on.
     pub automation: bool,
-    /// Requests sent by manual refreshes and background polling since launch.
-    pub discovery_requests: u32,
     pub active: Vec<ChannelId>,
 }
 
@@ -83,7 +78,6 @@ type Wake = Box<dyn Fn() + Send + Sync>;
 pub struct ChannelRuntime {
     active: Mutex<HashMap<ChannelId, ActiveScanState>>,
     listeners: Mutex<Vec<Events<ScanEventDto>>>,
-    discovery_requests: AtomicU32,
     /// Opens a transport for each manual scan.
     connect: Connect,
     /// Lists members-only uploads after a full scan.
@@ -129,7 +123,6 @@ impl ChannelRuntime {
         Self {
             active: Mutex::default(),
             listeners: Mutex::default(),
-            discovery_requests: AtomicU32::default(),
             connect,
             signed_in,
             wake_recorder,
@@ -164,11 +157,9 @@ impl ChannelRuntime {
         }
     }
 
-    pub fn status(&self, automation: bool, background_requests: u64) -> RefreshStatusDto {
-        let manual = u64::from(self.discovery_requests.load(Ordering::Relaxed));
+    pub fn status(&self, automation: bool) -> RefreshStatusDto {
         RefreshStatusDto {
             automation,
-            discovery_requests: u32::try_from(manual + background_requests).unwrap_or(u32::MAX),
             active: lock(&self.active)
                 .iter()
                 .filter(|(_, state)| !state.claimed || !state.pending.is_empty())
@@ -420,9 +411,6 @@ impl Worker {
                 channel_id,
                 source,
                 |page| {
-                    self.runtime
-                        .discovery_requests
-                        .fetch_add(1, Ordering::Relaxed);
                     pages += 1;
                     self.runtime.emit(ScanEventDto::progress(
                         channel_id,
@@ -455,9 +443,6 @@ impl Worker {
             let Some(step) = scan.prepare(&lock(&library.archive)).map_err(error)? else {
                 return Ok(());
             };
-            self.runtime
-                .discovery_requests
-                .fetch_add(1, Ordering::Relaxed);
             let extra = step.is_extra();
             let (start, started) = (channels::now(), Instant::now());
             let fetched = match step.fetch(transport) {
@@ -553,16 +538,20 @@ mod tests {
     use fermata_core::youtube::catalog::Broadcast;
     use fermata_core::youtube::catalog::{self, Request, TransportError};
     use serde_json::{Value, json};
+    use std::cell::Cell;
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::time::Duration;
 
     struct Listings {
         waiting: mpsc::Sender<()>,
         resume: mpsc::Receiver<()>,
+        sent: mpsc::Sender<()>,
     }
 
     impl Transport for Listings {
         fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+            self.sent.send(())?;
             if matches!(request, Request::Rss { .. }) {
                 return Ok(include_str!(
                     "../../../crates/fermata-core/src/youtube/catalog/fixtures/feed.xml"
@@ -596,14 +585,19 @@ mod tests {
         let events = observe(&runtime);
         let (waiting, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
+        let (sent, requests) = mpsc::channel();
         let worker = runtime
             .reserve(id, summary.sources.clone(), Refresh::Manual)
             .unwrap();
         let background = library.clone();
-        let task =
-            thread::spawn(move || worker.run(&background, &mut Listings { waiting, resume }));
+        let mut listings = Listings {
+            waiting,
+            resume,
+            sent,
+        };
+        let task = thread::spawn(move || worker.run(&background, &mut listings));
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(runtime.status(false, 0).active, [id]);
+        assert_eq!(runtime.status(false).active, [id]);
         assert!(!detail(&library, id).unwrap().items.is_empty());
         release.send(()).unwrap();
         task.join().unwrap();
@@ -624,8 +618,8 @@ mod tests {
                 .is_source_scanned(&summary.sources[0])
                 .unwrap()
         );
-        assert!(runtime.status(false, 0).active.is_empty());
-        assert_eq!(runtime.status(false, 3).discovery_requests, 9);
+        assert!(runtime.status(false).active.is_empty());
+        assert_eq!(requests.try_iter().count(), 6);
     }
 
     #[test]
@@ -654,7 +648,7 @@ mod tests {
                 assert_eq!(events.try_recv().unwrap()["state"], "progress");
             }
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
-            assert!(runtime.status(false, 0).active.is_empty());
+            assert!(runtime.status(false).active.is_empty());
         }
     }
 
@@ -749,7 +743,7 @@ mod tests {
             );
             assert_eq!(feeds, if again { 3 } else { 1 });
             assert_eq!(scanned(), again);
-            assert!(runtime.status(false, 0).active.is_empty());
+            assert!(runtime.status(false).active.is_empty());
         }
     }
 
@@ -782,13 +776,13 @@ mod tests {
             "started"
         );
         // Without a pending refresh, a claim only releases the channel.
-        while runtime.status(false, 0).active.contains(&summary.id) {
+        while runtime.status(false).active.contains(&summary.id) {
             thread::yield_now();
         }
         // Its feed listed new items.
         assert!(wakes.try_recv().is_ok());
         drop(runtime.claim(&library, summary.id).unwrap());
-        assert!(runtime.status(false, 0).active.is_empty());
+        assert!(runtime.status(false).active.is_empty());
     }
 
     /// A channel whose Live tab lists one stream with this badge.
@@ -885,6 +879,15 @@ mod tests {
         assert_eq!(failed[failed.len() - 2..], ["woken, live: true", "failed"]);
     }
 
+    /// Counts the requests sent.
+    struct Counted<'a>(&'a Cell<u32>);
+    impl Transport for Counted<'_> {
+        fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+            self.0.set(self.0.get() + 1);
+            OnFeed(|_: &str| {}).send(request)
+        }
+    }
+
     #[test]
     fn only_a_full_scan_lists_the_members_only_uploads_the_account_can_see() {
         let dir = tempfile::tempdir().unwrap();
@@ -897,11 +900,12 @@ mod tests {
             Box::new(|| {}),
         ));
         let events = observe(&runtime);
+        let sent = Cell::new(0);
         for refresh in [Refresh::Full, Refresh::Manual] {
             let worker = runtime
                 .reserve(summary.id, summary.sources.clone(), refresh)
                 .unwrap();
-            worker.run(&library, &mut OnFeed(|_: &str| {}));
+            worker.run(&library, &mut Counted(&sent));
         }
         // Both pages of the playlist, once.
         assert_eq!(member.requests.load(Ordering::Relaxed), 2);
@@ -929,7 +933,7 @@ mod tests {
                 .count(),
             8
         );
-        assert_eq!(runtime.status(false, 0).discovery_requests, 8 + 6);
+        assert_eq!(sent.get(), 6 + 6);
     }
 
     #[test]

@@ -3,7 +3,6 @@
 //! is on, and checks by hand run whether or not it is.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use fermata_core::archive::ItemId;
@@ -103,8 +102,6 @@ impl Background {
                         }
                         outcome => outcome,
                     };
-                    self.requests
-                        .fetch_add(fetch.sent.len() as u64, Ordering::Relaxed);
                     log_requests(&library, check.item, self.mode(), &fetch.sent);
                     ran = Some(Ran {
                         item: check.item,

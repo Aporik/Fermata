@@ -32,7 +32,6 @@ impl Transport for Paced<'_> {
         if lock(&bg.backoff).until(now).is_some() {
             return Err("playlist read paused".into());
         }
-        bg.requests.fetch_add(1, Ordering::Relaxed);
         let result = self.http.send(request);
         match &result {
             Ok(_) => lock(&bg.backoff).succeeded(now),

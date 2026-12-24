@@ -385,7 +385,7 @@ pub fn refresh_status(
     runtime: State<'_, Arc<ChannelRuntime>>,
     background: State<'_, Arc<Background>>,
 ) -> Result<RefreshStatusDto, String> {
-    Ok(runtime.status(background.automation(), background.requests()))
+    Ok(runtime.status(background.automation()))
 }
 
 #[tauri::command]
