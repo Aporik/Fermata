@@ -1,9 +1,9 @@
 //! Visible song lines of each item's shown setlist, derived with the catalog and kept until the
 //! records or the catalog change. Search and first performances read them.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, Row, Transaction, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use super::{Result, Workspace};
 use crate::archive::music::{Setlist, SetlistSources, SongLink};
 use crate::archive::order::{self, Dates};
-use crate::archive::{Channel, Item, ItemId, Record};
+use crate::archive::{Channel, ChannelId, Item, ItemId, Record};
+use crate::library::fold;
 use crate::music::tracks::Bar;
 use crate::music::{self, Catalog, On, Query, RowKey, Song};
 
@@ -21,8 +22,42 @@ pub(super) const SCHEMA: &str = "
     STRICT;
 ";
 
-/// Names the shape and derivation of [`SongLine`], including time placement and link
-/// resolution.
+/// Added by schema 32. SQLite reads a row from its start, so the columns that searches filter by
+/// stand before the long one.
+const FILTERED: &str = "
+    ALTER TABLE setlist_lines RENAME TO unfiltered_lines;
+    CREATE TABLE setlist_lines (
+        item TEXT PRIMARY KEY,
+        stamp TEXT NOT NULL,
+        keys TEXT NOT NULL,
+        folded TEXT NOT NULL,
+        lines TEXT NOT NULL
+    ) STRICT;
+";
+
+/// Fills the columns of schema 32 from the stored lines, which keep their stamps.
+pub(super) fn upgrade(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(FILTERED)?;
+    {
+        let mut statement = tx.prepare("SELECT item, stamp, lines FROM unfiltered_lines")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            // An older shape has an older stamp too. Without its row, the item is derived again.
+            let lines = serde_json::from_str::<Vec<SongLine>>(text(row, 2)?);
+            if let Ok(lines) = lines {
+                Derived::new(row.get(0)?, row.get(1)?, &lines)?.put(tx)?;
+            }
+        }
+    }
+    Ok(tx.execute_batch("DROP TABLE unfiltered_lines")?)
+}
+
+fn text<'a>(row: &'a Row, column: usize) -> rusqlite::Result<&'a str> {
+    Ok(row.get_ref(column)?.as_str()?)
+}
+
+/// Names the shape and derivation of [`SongLine`] and its row, including time placement, link
+/// resolution and [`fold`].
 const LINES: &str = "6";
 
 /// One visible song line.
@@ -48,6 +83,75 @@ impl SongLine {
         let mut seen = HashSet::new();
         (self.songs.iter()).filter(move |song| seen.insert(&song.key))
     }
+
+    /// The raw text, titles and artists that a search reads, folded and on one line. No word of a
+    /// search holds a line break, so a space in its place changes no match.
+    fn folded(&self) -> String {
+        let mut text = fold(&self.raw);
+        for song in &self.songs {
+            for part in [Some(&song.title), song.artist.as_ref()] {
+                let Some(part) = part else { continue };
+                text.push(' ');
+                text.push_str(&fold(part));
+            }
+        }
+        text.replace('\n', " ")
+    }
+}
+
+/// An item's lines as stored.
+struct Derived {
+    item: String,
+    stamp: String,
+    /// The distinct song keys as a JSON list. It holds the JSON text of each of them.
+    keys: String,
+    /// One [`SongLine::folded`] per line, in their order.
+    folded: String,
+    lines: String,
+}
+
+impl Derived {
+    fn new(item: String, stamp: String, lines: &[SongLine]) -> Result<Self> {
+        let songs = lines.iter().flat_map(|line| &line.songs);
+        let keys: BTreeSet<&str> = songs.map(|song| song.key.as_str()).collect();
+        let folded: Vec<String> = lines.iter().map(SongLine::folded).collect();
+        Ok(Self {
+            item,
+            stamp,
+            keys: serde_json::to_string(&keys)?,
+            folded: folded.join("\n"),
+            lines: serde_json::to_string(lines)?,
+        })
+    }
+
+    fn put(&self, tx: &Transaction) -> Result<()> {
+        tx.prepare_cached(
+            "INSERT INTO setlist_lines (item, stamp, keys, folded, lines)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (item) DO UPDATE SET stamp = excluded.stamp, keys = excluded.keys,
+                 folded = excluded.folded, lines = excluded.lines",
+        )?
+        .execute(params![
+            self.item,
+            self.stamp,
+            self.keys,
+            self.folded,
+            self.lines
+        ])?;
+        Ok(())
+    }
+}
+
+/// The part of a [`SongLine`] that first performances read.
+#[derive(Deserialize)]
+struct SungKeys {
+    key: RowKey,
+    songs: Vec<SungKey>,
+}
+
+#[derive(Deserialize)]
+struct SungKey {
+    key: String,
 }
 
 fn stamp(parts: [Option<&str>; 5]) -> String {
@@ -96,8 +200,7 @@ pub struct StaleLines {
 /// Lines for [`Workspace::save_song_lines`], each with the stamp of what it was derived from.
 pub struct FreshLines {
     check: u64,
-    /// Item, stamp and lines.
-    rows: Vec<(String, String, String)>,
+    rows: Vec<Derived>,
     gone: Vec<String>,
 }
 
@@ -140,7 +243,7 @@ impl StaleLines {
                     })
                 })
                 .collect::<Result<_>>()?;
-            rows.push((found.item, found.stamp, serde_json::to_string(&lines)?));
+            rows.push(Derived::new(found.item, found.stamp, &lines)?);
         }
         Ok(FreshLines {
             check: self.check,
@@ -237,7 +340,7 @@ impl Workspace {
     pub fn save_song_lines(&mut self, fresh: &FreshLines) -> Result<()> {
         let latest = (self.checked.as_ref()).is_some_and(|checked| checked.number == fresh.check);
         if !latest {
-            for item in (fresh.rows.iter().map(|(item, ..)| item)).chain(&fresh.gone) {
+            for item in (fresh.rows.iter().map(|row| &row.item)).chain(&fresh.gone) {
                 self.touch_song_lines(item);
             }
         }
@@ -246,12 +349,8 @@ impl Workspace {
         for item in &fresh.gone {
             tx.execute("DELETE FROM setlist_lines WHERE item = ?1", [item])?;
         }
-        for (item, stamp, lines) in &fresh.rows {
-            tx.execute(
-                "INSERT INTO setlist_lines (item, stamp, lines) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (item) DO UPDATE SET stamp = excluded.stamp, lines = excluded.lines",
-                params![item, stamp, lines],
-            )?;
+        for row in &fresh.rows {
+            row.put(&tx)?;
         }
         tx.commit()?;
         if let Some(checked) = self.checked.as_mut().filter(|_| latest) {
@@ -275,12 +374,68 @@ impl Workspace {
 
     /// Every item's song lines as last derived.
     pub fn song_lines(&self) -> Result<BTreeMap<ItemId, Vec<SongLine>>> {
-        let mut statement = self.db.prepare("SELECT item, lines FROM setlist_lines")?;
-        let mut rows = statement.query([])?;
+        self.read_song_lines("", [])
+    }
+
+    /// The song lines of `items`.
+    pub fn song_lines_by_id(&self, items: &[ItemId]) -> Result<BTreeMap<ItemId, Vec<SongLine>>> {
+        self.read_song_lines(
+            "WHERE item IN (SELECT value FROM json_each(?1))",
+            [serde_json::to_string(items)?],
+        )
+    }
+
+    /// The song lines of the channel's items.
+    pub fn song_lines_of(&self, channel: ChannelId) -> Result<BTreeMap<ItemId, Vec<SongLine>>> {
+        self.read_song_lines(
+            "WHERE item IN (SELECT id FROM items WHERE owner = ?1)",
+            [channel.to_string()],
+        )
+    }
+
+    /// Every song line of each item with a line that holds the song `key`.
+    pub fn song_lines_with(&self, key: &str) -> Result<BTreeMap<ItemId, Vec<SongLine>>> {
+        self.read_song_lines("WHERE instr(keys, ?1) > 0", [serde_json::to_string(key)?])
+    }
+
+    fn read_song_lines(
+        &self,
+        condition: &str,
+        asked: impl Params,
+    ) -> Result<BTreeMap<ItemId, Vec<SongLine>>> {
+        let select = format!("SELECT item, lines FROM setlist_lines {condition}");
+        let mut statement = self.db.prepare(&select)?;
+        let mut rows = statement.query(asked)?;
         let mut found = BTreeMap::new();
         while let Some(row) = rows.next()? {
-            let item: ItemId = row.get::<_, String>(0)?.parse()?;
-            found.insert(item, serde_json::from_str(&row.get::<_, String>(1)?)?);
+            let item: ItemId = text(row, 0)?.parse()?;
+            found.insert(item, serde_json::from_str(text(row, 1)?)?);
+        }
+        Ok(found)
+    }
+
+    /// Which lines of each item hold every one of `words`, folded and without whitespace, in
+    /// their raw text, titles or artists. Items without such a line are left out, and no words find
+    /// nothing.
+    pub fn song_places(&self, words: &[&str]) -> Result<HashMap<ItemId, Vec<usize>>> {
+        let mut found = HashMap::new();
+        if words.is_empty() {
+            return Ok(found);
+        }
+        let mut statement = self.db.prepare(
+            "SELECT item, folded FROM setlist_lines
+             WHERE NOT EXISTS (SELECT 1 FROM json_each(?1) WHERE instr(folded, value) = 0)",
+        )?;
+        let mut rows = statement.query([serde_json::to_string(words)?])?;
+        while let Some(row) = rows.next()? {
+            // The words may stand on different lines.
+            let places: Vec<usize> = (text(row, 1)?.split('\n').enumerate())
+                .filter(|(_, line)| words.iter().all(|word| line.contains(word)))
+                .map(|(place, _)| place)
+                .collect();
+            if !places.is_empty() {
+                found.insert(text(row, 0)?.parse()?, places);
+            }
         }
         Ok(found)
     }
@@ -326,14 +481,13 @@ impl Workspace {
             return Ok(HashSet::new());
         };
         let channel: Channel = serde_json::from_str(&channel)?;
-        let mut sung: Vec<(Item, Vec<SongLine>)> = Vec::new();
+        let mut sung: Vec<(Item, String)> = Vec::new();
         let mut schedules = Vec::new();
         {
-            // Without CROSS, SQLite reads every item to find the few with lines.
             let mut statement = self.db.prepare_cached(
-                "SELECT i.record, l.lines, b.scheduled FROM setlist_lines l
-                 CROSS JOIN items i ON i.id = l.item
-                 LEFT JOIN broadcast_times b ON b.item = l.item
+                "SELECT i.record, l.keys, b.scheduled FROM items i
+                 JOIN setlist_lines l ON l.item = i.id
+                 LEFT JOIN broadcast_times b ON b.item = i.id
                  WHERE i.owner = ?1",
             )?;
             let mut rows = statement.query([&owner])?;
@@ -342,32 +496,37 @@ impl Workspace {
                 if let Some(at) = row.get::<_, Option<String>>(2)? {
                     schedules.push((item.id(), at.parse()?));
                 }
-                sung.push((item, serde_json::from_str(&row.get::<_, String>(1)?)?));
+                sung.push((item, row.get(1)?));
             }
         }
         broadcast_order(&channel, &mut sung, &Dates::new(schedules));
-        let mut seen = HashSet::new();
-        for (earlier, lines) in &sung {
+        let mut seen: HashSet<String> = HashSet::new();
+        for (earlier, keys) in &sung {
+            if earlier.id() != item {
+                seen.extend(serde_json::from_str::<Vec<String>>(keys)?);
+                continue;
+            }
+            let lines: String = (self.db)
+                .prepare_cached("SELECT lines FROM setlist_lines WHERE item = ?1")?
+                .query_row([item.to_string()], |row| row.get(0))?;
             let mut first = HashSet::new();
-            for line in lines {
+            for line in serde_json::from_str::<Vec<SungKeys>>(&lines)? {
                 let mut new = false;
-                for song in line.distinct() {
-                    new |= seen.insert(song.key.clone());
+                for song in line.songs {
+                    new |= seen.insert(song.key);
                 }
                 if new {
-                    first.insert(line.key.clone());
+                    first.insert(line.key);
                 }
             }
-            if earlier.id() == item {
-                return Ok(first);
-            }
+            return Ok(first);
         }
         Ok(HashSet::new())
     }
 }
 
 /// Sorts the channel's items oldest first, undated ones last.
-fn broadcast_order(channel: &Channel, sung: &mut [(Item, Vec<SongLine>)], dates: &Dates) {
+fn broadcast_order(channel: &Channel, sung: &mut [(Item, String)], dates: &Dates) {
     order::sort_newest_first(channel, sung, |(item, _)| item, dates);
     sung.reverse();
     let dated = |item: &Item| (dates.of(item)).is_some_and(|date| order::earliest(&date).is_some());

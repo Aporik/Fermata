@@ -3,7 +3,7 @@
 //! comes only from analyzed sound. Nothing here is saved.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -161,10 +161,11 @@ pub struct ChannelStats {
     pub artists: Vec<ArtistRank>,
 }
 
-/// What the counts read, once per request. Hidden items count nowhere.
+/// What the counts of one song or channel read, once per request. Hidden items count nowhere.
 struct Read {
     items: BTreeMap<ItemId, ItemEntry>,
     channels: BTreeMap<ChannelId, ChannelEntry>,
+    /// Of the items with lines.
     facts: ItemFacts,
     lines: BTreeMap<ItemId, Vec<SongLine>>,
 }
@@ -179,24 +180,30 @@ struct Stream<'a> {
 }
 
 impl Read {
-    fn load(workspace: &Workspace) -> index::Result<Self> {
+    /// `channels` are those that own `items`.
+    fn new(
+        workspace: &Workspace,
+        mut items: BTreeMap<ItemId, ItemEntry>,
+        channels: &BTreeSet<ChannelId>,
+        lines: BTreeMap<ItemId, Vec<SongLine>>,
+    ) -> index::Result<Self> {
         let hidden = workspace.hidden()?;
-        let mut items = workspace.items()?;
         items.retain(|item, _| !hidden.contains(item));
+        let sung: Vec<ItemId> = lines.keys().copied().collect();
         Ok(Self {
             items,
-            channels: workspace.channels()?,
-            facts: workspace.item_facts()?,
-            lines: workspace.song_lines()?,
+            channels: workspace.channels_by_id(channels)?,
+            facts: workspace.item_facts_of(&sung)?,
+            lines,
         })
     }
 
-    /// Items with song lines, of `only` if given, newest broadcast first, undated ones last.
-    fn streams(&self, only: Option<ChannelId>) -> Vec<Stream<'_>> {
+    /// Items with song lines, newest broadcast first, undated ones last.
+    fn streams(&self) -> Vec<Stream<'_>> {
         let mut streams: Vec<Stream<'_>> = (self.lines.iter())
             .filter_map(|(id, lines)| {
                 let entry = self.items.get(id)?;
-                if only.is_some_and(|channel| channel != entry.owner) || lines.is_empty() {
+                if lines.is_empty() {
                     return None;
                 }
                 let published = self.facts.dates.of(&entry.record);
@@ -302,7 +309,11 @@ pub fn song_page(
     now: Timestamp,
     offset: Offset,
 ) -> index::Result<Option<SongPage>> {
-    let read = Read::load(workspace)?;
+    let lines = workspace.song_lines_with(key)?;
+    let ids: Vec<ItemId> = lines.keys().copied().collect();
+    let items = workspace.items_by_id(&ids)?;
+    let owners = items.values().map(|entry| entry.owner).collect();
+    let read = Read::new(workspace, items, &owners, lines)?;
     let today = offset.to_datetime(now).date();
     let mut shown: Option<&Song> = None;
     let mut links = Vec::new();
@@ -310,7 +321,7 @@ pub fn song_page(
     let mut trend = Trend::new();
     let mut streams = Vec::new();
     let mut first = None;
-    for stream in read.streams(None) {
+    for stream in read.streams() {
         let mut performances = Vec::new();
         for line in stream.lines {
             let Some(song) = line.distinct().find(|song| song.key == key) else {
@@ -452,14 +463,8 @@ impl Tally {
     }
 }
 
-/// The singing of `channel`, whose streams `tally` counted.
-fn singing(
-    channel: ChannelId,
-    sung: usize,
-    tally: &Tally,
-    read: &Read,
-    audio: &AudioResults,
-) -> ChannelSinging {
+/// The singing of the channel that `read` holds, whose streams `tally` counted.
+fn singing(sung: usize, tally: &Tally, read: &Read, audio: &AudioResults) -> ChannelSinging {
     let count = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
     let mut singing = ChannelSinging {
         items: 0,
@@ -469,7 +474,7 @@ fn singing(
         singing: 0.0,
         analyzed: 0.0,
     };
-    for entry in (read.items.values()).filter(|entry| entry.owner == channel) {
+    for entry in read.items.values() {
         singing.items += 1;
         if let Some((heard, covered)) = coverage(entry, audio) {
             singing.singing += heard;
@@ -491,25 +496,28 @@ fn trending(songs: &[SongRank]) -> Vec<SongRank> {
     found.into_iter().take(TRENDING).cloned().collect()
 }
 
-/// Seconds of singing and of analyzed sound in the item's most trusted saved result: the
-/// representative's, another version's, then the online video's.
-fn coverage(entry: &ItemEntry, audio: &AudioResults) -> Option<(f64, f64)> {
+/// The sound of the item's versions, the representative first, then of the online video.
+fn inputs(entry: &ItemEntry) -> impl Iterator<Item = AudioInput> {
     let record = &entry.record;
     let mut versions: Vec<_> = record.versions().iter().collect();
     versions.sort_by_key(|v| record.representative().is_none_or(|r| r.id != v.id));
-    let analysis = (versions.iter())
-        .find_map(|version| audio.get(&AudioInput::Local(version.id)))
-        .or_else(|| {
-            let input = AudioInput::Remote {
-                video: record.youtube_source()?.id.clone(),
-                duration: record.duration,
-            };
-            let found = audio.get(&input)?;
-            let listed = record.duration.map(f64::from);
-            listed
-                .is_none_or(|listed| (listed - found.duration).abs() <= EMBED_DRIFT)
-                .then_some(found)
-        })?;
+    let remote = record.youtube_source().map(|source| AudioInput::Remote {
+        video: source.id.clone(),
+        duration: record.duration,
+    });
+    let local = versions.into_iter().map(|v| AudioInput::Local(v.id));
+    local.chain(remote)
+}
+
+/// Seconds of singing and of analyzed sound in the item's most trusted saved result: the
+/// representative's, another version's, then the online video's.
+fn coverage(entry: &ItemEntry, audio: &AudioResults) -> Option<(f64, f64)> {
+    let analysis = inputs(entry).find_map(|input| {
+        let found = audio.get(&input)?;
+        let listed = entry.record.duration.map(f64::from);
+        let near = |listed: f64| (listed - found.duration).abs() <= EMBED_DRIFT;
+        (matches!(input, AudioInput::Local(_)) || listed.is_none_or(near)).then_some(found)
+    })?;
     let heard = (analysis.spans.iter())
         .map(|span| (span.end.min(analysis.duration) - span.start.max(0.0)).max(0.0))
         .sum();
@@ -523,16 +531,18 @@ pub fn channel_stats(
     now: Timestamp,
     offset: Offset,
 ) -> index::Result<Option<ChannelStats>> {
-    let read = Read::load(workspace)?;
+    let items = workspace.items_of(channel)?;
+    let lines = workspace.song_lines_of(channel)?;
+    let read = Read::new(workspace, items, &[channel].into(), lines)?;
     if !read.channels.contains_key(&channel) {
         return Ok(None);
     }
-    let audio = workspace.audio_results()?;
-    let streams = read.streams(Some(channel));
+    let audio = workspace.audio_results(read.items.values().flat_map(inputs))?;
+    let streams = read.streams();
     let tally = Tally::new(&streams, offset.to_datetime(now).date(), offset);
     let songs = tally.songs();
     Ok(Some(ChannelStats {
-        singing: singing(channel, streams.len(), &tally, &read, &audio),
+        singing: singing(streams.len(), &tally, &read, &audio),
         trending: trending(&songs),
         artists: tally.artists(),
         songs,
