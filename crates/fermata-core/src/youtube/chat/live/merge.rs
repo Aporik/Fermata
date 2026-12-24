@@ -74,25 +74,31 @@ pub fn reduce(
         if kept.as_ref() == Some(&bytes) {
             continue;
         }
-        let mut archive = lock(archive);
-        let size = fs::metadata(&path).map_err(io_error(&path))?.len();
-        let listed = archive.catalog().items[&item].record.attachments();
-        if size != bytes.len() as u64 || !listed.contains(&attachment) {
-            return Err(ReduceError::Changed(attachment.file));
-        }
+        // Asked with the Archive locked, right before the chat changes.
+        let unchanged = |archive: &Archive| {
+            let size = fs::metadata(&path).map_err(io_error(&path))?.len();
+            let listed = archive.catalog().items[&item].record.attachments();
+            if size != bytes.len() as u64 || !listed.contains(&attachment) {
+                return Err(ReduceError::Changed(attachment.file.clone()));
+            }
+            Ok(())
+        };
         let Some(kept) = kept else {
+            let mut archive = lock(archive);
+            unchanged(&archive)?;
             let _: archive::Saved =
                 archive.remove_attachment(item, &attachment.file, &mut lock(workspace))?;
             continue;
         };
-        let staged = archive.stage_attachment(attachment.clone())?;
+        let staged = lock(archive).stage_attachment(attachment.clone())?;
         let replaced = File::create(staged.path())
             .and_then(|mut file| file.write_all(&kept))
             .map_err(io_error(staged.path()))
             .and_then(|()| {
-                archive
-                    .replace_attachment(item, &staged, &mut lock(workspace))
-                    .map_err(ReduceError::from)
+                staged.flush()?;
+                let mut archive = lock(archive);
+                unchanged(&archive)?;
+                Ok(archive.replace_attachment(item, &staged, &mut lock(workspace))?)
             });
         // A remainder that did not replace the file can be derived from it again.
         let _ = fs::remove_file(staged.path());

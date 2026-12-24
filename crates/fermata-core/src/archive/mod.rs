@@ -175,6 +175,13 @@ impl StagedMedia {
         &self.path
     }
 
+    /// Writes the finished file through to the disk. Saving the item does so too, but with the
+    /// Archive locked, so the caller does it first, without any lock. A file that is not there is
+    /// left for the save to judge.
+    pub fn flush(&self) -> Result<()> {
+        flush_present(&self.path)
+    }
+
     /// As the item lists it once saved, with the file's name in `staging/` until then.
     pub fn version(&self) -> Version {
         let mut version = self.version.clone();
@@ -218,6 +225,11 @@ impl StagedAttachment {
     /// The caller writes the finished file here before saving the item.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Writes the finished file through to the disk, as [`StagedMedia::flush`] does.
+    pub fn flush(&self) -> Result<()> {
+        flush_present(&self.path)
     }
 
     pub fn attachment(&self) -> &Attachment {
@@ -689,11 +701,7 @@ impl Archive {
             source,
         })?;
         if staged.path.try_exists().at(&staged.path)? {
-            File::options()
-                .write(true)
-                .open(&staged.path)
-                .and_then(|file| file.sync_all())
-                .at(&staged.path)?;
+            flush(&staged.path).at(&staged.path)?;
             publish(&staged.path, &dir.join(file))?;
             self.reached(Step::Attachment)?;
         }
@@ -1187,12 +1195,20 @@ fn publish_staged(staged: &Path, target: &Path) -> Result<()> {
     if published {
         return Err(Error::Changed(target.to_owned()));
     }
-    File::options()
-        .write(true)
-        .open(staged)
-        .and_then(|file| file.sync_all())
-        .at(staged)?;
+    flush(staged).at(staged)?;
     publish(staged, target)
+}
+
+/// Windows flushes only a file opened for writing.
+fn flush(file: &Path) -> io::Result<()> {
+    File::options().write(true).open(file)?.sync_all()
+}
+
+fn flush_present(file: &Path) -> Result<()> {
+    match flush(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        flushed => flushed.at(file),
+    }
 }
 
 /// A file that cannot be looked up counts as there.

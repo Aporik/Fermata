@@ -136,6 +136,31 @@ fn clearing_spares_what_a_save_holds_and_what_is_staged_after_the_listing() {
     assert_eq!(record.versions().len(), 1);
 }
 
+#[test]
+fn flushing_leaves_an_unwritten_or_published_file_for_the_save_to_judge() {
+    let mut fixture = Fixture::new();
+    let item = fixture.add_item("flushed", None);
+    let media = fixture.staged("video");
+    let attachments = fixture.attachments();
+    fs::remove_file(media.path()).unwrap();
+    media.flush().unwrap();
+    let update = |fixture: &mut Fixture| {
+        let (media, workspace) = (Some(&media), &mut fixture.workspace);
+        (fixture.archive).update_item(item, media, &attachments, workspace, |_| {})
+    };
+    assert!(matches!(update(&mut fixture), Err(Error::Io { path, .. }) if path == media.path()));
+
+    fs::write(media.path(), "video").unwrap();
+    for _ in 0..2 {
+        media.flush().unwrap();
+        for attachment in &attachments {
+            attachment.flush().unwrap();
+        }
+        // The second save finds every file in the item folder.
+        indexed(update(&mut fixture));
+    }
+}
+
 /// Links `link` to the folder `target`, as a junction on Windows, which needs no privilege.
 fn link_folder(target: &Path, link: &Path) {
     #[cfg(windows)]

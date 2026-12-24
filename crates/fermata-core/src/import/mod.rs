@@ -307,6 +307,7 @@ impl Importer {
             size,
             sha256,
         };
+        staged.flush().map_err(archive_error)?;
         let mut archive = lock(archive);
         if let Some(item) = already_imported(archive.catalog(), &imported) {
             return Err(ImportError::AlreadyImported(item));
@@ -405,6 +406,7 @@ impl Importer {
             return Err(unreadable(changed));
         }
         report(&Status::Publishing);
+        staged.flush().map_err(archive_error)?;
         let mut archive = lock(archive);
         let workspace = &mut lock(workspace);
         let _saved = archive
@@ -569,6 +571,16 @@ fn already_imported(catalog: &Catalog, file: &ImportedFile) -> Option<ItemId> {
 struct Staged {
     media: StagedMedia,
     attachments: Vec<StagedAttachment>,
+}
+
+impl Staged {
+    /// Writes every staged file through to the disk, so publishing them holds the locks for less.
+    fn flush(&self) -> archive::Result<()> {
+        self.media.flush()?;
+        self.attachments
+            .iter()
+            .try_for_each(StagedAttachment::flush)
+    }
 }
 
 impl Drop for Staged {

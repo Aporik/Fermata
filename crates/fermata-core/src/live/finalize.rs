@@ -129,6 +129,7 @@ fn finalize_part(
             estimated: part.record.wall_clock(),
         });
         staged.set_map(span.into_iter().collect());
+        staged.flush().map_err(|error| error.to_string())?;
         let mut archive = lock(store.archive());
         let mut workspace = lock(store.workspace());
         // The item's first version moves its folder.

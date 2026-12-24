@@ -935,6 +935,7 @@ impl Promoter<'_> {
                     }
                     staged.set_map(map);
                     staged.set_defect(defect);
+                    staged.flush()?;
                     let mut archive = lock(self.archive);
                     let _: archive::Saved = archive.update_item(
                         id,

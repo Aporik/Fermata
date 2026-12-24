@@ -564,6 +564,7 @@ impl Downloader {
             sha256,
             at: Timestamp::now(),
         };
+        staged.flush().map_err(DownloadError::Archive)?;
         let mut archive = lock(archive);
         let workspace = &mut lock(workspace);
         // A stale index catches up on the next save or reindex.
@@ -1374,6 +1375,14 @@ impl Staged {
     fn clear_work(&self) -> Result<(), DownloadError> {
         fs::remove_dir_all(&self.work).map_err(io_error(&self.work))?;
         fs::create_dir(&self.work).map_err(io_error(&self.work))
+    }
+
+    /// Writes every staged file through to the disk, so publishing them holds the locks for less.
+    fn flush(&self) -> archive::Result<()> {
+        self.media.flush()?;
+        self.attachments
+            .iter()
+            .try_for_each(StagedAttachment::flush)
     }
 }
 
