@@ -22,6 +22,7 @@ use specta::Type;
 use tauri::State;
 
 use crate::background::Background;
+use crate::library::turns::{Searches, Turn};
 use crate::media::{Library, Opened, blocking, lock};
 
 /// The app-local music folder, shared by every Workspace.
@@ -445,8 +446,13 @@ pub(crate) fn refreshed(library: &Library) -> Result<(MutexGuard<'_, Workspace>,
     }
 }
 
-fn search(library: &Library, scope: &SearchScope) -> Result<SongResults, String> {
+fn search(
+    library: &Library,
+    scope: &SearchScope,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<SongResults, String> {
     let (workspace, _) = refreshed(library)?;
+    check()?;
     library::search_songs(&workspace, scope).map_err(error)
 }
 
@@ -550,14 +556,20 @@ pub async fn create_song(
 }
 
 /// Song lines of shown setlists whose text, titles or artists hold every word. Reads only the
-/// Workspace and the song catalog.
+/// Workspace and the song catalog. Fails when a newer call arrives before it reads.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_song_lines(
     scope: SearchScope,
+    turn: Turn,
     opened: State<'_, Opened>,
+    searches: State<'_, Searches>,
 ) -> Result<SongResults, String> {
-    blocking(opened, move |library| search(&library, &scope)).await
+    let arrived = searches.songs.arrive(turn);
+    blocking(opened, move |library| {
+        search(&library, &scope, || arrived.check())
+    })
+    .await
 }
 
 #[cfg(test)]

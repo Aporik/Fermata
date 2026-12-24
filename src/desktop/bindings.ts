@@ -123,10 +123,13 @@ export const commands = {
 	onlineLiveChatLast: (item: ItemId, before: number | null, lines: number) => __TAURI_INVOKE<LiveChatPage>("online_live_chat_last", { item, before, lines }),
 	/**  `live_chat_after` of a broadcast online. */
 	onlineLiveChatAfter: (item: ItemId, from: ChatPlace, lines: number) => __TAURI_INVOKE<LiveChatPage>("online_live_chat_after", { item, from, lines }),
-	/**  Searches the Workspace. */
-	searchLibrary: (query: LibraryQuery) => __TAURI_INVOKE<LibraryResults>("search_library", { query }),
-	/**  Segments of each item's shown transcript that hold every word of the text. */
-	searchTranscripts: (scope: SearchScope) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { scope }),
+	/**  Searches the Workspace. Fails when a newer call arrives before it reads. */
+	searchLibrary: (query: LibraryQuery, turn: Turn) => __TAURI_INVOKE<LibraryResults>("search_library", { query, turn }),
+	/**
+	 *  Segments of each item's shown transcript that hold every word of the text. Fails when a newer
+	 *  call arrives before it reads.
+	 */
+	searchTranscripts: (scope: SearchScope, turn: Turn) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { scope, turn }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The broadcasts that a Live tab last listed as live, sorted by channel name and title. */
@@ -318,9 +321,9 @@ export const commands = {
 	createSong: (title: string, artist: string) => __TAURI_INVOKE<SongLink_Serialize>("create_song", { title, artist }),
 	/**
 	 *  Song lines of shown setlists whose text, titles or artists hold every word. Reads only the
-	 *  Workspace and the song catalog.
+	 *  Workspace and the song catalog. Fails when a newer call arrives before it reads.
 	 */
-	searchSongLines: (scope: SearchScope) => __TAURI_INVOKE<SongResults>("search_song_lines", { scope }),
+	searchSongLines: (scope: SearchScope, turn: Turn) => __TAURI_INVOKE<SongResults>("search_song_lines", { scope, turn }),
 	/**  Every performance of the song `key`, or `null` when the Archive holds none. */
 	songPage: (key: string, offset: number) => __TAURI_INVOKE<{
 	title: string,
@@ -2606,6 +2609,13 @@ export type Trend = {
 	/**  Performances in the last 30 days, and in the 30 days before. */
 	recent: number,
 	previous: number,
+};
+
+/**  The number of a call among those that one page made of the same command. */
+export type Turn = {
+	/**  Names the page at random. One that loads again counts from the start. */
+	page: number,
+	number: number,
 };
 
 export type Unsupported = 

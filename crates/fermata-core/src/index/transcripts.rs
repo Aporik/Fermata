@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
-use super::{BTreeMap, Catalog, Result, Transaction, Workspace, require_archive};
+use super::{BTreeMap, BTreeSet, Catalog, Result, Transaction, Workspace, require_archive};
 use crate::archive::{
     EditSegment, ItemId, Segment, TranscriptSegmentId, TranscriptSource, TranscriptSpan,
 };
@@ -397,12 +397,17 @@ impl Workspace {
         Ok(Some(cached))
     }
 
-    /// What search needs of each item with cached transcripts.
-    pub(crate) fn transcript_heads(&self) -> Result<BTreeMap<ItemId, TranscriptHead>> {
-        let mut statement = self
-            .db
-            .prepare_cached("SELECT item, source, fermata, deferred, captions FROM transcripts")?;
-        let mut rows = statement.query([])?;
+    /// What search needs of the cached transcripts of `items`, and of every item whose Fermata
+    /// transcript it works out itself, since [`Self::transcript_hit_counts`] leaves those out.
+    pub(crate) fn transcript_heads(
+        &self,
+        items: &BTreeSet<ItemId>,
+    ) -> Result<BTreeMap<ItemId, TranscriptHead>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT item, source, fermata, deferred, captions FROM transcripts
+             WHERE (deferred AND fermata) OR item IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = statement.query([serde_json::to_string(items)?])?;
         let mut found = BTreeMap::new();
         while let Some(row) = rows.next()? {
             found.insert(

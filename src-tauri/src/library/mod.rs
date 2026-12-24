@@ -1,5 +1,7 @@
 //! Finding items across every channel, and showing their folders.
 
+pub mod turns;
+
 use std::path::PathBuf;
 
 use fermata_core::archive::{AttachmentKind, Channel, Item, ItemId, PlaylistId, SourceId};
@@ -14,30 +16,41 @@ use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock, shell};
 use crate::music::setlists::refreshed;
+use turns::{Searches, Turn};
 
-/// Searches the Workspace.
+/// Searches the Workspace. Fails when a newer call arrives before it reads.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_library(
     query: LibraryQuery,
+    turn: Turn,
     opened: State<'_, Opened>,
+    searches: State<'_, Searches>,
 ) -> Result<LibraryResults, String> {
+    let arrived = searches.library.arrive(turn);
     blocking(opened, move |library| {
         let (workspace, _) = refreshed(&library)?;
+        arrived.check()?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
     })
     .await
 }
 
-/// Segments of each item's shown transcript that hold every word of the text.
+/// Segments of each item's shown transcript that hold every word of the text. Fails when a newer
+/// call arrives before it reads.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_transcripts(
     scope: SearchScope,
+    turn: Turn,
     opened: State<'_, Opened>,
+    searches: State<'_, Searches>,
 ) -> Result<TranscriptResults, String> {
-    read(opened, move |workspace| {
-        library::search_transcripts(workspace, &scope)
+    let arrived = searches.transcripts.arrive(turn);
+    blocking(opened, move |library| {
+        let workspace = lock(&library.workspace);
+        arrived.check()?;
+        library::search_transcripts(&workspace, &scope).map_err(|error| error.to_string())
     })
     .await
 }

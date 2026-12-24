@@ -6,7 +6,9 @@ use serde::Serialize;
 
 use super::{LibraryItem, SearchScope, fold, library_item, query_words};
 use crate::archive::music::{SetlistTime, Timebase};
-use crate::archive::{Channel, ChannelId, EditSegment, Item, ItemEntry, Segment, TranscriptSource};
+use crate::archive::{
+    Channel, ChannelId, EditSegment, Item, ItemEntry, ItemId, Segment, TranscriptSource,
+};
 use crate::index::{self, SearchRow, Source, TranscriptHead, Workspace};
 use crate::music::stats::{Play, play_at};
 use crate::music::{On, place};
@@ -94,15 +96,18 @@ pub fn search_transcripts(
             channels: found_channels,
         });
     }
-    let heads = workspace.transcript_heads()?;
-    let mut counts: HashMap<Source, u32> = HashMap::new();
-    for (item, caption, count) in workspace.transcript_hit_counts(&words)? {
-        counts.insert((item, caption), count);
-    }
-    let channels = workspace.channels()?;
-    let items = workspace.items()?;
-    let facts = workspace.item_facts()?;
-    let hidden = workspace.hidden()?;
+    let counts: HashMap<Source, u32> = (workspace.transcript_hit_counts(&words)?.into_iter())
+        .map(|(item, caption, count)| ((item, caption), count))
+        .collect();
+    let counted = counts.keys().map(|(item, _)| *item).collect();
+    let heads = workspace.transcript_heads(&counted)?;
+    // Few items hold a rare word, and reading every item costs far more than finding it.
+    let ids: Vec<ItemId> = heads.keys().copied().collect();
+    let items = workspace.items_by_id(&ids)?;
+    let owners = items.values().map(|entry| entry.owner).collect();
+    let channels = workspace.channels_by_id(&owners)?;
+    let facts = workspace.item_facts_of(&ids)?;
+    let hidden = workspace.hidden_of(&ids)?;
     let mut found = Vec::new();
     for (id, head) in &heads {
         let Some(entry) = items.get(id).filter(|_| !hidden.contains(id)) else {

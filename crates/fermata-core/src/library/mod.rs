@@ -11,6 +11,8 @@ mod songs;
 mod tests;
 mod transcripts;
 
+use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -246,18 +248,30 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let items = workspace.items()?;
     let posts_index = workspace.posts()?;
     let playlists_index = workspace.playlists()?;
-    let (work, setlists) = (workspace.user_work()?, workspace.setlists()?);
-    let tags = Tags::new(&work, &setlists, workspace)?;
-    let airings = airings(workspace)?;
-    let listed: HashMap<ChannelId, Listed> = channels
-        .iter()
-        .map(|(&id, entry)| (id, Listed::index(&entry.record)))
-        .collect();
+    let work = workspace.user_work()?;
     let narrowed = query.tag.as_deref().map(fold);
     let scope = &query.scope;
     let folded = fold(&scope.text);
     let words = query_words(&folded);
     let video = scope.id();
+    // Most words are in no tag, so working out the tags of each item could find nothing.
+    let searchable = tags::searchable(&words, &work);
+    let narrows = query.kind.is_some() || narrowed.is_some();
+    let (setlists, facts);
+    let tagging = if narrows || !searchable.is_empty() {
+        setlists = workspace.setlists()?;
+        facts = workspace.item_facts()?;
+        Some(Tagging {
+            airings: airings(workspace)?,
+            listed: (channels.iter())
+                .map(|(&id, entry)| (id, Listed::index(&entry.record)))
+                .collect(),
+            tags: Tags::new(&work, &setlists, workspace)?,
+        })
+    } else {
+        facts = workspace.unmarked_facts()?;
+        None
+    };
     let mut song_lines = songs::matching(workspace, &words)?;
     let names: HashMap<ChannelId, String> = channels
         .iter()
@@ -265,7 +279,6 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         .collect();
     let by_channel = youtube_channels(&channels);
     let by_video = youtube_items(&channels, &items);
-    let facts = workspace.item_facts()?;
     let mut counts = LibraryCounts::default();
     let mut item_channels = BTreeSet::new();
     let mut matches: BTreeMap<ChannelId, Vec<&ItemEntry>> = BTreeMap::new();
@@ -274,40 +287,49 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         let Some(folded_name) = names.get(&entry.owner) else {
             continue;
         };
-        let title = fold(&entry.record.title);
-        let by_title = words.iter().all(|word| title.contains(word))
-            || entry
-                .record
-                .source()
-                .is_some_and(|source| source.id == video);
-        if !by_title || narrowed.is_some() || query.kind.is_some() {
-            let airing = airings.get(&entry.record.id()).copied();
-            let said = facts.marks(entry.record.id()).tab;
-            let kind = listed[&entry.owner].kind(&entry.record, airing, said);
-            let tags = tags.of(&entry.record, kind);
-            let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
-            if query.kind.is_some_and(|wanted| wanted != kind)
-                || !narrowed.as_ref().is_none_or(wanted)
-            {
+        let id = entry.record.id();
+        let title = LazyCell::new(|| lower(&entry.record.title));
+        let by_id = (entry.record.source()).is_some_and(|source| source.id == video);
+        // The words that only a tag can still hold.
+        let mut left = Vec::new();
+        if !by_id && !words.is_empty() {
+            let title = hiragana(&title);
+            left.extend(
+                (words.iter().copied())
+                    .filter(|word| !title.contains(word) && !folded_name.contains(word)),
+            );
+        }
+        let by_tag = !left.is_empty() && left.iter().all(|word| searchable.contains(word));
+        if !left.is_empty() && !by_tag && !song_lines.contains_key(&id) {
+            continue;
+        }
+        if let Some(tagging) = tagging.as_ref().filter(|_| by_tag || narrows) {
+            let airing = tagging.airings.get(&id).copied();
+            let kind =
+                tagging.listed[&entry.owner].kind(&entry.record, airing, facts.marks(id).tab);
+            if query.kind.is_some_and(|wanted| wanted != kind) {
                 continue;
             }
-            let by_name = || {
-                words.iter().all(|word| {
-                    title.contains(word)
-                        || folded_name.contains(word)
-                        || (tags.iter().flat_map(|tag| tags::searched(tag)))
-                            .any(|tag| tag.contains(word))
-                })
-            };
-            if !by_title && !by_name() {
-                if !song_lines.contains_key(&entry.record.id()) {
+            if by_tag || narrowed.is_some() {
+                let tags = tagging.tags.of_lower(&entry.record, kind, &title);
+                let wanted = |wanted: &String| tags.iter().any(|tag| fold(tag) == *wanted);
+                if !narrowed.as_ref().is_none_or(wanted) {
                     continue;
                 }
-                by_line.insert(entry.record.id());
+                if by_tag {
+                    let tags: Vec<_> = tags.iter().flat_map(|tag| tags::searched(tag)).collect();
+                    left.retain(|word| !tags.iter().any(|tag| tag.contains(word)));
+                }
             }
         }
+        if !left.is_empty() {
+            if !song_lines.contains_key(&id) {
+                continue;
+            }
+            by_line.insert(id);
+        }
         let media = MediaState::of(entry);
-        let hidden = (work.get(&entry.record.id())).is_some_and(|work| work.hidden);
+        let hidden = (work.get(&id)).is_some_and(|work| work.hidden);
         if query.filter.admits(media, hidden) {
             item_channels.insert(entry.owner);
         }
@@ -365,6 +387,13 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
         playlists: found_playlists,
         playlist_count,
     })
+}
+
+/// What tells the kind and the tags of each item.
+struct Tagging<'a> {
+    airings: HashMap<ItemId, Airing>,
+    listed: HashMap<ChannelId, Listed<'a>>,
+    tags: Tags<'a>,
 }
 
 /// The matches of every channel by date as `scope` sorts. Each channel keeps its own order, which its
@@ -527,14 +556,34 @@ fn listed_item(
 
 /// NFKC, lowercase, then katakana as hiragana, so width, case, and kana script do not matter.
 pub fn fold(text: &str) -> String {
+    let lower = lower(text);
+    match hiragana(&lower) {
+        Cow::Owned(folded) => folded,
+        Cow::Borrowed(_) => lower,
+    }
+}
+
+/// The first part of [`fold`]: NFKC, then lowercase.
+pub(crate) fn lower(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     ComposingNormalizerBorrowed::new_nfkc()
         .normalize(text)
         .chars()
         .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The rest of [`fold`]: katakana as hiragana.
+pub(crate) fn hiragana(text: &str) -> Cow<'_, str> {
+    let is_katakana = |c| matches!(c, '\u{30A1}'..='\u{30F6}' | '\u{30FD}'..='\u{30FE}');
+    if !text.contains(is_katakana) {
+        return text.into();
+    }
+    (text.chars())
         .map(|c| match c {
-            '\u{30A1}'..='\u{30F6}' | '\u{30FD}'..='\u{30FE}' => {
-                char::from_u32(u32::from(c) - 0x60).unwrap_or(c)
-            }
+            _ if is_katakana(c) => char::from_u32(u32::from(c) - 0x60).unwrap_or(c),
             _ => c,
         })
         .collect()

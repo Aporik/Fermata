@@ -15,10 +15,10 @@ mod tests;
 
 use std::collections::HashSet;
 
-use icu_normalizer::ComposingNormalizerBorrowed;
 use jiff::Timestamp;
 
 use crate::archive::music::{Observation, Snapshot, SourceKind, Stamp};
+use crate::library::lower;
 use crate::music::parse;
 use crate::queue::Context;
 
@@ -53,9 +53,11 @@ const SINGING: [&str; 12] = [
 
 /// Whether a broadcast's title suggests the `singing` tag.
 pub fn suggests_singing(title: &str) -> bool {
-    let title = ComposingNormalizerBorrowed::new_nfkc()
-        .normalize(title)
-        .to_lowercase();
+    lower_suggests_singing(&lower(title))
+}
+
+/// [`suggests_singing`] of a title that [`lower`] already gave.
+pub(crate) fn lower_suggests_singing(title: &str) -> bool {
     SINGING.iter().any(|word| title.contains(word))
 }
 
