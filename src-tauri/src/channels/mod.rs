@@ -316,9 +316,7 @@ pub async fn remove_channel(
         };
         runtime.stop(id);
         background.wake();
-        for job in cancelled {
-            downloads.ended(&library, job);
-        }
+        downloads.ended_all(&library, cancelled);
         Ok(())
     })
     .await

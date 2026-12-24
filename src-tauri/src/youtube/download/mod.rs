@@ -35,6 +35,7 @@ use crate::media::{Library, Opened, lock};
 use crate::tools::YtDlp;
 
 mod dto;
+mod ended;
 
 use dto::job_status;
 pub use dto::{DownloadEventDto, DownloadStatusDto, PromotionDto, PromotionStateDto, QualityDto};
@@ -98,7 +99,7 @@ impl SaveAccount for Noted<'_> {
 pub struct Downloads {
     writing: AtomicBool,
     slot: Mutex<Slot>,
-    listeners: Mutex<Vec<Events<DownloadEventDto>>>,
+    listeners: Mutex<Vec<Events<Vec<DownloadEventDto>>>>,
     promotion_listeners: Mutex<Vec<Events<PromotionDto>>>,
     /// Ends the recording that a cancelled media save turned into.
     recorder: Arc<Recorder>,
@@ -176,8 +177,11 @@ impl Downloads {
     }
 
     fn emit(&self, item: ItemId, chat: bool, status: DownloadStatusDto) {
-        let event = DownloadEventDto { item, chat, status };
-        lock(&self.listeners).retain(|listener| listener.send(event.clone()).is_ok());
+        self.send(vec![DownloadEventDto { item, chat, status }]);
+    }
+
+    fn send(&self, events: Vec<DownloadEventDto>) {
+        lock(&self.listeners).retain(|listener| listener.send(events.clone()).is_ok());
     }
 
     /// Notes the job of `item` that starts running, and whether the person cancelled it first.
@@ -207,9 +211,17 @@ impl Downloads {
         listeners.retain(|listener| listener.send(event.clone()).is_ok());
     }
 
-    /// Tells the windows that the waiting save of `item` is gone.
-    pub(crate) fn dropped(&self, item: ItemId) {
-        self.emit(item, false, DownloadStatusDto::Dropped);
+    /// Tells the windows that the waiting saves of `items` are gone.
+    pub(crate) fn dropped(&self, items: Vec<ItemId>) {
+        if items.is_empty() {
+            return;
+        }
+        let dropped = |item| DownloadEventDto {
+            item,
+            chat: false,
+            status: DownloadStatusDto::Dropped,
+        };
+        self.send(items.into_iter().map(dropped).collect());
     }
 
     fn promotion_state(&self, library: &Library, item: ItemId) -> PromotionStateDto {
@@ -588,83 +600,18 @@ impl Downloads {
         }
     }
 
-    /// Reports the state that `job` reached after an attempt, after applying a cancel that
-    /// arrived while it ran. A save that the monitor turned into a recording since then ends
+    /// Reports the state that `job` reached, as [`Self::ended_all`] does.
+    pub fn ended(&self, library: &Library, job: Job) {
+        self.ended_all(library, vec![job]);
+    }
+
+    /// Reports the states that `jobs` reached as one message, after applying the cancels that
+    /// arrived while they ran. A save that the monitor turned into a recording since then ends
     /// that recording. Recordings report on the live subscribers instead. A chat job that will
     /// not run again drops what its fetch kept.
-    pub fn ended(&self, library: &Library, job: Job) {
-        let workspace = &library.workspace;
-        if matches!(
-            job.purpose,
-            Purpose::Attachments | Purpose::Promote | Purpose::Record
-        ) {
-            return;
-        }
-        let chat = job.purpose == Purpose::Chat;
-        let mut workspace = lock(workspace);
-        // Another runner, a cancel, or a new save may have moved the job on since this state.
-        let mut gone = false;
-        let job = match workspace.job(job.item, job.purpose) {
-            Ok(Some(current)) => current,
-            // A media save that became a recording, which the cancel below still ends.
-            Ok(None) => {
-                gone = true;
-                job
-            }
-            Err(error) => {
-                eprintln!("queue: {error}");
-                job
-            }
-        };
-        // A running attempt applies its own cancel and reports its own states.
-        if job.state == JobState::Running {
-            return;
-        }
-        let cancelled = lock(&self.slot).cancelled.remove(&(job.item, chat));
-        let job = if cancelled && job.state.is_open() {
-            match queue::cancel_save(&mut workspace, job.item, job.purpose) {
-                Ok(Some(record)) if record.purpose == Purpose::Record => {
-                    // Under the lock, so the recording is still open when told to end.
-                    self.recorder.finish(record.item);
-                    drop(workspace);
-                    if record.state == JobState::Waiting {
-                        let quality = Some(record.quality.into());
-                        self.emit(record.item, false, DownloadStatusDto::Cancelled { quality });
-                    }
-                    return;
-                }
-                Ok(Some(job)) => job,
-                // Its promotion took the save over, and shows the item from now on.
-                Ok(None) => {
-                    drop(workspace);
-                    self.emit(job.item, chat, DownloadStatusDto::Dropped);
-                    return;
-                }
-                Err(error) => {
-                    eprintln!("queue: {error}");
-                    job
-                }
-            }
-        } else {
-            job
-        };
-        let held = job.waits_while_hidden() && workspace.is_hidden(job.item).unwrap_or(false);
-        drop(workspace);
-        if chat && job.state == JobState::Done {
-            library.pictures.collect(job.item);
-        }
-        if chat && !job.state.is_open() {
-            library.downloader.discard_chat(job.item);
-        }
-        let status = if held || gone && job.state.is_open() {
-            // The recording shows the item from now on, or nothing does while it is hidden.
-            Some(DownloadStatusDto::Dropped)
-        } else {
-            job_status(&job, &self.retry_times())
-        };
-        if let Some(status) = status {
-            self.emit(job.item, chat, status);
-        }
+    pub fn ended_all(&self, library: &Library, jobs: Vec<Job>) {
+        let (retries, send) = (|| self.retry_times(), |events| self.send(events));
+        ended::tell(library, &self.recorder, &self.slot, jobs, retries, send);
     }
 }
 
@@ -948,9 +895,13 @@ pub async fn running_saves(
     tauri::async_runtime::spawn_blocking(move || {
         let (jobs, hidden) = {
             let workspace = lock(&library.workspace);
-            queue::open_jobs(&workspace)
-                .and_then(|jobs| Ok((jobs, workspace.hidden()?)))
-                .map_err(|error| error.to_string())?
+            let jobs = queue::open_jobs(&workspace).map_err(|error| error.to_string())?;
+            let hidden = if jobs.iter().any(Job::waits_while_hidden) {
+                workspace.hidden().map_err(|error| error.to_string())?
+            } else {
+                HashSet::new()
+            };
+            (jobs, hidden)
         };
         let retries = downloads.retry_times();
         let mut slot = lock(&downloads.slot);
@@ -975,10 +926,11 @@ pub async fn running_saves(
     .map_err(|error| error.to_string())?
 }
 
+/// Sends the states of saves and chat replays, those that change together as one message.
 #[tauri::command]
 #[specta::specta]
 pub fn subscribe_download_events(
-    on_event: Events<DownloadEventDto>,
+    on_event: Events<Vec<DownloadEventDto>>,
     downloads: State<'_, Arc<Downloads>>,
 ) -> Result<(), String> {
     lock(&downloads.listeners).push(on_event);

@@ -41,16 +41,17 @@ pub async fn hide_items(
     let (downloads, background) = (downloads.inner().clone(), background.inner().clone());
     let recorder = recorder.inner().clone();
     blocking(opened, move |library| {
+        let mut saves = Vec::new();
         let mut failed = None;
         for item in items {
             match hide(&library, item, hidden) {
-                Ok(Some(save)) => downloads.ended(&library, save),
-                Ok(None) => {}
+                Ok(save) => saves.extend(save),
                 Err(error) => {
                     failed.get_or_insert(error);
                 }
             }
         }
+        downloads.ended_all(&library, saves);
         recorder.wake();
         background.wake();
         failed.map_or(Ok(()), Err)
