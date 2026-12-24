@@ -1,12 +1,20 @@
 //! Opens a generated 12-hour chat of 500,000 messages, as the player does, and checks that the
-//! index stays small and that a window reads fast. Run it with `mise run check:chat-scale`.
+//! index stays small and that a window reads fast. Then reduces such a chat to what a replay lacks
+//! and checks that memory stays far below the file's size. Run it with `mise run check:chat-scale`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use fermata_core::archive::{
+    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, Item, SourceId,
+};
+use fermata_core::index::Workspace;
+use fermata_core::youtube::chat::live;
 use fermata_core::youtube::chat::playback::ChatIndex;
 
 /// Counts the bytes this test binary holds, and the most it held.
@@ -141,4 +149,86 @@ fn a_twelve_hour_chat_opens_with_a_small_index_and_fast_windows() {
         slowest < Duration::from_millis(250),
         "a window took {slowest:?}"
     );
+}
+
+/// Writes every message that `held` picks, and a deletion of one message in 100.
+fn write_chat(path: &Path, held: impl Fn(u32) -> bool) -> io::Result<()> {
+    let mut file = BufWriter::with_capacity(MIB, File::create(path)?);
+    for number in (0..MESSAGES).filter(|number| held(*number)) {
+        writeln!(file, "{}", message(number, number * 86))?;
+        if number % 100 == 0 {
+            writeln!(
+                file,
+                r#"{{"replayChatItemAction":{{"actions":[{{"markChatItemAsDeletedAction":{{"targetItemId":"ChwKGkNMbV{number:010}"}}}}]}}}}"#
+            )?;
+        }
+    }
+    file.into_inner()?.sync_all()
+}
+
+/// Reduces a realtime chat of 500,000 messages against a replay with the messages that `held`
+/// picks. Returns how many lines stay, and the most bytes it held.
+fn reduce(held: fn(u32) -> bool) -> (usize, usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
+    let channel = Channel::new("Creator", vec![SourceId::youtube("UC-creator")]);
+    let _ = archive.create_channel(&channel, &mut workspace).unwrap();
+    let chat = |file: &str, mode| Attachment {
+        file: file.to_owned(),
+        kind: AttachmentKind::LiveChat,
+        chat: Some(ChatSource {
+            mode,
+            view: ChatView::Full,
+            at: "2026-12-17T00:00:00Z".parse().unwrap(),
+            gaps: Vec::new(),
+        }),
+    };
+    let staged = [
+        chat("live_chat.realtime.json", ChatMode::Realtime),
+        chat("live_chat.json", ChatMode::Replay),
+    ]
+    .map(|chat| archive.stage_attachment(chat).unwrap());
+    write_chat(staged[0].path(), |_| true).unwrap();
+    write_chat(staged[1].path(), held).unwrap();
+    let size = fs::metadata(staged[0].path()).unwrap().len();
+    let item = Item::new("Live", Some(SourceId::youtube("live-video")));
+    let _ = archive
+        .create_item(channel.id(), &item, None, &staged, &mut workspace)
+        .unwrap();
+    let path = (archive.item_folder(item.id()).unwrap()).join("live_chat.realtime.json");
+    let (archive, workspace) = (Mutex::new(archive), Mutex::new(workspace));
+
+    let before = HELD.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let started = Instant::now();
+    live::reduce(&archive, &workspace, item.id()).unwrap();
+    let took = started.elapsed();
+    let peak = PEAK.load(Ordering::Relaxed) - before;
+    let kept = match File::open(&path) {
+        Ok(file) => BufReader::new(file).split(b'\n').count(),
+        Err(error) => {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+            0
+        }
+    };
+    println!(
+        "reduced {:.0} MB to {kept} lines in {took:.2?}, {:.1} MB peak",
+        megabytes(usize::try_from(size).unwrap()),
+        megabytes(peak),
+    );
+    (kept, peak)
+}
+
+#[test]
+#[ignore = "writes about 2 GB; run with `mise run check:chat-scale`"]
+fn reducing_a_twelve_hour_chat_holds_no_message_text() {
+    // Each message that the replay lacks stays with its deletion.
+    let (kept, peak) = reduce(|number| number % 100 != 0);
+    assert_eq!(kept, MESSAGES as usize / 100 * 2);
+    assert!(peak <= 128 * MIB, "reducing held {peak} bytes at most");
+
+    let (kept, peak) = reduce(|_| true);
+    assert_eq!(kept, 0);
+    assert!(peak <= 128 * MIB, "reducing held {peak} bytes at most");
 }
