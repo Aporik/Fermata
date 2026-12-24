@@ -1182,7 +1182,11 @@ fn a_new_channel_name_or_transcript_changes_the_search() {
     let span = TranscriptSpan::new(1., 3., None);
     edits.segments.push(EditSegment::new(span, "海空です。"));
     let _ = lock(&f.library.archive)
-        .save_transcript_edits(edits, Timestamp::now(), &mut lock(&f.library.workspace))
+        .save_transcript_edits(
+            &mut edits,
+            Timestamp::now(),
+            &mut lock(&f.library.workspace),
+        )
         .unwrap();
     assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "海空"));
 }
