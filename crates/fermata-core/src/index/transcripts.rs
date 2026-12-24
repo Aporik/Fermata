@@ -8,13 +8,15 @@
 //! hold it before `instr` checks them. A single character finds the pairs it starts, and each
 //! row's last character stands alone for it.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
 use super::{BTreeMap, BTreeSet, Catalog, Result, Transaction, Workspace, require_archive};
 use crate::archive::{
-    EditSegment, ItemId, Segment, TranscriptSegmentId, TranscriptSource, TranscriptSpan,
+    ArchiveId, Cached, EditSegment, ItemId, Segment, TranscriptSegmentId, TranscriptSource,
+    TranscriptSpan,
 };
 use crate::library::fold;
 use crate::transcripts::captions::Cue;
@@ -109,12 +111,13 @@ pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
 
 /// Drops the item's rows and their grams.
 fn delete(tx: &Transaction, item: &str) -> Result<()> {
-    tx.execute(
+    tx.prepare_cached(
         "DELETE FROM transcript_grams WHERE rowid IN
          (SELECT rowid FROM transcript_segments WHERE item = ?1)",
-        [item],
-    )?;
-    tx.execute("DELETE FROM transcripts WHERE item = ?1", [item])?;
+    )?
+    .execute([item])?;
+    tx.prepare_cached("DELETE FROM transcripts WHERE item = ?1")?
+        .execute([item])?;
     Ok(())
 }
 
@@ -128,26 +131,37 @@ fn stamps(db: &rusqlite::Connection) -> Result<BTreeMap<ItemId, String>> {
     Ok(found)
 }
 
-/// One row to cache, before it is numbered.
-struct Pending<'a> {
-    caption: Option<&'a str>,
+/// Generated segments count from 0, the cues of each caption file from the next multiple of this,
+/// and the person's segments from [`EDITS`]. Each source has positions of its own, so a segment
+/// more or less in one moves no row of another.
+const CAPTIONS: i64 = 1 << 32;
+const EDITS: i64 = 1 << 48;
+
+/// A row of `transcript_segments` without its item and position.
+#[derive(PartialEq)]
+struct Row<'a> {
+    caption: Option<Cow<'a, str>>,
     edit: Option<String>,
-    span: TranscriptSpan,
-    text: &'a str,
+    version: Option<String>,
+    start: f64,
+    finish: f64,
+    text: Cow<'a, str>,
     folded: String,
     /// Whether search finds it.
     shown: bool,
-    /// Index of the row that follows it in its source.
-    next: Option<usize>,
+    /// Position of the row that follows it in its source.
+    next: Option<i64>,
 }
 
-impl<'a> Pending<'a> {
-    fn new(caption: Option<&'a str>, span: TranscriptSpan, text: &'a str) -> Self {
+impl<'a> Row<'a> {
+    fn new(span: TranscriptSpan, text: &'a str) -> Self {
         Self {
-            caption,
+            caption: None,
             edit: None,
-            span,
-            text,
+            version: span.version().map(|version| version.to_string()),
+            start: span.start(),
+            finish: span.end(),
+            text: text.into(),
             folded: fold(text),
             shown: true,
             next: None,
@@ -155,47 +169,202 @@ impl<'a> Pending<'a> {
     }
 }
 
-/// The rows of `read`: generated segments, the person's, then each caption file's cues. A cue is
-/// followed by the next cue of its file. Fermata's segments are shown and followed as
-/// [`transcripts::shown_sequence`] says, unless the person's hide across clocks, when that waits
-/// for the maps and search works it out as it reads them.
-fn pending(read: &crate::archive::Cached) -> (Vec<Pending<'_>>, bool) {
-    let generated = (read.transcript.generated.as_ref()).map_or(&[][..], |run| &run.segments);
-    let edits = (read.transcript.edits.as_ref()).map_or(&[][..], |edits| &edits.segments);
-    let mut rows: Vec<Pending> = (generated.iter())
-        .map(|segment| Pending::new(None, segment.span(), &segment.text))
-        .chain(edits.iter().map(|segment| Pending {
-            edit: Some(segment.id().to_string()),
-            ..Pending::new(None, segment.span(), &segment.text)
-        }))
-        .collect();
-    let deferred = transcripts::hides_across_clocks(generated, edits);
-    if !deferred {
-        let row = |pick| match pick {
-            Pick::Generated(at) => at,
-            Pick::Edited(at) => generated.len() + at,
-        };
-        for row in &mut rows {
-            row.shown = false;
+/// An item's rows by position.
+#[derive(Default)]
+struct Rows<'a> {
+    rows: BTreeMap<i64, Row<'a>>,
+    /// As in [`TranscriptHead`].
+    deferred: bool,
+}
+
+impl<'a> Rows<'a> {
+    /// The rows of `read`. A cue is followed by the next cue of its file. Fermata's segments are
+    /// shown and followed as [`transcripts::shown_sequence`] says, unless the person's hide across
+    /// clocks, when that waits for the maps and search works it out as it reads them.
+    fn of(read: &'a Cached) -> Self {
+        let generated = (read.transcript.generated.as_ref()).map_or(&[][..], |run| &run.segments);
+        let edits = (read.transcript.edits.as_ref()).map_or(&[][..], |edits| &edits.segments);
+        let mut rows: BTreeMap<i64, Row> = (0..)
+            .zip(generated)
+            .map(|(at, segment)| (at, Row::new(segment.span(), &segment.text)))
+            .collect();
+        for (from, (file, cues)) in (1..).map(|file| file * CAPTIONS).zip(&read.captions) {
+            rows.extend((from..).zip(cues).map(|(at, cue)| {
+                let row = Row {
+                    caption: Some(file.into()),
+                    next: (at + 1 < from + cues.len() as i64).then_some(at + 1),
+                    ..Row::new(TranscriptSpan::new(cue.start, cue.end, None), &cue.text)
+                };
+                (at, row)
+            }));
         }
-        for (pick, next) in transcripts::shown_sequence(&read.item, generated, edits) {
-            let at = row(pick);
-            rows[at].shown = true;
-            rows[at].next = next.map(row);
-        }
-    }
-    for (file, cues) in &read.captions {
-        let first = rows.len();
-        rows.extend(cues.iter().enumerate().map(|(at, cue)| Pending {
-            next: (at + 1 < cues.len()).then_some(first + at + 1),
-            ..Pending::new(
-                Some(file),
-                TranscriptSpan::new(cue.start, cue.end, None),
-                &cue.text,
-            )
+        rows.extend((EDITS..).zip(edits).map(|(at, segment)| {
+            let row = Row {
+                edit: Some(segment.id().to_string()),
+                ..Row::new(segment.span(), &segment.text)
+            };
+            (at, row)
         }));
+        let deferred = transcripts::hides_across_clocks(generated, edits);
+        if !deferred {
+            for row in rows.values_mut().filter(|row| row.caption.is_none()) {
+                row.shown = false;
+            }
+            let position = |pick| match pick {
+                Pick::Generated(at) => at as i64,
+                Pick::Edited(at) => EDITS + at as i64,
+            };
+            for (pick, next) in transcripts::shown_sequence(&read.item, generated, edits) {
+                if let Some(row) = rows.get_mut(&position(pick)) {
+                    row.shown = true;
+                    row.next = next.map(position);
+                }
+            }
+        }
+        Self { rows, deferred }
     }
-    (rows, deferred)
+
+    /// The item's rows as cached, and the rowid of each by its position.
+    fn cached(tx: &Transaction, item: &str) -> Result<(Self, HashMap<i64, i64>)> {
+        let mut cached = Self::default();
+        let mut rowids = HashMap::new();
+        let deferred = tx
+            .prepare_cached("SELECT deferred FROM transcripts WHERE item = ?1")?
+            .query_row([item], |row| row.get(0))
+            .optional()?;
+        let Some(deferred) = deferred else {
+            return Ok((cached, rowids));
+        };
+        cached.deferred = deferred;
+        let mut statement = tx.prepare_cached(
+            "SELECT position, caption, edit, version, start, finish, text, folded, shown, next, rowid
+             FROM transcript_segments WHERE item = ?1",
+        )?;
+        let mut rows = statement.query([item])?;
+        while let Some(row) = rows.next()? {
+            let position = row.get(0)?;
+            rowids.insert(position, row.get(10)?);
+            let row = Row {
+                caption: row.get::<_, Option<String>>(1)?.map(Cow::Owned),
+                edit: row.get(2)?,
+                version: row.get(3)?,
+                start: row.get(4)?,
+                finish: row.get(5)?,
+                text: Cow::Owned(row.get(6)?),
+                folded: row.get(7)?,
+                shown: row.get(8)?,
+                next: row.get(9)?,
+            };
+            cached.rows.insert(position, row);
+        }
+        Ok((cached, rowids))
+    }
+
+    /// The folded texts whose grams `transcript_grams` holds for `row`: its own and the next
+    /// row's. `None` when search finds the row without them or not at all.
+    fn indexed<'b>(&'b self, row: &'b Row) -> Option<[&'b str; 2]> {
+        let indexed = row.shown && (row.caption.is_some() || !self.deferred);
+        indexed.then(|| {
+            let next = row.next.and_then(|next| self.rows.get(&next));
+            [row.folded.as_str(), next.map_or("", |next| &next.folded)]
+        })
+    }
+
+    /// Whether Fermata's transcript shows a segment with text, or may once the maps say.
+    fn fermata(&self) -> bool {
+        (self.rows.values()).any(|row| {
+            row.caption.is_none() && (row.shown || self.deferred) && !row.text.trim().is_empty()
+        })
+    }
+}
+
+/// Makes the item's cached rows those of `read`, or drops them. Writes only the rows and the grams
+/// that differ. The item's row in `transcripts` stays, because deleting it deletes the others.
+fn put_transcript(tx: &Transaction, item: ItemId, read: Option<&Cached>) -> Result<()> {
+    let item = item.to_string();
+    let Some(read) = read else {
+        return delete(tx, &item);
+    };
+    let transcript = &read.transcript;
+    let source = (transcript.edits.as_ref()).and_then(|edits| edits.source.clone());
+    let captions: Vec<&str> = (read.captions.iter())
+        .filter(|(_, cues)| !cues.is_empty())
+        .map(|(file, _)| file.as_str())
+        .collect();
+    let rows = Rows::of(read);
+    let (cached, rowids) = Rows::cached(tx, &item)?;
+    tx.prepare_cached(
+        "INSERT INTO transcripts (item, stamp, generated, source, fermata, deferred, captions)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (item) DO UPDATE SET stamp = excluded.stamp, generated = excluded.generated,
+            source = excluded.source, fermata = excluded.fermata, deferred = excluded.deferred,
+            captions = excluded.captions",
+    )?
+    .execute(params![
+        item,
+        read.stamp,
+        transcript.generated.is_some(),
+        source.map(String::from),
+        rows.fermata(),
+        rows.deferred,
+        serde_json::to_string(&captions)?,
+    ])?;
+    let mut put = tx.prepare_cached(
+        "INSERT INTO transcript_segments
+         (item, position, caption, edit, version, start, finish, text, folded, shown, next)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT (item, position) DO UPDATE SET caption = excluded.caption,
+            edit = excluded.edit, version = excluded.version, start = excluded.start,
+            finish = excluded.finish, text = excluded.text, folded = excluded.folded,
+            shown = excluded.shown, next = excluded.next",
+    )?;
+    let mut remove = tx.prepare_cached("DELETE FROM transcript_segments WHERE rowid = ?1")?;
+    let mut index =
+        tx.prepare_cached("INSERT INTO transcript_grams (rowid, grams) VALUES (?1, ?2)")?;
+    let mut unindex = tx.prepare_cached("DELETE FROM transcript_grams WHERE rowid = ?1")?;
+    for (position, row) in &rows.rows {
+        let before = cached.rows.get(position);
+        if before != Some(row) {
+            put.execute(params![
+                item,
+                position,
+                row.caption,
+                row.edit,
+                row.version,
+                row.start,
+                row.finish,
+                row.text,
+                row.folded,
+                row.shown,
+                row.next,
+            ])?;
+        }
+        let rowid = (rowids.get(position).copied()).unwrap_or_else(|| tx.last_insert_rowid());
+        // The next row's text may differ where the row itself does not.
+        let (before, now) = (
+            before.and_then(|row| cached.indexed(row)),
+            rows.indexed(row),
+        );
+        if before == now {
+            continue;
+        }
+        if before.is_some() {
+            unindex.execute([rowid])?;
+        }
+        if let Some(texts) = now {
+            index.execute(params![rowid, grams(&texts.concat())])?;
+        }
+    }
+    for (position, row) in &cached.rows {
+        if rows.rows.contains_key(position) {
+            continue;
+        }
+        if cached.indexed(row).is_some() {
+            unindex.execute([rowids[position]])?;
+        }
+        remove.execute([rowids[position]])?;
+    }
+    Ok(())
 }
 
 /// Letters and digits of `text` in overlapping pairs, then its last one alone, as
@@ -211,8 +380,14 @@ fn grams(text: &str) -> String {
 }
 
 fn pairs(kept: &[char]) -> String {
-    let pairs: Vec<String> = kept.windows(2).map(|pair| pair.iter().collect()).collect();
-    pairs.join(" ")
+    let mut pairs = String::new();
+    for pair in kept.windows(2) {
+        if !pairs.is_empty() {
+            pairs.push(' ');
+        }
+        pairs.extend(pair);
+    }
+    pairs
 }
 
 /// A `transcript_grams` query for rows whose grams may hold every word: a phrase of each word's
@@ -270,74 +445,17 @@ impl Workspace {
         stamps(&self.db)
     }
 
-    /// Replaces the item's cached rows with `read`, or drops them.
-    pub(crate) fn save_transcript(
+    /// Makes the cached rows of each item those of what was read with it, or drops them, in one
+    /// transaction.
+    pub(crate) fn save_transcripts<'a>(
         &mut self,
-        archive: crate::archive::ArchiveId,
-        item: ItemId,
-        read: Option<&crate::archive::Cached>,
+        archive: ArchiveId,
+        read: impl IntoIterator<Item = (ItemId, Option<&'a Cached>)>,
     ) -> Result<()> {
         let tx = self.write()?;
         require_archive(&tx, archive)?;
-        let id = item.to_string();
-        delete(&tx, &id)?;
-        if let Some(read) = read {
-            let transcript = &read.transcript;
-            let edits = transcript.edits.as_ref();
-            let source = edits.and_then(|edits| edits.source.clone());
-            let (rows, deferred) = pending(read);
-            let has_text = |text: &str| !text.trim().is_empty();
-            // Rows that may show, when which do waits for the maps.
-            let fermata = (rows.iter())
-                .any(|row| row.caption.is_none() && (row.shown || deferred) && has_text(row.text));
-            let captions: Vec<&str> = (read.captions.iter())
-                .filter(|(_, cues)| !cues.is_empty())
-                .map(|(file, _)| file.as_str())
-                .collect();
-            tx.execute(
-                "INSERT INTO transcripts (item, stamp, generated, source, fermata, deferred, captions)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    id,
-                    read.stamp,
-                    transcript.generated.is_some(),
-                    source.map(String::from),
-                    fermata,
-                    deferred,
-                    serde_json::to_string(&captions)?,
-                ],
-            )?;
-            let mut insert = tx.prepare_cached(
-                "INSERT INTO transcript_segments
-                 (item, position, caption, edit, version, start, finish, text, folded, shown, next)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            )?;
-            let mut index =
-                tx.prepare_cached("INSERT INTO transcript_grams (rowid, grams) VALUES (?1, ?2)")?;
-            for (position, row) in rows.iter().enumerate() {
-                insert.execute(params![
-                    id,
-                    position as i64,
-                    row.caption,
-                    row.edit,
-                    row.span.version().map(|version| version.to_string()),
-                    row.span.start(),
-                    row.span.end(),
-                    row.text,
-                    row.folded,
-                    row.shown,
-                    row.next.map(|next| next as i64),
-                ])?;
-                // Search reads the rest without the index.
-                if !row.shown || (deferred && row.caption.is_none()) {
-                    continue;
-                }
-                let joined = match row.next {
-                    Some(next) => format!("{}{}", row.folded, rows[next].folded),
-                    None => row.folded.clone(),
-                };
-                index.execute(params![tx.last_insert_rowid(), grams(&joined)])?;
-            }
+        for (item, read) in read {
+            put_transcript(&tx, item, read)?;
         }
         Ok(tx.commit()?)
     }
@@ -533,3 +651,7 @@ impl Workspace {
         Ok(found)
     }
 }
+
+#[cfg(test)]
+#[path = "transcripts_tests.rs"]
+mod tests;

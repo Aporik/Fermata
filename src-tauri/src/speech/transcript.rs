@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use fermata_core::archive::{self, Attachment, ItemId, Transcript, VersionId};
+use fermata_core::archive::{self, Archive, Attachment, ItemId, Transcript, VersionId};
 use fermata_core::music::On;
 use fermata_core::transcripts::captions;
 use fermata_core::transcripts::original::{self, CaptionCue, Track};
@@ -24,7 +24,10 @@ fn error(e: impl ToString) -> String {
 
 /// The item's records, and its folder for caption files.
 fn records(library: &Library, item: ItemId) -> Result<(Transcript, PathBuf), String> {
-    let archive = lock(&library.archive);
+    records_in(&lock(&library.archive), item)
+}
+
+fn records_in(archive: &Archive, item: ItemId) -> Result<(Transcript, PathBuf), String> {
     let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
     let folder = archive.root().join(&entry.folder);
     Ok((archive.read_transcript(item).map_err(error)?, folder))
@@ -33,16 +36,14 @@ fn records(library: &Library, item: ItemId) -> Result<(Transcript, PathBuf), Str
 /// Reads the shown caption file outside the Archive's lock. A file that cannot be read shows no
 /// rows.
 fn view_of(
-    library: &Library,
-    item: ItemId,
+    (transcript, folder): &(Transcript, PathBuf),
     played: &Played,
     pick: Option<&str>,
-) -> Result<TranscriptView, String> {
-    let (transcript, folder) = records(library, item)?;
+) -> TranscriptView {
     let record = &played.record;
     let bar = played.placing();
-    let sources = view::sources(record, &transcript, bar.on);
-    let shown = view::shown(&sources, &transcript, pick).cloned();
+    let sources = view::sources(record, transcript, bar.on);
+    let shown = view::shown(&sources, transcript, pick).cloned();
     let lines = (shown.as_ref())
         .and_then(|source| view::attachment(record, source))
         .and_then(|attachment| {
@@ -50,7 +51,7 @@ fn view_of(
             captions::read(record, attachment, &bytes)
         })
         .unwrap_or_default();
-    Ok(view::view(record, &transcript, sources, shown, lines, &bar))
+    view::view(record, transcript, sources, shown, lines, &bar)
 }
 
 fn edit(
@@ -63,28 +64,30 @@ fn edit(
     pick: Option<&str>,
 ) -> Result<TranscriptView, String> {
     let played = played(library, item, on, length)?;
-    {
+    let records = {
         let mut archive = lock(&library.archive);
-        let transcript = archive.read_transcript(item).map_err(error)?;
+        let (mut transcript, folder) = records_in(&archive, item)?;
         if view::revision(&transcript) != revision {
             return Err(CHANGED.into());
         }
         let record = &played.record;
         let bar = played.placing();
         let sources = view::sources(record, &transcript, bar.on);
-        let draft =
+        let mut draft =
             view::apply(record, &transcript, &sources, change, &bar).map_err(|e| match e {
                 TranscriptEditError::Changed => CHANGED.to_owned(),
                 other => other.to_string(),
             })?;
         let _: archive::Saved = archive
-            .save_transcript_edits(draft, Timestamp::now(), &mut lock(&library.workspace))
+            .save_transcript_edits(&mut draft, Timestamp::now(), &mut lock(&library.workspace))
             .map_err(|e| match e {
                 archive::Error::Changed(_) => CHANGED.to_owned(),
                 other => other.to_string(),
             })?;
-    }
-    view_of(library, item, &played, pick)
+        transcript.edits = Some(draft);
+        (transcript, folder)
+    };
+    Ok(view_of(&records, &played, pick))
 }
 
 /// The item's transcript sources and the rows of the shown one, on the clock `on` plays.
@@ -101,7 +104,8 @@ pub async fn item_transcript(
 ) -> Result<TranscriptView, String> {
     blocking(opened, move |library| {
         let played = played(&library, item, on, length)?;
-        view_of(&library, item, &played, shown.as_deref())
+        let records = records(&library, item)?;
+        Ok(view_of(&records, &played, shown.as_deref()))
     })
     .await
 }

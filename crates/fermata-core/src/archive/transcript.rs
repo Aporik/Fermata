@@ -24,8 +24,14 @@ use crate::index::Workspace;
 use crate::transcripts::{self, captions::Cue};
 
 /// Names how [`stamp`] reads the records into the Workspace's cache. Change it too whenever
-/// other transcript records count as valid, since a scan does not parse one whose stamp it knows.
+/// other transcript records count as valid, since a scan does not parse one whose stamp it knows,
+/// and whenever a row has other grams, since a save writes only those of rows that changed.
 const DERIVATION: &str = "2";
+
+/// A scan writes the transcripts of this many items to the index in one transaction, or fewer
+/// once they hold this many rows.
+const BATCH_ITEMS: usize = 64;
+const BATCH_ROWS: usize = 20_000;
 
 /// The speech model of a run, as its package manifest names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,25 +403,56 @@ fn read_bytes(dir: &Path, file: &str, names: Option<&BTreeSet<String>>) -> Bytes
     }
 }
 
-/// The record in a file's bytes, which must be `item`'s, or the file's name and why it is unusable.
-fn parse_file<R: FolderRecord<Id = ItemId>>(
-    bytes: Bytes,
-    item: ItemId,
-) -> std::result::Result<Option<R>, (String, ProblemKind)> {
-    let parsed = bytes.and_then(|bytes| {
-        let Some(bytes) = bytes else {
-            return Ok(None);
-        };
-        match parse::<R>(&bytes) {
-            Ok(record) if record.id() == item => Ok(Some(record)),
-            Ok(record) => Err(ProblemKind::InvalidRecord(format!(
-                "it belongs to item {}",
-                record.id()
-            ))),
-            Err(error) => Err(ProblemKind::InvalidRecord(error.to_string())),
+/// A record file of an item.
+enum RecordFile<R> {
+    /// As the folder holds it.
+    Read(Bytes),
+    /// As a save just read or wrote it, with the record in its bytes.
+    Held(Vec<u8>, R),
+}
+
+impl<R: FolderRecord<Id = ItemId>> RecordFile<R> {
+    fn read(dir: &Path, names: Option<&BTreeSet<String>>) -> Self {
+        Self::Read(read_bytes(dir, R::FILE, names))
+    }
+
+    /// The file's bytes if it is there, or `None` when they cannot be read.
+    fn bytes(&self) -> Option<Option<&[u8]>> {
+        match self {
+            Self::Read(bytes) => bytes.as_ref().ok().map(Option::as_deref),
+            Self::Held(bytes, _) => Some(Some(bytes)),
         }
-    });
-    parsed.map_err(|kind| (R::FILE.to_owned(), kind))
+    }
+
+    /// The record, which must be `item`'s, or the file's name and why it is unusable.
+    fn parse(self, item: ItemId) -> std::result::Result<Option<R>, (String, ProblemKind)> {
+        let bytes = match self {
+            Self::Read(bytes) => bytes,
+            Self::Held(_, record) => return Ok(Some(record)),
+        };
+        let parsed = bytes.and_then(|bytes| {
+            let Some(bytes) = bytes else {
+                return Ok(None);
+            };
+            match parse::<R>(&bytes) {
+                Ok(record) if record.id() == item => Ok(Some(record)),
+                Ok(record) => Err(ProblemKind::InvalidRecord(format!(
+                    "it belongs to item {}",
+                    record.id()
+                ))),
+                Err(error) => Err(ProblemKind::InvalidRecord(error.to_string())),
+            }
+        });
+        parsed.map_err(|kind| (R::FILE.to_owned(), kind))
+    }
+}
+
+impl<R> From<Option<(Vec<u8>, R)>> for RecordFile<R> {
+    fn from(read: Option<(Vec<u8>, R)>) -> Self {
+        read.map_or(Self::Read(Ok(None)), |(bytes, record)| {
+            Self::Held(bytes, record)
+        })
+    }
 }
 
 /// Each unusable file's name and why.
@@ -433,20 +470,41 @@ pub(crate) struct Cached {
     pub captions: Vec<(String, Vec<Cue>)>,
 }
 
+impl Cached {
+    /// How many rows the Workspace holds of it.
+    fn rows(&self) -> usize {
+        let Transcript { generated, edits } = &self.transcript;
+        generated.as_ref().map_or(0, |run| run.segments.len())
+            + edits.as_ref().map_or(0, |edits| edits.segments.len())
+            + (self.captions.iter().map(|(_, cues)| cues.len())).sum::<usize>()
+    }
+}
+
 /// An item's transcript files as they lie in its folder, before any record is parsed. Caption
 /// bytes are not read, so a scan stays quick.
 struct Files<'a> {
-    generated: Bytes,
-    edits: Bytes,
+    generated: RecordFile<GeneratedTranscript>,
+    edits: RecordFile<TranscriptEdits>,
     /// Each caption file with its size and modification time.
     captions: Vec<(&'a Attachment, Option<(u64, u128)>)>,
 }
 
 impl<'a> Files<'a> {
     fn read(dir: &Path, item: &'a Item, names: Option<&BTreeSet<String>>) -> Self {
+        let generated = RecordFile::read(dir, names);
+        Self::with(generated, RecordFile::read(dir, names), dir, item, names)
+    }
+
+    fn with(
+        generated: RecordFile<GeneratedTranscript>,
+        edits: RecordFile<TranscriptEdits>,
+        dir: &Path,
+        item: &'a Item,
+        names: Option<&BTreeSet<String>>,
+    ) -> Self {
         Self {
-            generated: read_bytes(dir, GeneratedTranscript::FILE, names),
-            edits: read_bytes(dir, TranscriptEdits::FILE, names),
+            generated,
+            edits,
             captions: (transcripts::caption_files(item))
                 .filter(|attachment| names.is_none_or(|names| names.contains(&attachment.file)))
                 .filter_map(
@@ -464,30 +522,46 @@ impl<'a> Files<'a> {
     /// times. `None` when the item has neither record nor caption file, or a record cannot be
     /// read.
     fn stamp(&self) -> Option<String> {
-        let (Ok(generated), Ok(edits)) = (&self.generated, &self.edits) else {
-            return None;
-        };
+        let (generated, edits) = (self.generated.bytes()?, self.edits.bytes()?);
         if generated.is_none() && edits.is_none() && self.captions.is_empty() {
             return None;
         }
-        Some(stamp(
-            generated.as_deref(),
-            edits.as_deref(),
-            &self.captions,
-        ))
+        Some(stamp(generated, edits, &self.captions))
     }
 
     fn parse(self, item: ItemId) -> std::result::Result<Transcript, Problems> {
-        match (
-            parse_file(self.generated, item),
-            parse_file(self.edits, item),
-        ) {
+        match (self.generated.parse(item), self.edits.parse(item)) {
             (Ok(generated), Ok(edits)) => Ok(Transcript { generated, edits }),
             (generated, edits) => Err([generated.err(), edits.err()]
                 .into_iter()
                 .flatten()
                 .collect()),
         }
+    }
+
+    /// What the Workspace caches of `item`, whose folder is `dir`: both records and the cues of
+    /// each caption file. `Ok(None)` when the item has none. `Err` when a file cannot be read now.
+    fn cached(self, dir: &Path, item: &Item) -> std::result::Result<Option<Cached>, ()> {
+        let stamp = self.stamp();
+        let listed: Vec<_> = (self.captions.iter())
+            .map(|(attachment, _)| *attachment)
+            .collect();
+        let transcript = self.parse(item.id()).map_err(|_| ())?;
+        let Some(stamp) = stamp else {
+            return Ok(None);
+        };
+        let mut captions = Vec::new();
+        for attachment in listed {
+            let bytes = fs::read(dir.join(&attachment.file)).map_err(|_| ())?;
+            let cues = transcripts::captions::cues(attachment, &bytes).unwrap_or_default();
+            captions.push((attachment.file.clone(), cues));
+        }
+        Ok(Some(Cached {
+            stamp,
+            item: item.clone(),
+            transcript,
+            captions,
+        }))
     }
 }
 
@@ -507,32 +581,6 @@ pub(super) fn read_stamp(
         files.parse(item.id())?;
     }
     Ok(stamp)
-}
-
-/// What the Workspace caches of the item in `dir`: both records and the cues of each caption
-/// file. `Ok(None)` when the item has none. `Err` when a file cannot be read now.
-fn read_cached(dir: &Path, item: &Item) -> std::result::Result<Option<Cached>, ()> {
-    let files = Files::read(dir, item, None);
-    let stamp = files.stamp();
-    let listed: Vec<_> = (files.captions.iter())
-        .map(|(attachment, _)| *attachment)
-        .collect();
-    let transcript = files.parse(item.id()).map_err(|_| ())?;
-    let Some(stamp) = stamp else {
-        return Ok(None);
-    };
-    let mut captions = Vec::new();
-    for attachment in listed {
-        let bytes = fs::read(dir.join(&attachment.file)).map_err(|_| ())?;
-        let cues = transcripts::captions::cues(attachment, &bytes).unwrap_or_default();
-        captions.push((attachment.file.clone(), cues));
-    }
-    Ok(Some(Cached {
-        stamp,
-        item: item.clone(),
-        transcript,
-        captions,
-    }))
 }
 
 /// A caption file's size and modification time in nanoseconds, which change when it does.
@@ -608,19 +656,20 @@ impl Archive {
         if previous.is_none_or(|(old, _)| old != bytes) {
             self.replace_record(&dir, GeneratedTranscript::FILE, &bytes)?;
         }
-        Ok(self.saved_transcript(id, &dir, workspace))
+        let generated = RecordFile::Held(bytes, record.clone());
+        let edits = RecordFile::read(&dir, None);
+        Ok(self.saved_transcript(id, &dir, generated, edits, workspace))
     }
 
-    /// Saves the person's edits at `at`. The draft's revision must still be current, so a stale
-    /// edit fails with [`Error::Changed`]. Reload after a stale or interrupted edit. Keeps the
-    /// replaced record in `history/transcript/` unless it was saved within [`JOINED_EDITS`] of
-    /// `at`. A segment that is new or moves to another version must name a version the item
-    /// lists, and a newly chosen caption a `subtitles` or `automatic_captions` attachment it
-    /// lists. An edit that changes nothing
-    /// writes nothing.
+    /// Saves the person's edits at `at` and leaves the record as saved in `draft`. The draft's
+    /// revision must still be current, so a stale edit fails with [`Error::Changed`]. Reload after
+    /// a stale or interrupted edit. Keeps the replaced record in `history/transcript/` unless it
+    /// was saved within [`JOINED_EDITS`] of `at`. A segment that is new or moves to another
+    /// version must name a version the item lists, and a newly chosen caption a `subtitles` or
+    /// `automatic_captions` attachment it lists. An edit that changes nothing writes nothing.
     pub fn save_transcript_edits(
         &mut self,
-        mut draft: TranscriptEdits,
+        draft: &mut TranscriptEdits,
         at: Timestamp,
         workspace: &mut Workspace,
     ) -> Result<Saved> {
@@ -636,7 +685,8 @@ impl Archive {
         }
         if draft.same_edits(before) {
             // A retry after an interrupted save still brings the catalog and index up to it.
-            return Ok(self.saved_transcript(id, &dir, workspace));
+            let generated = RecordFile::read(&dir, None);
+            return Ok(self.saved_transcript(id, &dir, generated, previous.into(), workspace));
         }
         let kept: BTreeSet<_> = (before.segments.iter())
             .map(|segment| (segment.id, segment.version))
@@ -660,19 +710,23 @@ impl Archive {
         {
             return Err(Error::AttachmentName(file.clone()));
         }
-        draft.revision = (draft.revision.checked_add(1)).ok_or(Error::InvalidRecord {
+        let mut record = draft.clone();
+        record.revision = (record.revision.checked_add(1)).ok_or(Error::InvalidRecord {
             path: path.clone(),
             source: RecordError::Transcript,
         })?;
-        draft.edited = at;
-        draft
+        record.edited = at;
+        record
             .validate()
             .map_err(|source| Error::InvalidRecord { path, source })?;
         let kept = previous
             .filter(|(_, old)| at.duration_since(old.edited).abs() >= JOINED_EDITS)
             .map(|(bytes, _)| bytes);
-        self.publish_record(&dir, &draft, kept)?;
-        Ok(self.saved_transcript(id, &dir, workspace))
+        let bytes = self.publish_record(&dir, &record, kept)?;
+        draft.clone_from(&record);
+        let generated = RecordFile::read(&dir, None);
+        let edits = RecordFile::Held(bytes, record);
+        Ok(self.saved_transcript(id, &dir, generated, edits, workspace))
     }
 
     /// Both transcript records of the item as they are on disk, without the model.
@@ -687,21 +741,41 @@ impl Archive {
         })
     }
 
-    /// Reads the item's transcripts again after a save and puts them in the catalog and the
-    /// index. An unreadable record or caption file leaves the item out of the index, as a scan
-    /// does.
-    fn saved_transcript(&mut self, id: ItemId, dir: &Path, workspace: &mut Workspace) -> Saved {
-        let read = self.cache_transcript(id, dir);
+    /// Puts the item's transcripts after a save in the catalog and the index. An unreadable
+    /// record or caption file leaves the item out of the index, as a scan does.
+    fn saved_transcript(
+        &mut self,
+        id: ItemId,
+        dir: &Path,
+        generated: RecordFile<GeneratedTranscript>,
+        edits: RecordFile<TranscriptEdits>,
+        workspace: &mut Workspace,
+    ) -> Saved {
+        let read = self.cache_files(id, dir, generated, edits);
         self.index(workspace, |workspace, archive| {
-            workspace.save_transcript(archive.id, id, read.as_ref())
+            workspace.save_transcripts(archive.id, [(id, read.as_ref())])
         })
     }
 
     /// Reads the item's transcripts in `dir` and keeps their stamp in the catalog, or drops it
     /// when they cannot be read or the item has none.
     pub(super) fn cache_transcript(&mut self, id: ItemId, dir: &Path) -> Option<Cached> {
-        let read = (self.catalog.items.get(&id))
-            .and_then(|entry| read_cached(dir, &entry.record).ok().flatten());
+        let generated = RecordFile::read(dir, None);
+        self.cache_files(id, dir, generated, RecordFile::read(dir, None))
+    }
+
+    /// As [`Self::cache_transcript`], with the records as given.
+    fn cache_files(
+        &mut self,
+        id: ItemId,
+        dir: &Path,
+        generated: RecordFile<GeneratedTranscript>,
+        edits: RecordFile<TranscriptEdits>,
+    ) -> Option<Cached> {
+        let read = (self.catalog.items.get(&id)).and_then(|entry| {
+            let files = Files::with(generated, edits, dir, &entry.record, None);
+            files.cached(dir, &entry.record).ok().flatten()
+        });
         match &read {
             Some(read) => self.catalog.transcripts.insert(id, read.stamp.clone()),
             None => self.catalog.transcripts.remove(&id),
@@ -720,16 +794,37 @@ impl Archive {
             .filter(|(id, stamp)| cached.get(id) != Some(stamp))
             .map(|(id, _)| *id)
             .collect();
+        let (mut batch, mut rows) = (Vec::new(), 0);
         for id in stale {
             let Some(entry) = self.catalog.items.get(&id) else {
                 continue;
             };
             let dir = self.root.join(&entry.folder);
-            if let Ok(Some(read)) = read_cached(&dir, &entry.record) {
-                workspace.save_transcript(self.id, id, Some(&read))?;
-                self.catalog.transcripts.insert(id, read.stamp);
+            let files = Files::read(&dir, &entry.record, None);
+            if let Ok(Some(read)) = files.cached(&dir, &entry.record) {
+                rows += read.rows();
+                batch.push((id, read));
+            }
+            if batch.len() >= BATCH_ITEMS || rows >= BATCH_ROWS {
+                self.index_batch(std::mem::take(&mut batch), workspace)?;
+                rows = 0;
             }
         }
+        self.index_batch(batch, workspace)
+    }
+
+    fn index_batch(
+        &mut self,
+        batch: Vec<(ItemId, Cached)>,
+        workspace: &mut Workspace,
+    ) -> crate::index::Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let read = batch.iter().map(|(id, read)| (*id, Some(read)));
+        workspace.save_transcripts(self.id, read)?;
+        let stamps = batch.into_iter().map(|(id, read)| (id, read.stamp));
+        self.catalog.transcripts.extend(stamps);
         Ok(())
     }
 }
