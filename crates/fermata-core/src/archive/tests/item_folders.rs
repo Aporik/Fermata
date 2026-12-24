@@ -423,7 +423,7 @@ fn an_archive_that_returns_takes_the_rows_of_its_workspace() {
     let marker = archive.root().join(Marker::FILE);
     let away = marker.with_file_name("away.json");
     let shared = Mutex::new(workspace);
-    let look = |archive: &mut Archive| archive.check_connection_indexed(&shared).unwrap();
+    let look = |archive: &mut Archive| archive.check_connection(&shared).unwrap();
     fs::rename(&marker, &away).unwrap();
     assert_eq!(look(&mut archive), Connection::Gone);
     fs::rename(&away, &marker).unwrap();

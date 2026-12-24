@@ -428,18 +428,10 @@ impl Archive {
     }
 
     /// Releases the root once it disconnects or holds another Archive. Locks and rescans it
-    /// once it returns, after which the Workspace needs a reindex.
-    pub fn check_connection(&mut self) -> Result<Connection> {
-        self.reconnect(None)
-    }
-
-    /// Like [`Self::check_connection`], with a rescan that reads what [`Self::open_indexed`] does.
-    /// Locks `workspace` only while it reads the rows there.
-    pub fn check_connection_indexed(&mut self, workspace: &Mutex<Workspace>) -> Result<Connection> {
-        self.reconnect(Some(workspace))
-    }
-
-    fn reconnect(&mut self, workspace: Option<&Mutex<Workspace>>) -> Result<Connection> {
+    /// once it returns, after which the Workspace needs a reindex. That rescan takes the item
+    /// folders whose listing stayed the same from `workspace`, and locks it only while it reads
+    /// the rows there.
+    pub fn check_connection(&mut self, workspace: &Mutex<Workspace>) -> Result<Connection> {
         let present = matches!(read_marker(&self.root), Ok(id) if id == self.id);
         if let Some(held) = &self.lock {
             // A quick replug leaves a handle to the old volume, which no longer locks anything.
@@ -452,8 +444,7 @@ impl Archive {
             return Ok(Connection::Gone);
         }
         self.lock = Some(lock(&self.root)?);
-        let kept = workspace.map(|workspace| Kept::new(self.id, Some(workspace)));
-        if let Err(error) = self.scan_again(kept) {
+        if let Err(error) = self.scan_again(Some(Kept::new(self.id, Some(workspace)))) {
             self.lock = None;
             return Err(error);
         }

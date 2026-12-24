@@ -217,7 +217,7 @@ impl Library {
     /// threads call this, since a return rescans the whole Archive.
     pub fn refresh_connection(&self) -> bool {
         let mut archive = lock(&self.archive);
-        let found = (archive.check_connection_indexed(&self.workspace)).unwrap_or_else(|error| {
+        let found = (archive.check_connection(&self.workspace)).unwrap_or_else(|error| {
             eprintln!("archive: {error}");
             Connection::Gone
         });
