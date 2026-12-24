@@ -68,6 +68,8 @@ struct Shared {
 
 struct Active {
     control: Arc<Control>,
+    /// The thread's work is over, though it may not have exited yet.
+    ended: Arc<AtomicBool>,
     thread: JoinHandle<()>,
 }
 

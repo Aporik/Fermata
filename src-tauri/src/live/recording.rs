@@ -269,7 +269,6 @@ impl Recorder {
                 said: None,
             },
         );
-        self.wake();
     }
 
     /// Finalizes whatever parts the item holds, ends its job, and hands the item to its `promote`
@@ -356,7 +355,6 @@ impl Recorder {
         );
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
-        self.wake();
     }
 
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
