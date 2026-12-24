@@ -51,7 +51,7 @@ export function createWork(options: {
   downloads: Downloads;
   live: Live;
   source: () => DownloadsSource;
-  organize: () => OrganizeSource;
+  organize: () => Pick<OrganizeSource, "items">;
   /** Whether Downloads shows, so its numbers have to move. */
   shown: () => boolean;
   /** Counts the changes to the library, which can change where a video plays. */

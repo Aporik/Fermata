@@ -13,6 +13,7 @@ import {
   useContext,
 } from "solid-js";
 import { ItemCard } from "../channels/item-card";
+import type { Reloads } from "../channels/reloads";
 import type { ChannelsSource } from "../channels/source";
 import type { ChannelSummary, HomeItem, HomeList } from "../desktop/bindings";
 import type { Downloads } from "../downloads/downloads";
@@ -50,6 +51,8 @@ interface Shared {
   source: ChannelsSource;
   /** Changes whenever something listed here may have, which reads the lists again in place. */
   changes: number;
+  /** Counts a read of those lists as under way, so that `changes` waits for it. */
+  track: Reloads["track"];
   downloads: Downloads;
   live: Live;
 }
@@ -153,7 +156,7 @@ function createRead<T>(read: () => Promise<T>, changes: () => number) {
 function Overview(props: Parameters<typeof HomeScreen>[0]) {
   const { hidden } = useContext(Videos);
   const home = createRead(
-    () => props.source.home(),
+    () => props.track(props.source.home()),
     () => props.changes,
   );
   const [columns, setColumns] = createSignal(5);
@@ -262,7 +265,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
 function ListPage(props: Shared & { list: HomeList }) {
   const { hidden } = useContext(Videos);
   const read = createRead(
-    () => props.source.homeList(props.list),
+    () => props.track(props.source.homeList(props.list)),
     () => props.changes,
   );
   const rows = createMemo(() => visible(read(), hidden));
