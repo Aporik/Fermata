@@ -74,8 +74,8 @@ fn answered(line: &str, titles: &[&str], answers: &[&str]) -> Option<String> {
     let source = message.sources().next().unwrap();
     let mut script = Script::new(answers);
     let mut found = Vec::new();
-    translate(&mut script, Translator::Small, &[source], |_, korean| {
-        found.push(korean);
+    translate(&mut script, Translator::Small, &[source], |answers| {
+        found.extend(answers.into_iter().map(|(_, korean)| korean));
     })
     .unwrap();
     assert!(script.answers.is_empty());
@@ -407,8 +407,8 @@ fn broken_answers_are_asked_again_once_then_dropped() {
         cut: true,
     });
     let mut found = Vec::new();
-    translate(&mut script, Translator::Large, &[source], |_, korean| {
-        found.push(korean);
+    translate(&mut script, Translator::Large, &[source], |answers| {
+        found.extend(answers.into_iter().map(|(_, korean)| korean));
     })
     .unwrap();
     assert_eq!(found, [Some("대단해".to_owned())]);
@@ -422,8 +422,8 @@ fn an_error_leaves_the_line_unanswered() {
     let mut script = Script::new(&["하나"]);
     script.answers.insert(0, Err(Error::Timeout));
     let mut found = Vec::new();
-    let end = translate(&mut script, Translator::Small, &sources, |at, korean| {
-        found.push((at, korean));
+    let end = translate(&mut script, Translator::Small, &sources, |answers| {
+        found.extend(answers);
     });
     assert_eq!(end, Err(Error::Timeout));
     assert_eq!(found, [(0, Some("하나".to_owned()))]);
@@ -459,11 +459,16 @@ fn an_api_gets_numbered_lines_and_each_passes_alone() {
         "1: 이십일\n2: 이십이",
     ]);
     let mut found = vec![None; sources.len()];
-    translate(&mut script, Translator::Api, &sources, |at, korean| {
-        assert_eq!(found[at], None);
-        found[at] = Some(korean);
+    let mut together = Vec::new();
+    translate(&mut script, Translator::Api, &sources, |answers| {
+        together.push(answers.len());
+        for (at, korean) in answers {
+            assert_eq!(found[at], None);
+            found[at] = Some(korean);
+        }
     })
     .unwrap();
+    assert_eq!(together, [1, 16, 1, 1, 1, 1, 2]);
     let found: Vec<Option<String>> = found.into_iter().map(Option::unwrap).collect();
     let found: Vec<Option<&str>> = found.iter().map(Option::as_deref).collect();
     assert_eq!(
@@ -475,6 +480,21 @@ fn an_api_gets_numbered_lines_and_each_passes_alone() {
     assert!(script.prompts[1].contains("\n20: いいね19\n"));
     assert!(!script.prompts[1].contains("21:") && !script.prompts[1].contains("こんばんは"));
     assert!(script.prompts[2].ends_with("\n1: いいね2\n"));
+}
+
+#[test]
+fn a_failed_retry_keeps_the_lines_accepted_before_it() {
+    let messages: Vec<Message> = ["いち", "に。"].iter().filter_map(|l| chat(l)).collect();
+    let sources: Vec<&Source> = messages.iter().flat_map(Message::sources).collect();
+    // The second line is missing. Answers come from the end of the list.
+    let mut script = Script::new(&["1: 하나"]);
+    script.answers.insert(0, Err(Error::Timeout));
+    let mut found = Vec::new();
+    let end = translate(&mut script, Translator::Api, &sources, |answers| {
+        found.extend(answers);
+    });
+    assert_eq!(end, Err(Error::Timeout));
+    assert_eq!(found, [(0, Some("하나".to_owned()))]);
 }
 
 #[test]

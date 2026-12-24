@@ -1,7 +1,7 @@
 //! The watch panel's `스크립트` tab: the shown transcript source on the clock the player plays,
 //! and the person's edits of Fermata's transcript. Reads without the model.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fermata_core::archive::{self, Archive, Attachment, ItemId, Transcript, VersionId};
 use fermata_core::music::On;
@@ -119,7 +119,18 @@ pub(crate) fn caption_track(
     alone: Option<VersionId>,
 ) -> Result<Track, String> {
     let played = played(library, item, on, length)?;
-    let (transcript, folder) = records(library, item)?;
+    track_of(library, &played, alone, |file| std::fs::read(file).ok())
+}
+
+/// [`caption_track`] of what `played` holds. `read` gives the bytes of `info.json` and of the
+/// caption files.
+pub(crate) fn track_of(
+    library: &Library,
+    played: &Played,
+    alone: Option<VersionId>,
+    read: impl Fn(&Path) -> Option<Vec<u8>>,
+) -> Result<Track, String> {
+    let (transcript, folder) = records(library, played.record.id())?;
     let mut bar = played.placing();
     if let Some(id) = alone {
         let version = played
@@ -133,7 +144,7 @@ pub(crate) fn caption_track(
             crate::promotion::length(library, &folder, version).unwrap_or(f64::INFINITY),
         );
     }
-    let read = |a: &Attachment| std::fs::read(folder.join(&a.file)).ok();
+    let read = |a: &Attachment| read(&folder.join(&a.file));
     Ok(original::track(
         &played.record,
         &transcript,

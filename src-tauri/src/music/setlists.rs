@@ -198,6 +198,7 @@ fn bar(library: &Library, record: &archive::Item, folder: &Path) -> Option<Bar> 
 }
 
 /// What the watch page plays of an item on one clock.
+#[derive(PartialEq)]
 pub(crate) struct Played {
     pub(crate) record: archive::Item,
     on: On,
@@ -262,10 +263,9 @@ fn shown(
     Ok((view, songs))
 }
 
-/// The song titles that the item's shown setlist names.
-pub(crate) fn titles(library: &Library, item: ItemId) -> Result<Vec<String>, String> {
-    let played = played(library, item, On::Item, None)?;
-    let (view, _) = shown(&lock(&library.archive), &library.songs, &played)?;
+/// The song titles that the shown setlist of what `played` holds names.
+pub(crate) fn titles(library: &Library, played: &Played) -> Result<Vec<String>, String> {
+    let (view, _) = shown(&lock(&library.archive), &library.songs, played)?;
     let rows = view.rows.into_iter();
     Ok(rows
         .filter(|row| !row.removed && !row.non_song)
