@@ -475,26 +475,43 @@ export function TimelineTab(props: {
                       <EntryLine
                         entry={entry()}
                         current={current() === entry().key}
+                        // Getters keep what reads one field from running for the others.
                         timeline={{
                           setlists: props.setlists,
                           playback: props.playback,
                           songs: props.songs,
-                          songEditing: songEditing(),
-                          rowEditing: rowEditing(),
-                          correcting: correcting(),
+                          get songEditing() {
+                            return songEditing();
+                          },
+                          get rowEditing() {
+                            return rowEditing();
+                          },
+                          get correcting() {
+                            return correcting();
+                          },
                           onCorrect: setCorrecting,
                           onSearch: props.onSearch,
                         }}
                         talk={{
-                          playingRow: currentRow(),
-                          expanded: open().has(entry().key),
+                          get playingRow() {
+                            return currentRow();
+                          },
+                          get expanded() {
+                            return open().has(entry().key);
+                          },
                           onExpand: (open) => {
                             if (!open) dismiss(entry());
                             expand([entry().key], open);
                           },
-                          words: words(),
-                          found: foundIn(entry().key, results()[shownStep()]),
-                          hit: hit(),
+                          get words() {
+                            return words();
+                          },
+                          get found() {
+                            return foundIn(entry().key, results()[shownStep()]);
+                          },
+                          get hit() {
+                            return hit();
+                          },
                           onSeek: seek,
                           onSentence: (sentence) => {
                             setEvidence({ sentence, entry: entry().key });

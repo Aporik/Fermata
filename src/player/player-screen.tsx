@@ -78,6 +78,7 @@ import { PlaylistTab } from "./playlist/playlist-tab";
 import { barSeconds, chatMap } from "./program";
 import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
+import type { BarSongs } from "./setlists/song-line";
 import type { PlayerSource } from "./source";
 import { PlaysOutside, UnseenBroadcast } from "./stage-notices";
 import { createTalk } from "./timeline/talk";
@@ -751,12 +752,19 @@ function Watch(props: Props & { onUnread: () => void }) {
                       transcript={transcript}
                       talk={talk}
                       playback={{ position, duration, seek: seekItem }}
+                      // Getters keep what reads one field from running for the others.
                       songs={{
-                        tracks: tracks(),
-                        playing: playing(),
-                        onExtract: local()
-                          ? (row, track) => setExtracting({ row, track })
-                          : undefined,
+                        get tracks() {
+                          return tracks();
+                        },
+                        get playing() {
+                          return playing();
+                        },
+                        get onExtract(): BarSongs["onExtract"] {
+                          return local()
+                            ? (row, track) => setExtracting({ row, track })
+                            : undefined;
+                        },
                       }}
                       analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
                       itemClock={itemClock()}
