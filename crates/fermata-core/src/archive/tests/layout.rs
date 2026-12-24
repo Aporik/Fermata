@@ -450,6 +450,82 @@ fn a_discard_left_behind_moves_with_its_item_and_is_deleted_there() {
     assert_eq!(f.archive.catalog().items[&id].record.trash(), []);
 }
 
+impl Fixture {
+    /// An item that a pin kept under its ID while its first media was saved, then freed.
+    fn waiting(&mut self, title: &str, source: &str) -> ItemId {
+        let id = self.add_item(title, Some(source));
+        let (_, pin) = self.archive.pin_folder(id).unwrap();
+        self.save_new(id, Origin::Download, title);
+        drop(pin);
+        assert_eq!(self.place(id), format!("catalog/{id}"));
+        id
+    }
+}
+
+#[test]
+fn moving_waiting_items_leaves_the_catalog_that_a_scan_finds() {
+    let mut f = Fixture::new();
+    let first = f.waiting("Cake", VIDEO);
+    let second = f.waiting("Pie", "pie");
+    let earlier = f.staged("another");
+    let discarded = f.archive.catalog().items[&second].record.versions()[0].clone();
+    let (_, pin) = f.archive.pin_folder(second).unwrap();
+    indexed(f.save(second, &earlier));
+    f.archive.interrupt = Some(Step::RecordPublished);
+    let result = f.discard_first(second, &discarded, &earlier.version());
+    assert!(result.is_err());
+    f.archive.interrupt = None;
+    drop(pin);
+    // Findings at the folder and below it, and one that names two items.
+    fs::write(f.item_dir(first).join("stray.mkv"), "x").unwrap();
+    fs::write(f.item_dir(first).join("user.json"), "{").unwrap();
+    let mut copy = serde_json::to_value(&f.archive.catalog().items[&first].record).unwrap();
+    copy["id"] = serde_json::json!("6f2c1f3e-2f0a-4c53-9a55-0d6a1f0d7c11");
+    let other = f.channel_dir().join("catalog/other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("item.json"), copy.to_string()).unwrap();
+    f.archive.rescan().unwrap();
+    assert!(f.archive.catalog().problems.len() >= 4);
+    assert_eq!(f.archive.catalog().trash.len(), 1);
+
+    // Only a scan would report this one.
+    let unseen = f.channel_dir().join("catalog/unseen");
+    fs::create_dir(&unseen).unwrap();
+    f.archive.place_saved().unwrap();
+    fs::remove_dir(&unseen).unwrap();
+    assert_eq!(f.place(first), format!("videos/{CAKE}"));
+    let scanned = scan::scan(f.archive.root(), &BTreeMap::new()).unwrap();
+    assert_eq!(*f.archive.catalog(), scanned);
+}
+
+/// Each of these changes what a scan finds beyond the folder's name.
+#[test]
+fn a_move_that_changes_other_findings_scans_again() {
+    type Prepare = fn(&Fixture);
+    let cases: [Prepare; 3] = [
+        // The move replaces a folder that the scan reported as one without a record.
+        |f| fs::create_dir_all(f.channel_dir().join("videos").join(CAKE)).unwrap(),
+        // The kind's folder is there under a name that only the case tells apart.
+        |f| fs::create_dir(f.channel_dir().join("Videos")).unwrap(),
+        // The trash is unreadable during the scan alone.
+        |f| fs::write(f.archive.root().join("trash"), "x").unwrap(),
+    ];
+    for (number, prepare) in cases.into_iter().enumerate() {
+        let mut f = Fixture::new();
+        f.waiting("Cake", VIDEO);
+        prepare(&f);
+        f.archive.rescan().unwrap();
+        if number == 2 {
+            assert_eq!(f.archive.catalog().problems.len(), 1);
+            fs::remove_file(f.archive.root().join("trash")).unwrap();
+        }
+        f.archive.place_saved().unwrap();
+        let scanned = scan::scan(f.archive.root(), &BTreeMap::new()).unwrap();
+        assert_eq!(*f.archive.catalog(), scanned, "{number}");
+        assert_eq!(scanned.problems, [], "{number}");
+    }
+}
+
 #[test]
 fn a_record_names_each_file_once_with_the_extension_of_its_kind() {
     let mut f = Fixture::new();
@@ -490,10 +566,14 @@ fn an_archive_of_another_format_is_refused_untouched() {
         let text = current.replace("\"format\": 2", &format!("\"format\": {other}"));
         fs::write(&marker, &text).unwrap();
         let opened = Archive::open(&root).map(|_| ());
-        assert!(
-            matches!(opened, Err(Error::InvalidRecord { .. })),
-            "{opened:?}"
-        );
+        let Err(Error::InvalidRecord { source, .. }) = opened else {
+            panic!("{opened:?}");
+        };
+        let said = match other {
+            "1" => RecordError::UnknownFormat(1),
+            _ => RecordError::Newer(3),
+        };
+        assert_eq!(source.to_string(), said.to_string());
         assert_eq!(fs::read_to_string(&marker).unwrap(), text);
     }
 }

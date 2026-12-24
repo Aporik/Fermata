@@ -475,6 +475,68 @@ fn an_unreadable_record_is_reported_and_left_alone() {
     assert!(!b.f.archive.catalog().transcripts.contains_key(&b.item));
 }
 
+/// The stamp does not tell whose record it is, so another item's record shows whether a scan
+/// parses it.
+#[test]
+fn a_scan_parses_only_transcripts_whose_stamp_it_does_not_know() {
+    let mut b = Broadcast::new();
+    indexed(b.save_generated(&b.generated("一つ目")));
+    let other = b.f.add_item("Other", None);
+    let foreign = b.f.item_dir(other).join(GeneratedTranscript::FILE);
+    fs::copy(b.dir().join(GeneratedTranscript::FILE), &foreign).unwrap();
+    let root = b.f.archive.root();
+    let unknown = scan::scan(root, &BTreeMap::new()).unwrap();
+    assert_eq!(unknown.problems.len(), 1);
+    assert_eq!(unknown.transcripts.len(), 1);
+
+    // The stamp of the bytes without the caption files, as `other` has none.
+    for attachment in [CAPTIONS, AUTOMATIC] {
+        fs::remove_file(b.dir().join(attachment)).unwrap();
+    }
+    let stamp = scan::scan(root, &BTreeMap::new()).unwrap().transcripts[&b.item].clone();
+    let known = BTreeMap::from([(other, stamp.clone())]);
+    let trusted = scan::scan(root, &known).unwrap();
+    assert_eq!(trusted.transcripts[&other], stamp);
+    assert!(
+        !trusted
+            .problems
+            .iter()
+            .any(|p| p.folders == unknown.problems[0].folders)
+    );
+
+    // Other bytes are parsed again.
+    let mut bytes = fs::read(&foreign).unwrap();
+    bytes.push(b'\n');
+    fs::write(&foreign, bytes).unwrap();
+    let changed = scan::scan(root, &known).unwrap();
+    assert!(changed.problems.contains(&unknown.problems[0]));
+    assert!(!changed.transcripts.contains_key(&other));
+}
+
+#[test]
+fn an_archive_opened_with_its_workspace_finds_what_a_plain_opening_finds() {
+    let mut b = Broadcast::new();
+    indexed(b.save_generated(&b.generated("一つ目")));
+    let root = b.f.archive.root().to_owned();
+    let Fixture {
+        dir,
+        archive,
+        workspace,
+        ..
+    } = b.f;
+    let id = archive.id();
+    drop((archive, workspace));
+    let plain = Archive::open(&root).unwrap();
+    let expected = scan::scan(&root, &BTreeMap::new()).unwrap();
+    assert_eq!(*plain.catalog(), expected);
+    drop(plain);
+    let opened = Archive::open_indexed(&root, |asked| {
+        assert_eq!(asked, id);
+        Some(Workspace::open(dir.path().join("workspace.db")).unwrap())
+    });
+    assert_eq!(*opened.unwrap().catalog(), expected);
+}
+
 #[test]
 fn a_copied_archive_reads_every_transcript_offline_without_the_model() {
     let mut b = Broadcast::new();

@@ -60,7 +60,7 @@ mod transcript;
 mod trash;
 mod user;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -311,24 +311,45 @@ impl Archive {
         let temporary = root.join(temporary(Marker::FILE));
         write_synced(&temporary, &serialize(&marker))?;
         publish(&temporary, &marker_path)?;
-        Self::load(root, marker.id, lock)
+        Self::load(root, marker.id, lock, BTreeMap::new())
     }
 
     /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
     /// Leaves `staging/` as it is, for [`Self::leftovers`].
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        Self::open_indexed(root, |_| None)
+    }
+
+    /// Like [`Self::open`], without parsing the transcripts that a Workspace cached from the same
+    /// bytes. `workspace` opens the Workspace of the Archive with this ID, if there is one, once
+    /// the Archive is locked. One that cannot tell only leaves every transcript to be parsed.
+    pub fn open_indexed(
+        root: impl AsRef<Path>,
+        workspace: impl FnOnce(ArchiveId) -> Option<Workspace>,
+    ) -> Result<Self> {
         let root = absolute(root.as_ref())?;
         fs::read_dir(&root).at(&root)?;
         let id = read_marker(&root)?;
         let lock = lock(&root)?;
-        Self::load(root, id, lock)
+        let transcripts = workspace(id)
+            .and_then(|workspace| workspace.transcript_stamps().ok())
+            .unwrap_or_default();
+        Self::load(root, id, lock, transcripts)
     }
 
-    fn load(root: PathBuf, id: ArchiveId, lock: File) -> Result<Self> {
+    fn load(
+        root: PathBuf,
+        id: ArchiveId,
+        lock: File,
+        transcripts: BTreeMap<ItemId, String>,
+    ) -> Result<Self> {
         let mut archive = Self {
             root,
             id,
-            catalog: Catalog::default(),
+            catalog: Catalog {
+                transcripts,
+                ..Catalog::default()
+            },
             indexed: false,
             holds: Holds::default(),
             pins: Holds::default(),
@@ -418,10 +439,12 @@ impl Archive {
         &self.catalog
     }
 
-    /// Reads every record again. Keeps the current catalog if the Archive goes away.
+    /// Reads every record again, and parses again the transcripts whose bytes changed. Keeps the
+    /// current catalog if the Archive goes away.
     pub fn rescan(&mut self) -> Result<()> {
         self.verify_root()?;
-        let catalog = scan::scan(&self.root).at(&self.root.join("channels"))?;
+        let catalog =
+            scan::scan(&self.root, &self.catalog.transcripts).at(&self.root.join("channels"))?;
         // A disconnection during the scan looks like many missing records.
         self.verify_root()?;
         self.catalog = catalog;

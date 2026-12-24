@@ -98,7 +98,7 @@ pub fn seed(root: &str, workspaces: &str, items: usize, channels: usize) -> Resu
     setlists(&mut archive, &mut scratch, &all)?;
     transcripts(&mut archive, &mut scratch, &all)?;
     phases.done("setlists and transcripts");
-    let mut workspace = workspace(&archive, workspaces)?;
+    let mut workspace = workspace(archive.id(), workspaces)?;
     archive.reindex(&mut workspace)?;
     phases.done("index");
     state::seed(&mut archive, workspace, &seeded, &mut phases)?;

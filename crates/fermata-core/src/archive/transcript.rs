@@ -23,7 +23,8 @@ use super::{Archive, Error, JOINED_EDITS, ProblemKind, Result, Saved, read_recor
 use crate::index::Workspace;
 use crate::transcripts::{self, captions::Cue};
 
-/// Names how [`stamp`] reads the records into the Workspace's cache.
+/// Names how [`stamp`] reads the records into the Workspace's cache. Change it too whenever
+/// other transcript records count as valid, since a scan does not parse one whose stamp it knows.
 const DERIVATION: &str = "2";
 
 /// The speech model of a run, as its package manifest names it.
@@ -381,32 +382,40 @@ pub struct Transcript {
     pub edits: Option<TranscriptEdits>,
 }
 
-/// A record file's bytes, or why they are unusable.
-pub(super) type Read<R> = std::result::Result<Option<(Vec<u8>, R)>, (String, ProblemKind)>;
+/// A record file's bytes if it is there, or why they cannot be read.
+type Bytes = std::result::Result<Option<Vec<u8>>, ProblemKind>;
 
 /// Reads a record file named in `names`, the folder's file names.
-pub(super) fn read_file<R: FolderRecord<Id = ItemId>>(
-    dir: &Path,
-    item: ItemId,
-    names: Option<&BTreeSet<String>>,
-) -> Read<R> {
-    if names.is_some_and(|names| !names.contains(R::FILE)) {
+fn read_bytes(dir: &Path, file: &str, names: Option<&BTreeSet<String>>) -> Bytes {
+    if names.is_some_and(|names| !names.contains(file)) {
         return Ok(None);
     }
-    let problem = |kind| (R::FILE.to_owned(), kind);
-    let bytes = match fs::read(dir.join(R::FILE)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(problem(ProblemKind::Unreadable(error.to_string()))),
-    };
-    match parse::<R>(&bytes) {
-        Ok(record) if record.id() == item => Ok(Some((bytes, record))),
-        Ok(record) => Err(problem(ProblemKind::InvalidRecord(format!(
-            "it belongs to item {}",
-            record.id()
-        )))),
-        Err(error) => Err(problem(ProblemKind::InvalidRecord(error.to_string()))),
+    match fs::read(dir.join(file)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(ProblemKind::Unreadable(error.to_string())),
     }
+}
+
+/// The record in a file's bytes, which must be `item`'s, or the file's name and why it is unusable.
+fn parse_file<R: FolderRecord<Id = ItemId>>(
+    bytes: Bytes,
+    item: ItemId,
+) -> std::result::Result<Option<R>, (String, ProblemKind)> {
+    let parsed = bytes.and_then(|bytes| {
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        match parse::<R>(&bytes) {
+            Ok(record) if record.id() == item => Ok(Some(record)),
+            Ok(record) => Err(ProblemKind::InvalidRecord(format!(
+                "it belongs to item {}",
+                record.id()
+            ))),
+            Err(error) => Err(ProblemKind::InvalidRecord(error.to_string())),
+        }
+    });
+    parsed.map_err(|kind| (R::FILE.to_owned(), kind))
 }
 
 /// Each unusable file's name and why.
@@ -424,68 +433,96 @@ pub(crate) struct Cached {
     pub captions: Vec<(String, Vec<Cue>)>,
 }
 
-/// The stamp, both records, and the caption files that [`read_both`] finds.
-pub(super) type Listed<'a> = (String, Transcript, Vec<&'a Attachment>);
-
-/// Both records in `dir` and the item's caption files there, with the stamp of the records'
-/// bytes and the caption files' names, sizes and modification times. Caption bytes are not read,
-/// so a scan stays quick. `None` when the item has neither record nor caption file.
-pub(super) fn read_both<'a>(
-    dir: &Path,
-    item: &'a Item,
-    names: Option<&BTreeSet<String>>,
-) -> std::result::Result<Option<Listed<'a>>, Problems> {
-    let id = item.id();
-    let generated = read_file::<GeneratedTranscript>(dir, id, names);
-    let edits = read_file::<TranscriptEdits>(dir, id, names);
-    let (generated, edits) = match (generated, edits) {
-        (Ok(generated), Ok(edits)) => (generated, edits),
-        (generated, edits) => {
-            return Err([generated.err(), edits.err()]
-                .into_iter()
-                .flatten()
-                .collect());
-        }
-    };
-    let captions: Vec<(&Attachment, Option<(u64, u128)>)> = (transcripts::caption_files(item))
-        .filter(|attachment| names.is_none_or(|names| names.contains(&attachment.file)))
-        .filter_map(
-            |attachment| match fs::metadata(dir.join(&attachment.file)) {
-                Ok(found) => Some((attachment, Some(file_stamp(&found)))),
-                Err(error) if error.kind() == ErrorKind::NotFound => None,
-                Err(_) => Some((attachment, None)),
-            },
-        )
-        .collect();
-    if generated.is_none() && edits.is_none() && captions.is_empty() {
-        return Ok(None);
-    }
-    let stamp = stamp(
-        generated.as_ref().map(|(bytes, _)| bytes.as_slice()),
-        edits.as_ref().map(|(bytes, _)| bytes.as_slice()),
-        &captions,
-    );
-    Ok(Some((
-        stamp,
-        Transcript {
-            generated: generated.map(|(_, record)| record),
-            edits: edits.map(|(_, record)| record),
-        },
-        captions
-            .into_iter()
-            .map(|(attachment, _)| attachment)
-            .collect(),
-    )))
+/// An item's transcript files as they lie in its folder, before any record is parsed. Caption
+/// bytes are not read, so a scan stays quick.
+struct Files<'a> {
+    generated: Bytes,
+    edits: Bytes,
+    /// Each caption file with its size and modification time.
+    captions: Vec<(&'a Attachment, Option<(u64, u128)>)>,
 }
 
-/// What the Workspace caches of the item in `dir`: [`read_both`] and the cues of each caption
+impl<'a> Files<'a> {
+    fn read(dir: &Path, item: &'a Item, names: Option<&BTreeSet<String>>) -> Self {
+        Self {
+            generated: read_bytes(dir, GeneratedTranscript::FILE, names),
+            edits: read_bytes(dir, TranscriptEdits::FILE, names),
+            captions: (transcripts::caption_files(item))
+                .filter(|attachment| names.is_none_or(|names| names.contains(&attachment.file)))
+                .filter_map(
+                    |attachment| match fs::metadata(dir.join(&attachment.file)) {
+                        Ok(found) => Some((attachment, Some(file_stamp(&found)))),
+                        Err(error) if error.kind() == ErrorKind::NotFound => None,
+                        Err(_) => Some((attachment, None)),
+                    },
+                )
+                .collect(),
+        }
+    }
+
+    /// The stamp of the records' bytes and the caption files' names, sizes and modification
+    /// times. `None` when the item has neither record nor caption file, or a record cannot be
+    /// read.
+    fn stamp(&self) -> Option<String> {
+        let (Ok(generated), Ok(edits)) = (&self.generated, &self.edits) else {
+            return None;
+        };
+        if generated.is_none() && edits.is_none() && self.captions.is_empty() {
+            return None;
+        }
+        Some(stamp(
+            generated.as_deref(),
+            edits.as_deref(),
+            &self.captions,
+        ))
+    }
+
+    fn parse(self, item: ItemId) -> std::result::Result<Transcript, Problems> {
+        match (
+            parse_file(self.generated, item),
+            parse_file(self.edits, item),
+        ) {
+            (Ok(generated), Ok(edits)) => Ok(Transcript { generated, edits }),
+            (generated, edits) => Err([generated.err(), edits.err()]
+                .into_iter()
+                .flatten()
+                .collect()),
+        }
+    }
+}
+
+/// The stamp of the item's transcripts in `dir`, whose file names are `names`, once both records
+/// are known to be usable. `known` is a stamp of this item that a [`Transcript`] was read under
+/// before, and the same one now means the same bytes, which are not parsed again. `None` when the
+/// item has no transcript.
+pub(super) fn read_stamp(
+    dir: &Path,
+    item: &Item,
+    names: &BTreeSet<String>,
+    known: Option<&String>,
+) -> std::result::Result<Option<String>, Problems> {
+    let files = Files::read(dir, item, Some(names));
+    let stamp = files.stamp();
+    if stamp.is_none() || stamp.as_ref() != known {
+        files.parse(item.id())?;
+    }
+    Ok(stamp)
+}
+
+/// What the Workspace caches of the item in `dir`: both records and the cues of each caption
 /// file. `Ok(None)` when the item has none. `Err` when a file cannot be read now.
 fn read_cached(dir: &Path, item: &Item) -> std::result::Result<Option<Cached>, ()> {
-    let Some((stamp, transcript, files)) = read_both(dir, item, None).map_err(|_| ())? else {
+    let files = Files::read(dir, item, None);
+    let stamp = files.stamp();
+    let listed: Vec<_> = (files.captions.iter())
+        .map(|(attachment, _)| *attachment)
+        .collect();
+    let transcript = files.parse(item.id()).map_err(|_| ())?;
+    let Some(stamp) = stamp else {
         return Ok(None);
     };
     let mut captions = Vec::new();
-    for attachment in files {
+    for attachment in listed {
         let bytes = fs::read(dir.join(&attachment.file)).map_err(|_| ())?;
         let cues = transcripts::captions::cues(attachment, &bytes).unwrap_or_default();
         captions.push((attachment.file.clone(), cues));

@@ -889,6 +889,9 @@ pub(crate) trait Record: Serialize + DeserializeOwned {
     /// The newest `format` this build reads.
     const FORMAT: u64 = 1;
     const MIN_FORMAT: u64 = 0;
+    /// Whether [`parse`] may read the JSON straight into the type. Only where that accepts
+    /// nothing that a [`serde_json::Value`] in between would refuse or read as another value.
+    const DIRECT: bool = true;
 
     fn id(&self) -> Self::Id;
 
@@ -927,6 +930,15 @@ impl Record for Marker {
 
     fn id(&self) -> ArchiveId {
         self.id
+    }
+
+    /// `format` is a plain number here, so nothing else refuses another one.
+    fn validate(&self) -> Result<(), RecordError> {
+        match self.format {
+            Self::FORMAT => Ok(()),
+            newer @ Self::FORMAT.. => Err(RecordError::Newer(newer)),
+            unknown => Err(RecordError::UnknownFormat(unknown)),
+        }
     }
 }
 
@@ -1065,7 +1077,20 @@ impl Record for Item {
     }
 }
 
+/// Reads a record straight into its type. One that fails there goes through a JSON value, which
+/// tells another format apart, upgrades an older record, and words every error.
 pub(super) fn parse<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
+    if R::DIRECT
+        && let Ok(record) = serde_json::from_slice::<R>(bytes)
+        && record.validate().is_ok()
+    {
+        return Ok(record);
+    }
+    parse_value(bytes)
+}
+
+/// What [`parse`] does without the short way.
+pub(super) fn parse_value<R: Record>(bytes: &[u8]) -> Result<R, RecordError> {
     let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
     if let Some(format) = value.get("format").and_then(serde_json::Value::as_u64) {
         if format < R::MIN_FORMAT {

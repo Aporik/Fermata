@@ -227,6 +227,8 @@ impl FolderRecord for UserWork {
 
 impl Record for UserWork {
     type Id = ItemId;
+    /// `favorite` ignores its value, which only a JSON value checks.
+    const DIRECT: bool = false;
 
     fn id(&self) -> ItemId {
         self.item
@@ -322,6 +324,8 @@ impl Collection {
 impl Record for Collection {
     type Id = CollectionId;
     const FORMAT: u64 = DATED as u64;
+    /// `added` can spell one item ID in two ways, and which time counts depends on their order.
+    const DIRECT: bool = false;
 
     fn id(&self) -> CollectionId {
         self.id
