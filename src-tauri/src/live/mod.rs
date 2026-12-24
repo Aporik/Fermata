@@ -5,8 +5,9 @@
 //! probe says live. A recording thread holds yt-dlp's updates back, records the stream and its
 //! chat, finalizes the parts into versions, ends the job, and queues the item's `promote` job,
 //! which P21b runs, or a media save when it received nothing. Quitting stops every recording and
-//! leaves its parts for the next launch, whose supervisor resumes them. A storage error puts the
-//! job back to waiting instead, and the supervisor resumes it once the stream is probed again.
+//! leaves its parts for the next launch, whose supervisor resumes them. A storage error or a panic
+//! puts the job back to waiting instead, and the supervisor resumes it once the stream is probed
+//! again.
 
 mod dto;
 mod plan;
@@ -147,6 +148,7 @@ impl Recorder {
             watch.airs = Some(Timestamp::now());
             watch.verdict = None;
             watch.signed_in |= signed_in;
+            watch.hold = None;
         });
     }
 
@@ -232,7 +234,9 @@ pub fn asked(recorder: &Recorder, job: &Job) {
         recorder.emit(job.item, waiting);
     }
     recorder.change(|state| {
-        state.watches.entry(job.item).or_default().asked = Some(Timestamp::now());
+        let watch = state.watches.entry(job.item).or_default();
+        watch.asked = Some(Timestamp::now());
+        watch.hold = None;
     });
 }
 

@@ -1,6 +1,7 @@
 //! The supervisor thread: probes each waiting job's stream when its cadence says, and starts a
 //! recording once a probe says live.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -8,7 +9,7 @@ use std::thread;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{LiveVerdict, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe};
+use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe, watch};
 use fermata_core::queue::{self, Job};
 use jiff::{SignedDuration, Timestamp};
 
@@ -18,7 +19,7 @@ use super::{Active, Recorder, RecordingStateDto, Shared};
 use crate::media::{Library, lock};
 
 /// How long the supervisor waits after a Workspace error, or for a disconnected Archive.
-const RETRY: SignedDuration = SignedDuration::from_mins(1);
+pub(super) const RETRY: SignedDuration = SignedDuration::from_mins(1);
 
 impl Recorder {
     pub(super) fn supervise(self: &Arc<Self>, context: &Arc<Context>) {
@@ -35,7 +36,7 @@ impl Recorder {
                 self.wait(generation, Some(Timestamp::now() + RETRY));
                 continue;
             }
-            self.reap();
+            self.reap(&library);
             let wake = self.step(&library, context).unwrap_or_else(|error| {
                 eprintln!("live: {error}");
                 Some(Timestamp::now() + RETRY)
@@ -45,7 +46,8 @@ impl Recorder {
     }
 
     /// Runs `work` on a thread of its own, then has the supervisor reap it at once. A wake from
-    /// within `work` would come too early, since the supervisor skips an item that is active.
+    /// within `work` would come too early, since the supervisor skips an item that is active. One
+    /// from a destructor could abort the app, by locking what a panic of `work` just poisoned.
     pub(super) fn spawn(
         self: &Arc<Self>,
         control: Arc<Control>,
@@ -54,9 +56,13 @@ impl Recorder {
         let ended = Arc::new(AtomicBool::new(false));
         let (recorder, over) = (self.clone(), ended.clone());
         let thread = thread::spawn(move || {
-            work(&recorder);
+            let worked = panic::catch_unwind(AssertUnwindSafe(|| work(&recorder)));
             over.store(true, Ordering::Relaxed);
             recorder.wake();
+            if let Err(panicked) = worked {
+                // For the join, which tells the panic from an end.
+                panic::resume_unwind(panicked);
+            }
         });
         Active {
             control,
@@ -65,26 +71,44 @@ impl Recorder {
         }
     }
 
-    /// Forgets recordings whose threads ended.
-    pub(super) fn reap(&self) {
-        let ended: Vec<Active> = {
+    /// Forgets recordings whose threads ended, and puts the job of one that panicked back to
+    /// waiting.
+    pub(super) fn reap(&self, library: &Library) {
+        let ended: Vec<(ItemId, Active)> = {
             let mut state = lock(&self.state);
             let done: Vec<_> = state
                 .active
                 .iter()
-                // Only a thread that panicked finishes without saying that it ended.
-                .filter(|(_, active)| {
-                    active.ended.load(Ordering::Relaxed) || active.thread.is_finished()
-                })
+                .filter(|(_, active)| active.ended.load(Ordering::Relaxed))
                 .map(|(item, _)| *item)
                 .collect();
             done.iter()
-                .filter_map(|item| state.active.remove(item))
+                .filter_map(|item| Some((*item, state.active.remove(item)?)))
                 .collect()
         };
-        for active in ended {
-            let _ = active.thread.join();
+        for (item, active) in ended {
+            if active.thread.join().is_err() {
+                self.panicked(library, item);
+            }
         }
+    }
+
+    /// Has a job whose thread panicked taken up again. A recording resumes at once, unless its
+    /// last probe is too recent, since the live playlist reaches back only about 30 seconds. A
+    /// conclusion, which loses nothing by waiting, is tried again after [`RETRY`].
+    fn panicked(&self, library: &Library, item: ItemId) {
+        let recorded = matches!(
+            lock(&self.state).states.get(&item),
+            Some(RecordingStateDto::Recording { .. })
+        );
+        self.interrupted(library, item, "its thread panicked");
+        let mut state = lock(&self.state);
+        let watch = state.watches.entry(item).or_default();
+        watch.hold = Some(if recorded {
+            watch::soon(watch.last)
+        } else {
+            Timestamp::now() + RETRY
+        });
     }
 
     /// Looks at every open `record` job once, and probes the one that has been due longest.
