@@ -627,9 +627,12 @@ fn watch_reads_the_last_success_and_the_exact_occurrence_it_cited() {
     );
     assert!(saved.segments[0].heading.is_some());
     // Opened in the default player: still summarized, but no citation seeks in the app.
-    lock(&f.library.seekable).insert(f.sound[0].version, false);
+    let version = f.sound[0].version;
+    (lock(&f.library.probed).get_mut(&version).unwrap())
+        .facts
+        .seekable = false;
     assert!(view().playable && first(&view()).seek.is_none());
-    lock(&f.library.seekable).clear();
+    lock(&f.library.probed).clear();
     let mut replacement = f.read().record;
     let old = replacement.segments[0].sentences[0].text.clone();
     f.segments(&[(0., 1., "またね"), (2., 4., "またね")]);

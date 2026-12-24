@@ -75,8 +75,11 @@ mod tests {
     use crate::import::MediaTool;
     use crate::test_media::{clip, run};
 
-    fn tool() -> MediaTool {
-        MediaTool::in_folder(&crate::test_tools()).unwrap()
+    /// Measures `file` as the player does, after ffprobe read its facts.
+    fn measured(file: &Path) -> Loudness {
+        let tool = MediaTool::in_folder(&crate::test_tools()).unwrap();
+        let facts = tool.facts(file).unwrap();
+        tool.loudness(file, facts).unwrap()
     }
 
     #[test]
@@ -110,10 +113,8 @@ mod tests {
             "-f lavfi -i sine=duration=4:frequency=440 -af volume=8dB -c:a libopus",
             &loud,
         );
-        let (Loudness::Lufs(quiet), Loudness::Lufs(loud)) = (
-            tool().loudness(&quiet).unwrap(),
-            tool().loudness(&loud).unwrap(),
-        ) else {
+        let (Loudness::Lufs(quiet), Loudness::Lufs(loud)) = (measured(&quiet), measured(&loud))
+        else {
             panic!("a tone has a value");
         };
         assert!((loud - quiet - 28.0).abs() < 1.0, "{quiet} {loud}");
@@ -125,18 +126,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let with = dir.path().join("with.mkv");
         clip(&with, 0);
-        assert!(matches!(tool().loudness(&with).unwrap(), Loudness::Lufs(_)));
+        assert!(matches!(measured(&with), Loudness::Lufs(_)));
         let without = dir.path().join("without.mkv");
         run(
             "-f lavfi -i testsrc=duration=2:size=64x48:rate=10 -c:v mpeg4",
             &without,
         );
-        assert_eq!(tool().loudness(&without).unwrap(), Loudness::Silent);
+        assert_eq!(measured(&without), Loudness::Silent);
     }
 
     #[test]
     fn a_missing_file_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(tool().loudness(&dir.path().join("gone.mkv")).is_err());
+        assert!(measure(&crate::test_media::ffmpeg(), &dir.path().join("gone.mkv")).is_err());
     }
 }

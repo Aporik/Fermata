@@ -17,6 +17,8 @@ use fermata_core::promotion::{Comparator, Gate};
 use fermata_core::youtube::chat::live::Store;
 use fermata_core::youtube::download::Downloader;
 
+use super::facts::Probed;
+
 /// Development builds open only this Archive, so they never touch a real one by accident.
 pub const ARCHIVE_VARIABLE: &str = "FERMATA_ARCHIVE";
 /// The Archive this window works on, and the saves and imports running against it.
@@ -44,10 +46,8 @@ pub struct Library {
     pub temp: PathBuf,
     /// Compares a live item's later versions. `None` without the bundled ffmpeg and ffprobe.
     pub comparator: Option<Comparator>,
-    /// Seconds of version files that ffprobe read. A version's file never changes.
-    pub lengths: Mutex<HashMap<VersionId, f64>>,
-    /// Whether the in-app player can seek each version's file, as checked when first played.
-    pub seekable: Mutex<HashMap<VersionId, bool>>,
+    /// What ffprobe read of version files in this run. Read it through [`Self::facts`].
+    pub probed: Mutex<HashMap<VersionId, Probed>>,
     /// Held while a version's loudness is measured, so versions are measured one at a time.
     pub measuring: Mutex<()>,
     /// Every save and import batch, so a normal exit can wait for each to remove its own files.
@@ -176,8 +176,7 @@ impl Library {
             downloader: Arc::new(Downloader::in_folder(&tools, &temp, &chats)),
             temp,
             comparator: Comparator::in_folder(&tools),
-            lengths: Mutex::default(),
-            seekable: Mutex::default(),
+            probed: Mutex::default(),
             measuring: Mutex::default(),
             jobs: Jobs::default(),
             exports: Mutex::default(),

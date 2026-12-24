@@ -1,6 +1,7 @@
 //! Imports of picked files and folders, and opening media in the default player.
 
 pub(crate) mod cache;
+mod facts;
 mod library;
 pub mod playback;
 pub mod screenshots;

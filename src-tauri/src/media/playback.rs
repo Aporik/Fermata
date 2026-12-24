@@ -53,7 +53,8 @@ fn gain(library: &Library, item: ItemId, version: VersionId) -> f64 {
 fn measure(library: &Library, item: ItemId, version: VersionId) -> Option<Loudness> {
     let (file, _) = super::stream::locate(&lock(&library.archive), item, version)?;
     let tool = library.importer.as_ref().ok()?.tool();
-    let loudness = tool.loudness(&file).ok()?;
+    let facts = library.facts(version, &file)?;
+    let loudness = tool.loudness(&file, facts).ok()?;
     lock(&library.workspace)
         .set_loudness(version, loudness)
         .ok()?;

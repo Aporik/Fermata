@@ -14,7 +14,7 @@ use super::ImportError;
 use crate::MediaKind;
 use crate::loudness::Loudness;
 use crate::process::{Process, bundled, command};
-use crate::timestamps::{self, Defect};
+use crate::timestamps;
 
 /// The ffmpeg programs that every import runs.
 #[derive(Clone, Debug)]
@@ -59,18 +59,23 @@ impl MediaTool {
         Probe::new(raw).ok_or_else(unsupported)
     }
 
-    /// What the timestamps of `file` need before the in-app player can seek it.
-    pub fn timestamps(&self, file: &Path) -> io::Result<Option<Defect>> {
-        timestamps::check(&self.ffprobe, file)
+    /// What the player and the jobs ask of `file`, from one run of ffprobe. `None` when the file
+    /// could not be read this time or has no audio or video.
+    pub fn facts(&self, file: &Path) -> Option<Facts> {
+        let container = timestamps::container(file).ok()?;
+        let probe = self.probe(file).ok()?;
+        let defect = container.or_else(|| probe.start.and_then(timestamps::offset));
+        Some(Facts {
+            seekable: defect.is_none(),
+            length: probe.duration.map(|length| length.as_secs_f64()),
+            sound: (probe.streams.iter()).any(|stream| stream.kind == StreamKind::Audio),
+        })
     }
 
-    /// The integrated loudness of `file`'s first audio stream, as [`crate::loudness`] measures it.
-    /// A file that cannot be probed now is an error, so a later play asks again.
-    pub fn loudness(&self, file: &Path) -> io::Result<Loudness> {
-        let probe = self
-            .probe(file)
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        if !(probe.streams.iter()).any(|stream| stream.kind == StreamKind::Audio) {
+    /// The integrated loudness of the first audio stream of `file`, which `facts` describe. A
+    /// file that cannot be read now is an error, so a later play asks again.
+    pub fn loudness(&self, file: &Path, facts: Facts) -> io::Result<Loudness> {
+        if !facts.sound {
             return Ok(Loudness::Silent);
         }
         crate::loudness::measure(&self.ffmpeg, file)
@@ -239,12 +244,25 @@ const PICTURES: [(&str, &str); 5] = [
     ("gif", "gif"),
 ];
 
+/// What the player and the jobs ask of a saved file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Facts {
+    /// The in-app player can seek the file exactly, as [`crate::timestamps`] checks.
+    pub seekable: bool,
+    /// Seconds, when the container says.
+    pub length: Option<f64>,
+    /// The file has an audio stream.
+    pub sound: bool,
+}
+
 /// What ffprobe found in a supported file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Probe {
     pub kind: MediaKind,
     pub streams: Vec<Stream>,
     pub duration: Option<Duration>,
+    /// The earliest start of an audio or video stream, in seconds.
+    pub start: Option<f64>,
     /// Container tags, then the tags of each stream, with lowercase keys.
     pub tags: Vec<(String, String)>,
 }
@@ -256,6 +274,10 @@ impl Probe {
         for stream in &raw.streams {
             tags.extend(lowercase(stream.tags.clone()));
         }
+        let start = timestamps::earliest(
+            (raw.streams.iter())
+                .map(|stream| (stream.codec_type.as_deref(), stream.start_time.as_deref())),
+        );
         let streams: Vec<Stream> = raw.streams.into_iter().map(Stream::from).collect();
         let has = |kind| streams.iter().any(|stream| stream.kind == kind);
         let kind = if has(StreamKind::Video) {
@@ -273,6 +295,7 @@ impl Probe {
             kind,
             streams,
             duration,
+            start,
             tags,
         })
     }
@@ -392,6 +415,7 @@ struct RawStream {
     pix_fmt: Option<String>,
     sample_rate: Option<String>,
     channels: Option<u32>,
+    start_time: Option<String>,
     #[serde(default)]
     disposition: Disposition,
     #[serde(default)]

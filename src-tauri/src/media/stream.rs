@@ -9,6 +9,7 @@ use fermata_core::archive::{Archive, ChannelId, ItemId, Published, VersionId};
 use fermata_core::channels::is_broadcast;
 use fermata_core::index::resume_at;
 use fermata_core::library::MediaState;
+use fermata_core::timestamps;
 use serde::Serialize;
 use specta::Type;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -156,22 +157,13 @@ fn playable(library: &Library, item: ItemId) -> Result<Playable, String> {
     Ok(playable)
 }
 
-/// Whether the in-app player can seek a version's file, checked once per run. A file that
-/// cannot be checked, as while ffprobe is missing or the Archive is away, is tried in the app.
+/// Whether the in-app player can seek a version's file. A file that cannot be checked, as while
+/// ffprobe is missing or the Archive is away, is tried in the app.
 pub(crate) fn seekable(library: &Library, version: VersionId, file: &Path) -> bool {
-    if let Some(&known) = lock(&library.seekable).get(&version) {
-        return known;
-    }
-    let Ok(importer) = &library.importer else {
-        return true;
-    };
-    match importer.tool().timestamps(file) {
-        Ok(defect) => {
-            let seekable = defect.is_none();
-            lock(&library.seekable).insert(version, seekable);
-            seekable
-        }
-        Err(_) => true,
+    match library.last_facts(version, file) {
+        Some(facts) => facts.seekable,
+        // The container alone can show that a file ffprobe cannot read is broken.
+        None => library.importer.is_err() || !matches!(timestamps::container(file), Ok(Some(_))),
     }
 }
 
@@ -804,8 +796,12 @@ mod tests {
         let (library, id, _) = saved_with(&dir, |path| clip(path, 0));
         let (item, version) = id.split_once('/').unwrap();
         let item: ItemId = item.parse().unwrap();
+        playable(&library, item).unwrap();
         // Read as twenty minutes long, without encoding them.
-        lock(&library.lengths).insert(version.parse().unwrap(), 1200.0);
+        let version: VersionId = version.parse().unwrap();
+        (lock(&library.probed).get_mut(&version).unwrap())
+            .facts
+            .length = Some(1200.0);
         let resume = |seconds| {
             lock(&library.workspace)
                 .set_position(item, seconds)
@@ -818,14 +814,49 @@ mod tests {
     }
 
     #[test]
-    fn a_version_that_starts_late_opens_elsewhere_and_is_checked_once() {
+    fn a_version_that_starts_late_opens_elsewhere_also_once_its_file_is_away() {
         let dir = tempfile::tempdir().unwrap();
         let (library, id, path) = saved_with(&dir, |path| clip(path, 100));
         let item = item_of(&id);
         assert!(!playable(&library, item).unwrap().seekable);
-        // The answer holds for the run, since a version's file never changes.
         fs::remove_file(&path).unwrap();
         assert!(!playable(&library, item).unwrap().seekable);
+    }
+
+    #[test]
+    fn a_broken_file_that_ffprobe_cannot_read_opens_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        // Matroska cut inside its header.
+        let cut = [0x1A, 0x45, 0xDF, 0xA3, 0x9F];
+        let (library, id, _) = saved_with(&dir, |path| fs::write(path, cut).unwrap());
+        assert!(!playable(&library, item_of(&id)).unwrap().seekable);
+        assert!(lock(&library.probed).is_empty());
+    }
+
+    #[test]
+    fn one_probe_answers_the_player_and_the_jobs_until_the_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id, path) = saved_with(&dir, |path| generated(path, 2, true, 0));
+        let (item, version) = id.split_once('/').unwrap();
+        let version: VersionId = version.parse().unwrap();
+        assert!(playable(&library, item.parse().unwrap()).unwrap().seekable);
+        // A length no file has shows that the later callers do not read the file.
+        (lock(&library.probed).get_mut(&version).unwrap())
+            .facts
+            .length = Some(1200.0);
+        let known = library.facts(version, &path).unwrap();
+        assert_eq!((known.length, known.sound), (Some(1200.0), true));
+
+        generated(&path, 5, true, 100);
+        let changed = library.facts(version, &path).unwrap();
+        assert!(!changed.seekable);
+        assert!(changed.length.unwrap() < 200.0, "{changed:?}");
+        assert!(!playable(&library, item.parse().unwrap()).unwrap().seekable);
+
+        // An away file has no facts now, but keeps the last answer for the player.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(library.facts(version, &path), None);
+        assert_eq!(library.last_facts(version, &path), Some(changed));
     }
 
     #[test]
@@ -833,7 +864,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (library, id, _) = saved(&dir);
         assert!(playable(&library, item_of(&id)).unwrap().seekable);
-        assert!(lock(&library.seekable).is_empty());
+        assert!(lock(&library.probed).is_empty());
     }
 
     #[test]
