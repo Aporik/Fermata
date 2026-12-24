@@ -170,6 +170,78 @@ fn nothing_goes_out_while_the_pass_is_not_allowed() {
     ));
     assert!(fake.calls.borrow().is_empty());
     assert!(kaze_kinds(&library, item).is_empty());
+    // It did not count as answered.
+    assert!(matches!(
+        pass(&library, &db, &fake, &|| true),
+        Ok(Pass::Looked)
+    ));
+}
+
+#[test]
+fn an_idle_pass_ends_when_a_line_or_a_cached_answer_changes() {
+    let (_dir, library, db, item) = library();
+    let fake = Fake::default();
+    let run = || pass(&library, &db, &fake, &|| true).unwrap();
+    assert!(matches!(run(), Pass::Looked));
+    assert!(lock(&library.answered).is_none());
+    assert!(matches!(run(), Pass::Idle));
+    assert!(lock(&library.answered).is_some());
+    assert!(matches!(run(), Pass::Idle));
+    assert_eq!(fake.calls.borrow().len(), 3);
+
+    // The line the person unlinked goes back to the catalog.
+    let mut archive = lock(&library.archive);
+    let mut setlist = archive.catalog().music.setlists[&item].clone();
+    setlist.corrections[0].line = 2;
+    let _: archive::Saved = archive
+        .save_setlist(setlist, Timestamp::now(), &mut lock(&library.workspace))
+        .unwrap();
+    drop(archive);
+    assert!(matches!(run(), Pass::Looked));
+    assert_eq!(fake.calls.borrow().len(), 4);
+    assert!(matches!(run(), Pass::Idle));
+
+    let cache = rusqlite::Connection::open(db.cache_path()).unwrap();
+    cache
+        .execute("DELETE FROM query WHERE found = '[]'", [])
+        .unwrap();
+    assert!(matches!(run(), Pass::Looked));
+    assert_eq!(fake.calls.borrow().len(), 6);
+}
+
+#[test]
+fn cached_answers_are_read_again_only_after_the_file_changed() {
+    let (_dir, library, db, item) = library();
+    // The background thread and the watch page hold one each.
+    let other = SongDb::new(db.cache_path().parent().unwrap().into());
+    let layer = |db: &SongDb| db.answers().map(|(layer, _)| layer);
+    assert!(layer(&db).is_none());
+    assert!(!db.cache_path().exists());
+    let _cache = db.cache().unwrap();
+    let empty = layer(&db).unwrap();
+    let seen = layer(&other).unwrap();
+    assert!(Arc::ptr_eq(&empty, &layer(&db).unwrap()));
+
+    assert!(matches!(
+        pass(&library, &db, &Fake::default(), &|| true),
+        Ok(Pass::Looked)
+    ));
+    let known = layer(&db).unwrap();
+    assert!(!Arc::ptr_eq(&empty, &known));
+    assert!(!Arc::ptr_eq(&seen, &layer(&other).unwrap()));
+    assert!(Arc::ptr_eq(&known, &layer(&db).unwrap()));
+    assert_eq!(kaze_kinds(&library, item), [SongKind::ArtistTitle]);
+}
+
+#[test]
+fn a_file_damaged_while_its_answers_are_kept_starts_over() {
+    let (_dir, _library, db, _) = library();
+    drop(db.cache().unwrap());
+    let kept = db.answers().unwrap().0;
+    std::fs::write(db.cache_path(), [b'x'; 8192]).unwrap();
+    drop(db.cache().unwrap());
+    let read = db.answers().unwrap().0;
+    assert!(!Arc::ptr_eq(&kept, &read));
 }
 
 #[test]

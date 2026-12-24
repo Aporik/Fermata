@@ -199,6 +199,15 @@ impl Transport for Https {
     }
 }
 
+/// What a [`Cache::pass`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answers {
+    /// How many it looked up and cached.
+    pub cached: usize,
+    /// Whether every query has a cached answer now. `false` once `allowed` said no to one.
+    pub complete: bool,
+}
+
 /// Cached answers, including misses.
 pub struct Cache {
     db: Mutex<Connection>,
@@ -258,6 +267,13 @@ impl Cache {
         Ok(())
     }
 
+    /// Moves when another connection to the file commits, so an equal one means that
+    /// [`Self::layer`] would read the same.
+    pub fn version(&self) -> rusqlite::Result<i64> {
+        self.db()
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+    }
+
     /// Every cached hit as a matching layer. Unreadable entries are skipped.
     /// Also returns a stamp of the hits, which a cached miss leaves alone, since it matches
     /// nothing.
@@ -285,14 +301,17 @@ impl Cache {
     /// Look up uncached queries in order while `allowed` holds, which is asked before every
     /// request. A background pass passes the live Workspace automation setting, so it never looks
     /// anything up with automation off. The first
-    /// error ends the pass and keeps what it found. Returns how many answers it cached.
+    /// error ends the pass and keeps what it found.
     pub fn pass(
         &self,
         transport: &dyn Transport,
         queries: &[Query],
         allowed: &dyn Fn() -> bool,
-    ) -> Result<usize, LookupError> {
-        let mut cached = 0;
+    ) -> Result<Answers, LookupError> {
+        let mut answers = Answers {
+            cached: 0,
+            complete: true,
+        };
         for query in queries {
             let Some(key) = query.key() else { continue };
             if self.contains(&key)? {
@@ -300,12 +319,13 @@ impl Cache {
             }
             // A query cut short stays uncached.
             let Some(found) = lookup(transport, query, allowed)? else {
+                answers.complete = false;
                 break;
             };
             self.put(&key, &found)?;
-            cached += 1;
+            answers.cached += 1;
         }
-        Ok(cached)
+        Ok(answers)
     }
 }
 

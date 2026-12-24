@@ -1,7 +1,7 @@
 //! Visible song lines of each item's shown setlist, derived with the catalog and kept until the
 //! records or the catalog change. Search and first performances read them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use super::{Result, Workspace};
 use crate::archive::music::{Setlist, SetlistSources, SongLink};
 use crate::archive::order::{self, Dates};
-use crate::archive::{ChannelEntry, Item, ItemId, Record};
+use crate::archive::{Channel, Item, ItemId, Record};
 use crate::music::tracks::Bar;
 use crate::music::{self, Catalog, On, Query, RowKey, Song};
 
@@ -60,15 +60,42 @@ fn stamp(parts: [Option<&str>; 5]) -> String {
     format!("{:x}", hash.finalize())
 }
 
-/// An item with music records, as stored.
+/// What the derived lines last matched, so that a refresh reads only what was written since. Kept
+/// in memory alone, so the first refresh of each run checks every item.
+pub(super) struct Checked {
+    /// The `stamp_of` of that refresh.
+    catalog: String,
+    /// SQLite's `data_version` before it read, which moves when another connection commits.
+    version: i64,
+    /// The items this connection may have written since.
+    touched: BTreeSet<String>,
+}
+
+/// An item whose lines no longer match its records or the catalog, as stored.
 struct Stored {
     item: String,
+    stamp: String,
     record: String,
     sources: Option<String>,
     setlist: Option<String>,
 }
 
-fn parse<R: Record + DeserializeOwned>(json: Option<&String>) -> Result<Option<R>> {
+/// Items to derive again, read from a Workspace that [`Self::derive`] no longer needs.
+pub struct StaleLines {
+    version: i64,
+    changed: Vec<Stored>,
+    /// Items with lines and without the records to derive them from.
+    gone: Vec<String>,
+}
+
+/// Lines for [`Workspace::save_song_lines`], each with the stamp of what it was derived from.
+pub struct FreshLines {
+    /// Item, stamp and lines.
+    rows: Vec<(String, String, String)>,
+    gone: Vec<String>,
+}
+
+fn parse<R: Record + DeserializeOwned>(json: Option<&str>) -> Result<Option<R>> {
     let Some(json) = json else {
         return Ok(None);
     };
@@ -77,47 +104,18 @@ fn parse<R: Record + DeserializeOwned>(json: Option<&String>) -> Result<Option<R
     Ok(Some(record))
 }
 
-impl Workspace {
-    /// Derives the lines of items whose records or catalog changed since. `stamp` names the
-    /// catalog's contents. Only changed items are read in full.
-    pub fn refresh_song_lines(&mut self, catalog: &dyn Catalog, stamp_of: &str) -> Result<()> {
-        let stored: Vec<Stored> = {
-            let mut statement = self.db.prepare_cached(
-                "SELECT i.id, i.record, s.record, l.record FROM items i
-                 LEFT JOIN music s ON s.kind = 'sources' AND s.id = i.id
-                 LEFT JOIN music l ON l.kind = 'setlist' AND l.id = i.id
-                 WHERE s.id IS NOT NULL OR l.id IS NOT NULL",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(Stored {
-                    item: row.get(0)?,
-                    record: row.get(1)?,
-                    sources: row.get(2)?,
-                    setlist: row.get(3)?,
-                })
-            })?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        let known: BTreeMap<String, String> = {
-            let mut statement = self.db.prepare("SELECT item, stamp FROM setlist_lines")?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        let mut fresh = Vec::new();
-        for found in &stored {
-            let stamp = stamp([
-                Some(LINES),
-                Some(stamp_of),
-                Some(&found.record),
-                found.sources.as_deref(),
-                found.setlist.as_deref(),
-            ]);
-            if known.get(&found.item) == Some(&stamp) {
-                continue;
-            }
+impl StaleLines {
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.gone.is_empty()
+    }
+
+    /// `catalog` must be the one whose stamp found these items stale.
+    pub fn derive(self, catalog: &dyn Catalog) -> Result<FreshLines> {
+        let mut rows = Vec::with_capacity(self.changed.len());
+        for found in self.changed {
             let item: Item = serde_json::from_str(&found.record)?;
-            let sources: Option<SetlistSources> = parse(found.sources.as_ref())?;
-            let setlist: Option<Setlist> = parse(found.setlist.as_ref())?;
+            let sources: Option<SetlistSources> = parse(found.sources.as_deref())?;
+            let setlist: Option<Setlist> = parse(found.setlist.as_deref())?;
             let bar = Bar::clock(On::Item);
             let view = music::view(&item, sources.as_ref(), setlist.as_ref(), catalog, &bar)?;
             let lines: Vec<SongLine> = (view.rows.iter())
@@ -136,25 +134,133 @@ impl Workspace {
                     })
                 })
                 .collect::<Result<_>>()?;
-            fresh.push((&found.item, stamp, serde_json::to_string(&lines)?));
+            rows.push((found.item, found.stamp, serde_json::to_string(&lines)?));
         }
-        let ids: HashSet<&String> = stored.iter().map(|found| &found.item).collect();
-        let gone: Vec<&String> = known.keys().filter(|key| !ids.contains(key)).collect();
-        if fresh.is_empty() && gone.is_empty() {
+        Ok(FreshLines {
+            rows,
+            gone: self.gone,
+        })
+    }
+}
+
+impl Workspace {
+    /// Derives the lines of items whose records or catalog changed since. `stamp_of` names the
+    /// catalog's contents.
+    pub fn refresh_song_lines(&mut self, catalog: &dyn Catalog, stamp_of: &str) -> Result<()> {
+        let stale = self.stale_song_lines(stamp_of)?;
+        if stale.is_empty() {
             return Ok(());
         }
-        let tx = self.write()?;
-        for key in gone {
-            tx.execute("DELETE FROM setlist_lines WHERE item = ?1", [key])?;
+        let version = stale.version;
+        let fresh = stale.derive(catalog)?;
+        self.save_song_lines(&fresh)?;
+        self.mark_checked(stamp_of, version);
+        Ok(())
+    }
+
+    /// The items whose lines [`Self::refresh_song_lines`] would derive again. To derive many
+    /// without holding the Workspace, derive and save these first. That refresh then has only
+    /// what changed meanwhile left to derive.
+    pub fn stale_song_lines(&mut self, stamp_of: &str) -> Result<StaleLines> {
+        let version = (self.db).pragma_query_value(None, "data_version", |row| row.get(0))?;
+        let known = (self.checked.as_ref())
+            .filter(|checked| checked.catalog == stamp_of && checked.version == version);
+        let items: Vec<String> = match known {
+            Some(checked) => checked.touched.iter().cloned().collect(),
+            None => {
+                let mut statement = self.db.prepare_cached(
+                    "SELECT id FROM music WHERE kind IN ('sources', 'setlist')
+                     UNION SELECT item FROM setlist_lines",
+                )?;
+                let rows = statement.query_map([], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            }
+        };
+        let mut stale = StaleLines {
+            version,
+            changed: Vec::new(),
+            gone: Vec::new(),
+        };
+        let mut statement = self.db.prepare_cached(
+            "SELECT k.stamp, i.record, s.record, l.record FROM (SELECT ?1 AS id) w
+             LEFT JOIN setlist_lines k ON k.item = w.id
+             LEFT JOIN items i ON i.id = w.id
+             LEFT JOIN music s ON s.kind = 'sources' AND s.id = w.id
+             LEFT JOIN music l ON l.kind = 'setlist' AND l.id = w.id",
+        )?;
+        for item in items {
+            let mut rows = statement.query([&item])?;
+            let Some(row) = rows.next()? else { continue };
+            let text = |column| -> rusqlite::Result<Option<&str>> {
+                Ok(row.get_ref(column)?.as_str_or_null()?)
+            };
+            let (known, record) = (text(0)?, text(1)?);
+            let (sources, setlist) = (text(2)?, text(3)?);
+            let Some(record) = record.filter(|_| sources.or(setlist).is_some()) else {
+                if known.is_some() {
+                    stale.gone.push(item);
+                }
+                continue;
+            };
+            let stamp = stamp([Some(LINES), Some(stamp_of), Some(record), sources, setlist]);
+            if known != Some(&stamp) {
+                stale.changed.push(Stored {
+                    stamp,
+                    record: record.to_owned(),
+                    sources: sources.map(str::to_owned),
+                    setlist: setlist.map(str::to_owned),
+                    item,
+                });
+            }
         }
-        for (key, stamp, lines) in fresh {
+        drop(statement);
+        if stale.is_empty() {
+            self.mark_checked(stamp_of, version);
+        }
+        Ok(stale)
+    }
+
+    /// Writes derived lines with their stamps. The items may have changed since they were read,
+    /// so the next refresh checks them again.
+    pub fn save_song_lines(&mut self, fresh: &FreshLines) -> Result<()> {
+        for item in (fresh.rows.iter().map(|(item, ..)| item)).chain(&fresh.gone) {
+            self.touch_song_lines(item);
+        }
+        self.song_lines_written += 1;
+        let tx = self.write()?;
+        for item in &fresh.gone {
+            tx.execute("DELETE FROM setlist_lines WHERE item = ?1", [item])?;
+        }
+        for (item, stamp, lines) in &fresh.rows {
             tx.execute(
                 "INSERT INTO setlist_lines (item, stamp, lines) VALUES (?1, ?2, ?3)
                  ON CONFLICT (item) DO UPDATE SET stamp = excluded.stamp, lines = excluded.lines",
-                params![key, stamp, lines],
+                params![item, stamp, lines],
             )?;
         }
         Ok(tx.commit()?)
+    }
+
+    /// Records that every line matches the catalog `stamp_of` and the records as of `version`.
+    fn mark_checked(&mut self, stamp_of: &str, version: i64) {
+        self.checked = Some(Checked {
+            catalog: stamp_of.to_owned(),
+            version,
+            touched: BTreeSet::new(),
+        });
+    }
+
+    /// Every write that song lines derive from calls this first or drops [`Checked`]. A write
+    /// that then fails costs one needless check.
+    pub(super) fn touch_song_lines(&mut self, item: impl ToString) {
+        if let Some(checked) = &mut self.checked {
+            checked.touched.insert(item.to_string());
+        }
+    }
+
+    /// Moves with each [`Self::save_song_lines`], so equal values mean equal lines in one run.
+    pub fn song_lines_written(&self) -> u64 {
+        self.song_lines_written
     }
 
     /// Every item's song lines as last derived.
@@ -202,27 +308,34 @@ impl Workspace {
         let Some(owner) = owner else {
             return Ok(HashSet::new());
         };
-        let channels = self.channels()?;
-        let Some(channel) = channels.get(&owner.parse()?) else {
+        let channel: Option<String> = (self.db)
+            .prepare_cached("SELECT record FROM channels WHERE id = ?1")?
+            .query_row([&owner], |row| row.get(0))
+            .optional()?;
+        let Some(channel) = channel else {
             return Ok(HashSet::new());
         };
-        let mut sung: Vec<(Item, Vec<SongLine>)> = {
+        let channel: Channel = serde_json::from_str(&channel)?;
+        let mut sung: Vec<(Item, Vec<SongLine>)> = Vec::new();
+        let mut schedules = Vec::new();
+        {
+            // Without CROSS, SQLite reads every item to find the few with lines.
             let mut statement = self.db.prepare_cached(
-                "SELECT i.record, l.lines FROM setlist_lines l JOIN items i ON i.id = l.item
+                "SELECT i.record, l.lines, b.scheduled FROM setlist_lines l
+                 CROSS JOIN items i ON i.id = l.item
+                 LEFT JOIN broadcast_times b ON b.item = l.item
                  WHERE i.owner = ?1",
             )?;
             let mut rows = statement.query([&owner])?;
-            let mut found = Vec::new();
             while let Some(row) = rows.next()? {
-                found.push((
-                    serde_json::from_str(&row.get::<_, String>(0)?)?,
-                    serde_json::from_str(&row.get::<_, String>(1)?)?,
-                ));
+                let item: Item = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                if let Some(at) = row.get::<_, Option<String>>(2)? {
+                    schedules.push((item.id(), at.parse()?));
+                }
+                sung.push((item, serde_json::from_str(&row.get::<_, String>(1)?)?));
             }
-            found
-        };
-        let dates = self.dates()?;
-        broadcast_order(channel, &mut sung, &dates);
+        }
+        broadcast_order(&channel, &mut sung, &Dates::new(schedules));
         let mut seen = HashSet::new();
         for (earlier, lines) in &sung {
             let mut first = HashSet::new();
@@ -244,8 +357,8 @@ impl Workspace {
 }
 
 /// Sorts the channel's items oldest first, undated ones last.
-fn broadcast_order(channel: &ChannelEntry, sung: &mut [(Item, Vec<SongLine>)], dates: &Dates) {
-    order::sort_newest_first(&channel.record, sung, |(item, _)| item, dates);
+fn broadcast_order(channel: &Channel, sung: &mut [(Item, Vec<SongLine>)], dates: &Dates) {
+    order::sort_newest_first(channel, sung, |(item, _)| item, dates);
     sung.reverse();
     let dated = |item: &Item| (dates.of(item)).is_some_and(|date| order::earliest(&date).is_some());
     // Stable, so each part keeps its order.

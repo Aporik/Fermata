@@ -9,8 +9,8 @@ use jiff::Timestamp;
 use jiff::tz::Offset;
 use tauri::State;
 
-use super::setlists::{SongDb, Songs, error, refresh};
-use crate::media::{Library, Opened, blocking, lock};
+use super::setlists::{SongDb, Songs, error, refreshed};
+use crate::media::{Library, Opened, blocking};
 
 /// Reads with the song lines brought up to date. `offset` is the screen's minutes east of UTC,
 /// which sets where a day of a trend begins.
@@ -21,9 +21,7 @@ fn read<T>(
     work: impl FnOnce(&Workspace, &Songs, Timestamp, Offset) -> fermata_core::index::Result<T>,
 ) -> Result<T, String> {
     let offset = Offset::from_seconds(offset.saturating_mul(60)).map_err(error)?;
-    let mut workspace = lock(&library.workspace);
-    let songs = db.open(&workspace.user_songs().map_err(error)?);
-    refresh(&mut workspace, &songs).map_err(error)?;
+    let (workspace, songs) = refreshed(library, db)?;
     work(&workspace, &songs, Timestamp::now(), offset).map_err(error)
 }
 

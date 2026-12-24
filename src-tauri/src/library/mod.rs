@@ -26,7 +26,7 @@ pub async fn search_library(
 ) -> Result<LibraryResults, String> {
     let db = Arc::clone(&db);
     blocking(opened, move |library| {
-        let workspace = refreshed(&library, &db)?;
+        let (workspace, _) = refreshed(&library, &db)?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
     })
     .await

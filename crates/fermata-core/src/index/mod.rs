@@ -45,7 +45,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-pub use songs::SongLine;
+pub use songs::{FreshLines, SongLine, StaleLines};
 pub use source_names::SourceName;
 pub use transcripts::CachedTranscript;
 pub(crate) use transcripts::{SearchRow, Source, TranscriptHead};
@@ -158,6 +158,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Readable while the Archive is disconnected.
 pub struct Workspace {
     db: Connection,
+    /// `None` when any song line may be stale.
+    checked: Option<songs::Checked>,
+    song_lines_written: u64,
 }
 
 impl Workspace {
@@ -242,7 +245,11 @@ impl Workspace {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         tx.commit()?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            checked: None,
+            song_lines_written: 0,
+        })
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -378,6 +385,7 @@ impl Workspace {
     }
 
     pub(crate) fn rebuild(&mut self, archive: ArchiveId, catalog: &Catalog) -> Result<()> {
+        self.checked = None;
         let tx = self.write()?;
         match indexed_archive(&tx)? {
             Some(id) if id != archive.to_string() => return Err(Error::DifferentArchive),
@@ -469,6 +477,7 @@ impl Workspace {
     }
 
     pub(crate) fn save_item(&mut self, archive: ArchiveId, entry: &ItemEntry) -> Result<()> {
+        self.touch_song_lines(entry.record.id());
         let tx = self.write()?;
         require_archive(&tx, archive)?;
         put_item(&tx, entry)?;

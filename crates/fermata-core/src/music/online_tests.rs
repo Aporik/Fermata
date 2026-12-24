@@ -142,6 +142,10 @@ fn cache() -> (tempfile::TempDir, Cache) {
     (dir, cache)
 }
 
+fn answers(cached: usize, complete: bool) -> Answers {
+    Answers { cached, complete }
+}
+
 #[test]
 fn a_pass_verifies_answers_and_caches_hits_and_misses() {
     let scene = scene();
@@ -154,16 +158,22 @@ fn a_pass_verifies_answers_and_caches_hits_and_misses() {
     let (_, empty) = cache.layer().unwrap();
     assert_eq!(
         cache.pass(&scene.fake, &queries[1..2], &|| true).unwrap(),
-        1
+        answers(1, true)
     );
     // A cached miss matches nothing, so the stamp, and every derived setlist line, stays.
     assert_eq!(cache.layer().unwrap().1, empty);
-    assert_eq!(cache.pass(&scene.fake, &queries, &|| true).unwrap(), 1);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, &|| true).unwrap(),
+        answers(1, true)
+    );
     assert_ne!(cache.layer().unwrap().1, empty);
     // The miss's search, then a search and lookups for the four answers whose title and artist
     // match.
     assert_eq!(scene.fake.calls.borrow().len(), 6);
-    assert_eq!(cache.pass(&scene.fake, &queries, &|| true).unwrap(), 0);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, &|| true).unwrap(),
+        answers(0, true)
+    );
     assert_eq!(scene.fake.calls.borrow().len(), 6);
 
     let (layer, _) = cache.layer().unwrap();
@@ -194,18 +204,27 @@ fn background_passes_need_automation() {
     let scene = scene();
     let (_dir, cache) = cache();
     let queries = [query("Kaze", "Kumo")];
-    assert_eq!(cache.pass(&scene.fake, &queries, &|| false).unwrap(), 0);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, &|| false).unwrap(),
+        answers(0, false)
+    );
     assert!(scene.fake.calls.borrow().is_empty());
     // Turning automation off mid-pass stops before the next query.
     let queries = [query("Nothing", "Nobody"), query("Kaze", "Kumo")];
     let automation = std::cell::Cell::new(true);
     let allowed = || automation.replace(false);
-    assert_eq!(cache.pass(&scene.fake, &queries, &allowed).unwrap(), 1);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, &allowed).unwrap(),
+        answers(1, false)
+    );
     assert_eq!(scene.fake.calls.borrow().len(), 1);
     // Turning it off after a search sends none of its lookups and leaves the query uncached.
     let queries = [query("Kaze", "Kumo")];
     automation.set(true);
-    assert_eq!(cache.pass(&scene.fake, &queries, &allowed).unwrap(), 0);
+    assert_eq!(
+        cache.pass(&scene.fake, &queries, &allowed).unwrap(),
+        answers(0, false)
+    );
     assert_eq!(scene.fake.calls.borrow().len(), 2);
     assert!(!cache.contains(&queries[0].key().unwrap()).unwrap());
 }
