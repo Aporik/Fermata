@@ -1,7 +1,16 @@
 import type { JSX } from "@solidjs/web";
 import { Tabs, TabsPanel } from "@ui-sdk/solid/tabs";
 import { toast } from "@ui-sdk/solid/toast";
-import { createEffect, createMemo, Errored, For, Loading, Show, useContext } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  Errored,
+  For,
+  Loading,
+  Show,
+  untrack,
+  useContext,
+} from "solid-js";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import { channelHref } from "../channels/route";
 import type {
@@ -35,6 +44,7 @@ import { MenuItem } from "../ui/components/menu";
 import { Bar } from "../ui/components/skeleton";
 import { formatClock, formatVotes } from "../ui/format";
 import { ControlBarSkeleton, ListArea } from "../ui/layout/list-bar";
+import { ListEnd } from "../ui/layout/list-end";
 import { Page, Panel } from "../ui/layout/panel";
 import { ResultRow, ResultRowsSkeleton } from "../ui/layout/result-row";
 import { HiddenMark, PublishedDate, SavedMark } from "../videos/published-date";
@@ -51,13 +61,15 @@ function pollShare(percentage: string | null) {
   return /^\d+(?:\.\d+)?%$/.test(percentage.trim()) ? percentage.trim() : "0%";
 }
 
-/** How many results a list shows at first, and how many more it asks for at its end. */
+/** How many results a list asks for at first, and how many more at its end. */
 const PAGE = 200;
+/** How many of those it draws at a time. A row costs about a millisecond to build. */
+const STEP = 30;
 
-/** How many results of `list` to show: the first page for another list, and as before on Back. */
-function createLimit(name: string, list: () => string) {
-  const [kept, setKept] = createKept(name, { list: "", limit: PAGE });
-  const limit = createMemo(() => (kept().list === list() ? kept().limit : PAGE));
+/** How many results of `list` to show: `first` for another list, and as before on Back. */
+function createLimit(name: string, list: () => string, first: number) {
+  const [kept, setKept] = createKept(name, { list: "", limit: first });
+  const limit = createMemo(() => (kept().list === list() ? kept().limit : first));
   return [limit, (limit: number) => setKept({ list: list(), limit })] as const;
 }
 
@@ -78,11 +90,13 @@ export function LibraryScreen(props: {
   const tag = createMemo(() => props.search.tag ?? null);
 
   const listed = () => JSON.stringify([text(), channel(), sort()]);
-  const [limit, setLimit] = createLimit("results shown", () =>
-    JSON.stringify([listed(), kind(), filter(), tag()]),
+  const [limit, setLimit] = createLimit(
+    "results asked for",
+    () => JSON.stringify([listed(), kind(), filter(), tag()]),
+    PAGE,
   );
-  const [songLimit, setSongLimit] = createLimit("songs shown", listed);
-  const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts shown", listed);
+  const [songLimit, setSongLimit] = createLimit("songs asked for", listed, PAGE);
+  const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts asked for", listed, PAGE);
   const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
 
   const results = createMemo(() => {
@@ -133,9 +147,9 @@ export function LibraryScreen(props: {
               channels={props.channels}
               tags={tags()}
               thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
-              onMore={(shown) => setLimit(shown + PAGE)}
-              onMoreSongs={(shown) => setSongLimit(shown + PAGE)}
-              onMoreTranscripts={(shown) => setTranscriptLimit(shown + PAGE)}
+              onMore={(found) => setLimit(found + PAGE)}
+              onMoreSongs={(found) => setSongLimit(found + PAGE)}
+              onMoreTranscripts={(found) => setTranscriptLimit(found + PAGE)}
             />
           </Loading>
         </Errored>
@@ -207,14 +221,16 @@ function SearchResults(props: {
   /** The person's own, on any item. */
   tags: string[];
   thumbnailUrl: (item: LibraryItem) => string | undefined;
-  /** Each asks for more than the `shown` ones. */
-  onMore: (shown: number) => void;
-  onMoreSongs: (shown: number) => void;
-  onMoreTranscripts: (shown: number) => void;
+  /** Each asks for more than the `found` ones. */
+  onMore: (found: number) => void;
+  onMoreSongs: (found: number) => void;
+  onMoreTranscripts: (found: number) => void;
 }) {
   const { hidden } = useContext(Videos);
   const query = () => props.search.query;
   const searched = () => query() !== "";
+  /** Tells one list of results from another within a tab. */
+  const list = () => JSON.stringify({ ...props.search, tab: undefined });
   const counts = (): Record<SearchTab, number> => ({
     items: props.results.counts[props.search.filter],
     posts: props.results.postCount,
@@ -270,6 +286,7 @@ function SearchResults(props: {
       </div>
       <TabsPanel value="items">
         <Results
+          tab="items"
           bar={(ref, keepBar) => (
             <Show when={hasBar()}>
               <SearchBar
@@ -281,28 +298,32 @@ function SearchResults(props: {
               />
             </Show>
           )}
-          shown={props.results.items.length}
+          list={list()}
+          found={props.results.items}
           total={counts().items}
           onMore={props.onMore}
           nothing={nothing("items")}
         >
-          <ul class={styles.rows}>
-            <For each={props.results.items} keyed={(item) => item.id}>
-              {(item, index) => (
-                <ItemRow
-                  item={item()}
-                  line={props.results.lines[item().id]}
-                  query={query()}
-                  onWatch={() => follow(context, index())}
-                  thumbnailUrl={props.thumbnailUrl}
-                />
-              )}
-            </For>
-          </ul>
+          {(shown) => (
+            <ul class={styles.rows}>
+              <For each={shown()} keyed={(item) => item.id}>
+                {(item, index) => (
+                  <ItemRow
+                    item={item()}
+                    line={props.results.lines[item().id]}
+                    query={query()}
+                    onWatch={() => follow(context, index())}
+                    thumbnailUrl={props.thumbnailUrl}
+                  />
+                )}
+              </For>
+            </ul>
+          )}
         </Results>
       </TabsPanel>
       <TabsPanel value="posts">
         <Results
+          tab="posts"
           bar={(ref, keepBar) => (
             <Show when={hasBar()}>
               <SearchBar
@@ -313,40 +334,48 @@ function SearchResults(props: {
               />
             </Show>
           )}
-          shown={props.results.posts.length}
+          list={list()}
+          found={props.results.posts}
           total={counts().posts}
           onMore={props.onMore}
           nothing={nothing("posts")}
         >
-          <ul class={styles.posts}>
-            <For each={props.results.posts} keyed={(post) => post.id}>
-              {(post) => <PostRow post={post()} query={query()} />}
-            </For>
-          </ul>
+          {(shown) => (
+            <ul class={styles.posts}>
+              <For each={shown()} keyed={(post) => post.id}>
+                {(post) => <PostRow post={post()} query={query()} />}
+              </For>
+            </ul>
+          )}
         </Results>
       </TabsPanel>
       <TabsPanel value="playlists">
         <Results
-          shown={props.results.playlists.length}
+          tab="playlists"
+          list={list()}
+          found={props.results.playlists}
           total={counts().playlists}
           onMore={props.onMore}
           nothing={nothing("playlists")}
         >
-          <ul class={styles.rows}>
-            <For each={props.results.playlists} keyed={(playlist) => playlist.id}>
-              {(playlist) => (
-                <PlaylistRow
-                  playlist={playlist()}
-                  query={query()}
-                  thumbnailUrl={props.thumbnailUrl}
-                />
-              )}
-            </For>
-          </ul>
+          {(shown) => (
+            <ul class={styles.rows}>
+              <For each={shown()} keyed={(playlist) => playlist.id}>
+                {(playlist) => (
+                  <PlaylistRow
+                    playlist={playlist()}
+                    query={query()}
+                    thumbnailUrl={props.thumbnailUrl}
+                  />
+                )}
+              </For>
+            </ul>
+          )}
         </Results>
       </TabsPanel>
       <TabsPanel value="songs">
         <Results
+          tab="songs"
           bar={(ref, keepBar) => (
             <Show when={searched()}>
               <SearchBar
@@ -364,27 +393,31 @@ function SearchResults(props: {
               />
             </Show>
           )}
-          shown={props.songs.lines.length}
+          list={list()}
+          found={props.songs.lines}
           total={counts().songs}
           onMore={props.onMoreSongs}
           nothing={nothing("songs")}
         >
-          <ul class={styles.rows}>
-            <For each={props.songs.lines} keyed={false}>
-              {(hit, index) => (
-                <SongRow
-                  hit={hit()}
-                  query={query()}
-                  thumbnailUrl={props.thumbnailUrl}
-                  onListen={() => play(index)}
-                />
-              )}
-            </For>
-          </ul>
+          {(shown) => (
+            <ul class={styles.rows}>
+              <For each={shown()} keyed={false}>
+                {(hit, index) => (
+                  <SongRow
+                    hit={hit()}
+                    query={query()}
+                    thumbnailUrl={props.thumbnailUrl}
+                    onListen={() => play(index)}
+                  />
+                )}
+              </For>
+            </ul>
+          )}
         </Results>
       </TabsPanel>
       <TabsPanel value="transcripts">
         <Results
+          tab="transcripts"
           bar={(ref, keepBar) => (
             <Show when={searched()}>
               <SearchBar
@@ -395,16 +428,19 @@ function SearchResults(props: {
               />
             </Show>
           )}
-          shown={props.transcripts.hits.length}
+          list={list()}
+          found={props.transcripts.hits}
           total={counts().transcripts}
           onMore={props.onMoreTranscripts}
           nothing={nothing("transcripts")}
         >
-          <ul class={styles.rows}>
-            <For each={props.transcripts.hits} keyed={false}>
-              {(hit) => <TranscriptRow hit={hit()} thumbnailUrl={props.thumbnailUrl} />}
-            </For>
-          </ul>
+          {(shown) => (
+            <ul class={styles.rows}>
+              <For each={shown()} keyed={false}>
+                {(hit) => <TranscriptRow hit={hit()} thumbnailUrl={props.thumbnailUrl} />}
+              </For>
+            </ul>
+          )}
         </Results>
       </TabsPanel>
     </Tabs>
@@ -413,52 +449,51 @@ function SearchResults(props: {
 
 type KeepBar = (change: () => void) => void;
 
-/** One tab's bar and list, which loads on as its end comes near. */
-function Results(props: {
+/**
+ * One tab's bar and list. As its end comes near, the list draws more of what was found, and asks for
+ * more once it shows all of that.
+ */
+function Results<T>(props: {
+  tab: SearchTab;
+  /** Names the list. Another one starts short. */
+  list: string;
   bar?: (ref: (element: HTMLDivElement) => void, keepBar: KeepBar) => JSX.Element;
-  shown: number;
+  found: T[];
   total: number;
-  onMore: (shown: number) => void;
+  onMore: (found: number) => void;
   nothing: JSX.Element;
-  children: JSX.Element;
+  children: (shown: () => T[]) => JSX.Element;
 }) {
   let keepBar: KeepBar = (change) => change();
+  const [drawn, setDrawn] = createLimit(
+    untrack(() => `${props.tab} drawn`),
+    () => props.list,
+    STEP,
+  );
+  const shown = createMemo(() => props.found.slice(0, drawn()));
+  const grow = () => {
+    if (shown().length < props.found.length) setDrawn(shown().length + STEP);
+    else props.onMore(props.found.length);
+  };
   return (
     <ListArea ref={(keep) => (keepBar = keep)}>
       {(ref) => (
         <>
           {props.bar?.(ref, (change) => keepBar(change))}
-          <Show when={props.shown > 0} fallback={props.nothing}>
-            {props.children}
+          <Show when={props.found.length > 0} fallback={props.nothing}>
+            {props.children(shown)}
           </Show>
-          <Show when={props.shown < props.total}>
-            <ListEnd shown={props.shown} onNear={() => props.onMore(props.shown)} />
+          <Show when={shown().length < props.total}>
+            <ListEnd
+              ahead="1200px"
+              grown={[props.list, shown().length, props.found.length]}
+              onNear={grow}
+            />
           </Show>
         </>
       )}
     </ListArea>
   );
-}
-
-/** Tells when the end of a list of `shown` rows comes near the view, again after each growth. */
-function ListEnd(props: { shown: number; onNear: () => void }) {
-  let end: HTMLDivElement | undefined;
-  createEffect(
-    () => props.shown,
-    () => {
-      if (!end) return;
-      const observer = new IntersectionObserver(
-        (entries) => {
-          // Several moves can arrive at once, the latest last.
-          if (entries.at(-1)?.isIntersecting) props.onNear();
-        },
-        { root: end.closest("main"), rootMargin: "1200px" },
-      );
-      observer.observe(end);
-      return () => observer.disconnect();
-    },
-  );
-  return <div ref={(element) => (end = element)} />;
 }
 
 const tabLabels: Record<SearchTab, string> = {

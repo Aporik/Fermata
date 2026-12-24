@@ -5,7 +5,6 @@ import {
   Errored,
   For,
   Loading,
-  onSettled,
   refresh,
   Show,
 } from "solid-js";
@@ -13,14 +12,13 @@ import type { ChannelDetail } from "../desktop/bindings";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
+import { ListEnd } from "../ui/layout/list-end";
 import { PostCard, PostList, PostsSkeleton } from "./post-card";
 import type { PostsSource } from "./source";
 import { ErrorText } from "../ui/components/error-text";
 
 /** How many posts the list grows by. */
 const PAGE = 30;
-/** How far below the view the next page starts to load. */
-const AHEAD = "600px";
 
 /** The channel's saved posts, newest first. */
 export function PostsTab(props: {
@@ -79,30 +77,15 @@ export function PostsTab(props: {
               {(post) => <PostCard post={post()} author={props.channel} source={props.source} />}
             </For>
           </PostList>
-          <Show when={page().more && posts().length} keyed>
-            {(count) => <ListEnd onReach={() => setLimit(count + PAGE)} />}
+          <Show when={page().more}>
+            <ListEnd
+              ahead="600px"
+              grown={posts().length}
+              onNear={() => setLimit(posts().length + PAGE)}
+            />
           </Show>
         </Show>
       </Loading>
     </Errored>
   );
-}
-
-/** Tells once when the end of the list comes near the view. */
-function ListEnd(props: { onReach: () => void }) {
-  let end: HTMLDivElement | undefined;
-  onSettled(() => {
-    if (!end) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        props.onReach();
-      },
-      { root: end.closest("main"), rootMargin: AHEAD },
-    );
-    observer.observe(end);
-    return () => observer.disconnect();
-  });
-  return <div ref={(element) => (end = element)} />;
 }
