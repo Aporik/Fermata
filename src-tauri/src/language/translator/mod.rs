@@ -130,7 +130,8 @@ pub(crate) struct Translator {
     desk: Mutex<Desk>,
     wake: Condvar,
     plan: Mutex<Plan>,
-    lexicon: Mutex<Option<Lexicon>>,
+    /// The one asked for last comes first. All are of the model asked for last.
+    lexicons: Mutex<Vec<Lexicon>>,
     on_screen: AtomicBool,
     crowds: AtomicBool,
     counts: Mutex<(Instant, TranslationCounts)>,
@@ -157,7 +158,7 @@ impl Translator {
             }),
             wake: Condvar::new(),
             plan: Mutex::default(),
-            lexicon: Mutex::default(),
+            lexicons: Mutex::default(),
             on_screen: AtomicBool::new(false),
             crowds: AtomicBool::new(false),
             counts: Mutex::new((Instant::now(), TranslationCounts::default())),
@@ -377,10 +378,9 @@ impl Translator {
             writer,
             requests: 0,
         };
-        let result =
-            translation::translate(&mut writer, engine.translator, &sources, |at, korean| {
-                self.answer(library, engine, &jobs[at], korean);
-            });
+        let result = translation::translate(&mut writer, engine.translator, &sources, |answers| {
+            self.answer(library, engine, &jobs, answers);
+        });
         // The first request holds all of them, and each further one asks for a single line again.
         let again = writer.requests.saturating_sub(1);
         lock(&self.counts).1.retried += again;
@@ -390,26 +390,43 @@ impl Translator {
         result
     }
 
-    /// Keeps one answer, and shows it where the lists still want it.
-    fn answer(&self, library: &Library, engine: &Engine, job: &Job, korean: Option<String>) {
-        if !job.saves {
-            library.online.keep_korean(job.key, korean.clone());
-        } else if let Err(error) =
-            lock(&library.workspace).save_translations(&[(job.key, korean.clone())])
+    /// Keeps the answers that came together, by their place in `jobs`, and shows each where the
+    /// lists still want it.
+    fn answer(
+        &self,
+        library: &Library,
+        engine: &Engine,
+        jobs: &[Job],
+        answers: Vec<(usize, Option<String>)>,
+    ) {
+        let mut saved = Vec::new();
+        for (at, korean) in &answers {
+            let job = &jobs[*at];
+            if job.saves {
+                saved.push((job.key, korean.clone()));
+            } else {
+                library.online.keep_korean(job.key, korean.clone());
+            }
+        }
+        // Each save waits for the disk, so there is one for all of them.
+        if !saved.is_empty()
+            && let Err(error) = lock(&library.workspace).save_translations(&saved)
         {
             eprintln!("translation: {error}");
         }
-        {
-            let counts = &mut lock(&self.counts).1;
-            match korean {
-                Some(_) => counts.translated += 1,
-                None => counts.rejected += 1,
+        for (at, korean) in answers {
+            {
+                let counts = &mut lock(&self.counts).1;
+                match korean {
+                    Some(_) => counts.translated += 1,
+                    None => counts.rejected += 1,
+                }
             }
+            let mut plan = lock(&self.plan);
+            plan.answer(jobs[at].key, korean);
+            self.tell(&mut plan);
+            self.mark(&plan, engine);
         }
-        let mut plan = lock(&self.plan);
-        plan.answer(job.key, korean);
-        self.tell(&mut plan);
-        self.mark(&plan, engine);
     }
 
     fn mark(&self, plan: &Plan, engine: &Engine) {

@@ -20,6 +20,17 @@ pub(super) const SCHEMA: &str = "
 /// About 90 broadcasts, or 60 MB.
 const MOST: i64 = 500_000;
 
+/// Runs with each save, so it seeks both ends of the IDs and reads no other row until the table is
+/// full. `max` and `min` in one `SELECT` would scan the table, and a condition beside the range
+/// would be checked for each row in it.
+const DROP_OLDEST: &str = "
+    DELETE FROM translations
+    WHERE id <= iif(
+        (SELECT max(id) FROM translations) - (SELECT min(id) FROM translations) >= ?1,
+        (SELECT max(id) FROM translations) - ?2,
+        NULL
+    )";
+
 impl Workspace {
     /// The saved answers among `keys`, `None` for a rejected one.
     pub fn translations(&self, keys: &[Key]) -> Result<HashMap<Key, Option<String>>> {
@@ -52,12 +63,8 @@ impl Workspace {
             )?
             .execute(params![key.0, korean])?;
         }
-        tx.execute(
-            "DELETE FROM translations
-             WHERE (SELECT max(id) - min(id) FROM translations) >= ?1
-                 AND id <= (SELECT max(id) FROM translations) - ?2",
-            [most, most - most / 10],
-        )?;
+        tx.prepare_cached(DROP_OLDEST)?
+            .execute([most, most - most / 10])?;
         Ok(tx.commit()?)
     }
 

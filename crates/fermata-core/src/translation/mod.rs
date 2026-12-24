@@ -2,7 +2,8 @@
 //! and what the Workspace keeps. The app runs the translator and shows the result.
 //!
 //! A [`Message`] splits a line into what stays and its [`Source`]s. The app looks their keys up in
-//! the Workspace, hands the missing ones to [`translate`] and saves each result as it comes.
+//! the Workspace, hands the missing ones to [`translate`] and saves the results of each answer as
+//! they come.
 
 mod check;
 pub mod host;
@@ -123,14 +124,14 @@ fn digest(value: &impl Serialize) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-/// Asks for every source in the order given and hands each result to `done` by its index as soon as it is known:
-/// the Korean, or `None` once the retry is rejected too. Stops at the first error, which leaves
-/// the rest unanswered. An API gets neighbours of one kind together.
+/// Asks for every source in the order given and hands `done` what each answer settles, by the
+/// sources' indexes: the Korean, or `None` once the retry is rejected too. Stops at the first
+/// error, which leaves the rest unanswered. An API gets neighbours of one kind together.
 pub fn translate(
     writer: &mut impl Writer,
     translator: Translator,
     sources: &[&Source],
-    mut done: impl FnMut(usize, Option<String>),
+    mut done: impl FnMut(Vec<(usize, Option<String>)>),
 ) -> Result<(), Error> {
     let lines = if translator == Translator::Api {
         API_LINES
@@ -141,20 +142,25 @@ pub fn translate(
     for run in sources.chunk_by(|a, b| a.kind() == b.kind()) {
         for batch in run.chunks(lines) {
             let answer = writer.write(&prompt::first(translator, batch))?;
+            let mut accepted = Vec::new();
             let mut rejected = Vec::new();
             for (at, korean) in check::read(translator, batch, &answer)
                 .into_iter()
                 .enumerate()
             {
                 match korean {
-                    Some(korean) => done(from + at, Some(korean)),
+                    Some(korean) => accepted.push((from + at, Some(korean))),
                     None => rejected.push(at),
                 }
+            }
+            // Before the first retry, which can fail.
+            if !accepted.is_empty() {
+                done(accepted);
             }
             for at in rejected {
                 let answer = writer.write(&prompt::retry(translator, batch[at]))?;
                 let korean = check::read(translator, &[batch[at]], &answer).pop();
-                done(from + at, korean.flatten());
+                done(vec![(from + at, korean.flatten())]);
             }
             from += batch.len();
         }

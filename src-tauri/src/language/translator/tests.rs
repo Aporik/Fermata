@@ -1,23 +1,32 @@
 //! The translator against a fake `llama-server` and a fake service, on invented lines.
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 use std::thread;
 
 use fermata_core::MediaKind;
+use fermata_core::archive::music::{
+    AuthoredList, AuthoredRow, Choice, Setlist, SongKind, SongLink,
+};
 use fermata_core::archive::{
-    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView,
-    GeneratedTranscript, Item, ItemId, Origin, Segment, SpeechModel, TranscriptSpan, VersionId,
+    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, EditSegment,
+    GeneratedTranscript, Item, ItemId, Live, Origin, Segment, Span, SpeechModel, TranscriptEdits,
+    TranscriptSpan, VersionId,
 };
 use fermata_core::diagnostics::{MusicAsset, RuntimeOutcome};
 use fermata_core::music::On;
+use fermata_core::transcripts::original::{CaptionCue, Track};
+use fermata_core::translation::host::Host;
+use fermata_core::translation::{Glossary, Key};
 use jiff::Timestamp;
 use rsa::sha2::{Digest, Sha256};
 use serde_json::{Value, json};
 use tauri::ipc::InvokeResponseBody;
 
 use super::commands::WantedLines;
+use super::lexicon::KEPT;
+use super::plan::FRESH;
 use super::*;
 use crate::asset::hub::{Hub, Pin};
 use crate::chat::live::{self, ChatPlace};
@@ -1017,7 +1026,7 @@ fn a_refused_search_for_the_host_s_name_saves_nothing() {
         f.watch(0.);
         until("the stop", || f.state().starts_with("stopped api"));
     });
-    let key = lock(&f.translator.lexicon).as_ref().unwrap().key;
+    let key = lock(&f.translator.lexicons)[0].key;
     assert_eq!(lock(&f.library.workspace).host_names(key).unwrap(), None);
 }
 
@@ -1037,4 +1046,300 @@ fn a_model_chosen_in_place_of_a_service_is_downloaded() {
         until("the attempt", || f.state() == "stopped download");
     });
     assert_eq!(f.server.events(), "");
+}
+
+/// Captions on the page in which `host` introduces themselves.
+fn shown(item: ItemId, host: &str) -> CaptionTrack {
+    let cue = CaptionCue {
+        start: 1.,
+        end: 3.,
+        text: format!("{host}です。"),
+    };
+    let track = Track {
+        cues: vec![cue],
+        parted: vec![false],
+    };
+    CaptionTrack::new(item, track)
+}
+
+/// The search for the name of a `host` who introduces themselves on `channel`.
+fn introduced(f: &Fixture, channel: &str, host: &str) -> Key {
+    let track = shown(f.item, host).track;
+    Host::new(channel, &track.cues).key(&f.translator.engine().unwrap().model)
+}
+
+impl Fixture {
+    /// What the thread asks for the lines of `item`.
+    fn glossary(&self, item: ItemId, shown: Option<&CaptionTrack>) -> Glossary {
+        let engine = self.translator.engine().unwrap();
+        (self.translator).glossary(&self.library, &engine, item, shown)
+    }
+
+    /// The search for the host's name of the fixture's item, 30 seconds after the last reading.
+    fn search_later(&self, shown: Option<&CaptionTrack>) -> Key {
+        for kept in lock(&self.translator.lexicons).iter_mut() {
+            kept.read = Instant::now().checked_sub(FRESH).unwrap();
+        }
+        self.glossary(self.item, shown);
+        lock(&self.translator.lexicons)[0].key
+    }
+
+    fn update(&self, attachments: &[(&str, AttachmentKind, &str)], edit: impl FnOnce(&mut Item)) {
+        let mut archive = lock(&self.library.archive);
+        let staged: Vec<_> = (attachments.iter())
+            .map(|(file, kind, text)| {
+                let attachment = Attachment {
+                    file: (*file).into(),
+                    kind: kind.clone(),
+                    chat: None,
+                };
+                let staged = archive.stage_attachment(attachment).unwrap();
+                fs::write(staged.path(), text).unwrap();
+                staged
+            })
+            .collect();
+        let mut workspace = lock(&self.library.workspace);
+        let _ = archive
+            .update_item(self.item, None, &staged, &mut workspace, edit)
+            .unwrap();
+    }
+
+    fn folder(&self) -> PathBuf {
+        lock(&self.library.archive).item_folder(self.item).unwrap()
+    }
+
+    /// Another item of the same channel, without files.
+    fn another(&self) -> ItemId {
+        let mut archive = lock(&self.library.archive);
+        let mut workspace = lock(&self.library.workspace);
+        let owner = archive.catalog().items[&self.item].owner;
+        let item = Item::new("private-other", None);
+        let _ = archive
+            .create_item(owner, &item, None, &[], &mut workspace)
+            .unwrap();
+        item.id()
+    }
+}
+
+#[test]
+fn an_unchanged_item_does_not_read_its_transcript_again() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let first = introduced(&f, "Sora Ch.", "空音");
+    assert_eq!(f.search_later(None), first);
+    let record = f.folder().join("transcript-generated.json");
+    fs::rename(&record, f.dir.path().join("away.json")).unwrap();
+    assert_eq!(f.search_later(None), first);
+    // Not even once the item's turn comes again.
+    f.glossary(f.another(), None);
+    assert_eq!(f.search_later(None), first);
+    let titled = |f: &Fixture| format!("{:?}", f.glossary(f.item, None)).contains("Kaze no Uta");
+    assert!(!titled(&f));
+
+    // The titles are read each time.
+    let mut row = AuthoredRow::new("Kaze no Uta".into());
+    row.links.push(SongLink {
+        kind: SongKind::User,
+        id: "4f2f1c1e-5d0c-4c57-9d6f-3f0f6b1f7a11".into(),
+        title: "Kaze no Uta".into(),
+        artist: "Fuu".into(),
+        recording: None,
+    });
+    let list = AuthoredList::new(vec![row]);
+    let mut setlist = Setlist::new(f.item);
+    setlist.choice = Some(Choice::Authored(list.id()));
+    setlist.authored.push(list);
+    let _ = lock(&f.library.archive)
+        .save_setlist(setlist, Timestamp::now(), &mut lock(&f.library.workspace))
+        .unwrap();
+    assert!(!titled(&f), "within 30 seconds");
+    assert_eq!(f.search_later(None), first);
+    assert!(titled(&f));
+}
+
+#[test]
+fn a_new_channel_name_or_transcript_changes_the_search() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+
+    let owner = lock(&f.library.archive).catalog().items[&f.item].owner;
+    let _ = lock(&f.library.archive)
+        .update_channel(owner, &mut lock(&f.library.workspace), |channel| {
+            channel.name = "Umi Ch.".into();
+        })
+        .unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "空音"));
+
+    f.transcribe(&[(1., 3., "海音です。")]);
+    assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "海音"));
+
+    let mut edits = TranscriptEdits::new(f.item);
+    let span = TranscriptSpan::new(1., 3., None);
+    edits.segments.push(EditSegment::new(span, "海空です。"));
+    let _ = lock(&f.library.archive)
+        .save_transcript_edits(edits, Timestamp::now(), &mut lock(&f.library.workspace))
+        .unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "海空"));
+}
+
+#[test]
+fn new_captions_or_another_spoken_language_change_the_search() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let captions = |language: &str| AttachmentKind::Subtitles(Some(language.into()));
+    let srt = |host: &str| format!("1\n00:00:01,000 --> 00:00:03,000\n{host}です。\n");
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+
+    f.update(
+        &[
+            ("subtitles.ja.srt", captions("ja"), &srt("海音")),
+            ("subtitles.en.srt", captions("en"), &srt("海空")),
+            ("info.json", AttachmentKind::Info, "{}"),
+        ],
+        |_| {},
+    );
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
+
+    // Only the record changes, as nothing reads captions of this format.
+    let automatic = AttachmentKind::AutomaticCaptions("en".into());
+    f.update(&[("automatic.en.json3", automatic, "")], |_| {});
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海空"));
+
+    // Only the file changes.
+    fs::write(f.folder().join("info.json"), r#"{"language":"ja"}"#).unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
+}
+
+#[test]
+fn another_clock_or_length_changes_the_search() {
+    let talk = [(1., 3., "空音です。"), (60., 63., "海音です。")];
+    let f = Fixture::on("line", "small", &talk);
+    let both = f.search_later(None);
+
+    // Only the media file changes, so the player's bar ends before the second introduction.
+    let media = {
+        let archive = lock(&f.library.archive);
+        let version = &archive.catalog().items[&f.item].record.versions()[0];
+        version.file_name().to_owned()
+    };
+    tone(&f.folder().join(media), 30);
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+
+    // The file's first half minute is now a later one of the broadcast.
+    let map = Span {
+        at: 0.,
+        broadcast: 40.,
+        length: 30.,
+        estimated: false,
+    };
+    f.update(&[], |item| {
+        item.live = Some(Live::Settled);
+        assert!(item.set_map(f.version, vec![map]));
+    });
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
+    assert_ne!(both, introduced(&f, "Sora Ch.", "海音"));
+}
+
+#[test]
+fn the_page_s_captions_stand_in_for_the_files() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let key = |host| introduced(&f, "Sora Ch.", host);
+    assert_eq!(f.search_later(None), key("空音"));
+    assert_eq!(f.search_later(Some(&shown(f.item, "海音"))), key("海音"));
+    assert_eq!(f.search_later(Some(&shown(f.item, "海空"))), key("海空"));
+    let other = shown(f.another(), "海音");
+    assert_eq!(f.search_later(Some(&other)), key("空音"));
+}
+
+#[test]
+fn a_transcript_that_could_not_be_read_is_read_again() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let record = f.folder().join("transcript-generated.json");
+    let bytes = fs::read(&record).unwrap();
+    fs::write(&record, "{").unwrap();
+    let none = Host::new("Sora Ch.", &[]).key(&f.translator.engine().unwrap().model);
+    assert_eq!(f.search_later(None), none);
+    fs::write(&record, bytes).unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+}
+
+#[test]
+fn items_that_take_turns_keep_their_search() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    f.glossary(f.item, None);
+    let (first, engine) = (f.item, f.translator.engine().unwrap());
+
+    /// Finds the name with the second request.
+    struct Reader(u32);
+    impl Writer for Reader {
+        fn write(&mut self, _: &Request) -> std::result::Result<Answer, Error> {
+            self.0 += 1;
+            let text = if self.0 == 2 { "Sora" } else { "Kumo" };
+            Ok(Answer {
+                text: text.into(),
+                cut: false,
+            })
+        }
+    }
+    let mut reader = Reader(0);
+    let mut ask = |search| {
+        (f.translator)
+            .read_name(&f.library, &engine, &mut reader, search)
+            .unwrap();
+    };
+    // The page goes to other items while a request runs, and the search goes on where it was.
+    let search = f.translator.search(first).unwrap();
+    assert!(!f.translator.searches(first));
+    let others: Vec<_> = (0..KEPT - 1).map(|_| f.another()).collect();
+    for item in &others {
+        f.glossary(*item, None);
+    }
+    ask(search);
+    assert!(f.translator.searches(first));
+    ask(f.translator.search(first).unwrap());
+    assert!(!f.translator.searches(first));
+    let glossary = format!("{:?}", f.glossary(first, None));
+    assert!(glossary.contains("空音"), "{glossary}");
+
+    // The item asked for longest ago goes first.
+    f.glossary(f.another(), None);
+    let kept = |item| (lock(&f.translator.lexicons).iter()).any(|kept| kept.item == item);
+    assert_eq!(lock(&f.translator.lexicons).len(), KEPT);
+    assert!(kept(first) && !kept(others[0]) && kept(others[1]));
+
+    // Another model reads names of its own.
+    let other = super::Engine {
+        model: Model::File("other".into()),
+        ..engine.clone()
+    };
+    f.translator.glossary(&f.library, &other, first, None);
+    assert_eq!(lock(&f.translator.lexicons).len(), 1);
+    assert!(f.translator.searches(first));
+}
+
+#[test]
+fn a_search_ends_for_every_item_that_shares_it() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let items = [f.item, f.another()];
+    for item in items {
+        f.glossary(item, Some(&shown(item, "空音")));
+    }
+    assert!(items.iter().all(|item| f.translator.searches(*item)));
+
+    struct Reader;
+    impl Writer for Reader {
+        fn write(&mut self, _: &Request) -> std::result::Result<Answer, Error> {
+            Ok(Answer {
+                text: "Sora".into(),
+                cut: false,
+            })
+        }
+    }
+    let engine = f.translator.engine().unwrap();
+    let search = f.translator.search(items[0]).unwrap();
+    (f.translator)
+        .read_name(&f.library, &engine, &mut Reader, search)
+        .unwrap();
+    for item in items {
+        assert!(!f.translator.searches(item));
+        assert!(format!("{:?}", f.glossary(item, None)).contains("空音"));
+    }
 }

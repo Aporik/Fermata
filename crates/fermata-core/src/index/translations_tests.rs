@@ -54,6 +54,21 @@ fn a_full_table_drops_its_oldest_tenth() {
 }
 
 #[test]
+fn a_save_reads_only_the_ends_of_a_table_with_room() {
+    let (_dir, mut w) = open();
+    let rows: Vec<_> = (0..1000)
+        .map(|n| (key(&format!("いち{n}")), None))
+        .collect();
+    w.save_translations(&rows).unwrap();
+    let mut statement = w.db.prepare(DROP_OLDEST).unwrap();
+    // The table is nearly full, so its oldest rows are already in the range that would go.
+    let (most, kept) = (1001, 900);
+    assert_eq!(statement.execute([most, kept]).unwrap(), 0);
+    let steps = statement.get_status(rusqlite::StatementStatus::VmStep);
+    assert!(steps < 100, "{steps}");
+}
+
+#[test]
 fn a_hosts_names_are_kept_even_when_there_are_none() {
     let (_dir, mut w) = open();
     let name = Name {
