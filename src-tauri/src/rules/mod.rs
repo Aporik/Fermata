@@ -184,7 +184,7 @@ pub struct BatchDto {
     open: u32,
 }
 
-/// One entry of the Downloads screen.
+/// What the download dialog shows of a channel.
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelPlanDto {
@@ -280,25 +280,21 @@ async fn blocking<T: Send + 'static>(
         .map_err(error)?
 }
 
-/// Every channel with a linked YouTube channel, by name, with its rules and batches.
+/// The rules and batches of a channel. `None` for one that is gone or links no YouTube channel.
 #[tauri::command]
 #[specta::specta]
-pub async fn download_plans(opened: State<'_, Opened>) -> Result<Vec<ChannelPlanDto>, String> {
+pub async fn download_plan(
+    channel: ChannelId,
+    opened: State<'_, Opened>,
+) -> Result<Option<ChannelPlanDto>, String> {
     let library = opened.inner().clone()?;
-    blocking(move || {
-        let ids: Vec<ChannelId> = {
-            let archive = lock(&library.archive);
-            let workspace = lock(&library.workspace);
-            channels::list_channels(&archive, &workspace)
-                .map_err(error)?
-                .into_iter()
-                .filter(|channel| !channel.sources.is_empty())
-                .map(|channel| channel.id)
-                .collect()
-        };
-        ids.into_iter().map(|id| plan(&library, id)).collect()
-    })
-    .await
+    blocking(move || linked_plan(&library, channel)).await
+}
+
+fn linked_plan(library: &Library, channel: ChannelId) -> Result<Option<ChannelPlanDto>, String> {
+    let linked = (lock(&library.archive).catalog().channels.get(&channel))
+        .is_some_and(|entry| !entry.record.sources().is_empty());
+    linked.then(|| plan(library, channel)).transpose()
 }
 
 /// Replaces the rules of a channel, in order. The first rule that matches a new item decides it.
@@ -569,6 +565,26 @@ mod tests {
         assert_eq!(
             named(),
             serde_json::json!([{"source": source, "name": "Creator", "handle": "@creator"}])
+        );
+    }
+
+    #[test]
+    fn only_a_channel_that_links_a_source_has_a_plan_to_show() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let linked = registered(&library).id;
+        let local = channels::register_local_channel(
+            &mut lock(&library.archive),
+            &mut lock(&library.workspace),
+            "Local",
+        )
+        .unwrap();
+        let shown = |channel| linked_plan(&library, channel).unwrap().map(|plan| plan.id);
+        assert_eq!(shown(linked), Some(linked));
+        assert_eq!(shown(local), None);
+        assert_eq!(
+            shown("00000000-0000-7000-8000-000000000000".parse().unwrap()),
+            None
         );
     }
 

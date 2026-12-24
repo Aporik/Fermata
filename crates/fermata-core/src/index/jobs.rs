@@ -1,5 +1,7 @@
 //! Rows of the job queue. [`crate::queue`] decides what they hold.
 
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, Rows, params};
 
 use super::{Result, Workspace};
@@ -22,6 +24,48 @@ impl Workspace {
         Ok(record
             .map(|record| serde_json::from_str(&record))
             .transpose()?)
+    }
+
+    /// Those of `items` that have a job for one of `purposes`, in any state.
+    pub(crate) fn queued_among(
+        &self,
+        items: &[ItemId],
+        purposes: &[Purpose],
+    ) -> Result<HashSet<ItemId>> {
+        let purposes: Vec<_> = purposes.iter().map(|purpose| purpose.as_str()).collect();
+        let mut statement = self.db.prepare_cached(
+            "SELECT asked.value FROM json_each(?1) AS asked WHERE EXISTS (
+                 SELECT 1 FROM jobs WHERE item = asked.value
+                 AND purpose IN (SELECT value FROM json_each(?2)))",
+        )?;
+        let asked = [
+            serde_json::to_string(items)?,
+            serde_json::to_string(&purposes)?,
+        ];
+        let rows = statement.query_map(asked, |row| row.get::<_, String>(0))?;
+        rows.map(|item| Ok(item?.parse()?)).collect()
+    }
+
+    /// How many of `items` have a job for `purpose` in each state. An item named twice counts
+    /// twice, and one without a job not at all.
+    pub(crate) fn count_jobs(
+        &self,
+        items: &[ItemId],
+        purpose: Purpose,
+    ) -> Result<Vec<(State, u32)>> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT jobs.state, count(*) FROM json_each(?1) AS asked
+             JOIN jobs ON jobs.item = asked.value AND jobs.purpose = ?2 GROUP BY jobs.state",
+        )?;
+        let rows = statement.query_map(
+            params![serde_json::to_string(items)?, purpose.as_str()],
+            |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
+        )?;
+        rows.map(|row| {
+            let (state, count) = row?;
+            Ok((serde_json::from_value(state.into())?, count))
+        })
+        .collect()
     }
 
     /// Inserts `job` under a new ID, or replaces the job with its ID.

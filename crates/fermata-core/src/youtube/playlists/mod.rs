@@ -7,7 +7,7 @@ use crate::archive::{
     playlist::{Availability, Entry},
 };
 use crate::index::{self, Workspace};
-use crate::queue::{self, Job, Origin, Purpose};
+use crate::queue::{self, Job, Origin};
 use crate::rules::{self, Action, Condition, Preview, Rule};
 use crate::youtube::catalog::Error;
 use jiff::{SignedDuration, Timestamp};
@@ -52,23 +52,6 @@ pub fn following(workspace: &Workspace, id: &str) -> index::Result<bool> {
             .any(|r| r.condition.playlists.iter().any(|p| p == id)))
 }
 
-fn eligible(archive: &Archive, workspace: &Workspace, id: ItemId) -> index::Result<bool> {
-    if !archive
-        .catalog()
-        .items
-        .get(&id)
-        .is_some_and(|e| e.record.versions().is_empty())
-    {
-        return Ok(false);
-    }
-    for purpose in [Purpose::Media, Purpose::Record, Purpose::Promote] {
-        if workspace.job(id, purpose)?.is_some() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 fn matches(condition: &Condition, playlist: &Playlist, entry: &Entry) -> bool {
     condition.playlists.contains(&playlist.source().id)
         && entry.availability == Availability::Available
@@ -104,13 +87,11 @@ pub(crate) fn preview(
                         continue;
                     }
                     result.matched.push(id);
-                    if eligible(archive, workspace, id)? {
-                        result.queueable.push(id)
-                    }
                 }
             }
         }
     }
+    result.queueable = rules::queueable(archive, workspace, &result.matched)?;
     Ok(result)
 }
 
@@ -225,7 +206,7 @@ pub fn commit(
     let queued = workspace.atomically(|workspace| {
         let mut jobs = vec![];
         for (item, purpose, quality, id) in planned {
-            if eligible(archive, workspace, item)? {
+            if !rules::queueable(archive, workspace, &[item])?.is_empty() {
                 jobs.push(queue::enqueue(
                     workspace,
                     item,
