@@ -508,6 +508,23 @@ fn a_day_of_polling_stays_within_the_foreground_budget() {
 }
 
 #[test]
+fn in_the_tray_a_live_probe_goes_30_seconds_after_the_monitor_which_goes_60_after_it() {
+    let after = |seconds| start() + SignedDuration::from_secs(seconds);
+    let pacer = Arc::new(Pacer::new(Mode::Tray));
+    let mut harness = Harness::new(subscribed_channel());
+    harness.monitor = Monitor::with_pacer(pacer.clone());
+    harness.run(after(30));
+    let looked = std::cell::Cell::new(false);
+    assert!(pacer.take(&|| after(30), &|| looked.replace(true)));
+    harness.run(after(91));
+    let innertube: Vec<_> = (harness.sent.iter())
+        .filter(|(_, category)| !category.starts_with("rss"))
+        .map(|(at, _)| *at)
+        .collect();
+    assert_eq!(innertube, [after(0), after(90)]);
+}
+
+#[test]
 fn rss_and_innertube_back_off_alone() {
     let mut harness = Harness::new(FakeYoutube {
         members: Some(vec![("member1", "2029-12-01T00:00:00Z")]),

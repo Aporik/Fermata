@@ -161,8 +161,62 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    use jiff::SignedDuration;
+
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + seconds).unwrap()
+    }
+
+    /// Waits as a probe that comes a millisecond before `slot`, and takes its slot at `slot`.
+    fn probe_at(pacer: &Pacer, slot: i64) {
+        let looks = std::cell::Cell::new(0);
+        let clock = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                at(slot) - SignedDuration::from_millis(1)
+            } else {
+                at(slot)
+            }
+        };
+        assert!(
+            pacer.take(&clock, &|| looks.get() > 1),
+            "the slot is later than {slot} s"
+        );
+        assert_eq!(looks.get(), 2, "the slot is earlier than {slot} s");
+    }
+
+    #[test]
+    fn a_probe_due_30_seconds_after_the_last_one_takes_its_slot_on_time_in_the_tray() {
+        let pacer = Pacer::new(Mode::Tray);
+        assert!(pacer.take(&|| at(-16), &|| false));
+        probe_at(&pacer, 14);
+    }
+
+    #[test]
+    fn in_the_tray_a_probe_goes_30_seconds_after_the_monitor_and_the_monitor_60_after_a_probe() {
+        let pacer = Pacer::new(Mode::Tray);
+        pacer.lock().claim(at(0));
+        assert_eq!(pacer.lock().for_monitor(at(0)), Some(at(60)));
+        probe_at(&pacer, 30);
+        assert_eq!(pacer.lock().for_monitor(at(30)), Some(at(90)));
+    }
+
+    #[test]
+    fn in_the_tray_a_probe_leaves_the_monitor_a_slot_after_three_in_a_row() {
+        let three_probes = || {
+            let pacer = Pacer::new(Mode::Tray);
+            assert!(pacer.take(&|| at(0), &|| false));
+            probe_at(&pacer, 30);
+            probe_at(&pacer, 60);
+            assert_eq!(pacer.lock().for_monitor(at(60)), Some(at(120)));
+            pacer
+        };
+        probe_at(&three_probes(), 150);
+
+        let pacer = three_probes();
+        pacer.lock().claim(at(120));
+        probe_at(&pacer, 150);
+        probe_at(&pacer, 180);
     }
 
     #[test]
