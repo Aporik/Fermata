@@ -648,7 +648,7 @@ impl Downloads {
         } else {
             job
         };
-        let held = workspace.hidden().is_ok_and(|hidden| job.is_held(&hidden));
+        let held = job.waits_while_hidden() && workspace.is_hidden(job.item).unwrap_or(false);
         drop(workspace);
         if chat && job.state == JobState::Done {
             library.pictures.collect(job.item);

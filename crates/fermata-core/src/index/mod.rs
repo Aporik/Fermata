@@ -55,7 +55,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -234,6 +234,9 @@ impl Workspace {
         }
         if version < 29 {
             tx.execute_batch(source_names::SCHEMA)?;
+        }
+        if version < 30 {
+            tx.execute_batch(jobs::BY_STATE)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -423,6 +426,14 @@ impl Workspace {
             .prepare("SELECT item FROM user_work WHERE record ->> '$.hidden'")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         rows.map(|row| Ok(row?.parse()?)).collect()
+    }
+
+    /// Whether [`Self::hidden`] holds `item`.
+    pub fn is_hidden(&self, item: ItemId) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT 1 FROM user_work WHERE item = ?1 AND record ->> '$.hidden'")?
+            .exists([item.to_string()])?)
     }
 
     pub(crate) fn remove_user_work(&mut self, archive: ArchiveId, item: ItemId) -> Result<()> {

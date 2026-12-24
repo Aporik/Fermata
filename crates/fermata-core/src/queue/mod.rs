@@ -351,10 +351,14 @@ impl Job {
     /// Whether the job waits until its item, one of `hidden`, shows again: a save that a rule
     /// queued and that does not run. The rest of a saved item's work goes on.
     pub fn is_held(&self, hidden: &HashSet<ItemId>) -> bool {
+        self.waits_while_hidden() && hidden.contains(&self.item)
+    }
+
+    /// Whether [`Self::is_held`] turns on the item alone.
+    pub fn waits_while_hidden(&self) -> bool {
         matches!(self.origin, Origin::Rule(_))
             && matches!(self.purpose, Purpose::Media | Purpose::Record)
             && matches!(self.state, State::Waiting | State::Blocked)
-            && hidden.contains(&self.item)
     }
 }
 
@@ -789,7 +793,8 @@ pub fn run_chat(
 }
 
 /// Runs the due job that `takes`, given the context the job would start in. The jobs of a hidden
-/// item that [`Job::is_held`] names are never due.
+/// item that [`Job::is_held`] names are never due. A batch's job runs only when nothing else is
+/// due, so a long batch never holds back a new item or a save by hand.
 fn run(
     workspace: &Mutex<Workspace>,
     anonymous: &Mutex<Backoff>,
@@ -807,15 +812,18 @@ fn run(
     let times = RetryTimes::new(started, account, anonymous, signed_in);
     let job = {
         let mut workspace = lock(workspace);
-        let hidden = workspace.hidden()?;
-        let takes = |job: &Job| takes(job, times.start(job)) && !job.is_held(&hidden);
-        let Some(mut job) =
-            workspace.due_job(started, |job| takes(job) && times.backoff(job).is_none())?
-        else {
-            let waiting = workspace.jobs_in(&[State::Waiting])?;
+        let mut waiting = workspace.jobs_in(&[State::Waiting])?;
+        waiting.retain(|job| takes(job, times.start(job)));
+        if waiting.iter().any(Job::waits_while_hidden) {
+            let hidden = workspace.hidden()?;
+            waiting.retain(|job| !job.is_held(&hidden));
+        }
+        let due = (waiting.iter())
+            .filter(|job| job.at.is_some_and(|at| at <= started) && times.backoff(job).is_none())
+            .min_by_key(|job| (matches!(job.origin, Origin::Batch(_)), job.at, job.id));
+        let Some(mut job) = due.cloned() else {
             return Ok(waiting
                 .iter()
-                .filter(|job| takes(job))
                 .filter_map(|job| Some(job.at?.max(times.backoff(job).unwrap_or(started))))
                 .min()
                 .map_or(Next::Idle, Next::At));

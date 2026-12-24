@@ -636,9 +636,11 @@ fn a_hidden_item_keeps_the_mark_and_an_item_shown_again_leaves_none() {
     fixture.archive.reindex(&mut fixture.workspace).unwrap();
     assert!(fixture.archive.catalog().is_hidden(id));
     assert!(fixture.workspace.hidden().unwrap().contains(&id));
+    assert!(fixture.workspace.is_hidden(id).unwrap());
 
     fixture.edit_user(id, minutes(2), |work| work.hidden = false);
     let shown = fs::read_to_string(&path).unwrap();
     assert!(!shown.contains("hidden"), "{shown}");
     assert_eq!(fixture.workspace.hidden().unwrap().len(), 0);
+    assert!(!fixture.workspace.is_hidden(id).unwrap());
 }

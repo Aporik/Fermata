@@ -860,6 +860,26 @@ fn a_session_refresh_during_an_attempt_still_ends_a_non_member_save() {
 }
 
 #[test]
+fn only_an_idle_save_of_a_rule_waits_while_its_item_is_hidden() {
+    let mut queue = Queue::new();
+    let by_rule = queue.enqueue(item(1), Origin::Rule(RuleId(1)));
+    let hidden = HashSet::from([item(1)]);
+    let waits = |change: fn(&mut Job)| {
+        let mut job = by_rule.clone();
+        change(&mut job);
+        assert_eq!(job.is_held(&hidden), job.waits_while_hidden());
+        job.waits_while_hidden()
+    };
+    assert!(waits(|_| {}));
+    assert!(waits(|job| job.purpose = Purpose::Record));
+    assert!(waits(|job| job.state = State::Blocked));
+    assert!(!waits(|job| job.origin = Origin::User));
+    assert!(!waits(|job| job.purpose = Purpose::Chat));
+    assert!(!waits(|job| job.state = State::Running));
+    assert!(!by_rule.is_held(&HashSet::new()));
+}
+
+#[test]
 fn a_held_purpose_waits_without_spending_or_waking_until_nothing_is_held() {
     let queue = Queue::new();
     let workspace = &queue.workspace;

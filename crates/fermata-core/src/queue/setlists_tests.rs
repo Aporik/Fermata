@@ -71,9 +71,9 @@ impl Checks {
             airing,
             recorded: ended,
             listed: None,
-            on,
         };
-        observe(&mut workspace, item(), existing.as_ref(), &seen, now).unwrap();
+        let look = |_: &Workspace| Ok(seen);
+        observe(&mut workspace, item(), existing.as_ref(), on, look, now).unwrap();
     }
 
     fn check(&self) -> Check {
@@ -481,6 +481,27 @@ fn sync_checks_new_tagged_broadcasts_only() {
     let checks = library.sync(after(4));
     assert!(!checks[&baseline].on);
     assert_eq!(checks[&baseline].next(true), None);
+}
+
+#[test]
+fn a_sync_that_fails_records_no_check() {
+    let mut library = Library::new();
+    let items = ["live0000001", "live0000002", "live0000003"]
+        .map(|video| library.add("【歌枠】Live", video, true));
+    for item in items {
+        library.sight(item, true, Some(Broadcast::Live));
+    }
+    // Items sync in the order of their IDs, so the others get their checks first.
+    let last = items.iter().max().unwrap();
+    let db = rusqlite::Connection::open(library._dir.path().join("workspace.db")).unwrap();
+    let damage = "UPDATE discoveries SET broadcast = ?2 WHERE item = ?1";
+    db.execute(damage, [&last.to_string(), "damaged"]).unwrap();
+    sync(&library.archive, &mut library.workspace, after(0)).unwrap_err();
+    assert_eq!(library.workspace.setlist_checks().unwrap(), []);
+
+    db.execute(damage, rusqlite::params![last.to_string(), None::<String>])
+        .unwrap();
+    assert_eq!(library.sync(after(0)).len(), 3);
 }
 
 #[test]
