@@ -1,6 +1,7 @@
 //! A local live HLS stream: ffmpeg makes one-second segments up front, and a small HTTP server
 //! releases one a second as a live playlist would, with outages, freezes, an end, and a private
-//! ending on demand.
+//! ending on demand. It can also serve the picture and the sound as playlists of their own, as
+//! YouTube does.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -14,6 +15,15 @@ use jiff::Timestamp;
 
 /// Seconds per segment, which the fake probe also reports.
 pub(super) const SEGMENT: f64 = 1.0;
+
+/// Lists the pair and the muxed playlist as formats of one height, as YouTube does.
+const MASTER: &str = r#"#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="sound",URI="audio.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6100000,CODECS="avc1.42c01e,mp4a.40.2",RESOLUTION=640x360,AUDIO="sound"
+video.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=6200000,CODECS="avc1.42c01e,mp4a.40.2",RESOLUTION=640x360
+index.m3u8
+"#;
 
 /// How the server answers now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,8 +50,23 @@ struct State {
     renumbered: usize,
 }
 
+/// The picture and the sound as one playlist each, which list every segment from their first on.
+struct Pair {
+    video: Vec<Vec<u8>>,
+    audio: Vec<Vec<u8>>,
+    first: First,
+}
+
+/// The first segment that each playlist of a pair lists.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct First {
+    pub video: usize,
+    pub audio: usize,
+}
+
 pub(super) struct Stream {
     segments: Vec<Vec<u8>>,
+    pair: Option<Pair>,
     /// Segments listed, counted back from the newest. `None` lists all, as with DVR on.
     window: Option<usize>,
     state: Mutex<State>,
@@ -49,6 +74,8 @@ pub(super) struct Stream {
     /// The stream's actual start on the wall clock.
     pub start: Timestamp,
     pub url: String,
+    /// The playlist that lists the pair and the muxed playlist, when there is a pair.
+    pub master: String,
 }
 
 impl Stream {
@@ -58,6 +85,7 @@ impl Stream {
         folder: &Path,
         seconds: u32,
         window: Option<usize>,
+        pair: Option<First>,
     ) -> Arc<Self> {
         let run = |command: &mut Command| {
             let status = command.status().expect("ffmpeg runs");
@@ -75,26 +103,51 @@ impl Stream {
             .args(["-c:v", "libopenh264", "-b:v", "6M", "-pix_fmt", "yuv420p"])
             .args(["-force_key_frames", "expr:gte(t,n_forced*1)"])
             .arg(&picture));
-        run(Command::new(ffmpeg)
-            .args(quiet)
-            .args(["-stream_loop", "-1", "-i"])
-            .arg(&picture)
-            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
-            .args(["-t", &seconds.to_string()])
-            .args(["-c:v", "copy", "-c:a", "aac", "-ac", "1"])
-            .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"])
+        let encode = || {
+            let mut command = Command::new(ffmpeg);
+            command
+                .args(quiet)
+                .args(["-stream_loop", "-1", "-i"])
+                .arg(&picture)
+                .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+                .args(["-t", &seconds.to_string()])
+                .args(["-c:v", "copy", "-c:a", "aac", "-ac", "1"])
+                .args(["-f", "hls", "-hls_time", "1", "-hls_list_size", "0"]);
+            command
+        };
+        let made = |stem: &str| {
+            let mut segments = Vec::new();
+            while let Ok(bytes) =
+                std::fs::read(folder.join(format!("{stem}-{:04}.ts", segments.len())))
+            {
+                segments.push(bytes);
+            }
+            assert!(segments.len() + 1 >= seconds as usize);
+            segments
+        };
+        run(encode()
             .arg("-hls_segment_filename")
             .arg(folder.join("seg-%04d.ts"))
             .arg(folder.join("all.m3u8")));
-        let mut segments = Vec::new();
-        while let Ok(bytes) = std::fs::read(folder.join(format!("seg-{:04}.ts", segments.len()))) {
-            segments.push(bytes);
-        }
-        assert!(segments.len() + 1 >= seconds as usize);
+        let segments = made("seg");
+        let pair = pair.map(|first| {
+            run(encode()
+                .args(["-map", "0:v", "-map", "1:a"])
+                .args(["-var_stream_map", "v:0,name:video a:0,name:audio"])
+                .arg("-hls_segment_filename")
+                .arg(folder.join("%v-%04d.ts"))
+                .arg(folder.join("all-%v.m3u8")));
+            Pair {
+                video: made("video"),
+                audio: made("audio"),
+                first,
+            }
+        });
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let stream = Arc::new(Self {
             segments,
+            pair,
             window,
             state: Mutex::new(State {
                 mode: Mode::Live,
@@ -105,6 +158,7 @@ impl Stream {
             changed: Condvar::new(),
             start: Timestamp::now(),
             url: format!("http://127.0.0.1:{port}/live/index.m3u8"),
+            master: format!("http://127.0.0.1:{port}/live/master.m3u8"),
         });
         let served = Arc::downgrade(&stream);
         thread::spawn(move || {
@@ -162,19 +216,48 @@ impl Stream {
         complete.min(self.segments.len())
     }
 
-    fn playlist(&self) -> String {
+    /// The playlist or the segment at `path`.
+    fn body(&self, path: &str) -> Option<Vec<u8>> {
+        let name = path.strip_prefix("/live/")?;
+        if let Some(stem) = name.strip_suffix(".m3u8") {
+            let first = self.pair.as_ref().map(|pair| pair.first);
+            let text = match (stem, first) {
+                ("index", _) => self.muxed(),
+                ("master", Some(_)) => MASTER.to_owned(),
+                ("video", Some(first)) => self.playlist(stem, first.video, self.available()),
+                ("audio", Some(first)) => self.playlist(stem, first.audio, self.available()),
+                _ => return None,
+            };
+            return Some(text.into_bytes());
+        }
+        let (stem, number) = name.strip_suffix(".ts")?.split_once('-')?;
+        let number: usize = number.parse().ok()?;
+        let (segments, sequence) = match (stem, &self.pair) {
+            ("seg", _) => (&self.segments, number + self.lock().renumbered),
+            ("video", Some(pair)) => (&pair.video, number),
+            ("audio", Some(pair)) => (&pair.audio, number),
+            _ => return None,
+        };
+        (sequence < self.available()).then(|| segments[sequence].clone())
+    }
+
+    fn muxed(&self) -> String {
         let available = self.available();
         let renumbered = self.lock().renumbered;
         let first = self
             .window
             .map_or(0, |window| available.saturating_sub(window))
             .max(renumbered);
+        self.playlist("seg", first - renumbered, available - renumbered)
+    }
+
+    /// Lists the segments of `stem` from sequence `first` until `end`.
+    fn playlist(&self, stem: &str, first: usize, end: usize) -> String {
         let mut text = format!(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEGMENT}\n#EXT-X-MEDIA-SEQUENCE:{}\n",
-            first - renumbered
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEGMENT}\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
         );
-        for sequence in first - renumbered..available - renumbered {
-            text.push_str(&format!("#EXTINF:{SEGMENT:.3},\nseg-{sequence:04}.ts\n"));
+        for sequence in first..end {
+            text.push_str(&format!("#EXTINF:{SEGMENT:.3},\n{stem}-{sequence:04}.ts\n"));
         }
         if self.mode() == Mode::Ended {
             text.push_str("#EXT-X-ENDLIST\n");
@@ -204,19 +287,10 @@ impl Stream {
             let (status, body) = match self.mode() {
                 Mode::Outage | Mode::Hang => ("503 Service Unavailable", Vec::new()),
                 Mode::Private => ("403 Forbidden", Vec::new()),
-                _ if path == "/live/index.m3u8" => ("200 OK", self.playlist().into_bytes()),
-                _ => {
-                    let sequence = path
-                        .strip_prefix("/live/seg-")
-                        .and_then(|rest| rest.strip_suffix(".ts"))
-                        .and_then(|number| number.parse::<usize>().ok())
-                        .map(|sequence| sequence + self.lock().renumbered)
-                        .filter(|sequence| *sequence < self.available());
-                    match sequence {
-                        Some(sequence) => ("200 OK", self.segments[sequence].clone()),
-                        None => ("404 Not Found", Vec::new()),
-                    }
-                }
+                _ => match self.body(&path) {
+                    Some(body) => ("200 OK", body),
+                    None => ("404 Not Found", Vec::new()),
+                },
             };
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",

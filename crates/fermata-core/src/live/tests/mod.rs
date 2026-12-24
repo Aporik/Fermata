@@ -4,7 +4,7 @@ mod hls;
 mod jobs;
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use self::hls::{Mode, SEGMENT, Stream};
+use self::hls::{First, Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
 use super::probe::{Airing, Probe, Probed, Replay, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
@@ -23,7 +23,7 @@ use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Spa
 use crate::index::Workspace;
 use crate::lock;
 use crate::process::bundled;
-use crate::test_media::ffmpeg;
+use crate::test_media::{ffmpeg, ffprobe};
 use crate::youtube::chat::live::Store;
 use crate::youtube::download::Quality;
 
@@ -85,15 +85,48 @@ impl Fixture {
 
     /// Makes a stream's segments in a folder of its own, and airs it until it has a few.
     fn stream(&self, name: &str, seconds: u32, window: Option<usize>) -> Arc<Stream> {
+        self.stream_with(name, seconds, window, None)
+    }
+
+    fn stream_with(
+        &self,
+        name: &str,
+        seconds: u32,
+        window: Option<usize>,
+        pair: Option<First>,
+    ) -> Arc<Stream> {
         let folder = self.dir.path().join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        let stream = Stream::start(&ffmpeg(), &folder, seconds, window);
+        let stream = Stream::start(&ffmpeg(), &folder, seconds, window, pair);
         stream.wait_for(3.0);
         stream
     }
 
+    /// The capture the app runs, with yt-dlp's generic extractor reading the local `playlist`.
+    fn yt_dlp(&self, playlist: &str) -> Box<YtDlp> {
+        let tools = crate::test_tools();
+        let mut capture = YtDlp::new(
+            bundled(&tools, "yt-dlp").expect("bundled yt-dlp"),
+            &tools,
+            Quality::Best,
+            self.dir.path().join("temp"),
+            None,
+        )
+        .expect("bundled tools");
+        capture.page = format!("{playlist}?v=");
+        Box::new(capture)
+    }
+
     fn finalize(&self, item: ItemId) -> Vec<Finalized> {
         finalize(&*self.shared, &crate::test_tools(), item, MediaKind::Video).unwrap()
+    }
+
+    /// The file of the item's first version.
+    fn version(&self, item: ItemId) -> PathBuf {
+        let archive = lock(&self.shared.archive);
+        let entry = &archive.catalog().items[&item];
+        let version = entry.record.versions()[0].file_name();
+        archive.root().join(&entry.folder).join(version)
     }
 
     /// The item's recording versions, by their place on the broadcast clock.
@@ -428,29 +461,18 @@ fn a_late_start_records_from_the_playlist_start() {
     assert!(!fixture.folder(item).exists(), "finalized parts leave");
 }
 
-/// The capture the app runs, with yt-dlp's generic extractor reading the local playlist.
 #[test]
 fn yt_dlp_writes_each_part_into_the_item_folder() {
     let fixture = Fixture::new();
     let item = fixture.item("yt-dlp");
     let stream = fixture.stream("yt-dlp", 40, None);
     stream.wait_for(5.0);
-    let tools = crate::test_tools();
-    let mut capture = YtDlp::new(
-        bundled(&tools, "yt-dlp").expect("bundled yt-dlp"),
-        &tools,
-        Quality::Best,
-        fixture.dir.path().join("temp"),
-        None,
-    )
-    .expect("bundled tools");
-    capture.page = format!("{}?v=", stream.url);
     let page = Arc::new(Page::new(&stream, true));
     let running = Running::with(
         &fixture,
         item,
         Arc::clone(&page),
-        Box::new(capture),
+        fixture.yt_dlp(&stream.url),
         // On a busy PC, yt-dlp alone takes longer to start than the limits of the other tests.
         Config::default(),
     );
@@ -469,8 +491,64 @@ fn yt_dlp_writes_each_part_into_the_item_folder() {
     assert!(spans[0].length >= 5.0, "{spans:?}");
 }
 
-/// YouTube's playlist lists about the last 30 seconds with DVR off as with it on, so a recording
-/// starts at its first segment either way.
+/// Seconds from the first picture of `file` to its first sound.
+fn sound_after_picture(file: &Path) -> f64 {
+    let first = |stream: &str| {
+        let output = std::process::Command::new(ffprobe())
+            .args(["-v", "error", "-select_streams", stream])
+            .args(["-show_entries", "packet=pts_time", "-of", "csv=p=0"])
+            .arg(file)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.trim_end_matches(',').parse::<f64>().ok())
+            .reduce(f64::min)
+            .unwrap_or_else(|| panic!("{} has no {stream}", file.display()))
+    };
+    first("a:0") - first("v:0")
+}
+
+/// With DVR on, only the playlists of the picture alone and the sound alone reach the broadcast's
+/// start, and they can open a segment apart.
+#[test]
+fn a_late_start_with_dvr_reaches_the_broadcast_start_with_picture_and_sound_in_sync() {
+    let cases = [
+        ("sound-later", First { video: 0, audio: 1 }, SEGMENT),
+        ("picture-later", First { video: 1, audio: 0 }, -SEGMENT),
+    ];
+    each(cases, |(name, first, offset)| {
+        let fixture = Fixture::new();
+        let item = fixture.item(name);
+        let stream = fixture.stream_with(name, 60, Some(4), Some(first));
+        stream.wait_for(10.0);
+        let running = Running::with(
+            &fixture,
+            item,
+            Arc::new(Page::new(&stream, true)),
+            fixture.yt_dlp(&stream.master),
+            Config::default(),
+        );
+        running.wait_for_part(1);
+        stream.wait_more(3.0);
+        running.control.stop();
+        let (_, seen) = running.join();
+        assert!(seen.contains(&Seen::Broadcast(1, 0.0)), "{name}: {seen:?}");
+        let part = part::list(&fixture.folder(item)).unwrap().remove(0);
+        let in_part = sound_after_picture(&part.media.unwrap());
+        assert!((in_part - offset).abs() < 0.1, "{name}: {in_part}");
+
+        assert_eq!(saved(&fixture.finalize(item)), 1);
+        let spans = fixture.spans(item);
+        assert_eq!(spans[0].broadcast, 0.0);
+        assert!(spans[0].length >= 9.0, "{name}: {spans:?}");
+        let in_version = sound_after_picture(&fixture.version(item));
+        assert!((in_version - offset).abs() < 0.1, "{name}: {in_version}");
+    });
+}
+
+/// The playlists with DVR off list only the newest segments, so a recording starts at the first
+/// one listed.
 #[test]
 fn a_late_start_without_dvr_records_from_the_window_start() {
     let fixture = Fixture::new();
@@ -881,6 +959,27 @@ fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
         assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
         assert!(media::duration(&file) > 2.0);
     }
+}
+
+/// Two playlists of 5-second segments can open two segments apart, so a part's sound can start
+/// 10 seconds after its picture.
+#[test]
+fn a_part_whose_sound_starts_late_is_finalized_with_it() {
+    let fixture = Fixture::new();
+    let item = fixture.item("late-sound");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = std::process::Command::new(ffmpeg())
+        .args(["-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=d=14:s=160x90:r=10", "-itsoffset", "10"])
+        .args(["-f", "lavfi", "-i", "sine=d=4", "-f", "mpegts"])
+        .arg(folder.join("001.ts"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert_eq!(saved(&fixture.finalize(item)), 1);
+    let offset = sound_after_picture(&fixture.version(item));
+    assert!((offset - 10.0).abs() < 0.1, "{offset}");
 }
 
 /// A crash during a remux leaves the part, whose record already names the staged version.
