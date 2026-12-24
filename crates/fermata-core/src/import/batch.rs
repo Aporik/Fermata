@@ -211,12 +211,12 @@ mod tests {
             Batch::new(plan.clone()),
             Err(ImportError::UnassignedEntries(1))
         ));
-        let omitted = [EntryId(0), EntryId(3)];
-        let excluded = plan.clone().set_excluded(&omitted, true);
-        assert_eq!(excluded.unassigned_blocking_count(), 0);
-        let batch = Batch::new(excluded.clone()).unwrap();
+        for entry in (plan.groups.iter_mut()).flat_map(|group| &mut group.entries) {
+            entry.excluded |= [EntryId(0), EntryId(3)].contains(&entry.id);
+        }
+        assert_eq!(plan.unassigned_blocking_count(), 0);
+        let batch = Batch::new(plan).unwrap();
         assert_eq!(batch.jobs().map(|(id, _)| id.0).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(excluded.set_excluded(&omitted, false), plan);
     }
 
     #[test]

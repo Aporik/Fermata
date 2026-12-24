@@ -302,8 +302,9 @@ fn corrections_override_lines_and_survive_a_changed_source() {
         &Bar::clock(On::Item),
     )
     .unwrap();
-    assert_eq!(shown.rows[1].songs.len(), 2);
-    assert_eq!(shown.rows[1].song_keys().len(), 2);
+    let songs = &shown.rows[1].songs;
+    assert_eq!(songs.len(), 2);
+    assert_ne!(songs[0].key, songs[1].key);
     assert!(shown.rows[2].removed);
     assert_eq!(shown.rows[2].start.unwrap().at, Some(400.0));
     assert_eq!(shown.rows[2].original.unwrap().seconds, 360.0);

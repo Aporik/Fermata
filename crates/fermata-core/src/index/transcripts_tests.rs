@@ -183,7 +183,10 @@ fn saves_leave_what_a_new_workspace_holds() {
                 match kind {
                     0 => draft.source = Some(TranscriptSource::Caption(FILES[at % 2].into())),
                     1 if !segments.is_empty() => segments[at].text = text.into(),
-                    2 if !segments.is_empty() => segments[at].set_span(span),
+                    2 if !segments.is_empty() => {
+                        let (id, text) = (segments[at].id(), segments[at].text.clone());
+                        segments[at] = EditSegment::with_id(id, span, text);
+                    }
                     3 if !segments.is_empty() => drop(segments.remove(at)),
                     _ => segments.insert(at.min(segments.len()), EditSegment::new(span, text)),
                 }

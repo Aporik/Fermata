@@ -30,7 +30,7 @@ use crate::youtube::catalog::{
     Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
 };
 use crate::youtube::posts::collect::{CollectError, PageOutcome, PageScan};
-use crate::youtube::posts::http::{ImageError, ImageFetcher};
+use crate::youtube::posts::http::ImageError;
 use crate::youtube::{Backoff, Pacer};
 
 pub use schedule::{Blocked, Context, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
@@ -751,14 +751,6 @@ impl<T: Transport + ?Sized> Transport for Counted<'_, T> {
     }
 }
 
-struct TransportImages<'a, T: Transport + ?Sized>(&'a mut T);
-
-impl<T: Transport + ?Sized> ImageFetcher for TransportImages<'_, T> {
-    fn fetch(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
-        self.0.fetch_image(url)
-    }
-}
-
 fn collect_error(request: Request, error: CollectError) -> Error {
     match error {
         CollectError::Response(reason) => Error::Response { request, reason },
@@ -796,16 +788,9 @@ fn run_posts_page_anonymous(
             source,
         })?;
     lock(backoff).succeeded(now);
-    let mut images = TransportImages(transport);
-    scan.apply_page(
-        &body,
-        now,
-        &mut images,
-        archive,
-        workspace,
-        backoff,
-        &|| false,
-    )
+    scan.apply_page(&body, now, transport, archive, workspace, backoff, &|| {
+        false
+    })
     .map_err(|error| collect_error(request, error))
 }
 
@@ -840,17 +825,10 @@ fn run_posts_page_signed(
         }
         SignedBrowse::Failed(source) => return Err(Error::Transport { request, source }),
     };
-    let mut images = TransportImages(transport);
     let outcome = scan
-        .apply_page(
-            &body,
-            now,
-            &mut images,
-            archive,
-            workspace,
-            backoff,
-            &|| false,
-        )
+        .apply_page(&body, now, transport, archive, workspace, backoff, &|| {
+            false
+        })
         .map_err(|error| collect_error(request, error))?;
     Ok(SignedPosts::Saved(outcome))
 }

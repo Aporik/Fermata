@@ -363,12 +363,6 @@ pub fn sort_newest_first<T>(
     });
 }
 
-pub fn newest_first<'a>(channel: &Channel, items: &'a [Item], dates: &Dates) -> Vec<&'a Item> {
-    let mut rows: Vec<_> = items.iter().collect();
-    sort_newest_first(channel, &mut rows, |item| item, dates);
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,6 +406,12 @@ mod tests {
             );
         }
         channel
+    }
+
+    fn newest_first<'a>(channel: &Channel, items: &'a [Item], dates: &Dates) -> Vec<&'a Item> {
+        let mut rows: Vec<_> = items.iter().collect();
+        sort_newest_first(channel, &mut rows, |item| item, dates);
+        rows
     }
 
     fn titles(channel: &Channel, items: &[Item]) -> Vec<String> {

@@ -132,17 +132,6 @@ pub enum Found {
 }
 
 impl ImportPlan {
-    #[must_use]
-    pub fn set_excluded(mut self, ids: &[EntryId], excluded: bool) -> Self {
-        let ids: HashSet<_> = ids.iter().copied().collect();
-        for entry in self.groups.iter_mut().flat_map(|group| &mut group.entries) {
-            if ids.contains(&entry.id) {
-                entry.excluded = excluded;
-            }
-        }
-        self
-    }
-
     pub fn unassigned_blocking_count(&self) -> usize {
         self.groups
             .iter()

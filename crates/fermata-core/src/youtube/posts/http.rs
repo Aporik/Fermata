@@ -2,6 +2,7 @@
 
 use ureq::Agent;
 
+use crate::youtube::catalog::Transport;
 use crate::youtube::http::no_redirect_agent;
 
 /// Maximum size of one post image (32 MiB).
@@ -84,6 +85,12 @@ impl HttpImages {
             return Err(ImageError::Transient("empty image response".into()));
         }
         Ok(bytes)
+    }
+}
+
+impl<T: Transport + ?Sized> ImageFetcher for T {
+    fn fetch(&mut self, url: &str) -> Result<Vec<u8>, ImageError> {
+        self.fetch_image(url)
     }
 }
 
