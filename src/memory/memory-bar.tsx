@@ -5,19 +5,9 @@ import { SearchField } from "../ui/components/field";
 import { Choices } from "./choices";
 import { Coverage } from "./coverage";
 import { PeriodFilterButton, SongFilterButton } from "./filters";
-import type { Browse, Memory, Scope } from "./memory";
+import type { Memory } from "./memory";
 import styles from "./memory-bar.module.css";
-
-const browses: { value: Browse; label: string }[] = [
-  { value: "streams", label: "방송별" },
-  { value: "announcements", label: "공지" },
-  { value: "terms", label: "자주 나온 말" },
-];
-
-const scopes: { value: Scope; label: string }[] = [
-  { value: "all", label: "전체" },
-  { value: "announcement", label: "공지" },
-];
+import { browsesOf, scopesOf } from "./rows";
 
 /** The search, how much of the channel it covers, and what narrows it. */
 export function MemoryBar(props: { memory: Memory; overview: ChannelMemoryOverview }) {
@@ -43,7 +33,7 @@ export function MemoryBar(props: { memory: Memory; overview: ChannelMemoryOvervi
             <Choices
               label="보기"
               value={props.memory.browse()}
-              options={browses}
+              options={browsesOf(props.overview)}
               onChange={(browse) => props.memory.setBrowse(browse)}
             />
           }
@@ -52,7 +42,7 @@ export function MemoryBar(props: { memory: Memory; overview: ChannelMemoryOvervi
             <Choices
               label="검색 범위"
               value={props.memory.scope()}
-              options={scopes}
+              options={scopesOf(props.overview)}
               onChange={props.memory.setScope}
             />
             <Button

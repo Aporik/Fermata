@@ -1,10 +1,14 @@
 //! What a channel said across its broadcasts: talk split into searchable chunks, the moments and
 //! words worth catching up on, and the vectors that search it by meaning. Everything here derives
-//! from Archive records and lives in the Workspace alone, so it can be deleted and built again.
+//! from Archive records, or from captions and comments fetched for items without them, and lives in
+//! the Workspace alone, so it can be deleted and built again.
 
 pub mod chunk;
 pub mod l0;
+pub mod read_aloud;
 pub mod search;
+pub mod song_talk;
+pub mod stamps;
 pub mod vectors;
 
 use jiff::Timestamp;
@@ -13,6 +17,7 @@ use jiff::tz::Offset;
 use serde::{Deserialize, Serialize};
 
 use crate::archive::ItemId;
+use crate::transcripts::captions::Cue;
 
 /// Where an item's lines came from, the preferred source first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -22,6 +27,8 @@ pub enum MemorySourceKind {
     Transcript,
     PublisherCaption,
     AutoCaption,
+    /// Captions fetched for the Workspace alone, of an item without any in the Archive.
+    RemoteCaption,
 }
 
 impl MemorySourceKind {
@@ -31,6 +38,7 @@ impl MemorySourceKind {
             Self::Transcript => "transcript",
             Self::PublisherCaption => "publisher_caption",
             Self::AutoCaption => "auto_caption",
+            Self::RemoteCaption => "remote_caption",
         }
     }
 }
@@ -84,8 +92,14 @@ pub struct MemoryChunk {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum MomentKind {
+    /// A topic that a chapter or a comment gives a time.
+    FanStamp,
     Announcement,
     ReactionPeak,
+    /// Something said about a song after singing it.
+    SongTalk,
+    /// A chat question that was read aloud, with the answer.
+    Qa,
     SummaryTopic,
 }
 
@@ -93,8 +107,11 @@ impl MomentKind {
     /// As serde writes it.
     pub const fn key(self) -> &'static str {
         match self {
+            Self::FanStamp => "fan_stamp",
             Self::Announcement => "announcement",
             Self::ReactionPeak => "reaction_peak",
+            Self::SongTalk => "song_talk",
+            Self::Qa => "qa",
             Self::SummaryTopic => "summary_topic",
         }
     }
@@ -106,7 +123,8 @@ impl MomentKind {
 pub struct MemoryMoment {
     pub kind: MomentKind,
     pub t_s: f64,
-    /// The announcement's keyword, a peak's number of chat messages, or the topic.
+    /// The announcement's keyword, a peak's number of chat messages, the topic, the question, or in
+    /// Korean what was said about the song.
     pub label: String,
     pub quote: String,
     pub quote_ko: Option<String>,
@@ -130,6 +148,71 @@ pub struct ChatCount {
     pub messages: u32,
 }
 
+/// One chat message on the item's clock.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatEntry {
+    pub t_s: f64,
+    pub text: String,
+    pub paid: bool,
+}
+
+/// A chat message that was read aloud.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ReadAloudMatch {
+    /// Indexes of the first and last line that read it.
+    pub line_idx: u32,
+    pub end_line_idx: u32,
+    pub spoken_t_s: f64,
+    pub chat_text: String,
+    pub paid: bool,
+    pub is_question: bool,
+}
+
+/// How fetching an item's captions went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteCacheStatus {
+    Ok,
+    NoCaptions,
+    /// The video is private, gone, or otherwise not to be read.
+    Unavailable,
+}
+
+impl RemoteCacheStatus {
+    /// As serde writes it.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::NoCaptions => "no_captions",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// A fetched comment, or the video's chapters written as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteComment {
+    pub text: String,
+    pub pinned: bool,
+    pub uploader: bool,
+    pub is_chapters: bool,
+}
+
+/// What was fetched of an item for its memory alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemoteCaptionCache {
+    pub item: ItemId,
+    pub status: RemoteCacheStatus,
+    pub source_kind: Option<MemorySourceKind>,
+    pub cues: Vec<Cue>,
+    pub comments: Vec<RemoteComment>,
+    /// Names the captions and comments. [`MemoryStamp::remote`] makes a transcript stamp of it.
+    pub stamp: String,
+}
+
 /// What [`l0::digest`] reads of one broadcast.
 #[derive(Clone, Copy, Debug)]
 pub struct StreamDigestInput<'a> {
@@ -147,7 +230,7 @@ pub struct StreamDigestInput<'a> {
 pub struct MemoryStamp {
     /// The [`Self::RULES`] that derived the rows.
     pub(crate) rules: u32,
-    /// The stamp of the item's transcripts in the catalog.
+    /// The stamp of the item's transcripts in the catalog, or [`Self::remote`] without any.
     pub transcript: String,
     /// Names the songs, chat and summary that were read.
     pub inputs: String,
@@ -156,8 +239,14 @@ pub struct MemoryStamp {
 }
 
 impl MemoryStamp {
-    /// Names how [`chunk`] and [`l0`] derive rows. A change to either needs a new one.
-    const RULES: u32 = 1;
+    /// Names how [`chunk`], [`l0`], [`read_aloud`] and [`stamps`] derive rows. A change to any needs
+    /// a new one.
+    const RULES: u32 = 2;
+
+    /// The transcript stamp of an item built from the [`RemoteCaptionCache`] with this stamp.
+    pub fn remote(cache: &str) -> String {
+        format!("remote:{cache}")
+    }
 
     /// Of rows that today's rules derive.
     pub fn new(transcript: String, inputs: String, korean: Option<String>) -> Self {

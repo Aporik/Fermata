@@ -118,6 +118,8 @@ fn main() {
                 // Each recording keeps its parts and its job for the next launch.
                 app.state::<Arc<live::Recorder>>().stop();
                 background.stop();
+                // Fetched captions stay. The next run continues after them.
+                app.state::<Arc<memory::indexer::MemoryIndexer>>().stop();
                 // An indexing run that waits for it ends at once.
                 app.state::<Arc<language::embedder::Embedder>>().stop();
                 library.jobs.stop();

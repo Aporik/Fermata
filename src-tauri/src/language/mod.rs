@@ -86,6 +86,8 @@ pub struct Runtime {
     program: PathBuf,
     limits: Limits,
     flags: &'static [&'static str],
+    /// The free video memory that a run needs. Such a run never falls back to the CPU.
+    gpu_only: Option<u64>,
     #[cfg(test)]
     fake: Option<PathBuf>,
 }
@@ -102,9 +104,17 @@ impl Runtime {
                 request: Duration::from_secs(300),
             },
             flags: &[],
+            gpu_only: None,
             #[cfg(test)]
             fake: None,
         })
+    }
+
+    /// For work that is not worth the CPU's time. [`Self::run`] fails as `Unavailable` with less
+    /// than `free` bytes of free video memory.
+    pub(crate) fn on_gpu(mut self, free: u64) -> Self {
+        self.gpu_only = Some(free);
+        self
     }
 
     /// For many short requests to one server, as translation sends.
@@ -193,8 +203,9 @@ impl Runtime {
             result
         };
         let mut turn = Some(turn(cancel)?);
+        let least = self.gpu_only.unwrap_or(LEAST_FREE);
         let fallback = match self.vulkan(cancel) {
-            Ok(Some(card)) if card.free >= LEAST_FREE => {
+            Ok(Some(card)) if card.free >= least => {
                 match attempt(Device::Vulkan, None, turn.take()) {
                     Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
                     result => {
@@ -212,6 +223,9 @@ impl Runtime {
             Err(error) => return Err(error),
         };
         drop(turn);
+        if self.gpu_only.is_some() {
+            return Err(fallback.unwrap_or(Error::Unavailable));
+        }
         attempt(Device::Cpu, fallback, None).map(|value| Done {
             value,
             device: Device::Cpu,

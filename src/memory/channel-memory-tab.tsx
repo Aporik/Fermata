@@ -120,6 +120,12 @@ function Nothing(props: { memory: Memory; indexed: number }) {
         <Match when={props.memory.searching()}>
           <Empty icon="search" title="찾은 말이 없어요" />
         </Match>
+        <Match when={props.memory.browse() === "qa"}>
+          <Empty icon="talk" title="찾은 질문·답변이 없어요" />
+        </Match>
+        <Match when={props.memory.browse() === "song_talk"}>
+          <Empty icon="talk" title="찾은 노래 곁의 말이 없어요" />
+        </Match>
         <Match when={props.memory.browse() === "announcements"}>
           <Empty icon="talk" title="찾은 공지가 없어요" />
         </Match>

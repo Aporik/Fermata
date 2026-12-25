@@ -1,7 +1,8 @@
 //! One thread that brings channels up to date in the background, one channel at a time, and gives
-//! their talk vectors when the person asked for that and the model is here.
+//! their talk vectors when the person asked for that and the model is here. Such a run ends with the
+//! talk after songs. Another thread fetches captions, which `backfill` holds.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,10 +14,12 @@ use fermata_core::memory::vectors::{ItemVectors, RowVector, VectorStore};
 use serde::Serialize;
 use specta::Type;
 
-use super::sync::{Depth, ReadKorean, sync};
-use crate::asset::runtime;
+use super::backfill::{Backfill, MemoryFetchProgress};
+use super::queue::{ChannelQueue, Progress, Run};
+use super::song_talk;
+use super::sync::{Depth, sync};
+use super::tools::Tools;
 use crate::language::embedder::Embedder;
-use crate::language::translator::Translator;
 use crate::media::{Library, error, lock};
 
 /// How long an overview waits for new items before the background takes over.
@@ -27,10 +30,24 @@ const FRESH: Duration = Duration::from_secs(5);
 /// Vectors kept until a save at the most. A save writes the channel's files whole.
 const MOST_UNSAVED: usize = 80_000;
 
+/// What a run is at, in this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryIndexStage {
+    /// Reads what the items hold.
+    #[default]
+    Syncing,
+    /// Gives items vectors, which `total` and `done` count.
+    Embedding,
+    /// Reads the talk after songs.
+    SongTalk,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryIndexProgress {
     pub running: bool,
+    pub stage: MemoryIndexStage,
     /// Items that this run gives vectors, 0 until it knows.
     pub total: u32,
     pub done: u32,
@@ -40,108 +57,75 @@ pub struct MemoryIndexProgress {
     pub error: Option<String>,
 }
 
-/// What indexing works with.
-#[derive(Clone)]
-pub(crate) struct Tools {
-    pub library: Arc<Library>,
-    pub embedder: Arc<Embedder>,
-    pub korean: Arc<ReadKorean<'static>>,
-}
-
-impl Tools {
-    pub(super) fn new(
-        library: &Arc<Library>,
-        embedder: &Arc<Embedder>,
-        translator: &Arc<Translator>,
-    ) -> Self {
-        let (reader, translator) = (library.clone(), translator.clone());
+impl Progress for MemoryIndexProgress {
+    fn queued() -> Self {
         Self {
-            library: library.clone(),
-            embedder: embedder.clone(),
-            korean: Arc::new(move |item, on| translator.saved_captions(&reader, item, on)),
+            running: true,
+            ..Self::default()
         }
     }
+
+    fn end(&mut self, error: Option<String>) {
+        self.running = false;
+        self.error = error;
+    }
+}
+
+/// How much a run does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Effort {
+    /// Brings changed items up to date.
+    #[default]
+    Refresh,
+    /// The person asked for it: reads all Korean again, and lets the models that are here work.
+    Full,
 }
 
 /// The runs under way and those that wait.
 #[derive(Default)]
-pub(crate) struct MemoryIndexer(Mutex<Desk>);
-
-#[derive(Default)]
-struct Desk {
-    /// The thread runs.
-    working: bool,
-    active: Option<Run>,
-    waiting: VecDeque<Run>,
-    progress: HashMap<ChannelId, MemoryIndexProgress>,
+pub(crate) struct MemoryIndexer {
+    queue: Arc<ChannelQueue<Effort, MemoryIndexProgress>>,
     /// When each channel was last found up to date.
-    synced: HashMap<ChannelId, Instant>,
-}
-
-#[derive(Clone)]
-struct Run {
-    channel: ChannelId,
-    /// The person asked for it: reads all Korean again, and gives vectors too if the model is here.
-    embeds: bool,
-    cancel: Cancel,
+    synced: Mutex<HashMap<ChannelId, Instant>>,
+    backfill: Arc<Backfill>,
 }
 
 impl MemoryIndexer {
     /// Queues a run unless one that does as much is there already.
-    pub(super) fn start(self: &Arc<Self>, tools: &Tools, channel: ChannelId, embeds: bool) {
-        let mut desk = lock(&self.0);
-        let covers = |run: &Run| run.channel == channel && !run.cancel.is_cancelled();
-        if let Some(run) = desk.waiting.iter_mut().find(|run| covers(run)) {
-            run.embeds |= embeds;
-            return;
-        }
-        if (desk.active.as_ref()).is_some_and(|run| covers(run) && run.embeds >= embeds) {
-            return;
-        }
-        desk.waiting.push_back(Run {
-            channel,
-            embeds,
-            cancel: Cancel::default(),
+    pub(super) fn start(self: &Arc<Self>, tools: &Tools, channel: ChannelId, effort: Effort) {
+        let (indexer, shared) = (self.clone(), tools.clone());
+        (self.queue).start(&tools.library, channel, effort, move |run| {
+            indexer.index(&shared, run)
         });
-        let progress = desk.progress.entry(channel).or_default();
-        *progress = MemoryIndexProgress {
-            running: true,
-            ..MemoryIndexProgress::default()
-        };
-        if desk.working {
-            return;
-        }
-        let stop = Cancel::default();
-        let (indexer, shared, quits) = (self.clone(), tools.clone(), stop.clone());
-        desk.working = (tools.library.jobs).spawn(stop, move || {
-            runtime::lower_priority();
-            indexer.run(&shared, &quits);
-        });
-        if !desk.working {
-            // The app quits.
-            desk.waiting.clear();
-            desk.progress.remove(&channel);
-        }
     }
 
     /// Ends the channel's runs. What got vectors keeps them.
     pub(super) fn cancel(&self, channel: ChannelId) {
-        let mut desk = lock(&self.0);
-        desk.waiting.retain(|run| run.channel != channel);
-        match &desk.active {
-            // It reports its own end.
-            Some(run) if run.channel == channel => run.cancel.cancel(),
-            _ => {
-                if let Some(progress) = desk.progress.get_mut(&channel) {
-                    progress.running = false;
-                }
-            }
-        }
+        self.queue.cancel(channel);
+    }
+
+    /// Ends every run, as quitting does. What they finished stays.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub(crate) fn stop(&self) {
+        self.backfill.stop();
+        self.queue.stop();
+    }
+
+    /// Fetches captions for the channel's items without a transcript.
+    pub(super) fn fetch(&self, tools: &Tools, channel: ChannelId) {
+        self.backfill.start(tools, channel);
+    }
+
+    pub(super) fn cancel_fetch(&self, channel: ChannelId) {
+        self.backfill.cancel(channel);
+    }
+
+    pub(super) fn fetching(&self, channel: ChannelId) -> MemoryFetchProgress {
+        self.backfill.progress(channel)
     }
 
     pub(super) fn progress(&self, channel: ChannelId) -> MemoryIndexProgress {
-        let desk = lock(&self.0);
-        desk.progress.get(&channel).cloned().unwrap_or_default()
+        self.queue.progress(channel)
     }
 
     /// Brings the channel up to date before its overview is read. What takes longer goes on in the
@@ -151,13 +135,9 @@ impl MemoryIndexer {
         tools: &Tools,
         channel: ChannelId,
     ) -> Result<(), String> {
-        {
-            let desk = lock(&self.0);
-            let fresh = (desk.synced.get(&channel)).is_some_and(|at| at.elapsed() < FRESH);
-            let runs = (desk.progress.get(&channel)).is_some_and(|progress| progress.running);
-            if fresh || runs {
-                return Ok(());
-            }
+        let fresh = (lock(&self.synced).get(&channel)).is_some_and(|at| at.elapsed() < FRESH);
+        if fresh || self.progress(channel).running {
+            return Ok(());
         }
         // Another channel's run holds this until it is through.
         let free = tools.library.remembering.try_lock().is_ok();
@@ -165,7 +145,7 @@ impl MemoryIndexer {
         if free && self.sync(tools, channel, Depth::Changed, || Instant::now() < until)? {
             return Ok(());
         }
-        self.start(tools, channel, false);
+        self.start(tools, channel, Effort::Refresh);
         Ok(())
     }
 
@@ -184,50 +164,38 @@ impl MemoryIndexer {
                     .forget_memory_vectors(channel)
                     .map_err(error)?;
             }
-            lock(&self.0).synced.insert(channel, Instant::now());
+            lock(&self.synced).insert(channel, Instant::now());
         }
         Ok(done)
     }
 
-    /// Works until nothing waits or the app quits.
-    fn run(&self, tools: &Tools, stop: &Cancel) {
-        loop {
-            let run = {
-                let mut desk = lock(&self.0);
-                let next = desk.waiting.pop_front();
-                let Some(mut run) = next.filter(|_| !stop.is_cancelled()) else {
-                    desk.working = false;
-                    return;
-                };
-                run.cancel = stop.child();
-                desk.active = Some(run.clone());
-                run
-            };
-            let result = self.index(tools, &run);
-            let mut desk = lock(&self.0);
-            desk.active = None;
-            let waits = desk.waiting.iter().any(|next| next.channel == run.channel);
-            let progress = desk.progress.entry(run.channel).or_default();
-            progress.running = waits;
-            progress.error = result.err();
-        }
-    }
-
-    fn index(&self, tools: &Tools, run: &Run) -> Result<(), String> {
-        let depth = if run.embeds {
-            Depth::Korean
-        } else {
-            Depth::Changed
+    fn index(&self, tools: &Tools, run: &Run<Effort>) -> Result<(), String> {
+        let depth = match run.work {
+            Effort::Refresh => Depth::Changed,
+            Effort::Full => Depth::Korean,
         };
         let synced = self.sync(tools, run.channel, depth, || !run.cancel.is_cancelled())?;
-        if synced && run.embeds && tools.embedder.is_ready() {
-            self.embed(tools, run)?;
+        if !synced || run.work == Effort::Refresh {
+            return Ok(());
         }
-        Ok(())
+        let embedded = if tools.embedder.is_ready() {
+            self.enter(run, MemoryIndexStage::Embedding);
+            self.embed(tools, run)
+        } else {
+            Ok(())
+        };
+        self.enter(run, MemoryIndexStage::SongTalk);
+        let talked = song_talk::run(&tools.library, &*tools.talker, run.channel, &run.cancel);
+        // Neither model needs the other.
+        embedded.and(talked)
+    }
+
+    fn enter(&self, run: &Run<Effort>, stage: MemoryIndexStage) {
+        self.queue.update(run, |progress| progress.stage = stage);
     }
 
     /// Gives vectors to every item without those of the current model.
-    fn embed(&self, tools: &Tools, run: &Run) -> Result<(), String> {
+    fn embed(&self, tools: &Tools, run: &Run<Effort>) -> Result<(), String> {
         let (library, channel) = (&tools.library, run.channel);
         let model = tools.embedder.model();
         let mut unsaved = Unsaved {
@@ -253,9 +221,9 @@ impl MemoryIndexer {
         unsaved.saved = (done.iter())
             .map(|state| (state.line_count + state.chunk_count) as usize)
             .sum();
-        if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
+        self.queue.update(run, |progress| {
             progress.total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
-        }
+        });
         let mut result = Ok(());
         for state in pending {
             match unsaved.add(&tools.embedder, state.item, &run.cancel) {
@@ -270,9 +238,7 @@ impl MemoryIndexer {
                     break;
                 }
             }
-            if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
-                progress.done += 1;
-            }
+            self.queue.update(run, |progress| progress.done += 1);
         }
         // What finished is kept whatever ended the run.
         result.and(unsaved.save())

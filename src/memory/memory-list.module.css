@@ -79,6 +79,12 @@
   color: var(--fg-3);
 }
 
+.about {
+  font-size: var(--text-control);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
 .quote {
   font-size: var(--text-control);
   line-height: 1.5;

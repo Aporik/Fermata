@@ -10,8 +10,9 @@ use fermata_core::language::Error;
 
 use super::Runtime;
 use super::api::{Api, ApiProblem, Session, View};
-use super::catalog::Purpose;
+use super::catalog::{Entry, Purpose};
 use super::models::{Download, Models, Opened, Overview};
+use super::pc::Gpu;
 use crate::asset::Result;
 use crate::media::lock;
 
@@ -27,6 +28,35 @@ pub(crate) struct ModelChoice {
 pub(crate) enum Engine {
     Local { opened: Opened, runtime: Runtime },
     Api(Session),
+}
+
+/// The summary models that tell what was said about a song well enough, each with the GPU memory
+/// of its own that makes it fast enough, in bytes.
+const SONG_TALK: [(&str, u64); 2] = [
+    ("gemma-4-E4B-it-qat-q4_0", 8_000_000_000),
+    ("gemma-4-12B-it-qat-q4_0", 12_000_000_000),
+];
+
+/// What reads the talk after songs.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SongTalkTier {
+    Api {
+        model: String,
+    },
+    Local {
+        id: &'static str,
+        /// Video memory in use while it runs, in bytes.
+        memory: u64,
+    },
+}
+
+/// `None` where the model that is here does not suit. `gpu` can take as long as the device list.
+fn local_tier(installed: &Entry, gpu: impl FnOnce() -> Gpu) -> Option<SongTalkTier> {
+    let (_, needs) = SONG_TALK.iter().find(|(id, _)| *id == installed.id)?;
+    matches!(gpu(), Gpu::Vulkan { own } if own >= *needs).then_some(SongTalkTier::Local {
+        id: installed.id,
+        memory: installed.memory,
+    })
 }
 
 /// Why a run ended without a summary.
@@ -107,6 +137,15 @@ impl ModelChoice {
         self.api.chosen(self.purpose)
     }
 
+    /// What can read the talk after songs now, if anything can. Never asks for a download.
+    pub(crate) fn song_talk(&self) -> Option<SongTalkTier> {
+        if self.through_api() {
+            let (_, model, _) = self.connection()?;
+            return Some(SongTalkTier::Api { model });
+        }
+        local_tier(self.local.installed()?, || self.local.overview().pc.gpu)
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.through_api() || self.local.ready()
     }
@@ -185,5 +224,39 @@ impl ModelChoice {
             .ok_or(Failure::Package)?;
         let runtime = Runtime::bundled().map_err(|_| Failure::Tool)?;
         Ok(Engine::Local { opened, runtime })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::catalog::SUMMARY;
+    use super::*;
+
+    #[test]
+    fn only_a_capable_model_on_a_roomy_gpu_reads_the_talk_after_songs() {
+        const GB: u64 = 1_000_000_000;
+        let suits = |id: &str, gpu| {
+            let entry = SUMMARY.find(id).unwrap();
+            let tier = local_tier(entry, || gpu);
+            match tier {
+                Some(SongTalkTier::Local { id, memory }) => {
+                    assert_eq!((id, memory), (entry.id, entry.memory));
+                    true
+                }
+                other => {
+                    assert_eq!(other, None);
+                    false
+                }
+            }
+        };
+        let vulkan = |own| Gpu::Vulkan { own };
+        let [small, medium, large] =
+            ["E2B", "E4B", "12B"].map(|size| format!("gemma-4-{size}-it-qat-q4_0"));
+        assert!(!suits(&small, vulkan(96 * GB)));
+        assert!(suits(&medium, vulkan(8 * GB)) && !suits(&medium, vulkan(8 * GB - 1)));
+        assert!(suits(&large, vulkan(12 * GB)) && !suits(&large, vulkan(12 * GB - 1)));
+        for gpu in [Gpu::None, Gpu::Unknown] {
+            assert!(!suits(&medium, gpu) && !suits(&large, gpu));
+        }
     }
 }

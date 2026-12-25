@@ -6,11 +6,11 @@ use rusqlite::{Row, params};
 use serde::Serialize;
 
 use super::super::{Result, Workspace};
-use super::{LINE, MOMENT, id, kind, line, moment};
+use super::{LINE, MOMENT, READ_ALOUD, id, kind, line, moment, read_aloud};
 use crate::archive::{ChannelId, ItemId, Published, order};
 use crate::memory::{
-    MemoryLine, MemoryMoment, MemorySourceKind, MomentKind, PeriodFilter, SearchFilter,
-    SongRelation, TermCount, Today,
+    MemoryLine, MemoryMoment, MemorySourceKind, MomentKind, PeriodFilter, ReadAloudMatch,
+    SearchFilter, SongRelation, TermCount, Today,
 };
 use crate::music::stats;
 
@@ -25,6 +25,9 @@ pub struct ChannelMemory {
     pub indexed: u32,
     /// How many of them have vectors.
     pub embedded: u32,
+    /// Chat questions that were read aloud.
+    pub qa_count: u32,
+    pub song_talk_count: u32,
     /// Words of the most broadcasts first.
     pub terms: Vec<ChannelTerm>,
 }
@@ -57,6 +60,8 @@ pub struct ItemMemory {
     pub moments: Vec<MemoryMoment>,
     /// The most frequent first.
     pub terms: Vec<TermCount>,
+    /// In the order of the lines.
+    pub read_aloud: Vec<ReadAloudMatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -78,6 +83,14 @@ impl Workspace {
                  WHERE item IN (SELECT value FROM json_each(?1))",
             )?
             .query_row([&asked], |row| row.get(0))?;
+        let mut moments = self.db.prepare_cached(
+            "SELECT count(*) FROM memory_moments
+             WHERE kind = ?2 AND item IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut moments =
+            |kind: MomentKind| moments.query_row([&asked, kind.key()], |row| row.get(0));
+        let (qa_count, song_talk_count) =
+            (moments(MomentKind::Qa)?, moments(MomentKind::SongTalk)?);
         // A word of one broadcast recurs in the channel only when there is no other broadcast.
         let terms = self
             .db
@@ -101,6 +114,8 @@ impl Workspace {
         Ok(ChannelMemory {
             indexed: u32::try_from(items.len()).unwrap_or(u32::MAX),
             embedded,
+            qa_count,
+            song_talk_count,
             terms,
         })
     }
@@ -156,26 +171,62 @@ impl Workspace {
             embedded_model: row.get(1)?,
             moments,
             terms,
+            read_aloud: self.read_aloud_of(item)?,
         }))
     }
 
-    /// The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`.
+    /// The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`, each
+    /// after its index among all lines.
     pub fn item_memory_context(
         &self,
         item: ItemId,
         center_s: f64,
         window_s: f64,
-    ) -> Result<Vec<MemoryLine>> {
+    ) -> Result<Vec<(u32, MemoryLine)>> {
         self.db
             .prepare_cached(&format!(
-                "SELECT {LINE} FROM memory_lines l
+                "SELECT l.idx, {LINE} FROM memory_lines l
                  WHERE l.item = ?1 AND l.end_s >= ?2 AND l.start_s <= ?3 ORDER BY l.idx"
             ))?
             .query_and_then(
                 params![item.to_string(), center_s - window_s, center_s + window_s],
-                |row| line(row, 0),
+                |row| Ok((row.get(0)?, line(row, 1)?)),
             )?
             .collect()
+    }
+
+    /// The item's read chat, in the order of the lines.
+    pub(super) fn read_aloud_of(&self, item: ItemId) -> Result<Vec<ReadAloudMatch>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {READ_ALOUD} FROM memory_read_aloud r WHERE r.item = ?1 ORDER BY r.idx"
+            ))?
+            .query_map([item.to_string()], read_aloud)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The chat that the lines of [`Self::item_memory_context`] read.
+    pub fn item_memory_context_read_aloud(
+        &self,
+        item: ItemId,
+        center_s: f64,
+        window_s: f64,
+    ) -> Result<Vec<ReadAloudMatch>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {READ_ALOUD} FROM memory_read_aloud r WHERE r.item = ?1 AND EXISTS (
+                     SELECT 1 FROM memory_lines l
+                     WHERE l.item = r.item AND l.idx BETWEEN r.line_idx AND r.end_line_idx
+                        AND l.end_s >= ?2 AND l.start_s <= ?3
+                 ) ORDER BY r.idx"
+            ))?
+            .query_map(
+                params![item.to_string(), center_s - window_s, center_s + window_s],
+                read_aloud,
+            )?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// The channel's moments that `filter` allows, of the newest broadcast first and then in time

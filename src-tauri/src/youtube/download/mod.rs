@@ -53,7 +53,7 @@ pub struct Attempt {
 
 /// The account and the signed-in context's backoff, noting whether a save took its cookies and
 /// whether its last run did.
-struct Noted<'a> {
+pub(crate) struct Noted<'a> {
     account: &'a Account,
     signed_in: &'a SignedIn,
     cookies: AtomicBool,
@@ -62,8 +62,21 @@ struct Noted<'a> {
     signed: AtomicBool,
 }
 
-impl Noted<'_> {
-    fn context(&self) -> Context {
+impl<'a> Noted<'a> {
+    pub(crate) fn new(
+        account: &'a Account,
+        signed_in: &'a SignedIn,
+        starts_signed_in: bool,
+    ) -> Self {
+        Self {
+            account,
+            signed_in,
+            cookies: AtomicBool::new(false),
+            signed: AtomicBool::new(starts_signed_in),
+        }
+    }
+
+    pub(crate) fn context(&self) -> Context {
         if self.signed.load(Ordering::Relaxed) {
             Context::SignedIn
         } else {
@@ -290,12 +303,7 @@ impl Downloads {
             let started = Instant::now();
             let received = RefCell::new([0_u64; 3]);
             let used_tag = RefCell::new(None);
-            let noted = Noted {
-                account: &owner,
-                signed_in: &context,
-                cookies: AtomicBool::new(false),
-                signed: AtomicBool::new(starts_signed_in),
-            };
+            let noted = Noted::new(&owner, &context, starts_signed_in);
             let save = |job: SaveJob, cancel: &Cancel| {
                 let media = matches!(job, SaveJob::Media { .. } | SaveJob::Live { .. });
                 if media {
@@ -499,12 +507,7 @@ impl Downloads {
         let (owner, context) = (self.account.clone(), self.signed_in.clone());
         let started = library.jobs.spawn(cancel, move || {
             let started = Instant::now();
-            let noted = Noted {
-                account: &owner,
-                signed_in: &context,
-                cookies: AtomicBool::new(false),
-                signed: AtomicBool::new(starts_signed_in),
-            };
+            let noted = Noted::new(&owner, &context, starts_signed_in);
             let mut last = chat::Summary::default();
             let log = |event| diagnostics::emit(Event::ChatReplay(ChatReplay { item, event }));
             let status = running.downloader.run(

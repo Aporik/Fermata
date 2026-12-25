@@ -8,6 +8,7 @@ import { Progress } from "../ui/components/progress";
 import { formatWhole } from "../ui/format";
 import type { Memory } from "./memory";
 import styles from "./memory-bar.module.css";
+import { indexingBar, signInNotice } from "./work";
 
 /** How many broadcasts can be searched, over what lets them be searched by meaning. */
 export function Coverage(props: { memory: Memory; overview: ChannelMemoryOverview }) {
@@ -17,7 +18,7 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
       align="end"
       trigger={(trigger) => (
         <Button {...trigger} size="sm" variant="ghost">
-          <Show when={props.overview.indexing.running}>
+          <Show when={props.overview.indexing.running || props.overview.fetching.running}>
             <Icon name="loading" size={14} />
           </Show>
           <span class={styles.count}>
@@ -37,6 +38,7 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
             {formatWhole(props.overview.embedded)}/{formatWhole(props.overview.indexed)}
           </span>
         </div>
+        <Fetching memory={props.memory} overview={props.overview} />
         <div class={styles.work}>
           <Show
             when={props.overview.indexing.running}
@@ -53,15 +55,56 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
   );
 }
 
+/** Captions of past broadcasts, which nothing fetches until the person asks. */
+function Fetching(props: { memory: Memory; overview: ChannelMemoryOverview }) {
+  const run = () => props.overview.fetching;
+  const notice = () => signInNotice(run());
+  return (
+    <Show when={run().running || run().error || notice() || props.overview.uncachedRemote > 0}>
+      <div class={styles.work}>
+        <Show
+          when={run().running}
+          fallback={
+            <>
+              <Show when={run().error}>
+                {(error) => (
+                  <p>
+                    <ErrorText error={error()} text="자막을 더 가져오지 못했어요." />
+                  </p>
+                )}
+              </Show>
+              <Show when={notice()}>{(text) => <p>{text()}</p>}</Show>
+              <Show when={props.overview.uncachedRemote > 0}>
+                <Button size="sm" onClick={props.memory.fetchCaptions}>
+                  과거 방송 자막으로 더 읽기 ({formatWhole(props.overview.uncachedRemote)}개)
+                </Button>
+              </Show>
+            </>
+          }
+        >
+          <Progress
+            label="자막 가져오는 중"
+            note={run().total ? `${run().done} / ${run().total}` : undefined}
+            value={run().total ? (run().done / run().total) * 100 : null}
+            labelled
+          />
+          <Show when={run().paused}>
+            <p>녹화·저장이 끝나면 이어서 가져와요</p>
+          </Show>
+          <Button size="sm" onClick={props.memory.cancelCaptionFetch}>
+            취소
+          </Button>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 function Running(props: { memory: Memory; overview: ChannelMemoryOverview }) {
-  const run = () => props.overview.indexing;
+  const bar = () => indexingBar(props.overview.indexing);
   return (
     <>
-      <Progress
-        label={run().total ? `${run().done} / ${run().total}` : "정리 중"}
-        value={run().total ? (run().done / run().total) * 100 : null}
-        labelled
-      />
+      <Progress label={bar().label} value={bar().value} labelled />
       <Button size="sm" onClick={props.memory.cancelIndexing}>
         취소
       </Button>

@@ -1,12 +1,37 @@
-import { createEffect, createMemo, For, Match, Show, Switch } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { createEffect, createMemo, For, Match, omit, Show, Switch } from "solid-js";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
+import { Tooltip } from "../ui/components/tooltip";
 import { formatClock } from "../ui/format";
 import { createLatest } from "./latest";
 import type { Memory } from "./memory";
 import styles from "./memory-reader.module.css";
 import { lineAt, type Scene, scriptOf } from "./rows";
 import { SaidText } from "./said";
+
+/** A line of the script. Pointing at one that reads chat, or moving the focus to it, shows `chat`. */
+function Line(
+  props: Pick<
+    JSX.ButtonHTMLAttributes<HTMLButtonElement>,
+    "aria-current" | "children" | "onClick"
+  > & { chat: string },
+) {
+  const button = omit(props, "chat");
+  return (
+    <Show when={props.chat} fallback={<button type="button" class={styles.line} {...button} />}>
+      {(chat) => (
+        <Tooltip
+          label={`채팅: ${chat()}`}
+          type="button"
+          class={styles.line}
+          data-read-aloud=""
+          {...button}
+        />
+      )}
+    </Show>
+  );
+}
 
 /** The script around a scene. A click on a line moves the preview there. */
 export function Script(props: {
@@ -98,9 +123,10 @@ export function Script(props: {
                 </Match>
                 <Match when={row.kind === "line" && row}>
                   {(line) => (
-                    <button
-                      type="button"
-                      class={styles.line}
+                    <Line
+                      chat={line()
+                        .read.map(({ chatText }) => chatText)
+                        .join(" · ")}
                       data-target={line().line === script()?.target ? "" : undefined}
                       data-lyric={line().line.isLyric ? "" : undefined}
                       aria-current={line().line === active() ? "true" : undefined}
@@ -108,7 +134,7 @@ export function Script(props: {
                     >
                       <span class={styles.time}>{formatClock(line().start)}</span>
                       <SaidText said={line().line} original={props.memory.original()} />
-                    </button>
+                    </Line>
                   )}
                 </Match>
               </Switch>

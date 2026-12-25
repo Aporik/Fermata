@@ -57,6 +57,9 @@ const POST_LIVE: [&str; 6] = [
     "8",
 ];
 
+/// At most 25 comments in YouTube's own order, without replies.
+const TOP_COMMENTS: &str = "comment_sort=top;max_comments=25,20,0,0";
+
 /// What one run of yt-dlp saves.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fetch<'a> {
@@ -72,7 +75,11 @@ pub(super) enum Fetch<'a> {
     Attachments,
     /// The automatic captions track with this yt-dlp key, from the info.json in `work`.
     Automatic(&'a str),
+    /// The publisher captions with this yt-dlp key, from the info.json in `work`.
+    Publisher(&'a str),
     Analysis,
+    /// An info.json with the top comments.
+    Comments,
 }
 
 /// What a signed-in run passes to yt-dlp.
@@ -157,18 +164,26 @@ impl Programs {
             command = crate::process::command(&self.deno);
             command.args(["run", "--allow-all", "--quiet"]).arg(fake);
         }
+        // A second `--extractor-args` for YouTube would replace the first.
+        let mut youtube = Vec::new();
         match account {
             Some(account) => {
                 command.arg("--cookies").arg(account.cookies);
                 if let Some(id) = account.data_sync_id {
-                    command
-                        .arg("--extractor-args")
-                        .arg(format!("youtube:data_sync_id={id}"));
+                    youtube.push(format!("data_sync_id={id}"));
                 }
             }
             None => {
                 command.arg("--no-cookies");
             }
+        }
+        if matches!(fetch, Fetch::Comments) {
+            youtube.push(TOP_COMMENTS.into());
+        }
+        if !youtube.is_empty() {
+            command
+                .arg("--extractor-args")
+                .arg(format!("youtube:{}", youtube.join(";")));
         }
         command
             .args([
@@ -190,8 +205,8 @@ impl Programs {
             .args(["--progress-template", PROGRESS])
             .args(["--progress-template", POSTPROCESS]);
         match fetch {
-            // Reads the save's info.json and asks YouTube for nothing but the captions.
-            Fetch::Automatic(_) => {}
+            // Reads the info.json of an earlier run and asks YouTube for nothing but the captions.
+            Fetch::Automatic(_) | Fetch::Publisher(_) => {}
             Fetch::Media {
                 live: Some(Stage::PostLive),
                 ..
@@ -235,9 +250,16 @@ impl Programs {
             Fetch::Attachments => {
                 command.args(["--skip-download", "--write-info-json"]);
             }
-            Fetch::Automatic(track) => {
+            Fetch::Comments => {
+                command.args(["--skip-download", "--write-info-json", "--write-comments"]);
+            }
+            Fetch::Automatic(track) | Fetch::Publisher(track) => {
+                let write = match fetch {
+                    Fetch::Automatic(_) => "--write-auto-subs",
+                    _ => "--write-subs",
+                };
                 command
-                    .args(["--skip-download", "--write-auto-subs", "--sub-langs", track])
+                    .args(["--skip-download", write, "--sub-langs", track])
                     .arg("--load-info-json")
                     .arg(work.join(super::INFO));
             }
@@ -257,10 +279,10 @@ impl Programs {
                 // replay itself.
                 .args(["--write-subs", "--sub-langs", "all,-live_chat"]);
         }
-        if !matches!(fetch, Fetch::Analysis) {
+        if !matches!(fetch, Fetch::Analysis | Fetch::Comments) {
             command.args(["--sub-format", "srv3/best", "--sleep-subtitles", "3"]);
         }
-        if !matches!(fetch, Fetch::Automatic(_)) {
+        if !matches!(fetch, Fetch::Automatic(_) | Fetch::Publisher(_)) {
             command.arg("--").arg(url);
         }
         command

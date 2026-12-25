@@ -4,7 +4,8 @@
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
 //! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached
 //! transcript segments and caption cues, and the channel memory built from them, survive while
-//! their stamps do. Saved translations stay until newer ones replace them.
+//! their stamps do. Saved translations stay until newer ones replace them, and captions fetched for
+//! the memory of an item without any stay while the item does.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
@@ -20,7 +21,7 @@ mod playback;
 pub(crate) use marks::Seen;
 pub use memory::{
     ChannelMemory, ChannelTerm, ItemMemory, MemoryEmbeddingState, MemoryItem, MemorySearch,
-    MemoryTexts, StreamMemory, StreamMoment, TermAppearance,
+    MemorySongTalkState, MemoryTexts, SongTalkInputs, StreamMemory, StreamMoment, TermAppearance,
 };
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
@@ -68,7 +69,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 35;
+const SCHEMA_VERSION: i64 = 36;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -281,7 +282,8 @@ impl Workspace {
         if version < 34 {
             tx.execute_batch(scanned_folders::SCHEMA)?;
         }
-        if version < 35 {
+        if version < 36 {
+            tx.execute_batch(memory::DROP)?;
             tx.execute_batch(memory::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
@@ -497,7 +499,7 @@ impl Workspace {
     }
 
     /// Those of `items` that the person hid.
-    pub(crate) fn hidden_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
+    pub fn hidden_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
         self.read_hidden(Some(&serde_json::to_string(items)?))
     }
 

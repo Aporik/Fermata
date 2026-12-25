@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use roxmltree::{Document, Node};
+use serde::{Deserialize, Serialize};
 
 use super::{Line, LineKind, caption_clock, sorted};
 use crate::archive::music::SetlistTime;
@@ -39,7 +40,7 @@ impl Format {
 }
 
 /// One cue on its file's seconds, with plain text in lines.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cue {
     pub start: f64,
     pub end: f64,
