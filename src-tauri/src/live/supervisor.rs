@@ -9,17 +9,47 @@ use std::thread;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{LiveVerdict, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe, watch};
+use fermata_core::live::{self, Airing, Control, Pace, watch};
 use fermata_core::queue::{self, Job};
+use fermata_core::youtube::catalog::Broadcast;
 use jiff::{SignedDuration, Timestamp};
 
 use super::plan::{self, After, Outcome, Plan, Watch};
-use super::recording::{Context, Stream, has_parts, held, log_probe, record};
+use super::recording::{Context, Pages, Stream, has_parts, held, record};
 use super::{Active, Recorder, RecordingStateDto, Shared};
 use crate::media::{Library, lock};
 
 /// How long the supervisor waits after a Workspace error, or for a disconnected Archive.
 pub(super) const RETRY: SignedDuration = SignedDuration::from_mins(1);
+
+/// What one look at the open `record` jobs calls for.
+#[derive(Default)]
+pub(super) struct Look {
+    /// The probe that goes first.
+    pub(super) due: Option<Due>,
+    pub(super) ends: Vec<(Job, Outcome)>,
+    /// When to look again.
+    wake: Option<Timestamp>,
+}
+
+/// A job whose stream is due for a probe.
+pub(super) struct Due {
+    at: Timestamp,
+    pub(super) job: Job,
+    watch: Watch,
+    /// The stream should be on air, and nothing asked it yet.
+    first: bool,
+    /// An earlier run left parts, and nothing asked its stream yet.
+    resumes: bool,
+}
+
+impl Due {
+    /// The interrupted recordings go first, then the one that has been due longest. One that was
+    /// asked waits its turn, so a stream that stays offline holds back no other.
+    fn order(&self) -> (bool, Timestamp) {
+        (!self.resumes, self.at)
+    }
+}
 
 impl Recorder {
     pub(super) fn supervise(self: &Arc<Self>, context: &Arc<Context>) {
@@ -128,14 +158,27 @@ impl Recorder {
         watch.hold = Some(watch::soon(watch.last));
     }
 
-    /// Looks at every open `record` job once, and probes the one that has been due longest.
-    /// Returns when to look again.
+    /// Looks at every open `record` job once, concludes those that are over, and probes the one that
+    /// goes first. Returns when to look again.
     fn step(
         self: &Arc<Self>,
         library: &Arc<Library>,
         context: &Arc<Context>,
     ) -> queue::Result<Option<Timestamp>> {
-        let now = Timestamp::now();
+        let look = self.look(library, Timestamp::now())?;
+        for (job, outcome) in look.ends {
+            self.conclude_apart(library, context, &job, outcome);
+        }
+        if let Some(due) = look.due {
+            self.probe(library, context, &due);
+            // Probing took a pacer slot, so everything is looked at again.
+            return Ok(Some(Timestamp::now()));
+        }
+        Ok(look.wake)
+    }
+
+    /// Plans every open `record` job once.
+    pub(super) fn look(&self, library: &Library, now: Timestamp) -> queue::Result<Look> {
         let (mut jobs, hidden) = {
             let workspace = lock(&library.workspace);
             (live_jobs::open(&workspace)?, workspace.hidden()?)
@@ -144,12 +187,14 @@ impl Recorder {
         let finish = lock(&self.state).finish.clone();
         jobs.retain(|job| finish.contains_key(&job.item) || !held(library, job, &hidden));
         self.forget(&jobs);
-        let mut wake: Option<Timestamp> = None;
-        let mut due: Option<(Timestamp, Job, Watch)> = None;
+        let mut look = Look::default();
+        let again = |look: &mut Look, at: Timestamp| {
+            look.wake = Some(look.wake.map_or(at, |wake| wake.min(at)));
+        };
         for job in jobs {
             let item = job.item;
             if self.is_stopping() {
-                return Ok(None);
+                return Ok(Look::default());
             }
             let finishes = {
                 let mut state = lock(&self.state);
@@ -161,17 +206,22 @@ impl Recorder {
             };
             if let Some(at) = finishes {
                 if at <= now {
-                    self.conclude_apart(library, context, &job, Outcome::Finished);
+                    look.ends.push((job, Outcome::Finished));
                 } else {
-                    wake = Some(wake.map_or(at, |wake| wake.min(at)));
+                    again(&mut look, at);
                 }
                 continue;
             }
             let parts = has_parts(library, item);
             let job = live_jobs::watched(&mut lock(&library.workspace), job, now)?;
-            let broadcast = lock(&library.workspace)
-                .discovery(item)?
-                .and_then(|discovery| discovery.broadcast);
+            let (broadcast, scheduled) = {
+                let workspace = lock(&library.workspace);
+                let discovery = workspace.discovery(item)?;
+                (
+                    discovery.and_then(|discovery| discovery.broadcast),
+                    workspace.dates_of(&[item])?.scheduled(item),
+                )
+            };
             let watch = {
                 let mut state = lock(&self.state);
                 let watch = state.watches.entry(item).or_default();
@@ -185,32 +235,36 @@ impl Recorder {
                 }
                 watch.clone()
             };
-            match plan::plan(&job, broadcast.as_ref(), parts, &watch, now) {
+            match plan::plan(&job, broadcast.as_ref(), scheduled, parts, &watch, now) {
                 Plan::Probe(at) if at <= now => {
                     self.waiting(item, Some(at), watch.verdict, now);
-                    if due.as_ref().is_none_or(|(first, ..)| at < *first) {
-                        due = Some((at, job, watch));
+                    let unasked = watch.last.is_none();
+                    let airs = parts
+                        || broadcast == Some(Broadcast::Live)
+                        || scheduled.is_some_and(|at| at <= now);
+                    let due = Due {
+                        at,
+                        job,
+                        watch,
+                        first: unasked && airs,
+                        resumes: unasked && parts,
+                    };
+                    if (look.due.as_ref()).is_none_or(|first| due.order() < first.order()) {
+                        look.due = Some(due);
                     }
                 }
                 Plan::Probe(at) => {
-                    wake = Some(wake.map_or(at, |wake| wake.min(at)));
+                    again(&mut look, at);
                     self.waiting(item, Some(at), watch.verdict, now);
                 }
                 Plan::Wait => self.waiting(item, None, watch.verdict, now),
                 Plan::Finish => {
-                    self.conclude_apart(library, context, &job, Outcome::Ended(live::Ended::Quiet))
+                    look.ends.push((job, Outcome::Ended(live::Ended::Quiet)));
                 }
-                Plan::Miss(miss) => {
-                    self.conclude_apart(library, context, &job, Outcome::Missed(miss));
-                }
+                Plan::Miss(miss) => look.ends.push((job, Outcome::Missed(miss))),
             }
         }
-        if let Some((_, job, watch)) = due {
-            self.probe(library, context, &job, &watch);
-            // Probing took a pacer slot, so everything is looked at again.
-            return Ok(Some(Timestamp::now()));
-        }
-        Ok(wake)
+        Ok(look)
     }
 
     /// Forgets the waits whose job is no longer among `jobs`, as after the person hid the item.
@@ -247,13 +301,29 @@ impl Recorder {
     ) {
         let (library, context, job) = (library.clone(), context.clone(), job.clone());
         let item = job.item;
+        self.occupy(item, Arc::default(), move |recorder| {
+            recorder.conclude(&library, &context, &job, &outcome);
+        });
+    }
+
+    /// Has `work` hold the item on a thread of its own, unless the app quits. Then the next launch
+    /// takes up the job.
+    pub(super) fn occupy(
+        self: &Arc<Self>,
+        item: ItemId,
+        control: Arc<Control>,
+        work: impl FnOnce(&Self) + Send + 'static,
+    ) {
+        // Held until the thread is known, so quitting either sees it or keeps it from starting.
         let mut state = lock(&self.state);
         if self.is_stopping() {
             return;
         }
-        let active = self.spawn(Arc::default(), move |recorder| {
-            recorder.conclude(&library, &context, &job, &outcome);
-        });
+        // The person cancelled while the probe ran.
+        if state.finish.contains_key(&item) {
+            control.finish();
+        }
+        let active = self.spawn(control, work);
         state.active.insert(item, active);
     }
 
@@ -271,48 +341,52 @@ impl Recorder {
     }
 
     /// Probes a waiting job's stream once, and starts its recording when it is live.
-    fn probe(
-        self: &Arc<Self>,
-        library: &Arc<Library>,
-        context: &Arc<Context>,
-        job: &Job,
-        watch: &Watch,
-    ) {
-        let item = job.item;
-        let Some(stream) = Stream::of(library, item) else {
+    fn probe(self: &Arc<Self>, library: &Arc<Library>, context: &Arc<Context>, due: &Due) {
+        let job = &due.job;
+        let Some(stream) = Stream::of(library, job.item) else {
             let failed = Outcome::Failed("the item has no YouTube video".into());
             self.conclude_apart(library, context, job, failed);
             return;
         };
-        let due = Timestamp::now();
-        // A cancel while the probe waits for a slot ends the wait, and the next step the job.
-        let stopped = || self.is_stopping() || lock(&self.state).finish.contains_key(&item);
-        let Some(probed) = context
-            .prober
-            .probe(&stream.video, watch.signed_in, &stopped)
-        else {
+        let Some((after, signed_in)) = self.ask(library, &context.pages, &stream, due) else {
             return;
         };
-        log_probe(context, &probed, item, &stream, due);
-        // Before a recording starts, so the list it reloads dates the item by its start.
-        if let Some(time) = probed.status.broadcast_time() {
-            note_broadcast(library, item, time);
-        }
-        let verdict = LiveVerdict::from(&probed.status);
-        if watch.verdict != Some(verdict) {
-            record(item, RecordingEvent::Probe { verdict });
-        }
-        let signed_in = plan::signs_in(&probed.status, watch.signed_in, context.is_signed_in());
-        if let Some(kept) = lock(&self.state).watches.get_mut(&item) {
-            kept.probed(watch, probed.start, verdict, signed_in);
-        }
-        match plan::after(&probed.status, watch.verdict) {
+        match after {
             After::Record(airing) => self.begin(library, context, job, stream, airing, signed_in),
             After::End(ended) => {
                 self.conclude_apart(library, context, job, Outcome::Ended(ended));
             }
             After::Again => {}
         }
+    }
+
+    /// Asks the stream's watch page and keeps what it said. Returns what that leads to, and whether
+    /// the next request signs in. `None` once the wait for a slot was cancelled.
+    pub(super) fn ask(
+        &self,
+        library: &Library,
+        pages: &Pages,
+        stream: &Stream,
+        due: &Due,
+    ) -> Option<(After, bool)> {
+        let (item, watch) = (due.job.item, &due.watch);
+        let asked = Timestamp::now();
+        // A cancel while the probe waits for a slot ends the wait, and the next step the job.
+        let stopped = || self.is_stopping() || lock(&self.state).finish.contains_key(&item);
+        let pace = if due.first { Pace::First } else { Pace::Paced };
+        let probed = (pages.prober).probe(&stream.video, watch.signed_in, pace, &stopped)?;
+        pages.log(&probed, item, stream, asked);
+        // Before a recording starts, so the list it reloads dates the item by its start.
+        pages.note(library, item, stream, probed.status.broadcast_time());
+        let verdict = LiveVerdict::from(&probed.status);
+        if watch.verdict != Some(verdict) {
+            record(item, RecordingEvent::Probe { verdict });
+        }
+        let signed_in = plan::signs_in(&probed.status, watch.signed_in, pages.is_signed_in());
+        if let Some(kept) = lock(&self.state).watches.get_mut(&item) {
+            kept.probed(watch, probed.start, verdict, signed_in);
+        }
+        Some((plan::after(&probed.status, watch.verdict), signed_in))
     }
 
     /// Starts recording a stream that a probe just found live.
@@ -385,46 +459,9 @@ impl Recorder {
             airing,
         };
         let control = Arc::new(Control::default());
-        let active = {
-            let (library, context, job) = (library.clone(), context.clone(), job.clone());
-            self.spawn(control.clone(), move |recorder| {
-                recorder.run(&library, &context, &job, &stream, target, &control);
-            })
-        };
-        let mut state = lock(&self.state);
-        // A recording that starts as the app quits stops at once, and the next launch resumes it.
-        if self.is_stopping() {
-            drop(state);
-            active.control.stop();
-            let _ = active.thread.join();
-            return;
-        }
-        // The person cancelled while the probe ran.
-        if state.finish.contains_key(&item) {
-            active.control.finish();
-        }
-        state.active.insert(item, active);
-    }
-}
-
-/// Keeps a schedule in the Workspace, and an actual start in the item's record, where the first
-/// one stays.
-fn note_broadcast(library: &Library, item: ItemId, time: BroadcastTime) {
-    match time {
-        BroadcastTime::Scheduled(at) => {
-            if let Err(error) = lock(&library.workspace).note_schedule(item, at) {
-                eprintln!("live: {error}");
-            }
-        }
-        BroadcastTime::Started(at) => {
-            let mut archive = lock(&library.archive);
-            match archive.keep_started(item, at, &mut lock(&library.workspace)) {
-                Ok(kept) if kept != at => {
-                    eprintln!("live: {item} started at {at}, but its record keeps {kept}");
-                }
-                Ok(_) => {}
-                Err(error) => eprintln!("live: {error}"),
-            }
-        }
+        let (library, context, job) = (library.clone(), context.clone(), job.clone());
+        self.occupy(item, control.clone(), move |recorder| {
+            recorder.run(&library, &context, &job, &stream, target, &control);
+        });
     }
 }

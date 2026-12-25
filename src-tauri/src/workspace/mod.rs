@@ -6,7 +6,8 @@ mod tests;
 use std::ffi::OsString;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 use std::{fs, io, thread};
 
 use fermata_core::archive::{self, Archive, ArchiveId, ProblemKind, RecordError};
@@ -304,6 +305,10 @@ struct Failures {
     choosing: Option<Refusal>,
 }
 
+/// How long a launch waits for an Archive that another Fermata has open, and how often it tries.
+const IN_USE_WAIT: Duration = Duration::from_secs(15);
+const IN_USE_RETRY: Duration = Duration::from_millis(250);
+
 /// Opens the Archive at launch or as the person chooses. Lives for the whole run.
 pub struct Launcher {
     home: Home,
@@ -315,6 +320,8 @@ pub struct Launcher {
     launched: OnceLock<()>,
     /// Whether quitting began.
     quitting: Mutex<bool>,
+    /// Told once quitting began.
+    quits: Condvar,
 }
 
 impl Launcher {
@@ -325,6 +332,7 @@ impl Launcher {
             choosing: Mutex::default(),
             launched: OnceLock::new(),
             quitting: Mutex::default(),
+            quits: Condvar::new(),
         }
     }
 
@@ -349,12 +357,31 @@ impl Launcher {
 
     /// Hands `open` the Archive of the last run, if any, and ends the launch.
     fn launch(&self, open: impl FnOnce(Library)) {
-        match self.home.reopen() {
+        match self.reopen() {
             Ok(Some(library)) => self.unless_quitting(|| open(library)),
             Ok(None) => {}
             Err(refusal) => lock(&self.failures).reopening = Some(refusal),
         }
         let _ = self.launched.set(());
+    }
+
+    /// Opens the Archive of the last run, waiting for a run that is still quitting to let go of it.
+    fn reopen(&self) -> Result<Option<Library>, Refusal> {
+        let deadline = Instant::now() + IN_USE_WAIT;
+        loop {
+            let opened = self.home.reopen();
+            let in_use = matches!(&opened, Err(refusal) if refusal.cause == Cause::InUse);
+            if !in_use || Instant::now() >= deadline {
+                return opened;
+            }
+            let quitting = lock(&self.quitting);
+            let (quitting, _) = (self.quits)
+                .wait_timeout_while(quitting, IN_USE_RETRY, |quitting| !*quitting)
+                .expect("mutex poisoned");
+            if *quitting {
+                return opened;
+            }
+        }
     }
 
     /// Runs `open`, and makes [`Self::quit`] wait for its end, unless quitting began.
@@ -370,6 +397,7 @@ impl Launcher {
     pub fn quit(&self) {
         // The exit still has to stop the background work after a panic while the Archive opened.
         *self.quitting.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.quits.notify_all();
     }
 
     fn closed(&self) -> ArchiveStatus {

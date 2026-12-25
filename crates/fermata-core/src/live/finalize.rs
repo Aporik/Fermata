@@ -137,6 +137,9 @@ fn finalize_part(
         let _ = archive
             .update_item(item, Some(&staged), &[], &mut workspace, |item| {
                 item.live.get_or_insert(Live::Provisional);
+                if let Some(start) = part.record.stream_start {
+                    item.keep_started(start);
+                }
             })
             .map_err(|error| error.to_string())?;
         let _ = workspace.transcript_media(item);

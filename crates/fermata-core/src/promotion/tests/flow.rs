@@ -214,6 +214,7 @@ impl Fixture {
         let archive = lock(&self.archive);
         let probe = Probe {
             watch,
+            started: None,
             chat_replay,
             height,
         };

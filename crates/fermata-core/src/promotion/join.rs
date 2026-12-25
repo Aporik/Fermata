@@ -50,6 +50,7 @@ pub(crate) fn begin_after_capture(
         if replay {
             let page = Probe {
                 watch: Watch::PostLive,
+                started: None,
                 chat_replay: false,
                 height: None,
             };

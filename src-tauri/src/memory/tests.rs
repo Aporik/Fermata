@@ -551,6 +551,7 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     indexer.cancel(f.channel);
     settled(&indexer, f.channel);
     f.library.jobs.stop();
+    f.library.jobs.join();
     indexer.start(&tools, f.channel, Effort::Full);
     assert!(!indexer.progress(f.channel).running);
 }

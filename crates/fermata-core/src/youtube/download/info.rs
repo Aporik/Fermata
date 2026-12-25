@@ -5,7 +5,7 @@
 
 use std::net::IpAddr;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value};
 
 use crate::transcripts::original::primary;
@@ -68,9 +68,10 @@ pub(super) fn started(info: &[u8]) -> Option<Timestamp> {
         info.get("live_status").and_then(Value::as_str),
         Some("is_live" | "was_live" | "post_live")
     );
-    let seconds = info.get("release_timestamp").and_then(Value::as_i64)?;
+    let seconds = info.get("release_timestamp").and_then(Value::as_f64)?;
+    let since = SignedDuration::try_from_secs_f64(seconds).ok()?;
     aired
-        .then(|| Timestamp::from_second(seconds).ok())
+        .then(|| Timestamp::from_duration(since).ok())
         .flatten()
 }
 
@@ -315,6 +316,8 @@ mod tests {
         assert_eq!(started("was_live"), at);
         assert_eq!(started("post_live"), at);
         assert_eq!(started("is_live"), at);
+        let fraction = br#"{"live_status":"is_live","release_timestamp":20.0}"#;
+        assert_eq!(super::started(fraction), at);
         // An upload has no start, and an upcoming stream only its schedule.
         assert_eq!(started("not_live"), None);
         assert_eq!(started("is_upcoming"), None);

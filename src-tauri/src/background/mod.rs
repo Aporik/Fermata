@@ -1,7 +1,8 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
 //! One thread steps the [`Monitor`], which polls channels and lets their rules queue new items while
-//! automation is on, and reads the watch pages of promotions always. Another runs queued jobs one at a time whether automation is on or not, two more
+//! automation is on, and reads the watch pages of promotions and of streams without a known start
+//! always. Another runs queued jobs one at a time whether automation is on or not, two more
 //! run chat replays beside it, one for each request context, a fourth runs setlist checks, and a
 //! fifth looks up unmatched setlist songs on MusicBrainz while automation is on. All share the anonymous InnerTube context's backoff with the
 //! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
@@ -36,7 +37,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::account::{Account, Signing};
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
-use crate::live::Recorder;
+use crate::live::{Recorder, Stream};
 use crate::media::{Library, lock, run_blocking};
 use crate::tools::YtDlp;
 use crate::youtube::download::{Attempt, Downloads};
@@ -139,12 +140,13 @@ impl Background {
             state.library = Some(library.clone());
             state.automation = automation;
         });
+        // First, so a stream on air is probed before the rest of the launch asks YouTube for more.
+        let recorder = app.state::<Arc<Recorder>>().inner().clone();
+        recorder.start(app, &background, library.clone());
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
-        let _ = background
-            .recorder
-            .set(Arc::downgrade(&app.state::<Arc<Recorder>>()));
+        let _ = background.recorder.set(Arc::downgrade(&recorder));
         let followers = background.clone();
         let active = library.clone();
         let saves = downloads.clone();
@@ -185,11 +187,9 @@ impl Background {
         thread::spawn(move || infos.read_infos(&read, &infos_runtime));
         let lookups = background.clone();
         thread::spawn(move || lookups.run_musicbrainz());
-        let recorder = app.state::<Arc<Recorder>>().inner().clone();
         crate::chat::pictures::start(library.clone(), background.backoff.clone());
         crate::music::detection::start(app, &library);
         crate::language::translator::start(app, &library);
-        recorder.start(app, &background, library);
     }
 
     /// The InnerTube pacer and the anonymous InnerTube context's backoff, which live probes
@@ -420,6 +420,14 @@ impl Background {
             }
             if let Some(probed) = &stepped.probed {
                 diagnostics::probed(probed, stepped.error.as_ref(), now);
+            }
+            if let Some(asked) = &stepped.asked
+                && let Some(stream) = Stream::of(&library, asked.item)
+            {
+                diagnostics::asked(asked, &stream, stepped.error.as_ref(), mode, now);
+            }
+            if let Some(channel_id) = stepped.dated {
+                runtime.emit(ScanEventDto::Discovered { channel_id });
             }
             if let Some(ran) = stepped.ran {
                 if let Some(url) = ran.page.as_ref().and_then(|page| page.avatar.as_deref()) {
@@ -730,6 +738,8 @@ mod tests {
             error: None,
             queued: Vec::new(),
             probed: None,
+            asked: None,
+            dated: None,
         }
     }
 

@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -288,6 +288,47 @@ fn an_archive_read_when_quitting_began_does_not_open() {
     launcher.quit();
     launcher.launch(|_| panic!("nothing opens"));
     assert!(launcher.launched.get().is_some());
+}
+
+/// Launches while something else holds the Archive, runs `then` once the launch waits for it, and
+/// returns the root that opened. What `then` returns stays held until the launch ends.
+fn launch_while_in_use(
+    then: impl FnOnce(&Launcher, Library) -> Option<Library>,
+) -> Option<PathBuf> {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = launcher(dir.path(), &dir.path().join("archive"));
+    let held = launcher.home.reopen().unwrap().unwrap();
+    thread::scope(|scope| {
+        let (over, ended) = mpsc::channel();
+        let launcher = &launcher;
+        scope.spawn(move || {
+            let mut opened = None;
+            launcher.launch(|library| opened = Some(lock(&library.archive).root().to_owned()));
+            over.send(opened).unwrap();
+        });
+        let early = ended.recv_timeout(Duration::from_millis(400));
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        let kept = then(launcher, held);
+        let opened = ended
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the launch ends soon after");
+        drop(kept);
+        opened
+    })
+}
+
+#[test]
+fn a_launch_opens_the_archive_once_the_run_before_it_has_let_go() {
+    assert!(launch_while_in_use(|_, _held| None).is_some());
+}
+
+#[test]
+fn quitting_ends_a_launch_that_waits_for_the_run_before_it() {
+    let opened = launch_while_in_use(|launcher, held| {
+        launcher.quit();
+        Some(held)
+    });
+    assert_eq!(opened, None);
 }
 
 #[test]

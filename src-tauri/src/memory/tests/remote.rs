@@ -448,6 +448,7 @@ fn a_run_gives_way_to_saves_and_ends_when_cancelled() {
     run.indexer.fetch(&run.tools, f.channel);
     run.until(|progress| progress.paused);
     f.library.jobs.stop();
+    f.library.jobs.join();
     run.until(|progress| !progress.running);
 }
 

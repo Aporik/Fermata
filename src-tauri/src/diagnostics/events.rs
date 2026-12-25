@@ -2,17 +2,19 @@
 
 use std::time::Duration;
 
-use fermata_core::archive::{ChannelId, Published, SourceId};
+use fermata_core::archive::{ChannelId, ItemId, Published, SourceId};
 use fermata_core::diagnostics::{
     Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Promotion, Run, Source,
 };
-use fermata_core::monitor::{self, Probed, Ran, Sweep, Task};
+use fermata_core::live::{Status, Unknown};
+use fermata_core::monitor::{self, Asked, Probed, Ran, Sweep, Task};
 use fermata_core::queue;
 use fermata_core::youtube::catalog::members::Listed;
 use fermata_core::youtube::catalog::{Broadcast, Error, Feed};
 use jiff::Timestamp;
 
 use super::emit;
+use crate::live::Stream;
 
 /// Logs one monitor request that started at `start`, and every item it listed first or changed.
 pub fn polled(ran: &Ran, error: Option<&Error>, mode: monitor::Mode, start: Timestamp) {
@@ -124,7 +126,9 @@ pub(super) fn poll_events(
             sweep: Sweep::Full, ..
         } => Source::FullScan,
         Task::Members { .. } => Source::MembersScan,
-        Task::Probe { .. } => unreachable!("a probe logs through `probed`"),
+        Task::Probe { .. } | Task::Start { .. } => {
+            unreachable!("a watch page logs through `probed` or `asked`")
+        }
     };
     let (outcome, status) = match (error, &ran.page) {
         (Some(error), _) => (
@@ -156,10 +160,7 @@ pub(super) fn poll_events(
         channel: ran.channel,
         youtube: ran.source().id.clone(),
         source,
-        mode: match mode {
-            monitor::Mode::Foreground => Mode::Foreground,
-            monitor::Mode::Tray => Mode::Tray,
-        },
+        mode: log_mode(mode),
         due: ran.due,
         start,
         duration_ms: u64::try_from(ran.took.as_millis()).unwrap_or(u64::MAX),
@@ -209,14 +210,7 @@ pub(super) fn poll_events(
 
 /// Logs one read of an ended stream's watch page that started at `start`.
 pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
-    let (outcome, status) = match (error, probed.probe) {
-        (_, Some(_)) => (PollOutcome::Ok, Some(200)),
-        (Some(error), None) if error.is_throttled() => (PollOutcome::Throttled, error.status()),
-        (Some(Error::Response { .. }), None) => (PollOutcome::Parse, Some(200)),
-        (Some(error), None) if error.status().is_some() => (PollOutcome::Network, error.status()),
-        (Some(Error::Transport { .. }), None) => (PollOutcome::Network, None),
-        _ => (PollOutcome::Storage, None),
-    };
+    let (outcome, status) = page_outcome(probed.probe.is_some(), error);
     emit(Event::Promotion(Promotion::Probe {
         item: probed.item,
         due: probed.due,
@@ -230,6 +224,100 @@ pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
         next: probed.next,
         backoff_until: probed.backoff_until,
     }));
+}
+
+/// Logs one read of the watch page of a stream on air that started at `start`.
+pub fn asked(
+    asked: &Asked,
+    stream: &Stream,
+    error: Option<&Error>,
+    mode: monitor::Mode,
+    start: Timestamp,
+) {
+    let (read, http) = page_outcome(asked.status.is_some(), error);
+    emit(
+        LiveProbe {
+            item: asked.item,
+            stream,
+            mode,
+            due: asked.due,
+            start,
+            took: asked.took,
+            http,
+            outcome: asked.status.as_ref().map_or(read, status_outcome),
+            backoff_until: asked.backoff_until,
+        }
+        .event(),
+    );
+}
+
+/// One request for the watch page of a stream, by the monitor or the recorder.
+pub struct LiveProbe<'a> {
+    pub item: ItemId,
+    pub stream: &'a Stream,
+    pub mode: monitor::Mode,
+    pub due: Timestamp,
+    pub start: Timestamp,
+    pub took: Duration,
+    pub http: Option<u16>,
+    pub outcome: PollOutcome,
+    pub backoff_until: Option<Timestamp>,
+}
+
+impl LiveProbe<'_> {
+    /// A `live_probe` poll, which counts in the InnerTube budget.
+    pub fn event(self) -> Event {
+        Event::Poll(Poll {
+            channel: self.stream.channel,
+            youtube: self.stream.youtube.clone(),
+            source: Source::LiveProbe,
+            mode: log_mode(self.mode),
+            due: self.due,
+            start: self.start,
+            duration_ms: u64::try_from(self.took.as_millis()).unwrap_or(u64::MAX),
+            requests: 1,
+            status: self.http,
+            outcome: self.outcome,
+            listed: usize::from(self.outcome == PollOutcome::Ok),
+            new: Vec::new(),
+            backoff_until: self.backoff_until,
+            item: Some(self.item),
+        })
+    }
+}
+
+/// How a request went whose watch page said `status`.
+pub fn status_outcome(status: &Status) -> PollOutcome {
+    match status {
+        Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
+        Status::Unknown(Unknown::Network) => PollOutcome::Network,
+        Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
+        Status::Gone { .. } => PollOutcome::Absent,
+        Status::Unknown(Unknown::SignIn)
+        | Status::Live(_)
+        | Status::Upcoming { .. }
+        | Status::Station
+        | Status::Ended { .. } => PollOutcome::Ok,
+    }
+}
+
+/// How the read of a watch page went, and its HTTP status.
+fn page_outcome(read: bool, error: Option<&Error>) -> (PollOutcome, Option<u16>) {
+    match error {
+        _ if read => (PollOutcome::Ok, Some(200)),
+        Some(error) if error.is_throttled() => (PollOutcome::Throttled, error.status()),
+        Some(Error::Response { .. }) => (PollOutcome::Parse, Some(200)),
+        Some(error) if error.status().is_some() => (PollOutcome::Network, error.status()),
+        Some(Error::Transport { .. }) => (PollOutcome::Network, None),
+        _ => (PollOutcome::Storage, None),
+    }
+}
+
+pub fn log_mode(mode: monitor::Mode) -> Mode {
+    match mode {
+        monitor::Mode::Foreground => Mode::Foreground,
+        monitor::Mode::Tray => Mode::Tray,
+    }
 }
 
 /// Logs a job that was queued, or queued again.

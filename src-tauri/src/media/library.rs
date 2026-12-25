@@ -379,17 +379,18 @@ impl Jobs {
         true
     }
 
-    /// Cancels every job and waits until each has removed its own staged files. Refuses new jobs
-    /// from then on.
+    /// Cancels every job, and refuses new ones from then on.
     pub fn stop(&self) {
-        let running = {
-            let mut threads = lock(&self.0);
-            threads.stopped = true;
-            mem::take(&mut threads.running)
-        };
-        for (cancel, _) in &running {
+        let mut threads = lock(&self.0);
+        threads.stopped = true;
+        for (cancel, _) in &threads.running {
             cancel.cancel();
         }
+    }
+
+    /// Waits until each job has ended and removed its own staged files. Call [`Self::stop`] first.
+    pub fn join(&self) {
+        let running = mem::take(&mut lock(&self.0).running);
         for (_, thread) in running {
             let _ = thread.join();
         }
@@ -435,6 +436,7 @@ mod tests {
             });
         }
         jobs.stop();
+        jobs.join();
         assert!(staged.iter().all(|path| !path.exists()));
     }
 

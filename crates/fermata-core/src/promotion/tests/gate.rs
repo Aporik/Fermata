@@ -177,6 +177,7 @@ fn a_live_item_is_ready_once_its_post_live_replay_is_the_representative() {
     show.edit(|progress| progress.pending = None);
     let probe = Probe {
         watch: Watch::Processed,
+        started: None,
         chat_replay: false,
         height: None,
     };

@@ -559,8 +559,11 @@ impl From<&live::Status> for LiveVerdict {
             live::Status::Live(_) => Self::Live,
             live::Status::Station => Self::Station,
             live::Status::Upcoming { .. } => Self::Upcoming,
-            live::Status::Ended(live::Replay::PostLive) => Self::PostLive,
-            live::Status::Ended(live::Replay::None | live::Replay::Processed) => Self::Ended,
+            live::Status::Ended {
+                replay: live::Replay::PostLive,
+                ..
+            } => Self::PostLive,
+            live::Status::Ended { .. } => Self::Ended,
             live::Status::Gone { private: true } => Self::Private,
             live::Status::Gone { private: false } => Self::Deleted,
             live::Status::Unknown(live::Unknown::SignIn) => Self::SignIn,

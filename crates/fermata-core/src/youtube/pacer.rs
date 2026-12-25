@@ -6,6 +6,9 @@
 //! polls and sweeps are its tasks. A probe or page that waits goes before the monitor's next
 //! task, but after [`IN_A_ROW`] of them the next slot is left to the monitor or a page, in turns.
 //! Setlist reads take only slots that no probe or page waits for.
+//!
+//! The first probe of a stream that airs now takes its slot at once, at most [`BURST`] in a row,
+//! and the requests after it keep their spacing.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -21,6 +24,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(1);
 const IN_A_ROW: u32 = 3;
 /// The least time from any request to a probe, in every mode, so the tray keeps the probe cadence.
 const PROBE_SPACING: SignedDuration = SignedDuration::from_secs(30);
+/// First probes that go without spacing before one waits like any other probe.
+const BURST: u32 = 4;
 
 #[derive(Default)]
 pub struct Pacer {
@@ -41,11 +46,15 @@ pub(crate) struct State {
     /// The next slot that they leave is a waiting page's, because the monitor had one since a
     /// page last did.
     page_next: bool,
+    /// First probes that went without spacing since the last spaced request.
+    burst: u32,
     mode: Mode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Waiter {
+    /// The first probe of a stream that airs now.
+    First,
     Probe,
     Page,
 }
@@ -67,9 +76,15 @@ impl State {
         Some(self.last? + self.mode.spacing())
     }
 
+    /// A spaced request goes out now.
+    fn spend(&mut self, now: Timestamp) {
+        self.last = Some(now);
+        self.burst = 0;
+    }
+
     /// The monitor sends a request now.
     pub(crate) fn claim(&mut self, now: Timestamp) {
-        self.last = Some(now);
+        self.spend(now);
         self.streak = 0;
         self.page_next = true;
     }
@@ -77,6 +92,10 @@ impl State {
     /// Whether probes and pages took enough slots in a row and leave the next one.
     fn leaves_slot(&self) -> bool {
         self.streak >= IN_A_ROW
+    }
+
+    fn for_first(&self) -> Option<Timestamp> {
+        self.for_probe().filter(|_| self.burst >= BURST)
     }
 
     fn for_probe(&self) -> Option<Timestamp> {
@@ -99,15 +118,20 @@ impl State {
 
     fn waiting(&mut self, waiter: Waiter) -> &mut u32 {
         match waiter {
-            Waiter::Probe => &mut self.probes,
+            Waiter::First | Waiter::Probe => &mut self.probes,
             Waiter::Page => &mut self.pages,
         }
     }
 
     /// `waiter` sends a request now.
     fn take(&mut self, waiter: Waiter, now: Timestamp) {
+        if waiter == Waiter::First && self.burst < BURST {
+            self.last = Some(now);
+            self.burst += 1;
+            return;
+        }
         let page = waiter == Waiter::Page;
-        self.last = Some(now);
+        self.spend(now);
         if !self.leaves_slot() {
             self.streak += 1;
         } else if page && self.page_next {
@@ -149,6 +173,12 @@ impl Pacer {
         self.wait(Waiter::Probe, clock, stopped)
     }
 
+    /// Takes a slot at once as the first probe of a stream that airs now, even right after another
+    /// request. After [`BURST`] of them in a row it waits as [`Self::take`] does.
+    pub fn take_first(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
+        self.wait(Waiter::First, clock, stopped)
+    }
+
     /// Like [`Self::take`], for a page of a playlist read or a one-time Posts batch.
     pub fn take_page(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
         self.wait(Waiter::Page, clock, stopped)
@@ -168,6 +198,7 @@ impl Pacer {
             }
             let now = clock();
             let ready = match waiter {
+                Waiter::First => state.for_first(),
                 Waiter::Probe => state.for_probe(),
                 Waiter::Page => state.for_page(),
             };
@@ -204,7 +235,7 @@ impl Pacer {
                 Some(ready) if ready > now => now.duration_until(ready),
                 _ if state.probes + state.pages > 0 => state.mode.spacing(),
                 _ => {
-                    state.last = Some(now);
+                    state.spend(now);
                     return true;
                 }
             };
@@ -430,6 +461,46 @@ mod tests {
         assert!(pacer.take_spare(&|| at(30), &|| false));
         let state = pacer.lock();
         assert_eq!((state.for_monitor(at(30)), state.streak), (Some(at(60)), 1));
+    }
+
+    #[test]
+    fn a_first_probe_goes_at_once_after_the_monitor_which_keeps_its_spacing_after_it() {
+        let pacer = Pacer::new(Mode::Tray);
+        pacer.lock().claim(at(0));
+        assert!(pacer.take_first(&|| at(1), &|| false));
+        assert_eq!(pacer.lock().for_monitor(at(1)), Some(at(61)));
+        probe_at(&pacer, 31);
+        assert!(!pacer.take_first(&|| at(32), &|| true));
+        assert_eq!(pacer.lock().for_monitor(at(32)), Some(at(91)));
+    }
+
+    #[test]
+    fn the_fifth_first_probe_in_a_row_waits_and_a_spaced_request_allows_four_more() {
+        let first_at_once = |pacer: &Pacer, now: Timestamp| {
+            let looked = std::cell::Cell::new(false);
+            pacer.take_first(&|| now, &|| looked.replace(true))
+        };
+        let just_before = |second| at(second) - SignedDuration::from_millis(1);
+        let spaced: [fn(&Pacer); 4] = [
+            |pacer| assert!(pacer.take(&|| at(60), &|| false)),
+            |pacer| assert!(pacer.take_page(&|| at(60), &|| false)),
+            |pacer| assert!(pacer.take_spare(&|| at(60), &|| false)),
+            |pacer| pacer.lock().claim(at(60)),
+        ];
+        for request in spaced {
+            let pacer = Pacer::new(Mode::Foreground);
+            pacer.lock().claim(at(0));
+            for second in 1..=4 {
+                assert!(first_at_once(&pacer, at(second)));
+            }
+            assert!(!first_at_once(&pacer, just_before(34)));
+            request(&pacer);
+            for second in 61..=64 {
+                assert!(first_at_once(&pacer, at(second)));
+            }
+            assert!(!first_at_once(&pacer, just_before(94)));
+            assert!(first_at_once(&pacer, at(94)));
+        }
     }
 
     #[test]

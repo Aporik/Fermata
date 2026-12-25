@@ -276,23 +276,24 @@ fn estimates(bounds: &[Bounds]) -> Vec<Option<i128>> {
 /// keeps, else by the scheduled start the Workspace keeps, and every other item by its record's
 /// publication date.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Dates(HashMap<ItemId, Published>);
+pub struct Dates(HashMap<ItemId, Timestamp>);
 
 impl Dates {
     /// `schedules` maps each broadcast to its scheduled start.
     pub fn new(schedules: impl IntoIterator<Item = (ItemId, Timestamp)>) -> Self {
-        Self(
-            (schedules.into_iter())
-                .map(|(item, at)| (item, Published::Exact { at }))
-                .collect(),
-        )
+        Self(schedules.into_iter().collect())
     }
 
     pub fn of(&self, item: &Item) -> Option<Published> {
-        match item.started() {
+        match item.started().or_else(|| self.scheduled(item.id())) {
             Some(at) => Some(Published::Exact { at }),
-            None => self.0.get(&item.id()).or(item.published.as_ref()).cloned(),
+            None => item.published.clone(),
         }
+    }
+
+    /// The scheduled start of `item`'s broadcast.
+    pub fn scheduled(&self, item: ItemId) -> Option<Timestamp> {
+        self.0.get(&item).copied()
     }
 }
 

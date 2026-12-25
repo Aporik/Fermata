@@ -300,12 +300,16 @@ pub(super) fn streamed(texts: &[&str]) -> bool {
         .any(|text| text.starts_with("Streamed ") && text.ends_with(" ago"))
 }
 
-/// Reads `Scheduled for 12/31/26, 6:30 AM`, which requests ask for in UTC.
+/// Reads `Scheduled for 12/31/26, 6:30 AM` or `Premieres 12/31/26, 6:30 AM`, which requests ask for
+/// in UTC.
 fn scheduled(text: &str) -> Option<Timestamp> {
-    let text = text
-        .strip_prefix("Scheduled for ")?
-        .replace('\u{202f}', " ");
-    let time = jiff::civil::DateTime::strptime("%m/%d/%y, %I:%M %p", &text).ok()?;
+    let text = text.replace(['\u{202f}', '\u{a0}'], " ");
+    let date = ["Scheduled for ", "Premieres "]
+        .iter()
+        .find_map(|said| text.strip_prefix(said))?;
+    let time = ["%m/%d/%y, %I:%M %p", "%m/%d/%Y, %I:%M %p"]
+        .iter()
+        .find_map(|format| jiff::civil::DateTime::strptime(format, date).ok())?;
     jiff::tz::Offset::UTC.to_timestamp(time).ok()
 }
 
@@ -365,7 +369,18 @@ mod tests {
             scheduled("Scheduled for 1/2/27, 12:05 AM"),
             Some("2027-01-02T00:05:00Z".parse().unwrap())
         );
+        for text in [
+            "Premieres 1/2/27, 12:05 AM",
+            "Scheduled for 1/2/2027, 12:05\u{a0}AM",
+        ] {
+            assert_eq!(
+                scheduled(text),
+                Some("2027-01-02T00:05:00Z".parse().unwrap()),
+                "{text}"
+            );
+        }
         assert_eq!(scheduled("Scheduled for tomorrow"), None);
+        assert_eq!(scheduled("Premiered 1/2/27, 12:05 AM"), None);
     }
 
     #[test]

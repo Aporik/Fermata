@@ -82,8 +82,9 @@ pub struct ChannelRuntime {
     connect: Connect,
     /// Lists members-only uploads after a full scan.
     signed_in: Arc<SignedIn>,
-    /// Has the recorder look again, once a manual scan may have changed a stream's state.
-    wake_recorder: Wake,
+    /// Has the recorder and the monitor look again, once a manual scan may have changed a stream's
+    /// state.
+    wake: Wake,
 }
 
 impl Default for ChannelRuntime {
@@ -111,21 +112,17 @@ struct ActiveScanState {
 }
 
 impl ChannelRuntime {
-    pub fn new(signed_in: Arc<SignedIn>, wake_recorder: Wake) -> Self {
-        Self::with_transport(
-            Box::new(|| Box::new(Http::default())),
-            signed_in,
-            wake_recorder,
-        )
+    pub fn new(signed_in: Arc<SignedIn>, wake: Wake) -> Self {
+        Self::with_transport(Box::new(|| Box::new(Http::default())), signed_in, wake)
     }
 
-    fn with_transport(connect: Connect, signed_in: Arc<SignedIn>, wake_recorder: Wake) -> Self {
+    fn with_transport(connect: Connect, signed_in: Arc<SignedIn>, wake: Wake) -> Self {
         Self {
             active: Mutex::default(),
             listeners: Mutex::default(),
             connect,
             signed_in,
-            wake_recorder,
+            wake,
         }
     }
 
@@ -454,10 +451,10 @@ impl Worker {
                 diagnostics::skipped_feed(self.id, source, feed, start, started.elapsed(), error);
             }
             let saved = fetched.commit(&mut lock(&library.archive), &mut lock(&library.workspace));
-            // The polls that follow find nothing new and would not wake it. A page that failed may
+            // The polls that follow find nothing new and would not wake them. A page that failed may
             // have recorded some of its sightings first.
             if !matches!(&saved, Ok((page, _)) if page.sightings.is_empty()) {
-                (self.runtime.wake_recorder)();
+                (self.runtime.wake)();
             }
             let (page, next) = saved.map_err(error)?;
             scan = next;

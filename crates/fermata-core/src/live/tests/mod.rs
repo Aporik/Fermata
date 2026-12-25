@@ -1,5 +1,6 @@
 //! Recordings of a local live HLS stream, received by ffmpeg as yt-dlp's downloader would.
 
+mod finalize;
 mod hls;
 mod jobs;
 mod pair;
@@ -16,9 +17,10 @@ use tempfile::TempDir;
 
 use self::hls::{First, Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
-use super::probe::{Airing, Probe, Probed, Replay, Status, Unknown};
+use super::finalize::{Finalized, finalize};
+use super::part;
+use super::probe::{Airing, Pace, Probe, Probed, Replay, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
-use super::{Finalized, finalize, part};
 use crate::MediaKind;
 use crate::archive::{Archive, Channel, Item, ItemId, Live, Origin, SourceId, Span};
 use crate::index::Workspace;
@@ -141,6 +143,13 @@ impl Fixture {
     }
 }
 
+fn ended(replay: Replay) -> Status {
+    Status::Ended {
+        replay,
+        started: None,
+    }
+}
+
 fn config() -> Config {
     Config {
         first_output: Duration::from_secs(8),
@@ -188,14 +197,14 @@ impl Page {
 }
 
 impl Probe for Page {
-    fn probe(&self, _: &str, signed_in: bool, _: &dyn Fn() -> bool) -> Option<Probed> {
+    fn probe(&self, _: &str, signed_in: bool, _: Pace, _: &dyn Fn() -> bool) -> Option<Probed> {
         let status = lock(&self.script)
             .pop_front()
             .unwrap_or_else(|| match self.stream.mode() {
                 Mode::Live | Mode::Frozen | Mode::Outage | Mode::Hang => {
                     Status::Live(self.airing())
                 }
-                Mode::Ended => Status::Ended(Replay::PostLive),
+                Mode::Ended => ended(Replay::PostLive),
                 Mode::Private => Status::Gone { private: true },
             });
         lock(&self.probes).push(status.clone());
@@ -592,9 +601,9 @@ fn ask_while_running(fixture: &Fixture, item: ItemId, page: &Arc<Page>) -> Runni
 
 #[test]
 fn a_part_that_receives_nothing_ends_once_its_page_settles_the_end() {
-    let settled = Status::Ended(Replay::PostLive);
-    let processed = Status::Ended(Replay::Processed);
-    let unsettled = Status::Ended(Replay::None);
+    let settled = ended(Replay::PostLive);
+    let processed = ended(Replay::Processed);
+    let unsettled = ended(Replay::None);
     let unknown = Status::Unknown(Unknown::Network);
     let cases = [
         ("replay", vec![settled], Replay::PostLive),
@@ -638,8 +647,8 @@ fn each<T: Send>(cases: impl IntoIterator<Item = T>, check: impl Fn(T) + Sync) {
 #[test]
 fn a_short_stall_goes_on_in_the_same_part_whatever_its_page_said() {
     let cases = [
-        ("unsettled", Status::Ended(Replay::None), false),
-        ("settled", Status::Ended(Replay::PostLive), true),
+        ("unsettled", ended(Replay::None), false),
+        ("settled", ended(Replay::PostLive), true),
     ];
     each(cases, |(name, page_said, resumes)| {
         let fixture = Fixture::new();
@@ -870,98 +879,6 @@ fn two_recordings_run_at_once() {
 }
 
 #[test]
-fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
-    use crate::{test_media as media, timestamps};
-    let fixture = Fixture::new();
-    let item = fixture.item("late");
-    let folder = fixture.folder(item);
-    std::fs::create_dir_all(&folder).unwrap();
-    let record = part::Record {
-        video: "late".into(),
-        began: Some(Timestamp::from_second(1_700_000_000).unwrap()),
-        ..part::Record::default()
-    };
-    // MPEG-TS as it arrives, 100 seconds into the stream's clock, then one cut mid-packet.
-    media::clip(&folder.join("001.ts"), 100);
-    media::truncated(&folder.join("002.mkv"));
-    for number in [1, 2] {
-        part::write(&folder, number, &record).unwrap();
-    }
-    let finalized = fixture.finalize(item);
-    assert_eq!(saved(&finalized), 2, "{finalized:?}");
-    let archive = lock(&fixture.shared.archive);
-    let entry = &archive.catalog().items[&item];
-    for version in entry.record.versions() {
-        let file = archive.root().join(&entry.folder).join(version.file_name());
-        assert_eq!(timestamps::check(&media::ffprobe(), &file).unwrap(), None);
-        assert!(media::duration(&file) > 2.0);
-    }
-}
-
-/// A crash during a remux leaves the part, whose record already names the staged version.
-#[test]
-fn a_part_is_finalized_again_after_a_crash_whose_remux_was_cleared() {
-    let fixture = Fixture::new();
-    let item = fixture.item("crashed");
-    let folder = fixture.folder(item);
-    std::fs::create_dir_all(&folder).unwrap();
-    crate::test_media::clip(&folder.join("001.ts"), 0);
-    let staged = lock(&fixture.shared.archive)
-        .stage_media(MediaKind::Video, Origin::Recording)
-        .unwrap();
-    std::fs::write(staged.path(), "partial remux").unwrap();
-    let record = part::Record {
-        video: "crashed".into(),
-        version: Some(staged.version().id),
-        ..part::Record::default()
-    };
-    part::write(&folder, 1, &record).unwrap();
-    let remux = staged.path().to_owned();
-    drop(staged);
-
-    let cleared = lock(&fixture.shared.archive).leftovers().unwrap().clear();
-    assert_eq!(cleared.entries, 1);
-    assert!(!remux.exists());
-    assert!(part::list(&folder).unwrap()[0].size > 0);
-    assert_eq!(saved(&fixture.finalize(item)), 1);
-    let archive = lock(&fixture.shared.archive);
-    assert_eq!(archive.catalog().items[&item].missing, []);
-}
-
-#[test]
-fn every_part_is_saved_after_the_first_moves_the_item_folder() {
-    let fixture = Fixture::new();
-    let item = fixture.item("a1B2c3D4e5F");
-    let folder = fixture.folder(item);
-    std::fs::create_dir_all(&folder).unwrap();
-    for number in ["001", "002"] {
-        let made = std::process::Command::new(ffmpeg())
-            .args(["-loglevel", "error", "-f", "lavfi", "-i"])
-            .args(["testsrc2=d=2:s=160x90", "-f", "mpegts"])
-            .arg(folder.join(format!("{number}.ts")))
-            .status()
-            .unwrap();
-        assert!(made.success());
-    }
-    assert_eq!(saved(&fixture.finalize(item)), 2);
-    assert!(!folder.exists() && !fixture.folder(item).exists());
-    let archive = lock(&fixture.shared.archive);
-    let entry = &archive.catalog().items[&item];
-    assert!(entry.folder.ends_with("/lives/undated Live [a1B2c3D4e5F]"));
-    let names: Vec<_> = (entry.record.versions().iter())
-        .map(|version| version.file_name())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "undated Live (recording) [a1B2c3D4e5F].mkv",
-            "undated Live (recording 2) [a1B2c3D4e5F].mkv",
-        ]
-    );
-    assert_eq!(entry.missing, []);
-}
-
-#[test]
 fn media_saved_during_a_recording_leaves_its_folder_in_place() {
     let fixture = Fixture::new();
     let item = fixture.item("imported");
@@ -982,4 +899,57 @@ fn media_saved_during_a_recording_leaves_its_folder_in_place() {
     let _ = running.join();
     assert_eq!(fixture.folder(item), folder);
     assert_eq!(saved(&fixture.finalize(item)), 1);
+}
+
+#[test]
+fn a_recording_told_to_end_before_it_starts_runs_no_capture_and_leaves_no_part() {
+    struct Refused;
+
+    impl Capture for Refused {
+        fn start(
+            &self,
+            _: &str,
+            _: Option<bool>,
+            _: i64,
+            _: &std::path::Path,
+            _: &str,
+        ) -> std::io::Result<super::Running> {
+            panic!("the capture started");
+        }
+    }
+
+    impl Probe for Refused {
+        fn probe(&self, _: &str, _: bool, _: Pace, _: &dyn Fn() -> bool) -> Option<Probed> {
+            panic!("the probe was asked");
+        }
+    }
+
+    let fixture = Fixture::new();
+    let item = fixture.item("local");
+    for (tell, how) in [
+        (Control::stop as fn(&Control), Ended::Stopped),
+        (Control::finish, Ended::Finished),
+    ] {
+        let (folder, pin) = lock(&fixture.shared.archive).pin_folder(item).unwrap();
+        let target = Target {
+            item,
+            video: "local".into(),
+            folder: folder.join(part::FOLDER),
+            pin,
+            signed_in: false,
+            airing: Airing::default(),
+        };
+        let control = Control::default();
+        tell(&control);
+        let ended = record(
+            &target,
+            &Refused,
+            &Refused,
+            &control,
+            &config(),
+            &mut |_| {},
+        );
+        assert_eq!(ended.unwrap(), how);
+        assert!(part::list(&target.folder).unwrap().is_empty());
+    }
 }

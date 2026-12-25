@@ -287,6 +287,8 @@ struct Harness {
     sent: Vec<(Timestamp, &'static str)>,
     /// Each batch of new items, and whether a recent scan of its source ended in that step.
     found: Vec<(Vec<ItemId>, bool)>,
+    /// The channel of each item whose date or broadcast state a watch page changed.
+    dated: Vec<ChannelId>,
     /// Each failed request or Workspace write.
     errors: Vec<String>,
     /// Each step of a members listing: its requests, and the backoff it left.
@@ -322,6 +324,7 @@ impl Harness {
             now: start(),
             sent: Vec::new(),
             found: Vec::new(),
+            dated: Vec::new(),
             errors: Vec::new(),
             listed: Vec::new(),
         }
@@ -359,6 +362,7 @@ impl Harness {
                     },
                 ));
             }
+            self.dated.extend(next.dated);
             if let Some(error) = next.error {
                 self.errors.push(error.to_string());
             }
@@ -693,6 +697,53 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
     ));
     assert_eq!(runs, 1);
     assert_eq!(job(&harness, "upload").unwrap().round, 1);
+}
+
+#[test]
+fn a_step_that_queues_a_job_returns_before_it_sends_a_request() {
+    use crate::queue::Purpose;
+    use crate::rules::{Action, Condition, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(subscribed_channel());
+    let channel = lock(&harness.workspace).subscribed_channels().unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition::default(),
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(*channel.first().unwrap(), &mut rules)
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    harness.run(start() + hours(1));
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    let mut queued = Vec::new();
+    for _ in 0..200 {
+        let before = harness.youtube.sent.len();
+        let stepped = harness.monitor.step(
+            harness.now,
+            &mut harness.youtube,
+            &harness.archive,
+            &harness.workspace,
+            &harness.backoff,
+            &harness.signed,
+            |_| Some(()),
+        );
+        if !stepped.queued.is_empty() {
+            assert_eq!(harness.youtube.sent.len(), before);
+            assert_eq!(stepped.wake, Some(harness.now));
+            queued = stepped.queued;
+            break;
+        }
+        harness.now = harness.now.max(stepped.wake.unwrap());
+    }
+    let queued: Vec<_> = queued.iter().map(|job| (job.item, job.purpose)).collect();
+    assert_eq!(queued, [(harness.item("stream"), Purpose::Record)]);
+    // The next step goes on with what was due.
+    let before = harness.youtube.sent.len();
+    harness.run(harness.now + SignedDuration::from_mins(15));
+    assert!(harness.youtube.sent.len() > before);
 }
 
 #[test]
@@ -1269,7 +1320,7 @@ fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next
 }
 
 #[test]
-fn with_automation_off_only_the_watch_pages_of_promotions_are_read() {
+fn with_automation_off_a_promotion_still_reads_its_watch_page() {
     use crate::promotion::watch::tests::{page, player};
 
     let mut harness = Harness::new(FakeYoutube::default());
@@ -1291,6 +1342,163 @@ fn with_automation_off_only_the_watch_pages_of_promotions_are_read() {
     harness.now = start() + SignedDuration::from_mins(2);
     harness.run(start() + SignedDuration::from_mins(5));
     assert!(harness.sent.len() > 1);
+}
+
+/// When the stream of [`airing_page`] started.
+const AIRED: &str = "2030-01-01T00:30:00Z";
+
+/// The watch page of a stream on air.
+fn airing_page() -> String {
+    use crate::live::probe::tests::{live, page};
+
+    page(&live(AIRED, true, 2.0))
+}
+
+impl Harness {
+    fn started(&self, item: ItemId) -> Option<Timestamp> {
+        lock(&self.archive).catalog().items[&item].record.started()
+    }
+
+    /// When each watch page was read.
+    fn watch_reads(&self) -> Vec<Timestamp> {
+        (self.sent.iter())
+            .filter(|(_, category)| *category == "watch")
+            .map(|(at, _)| *at)
+            .collect()
+    }
+}
+
+#[test]
+fn a_live_stream_whose_start_is_unknown_has_its_watch_page_read_once() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    assert!(harness.watch_reads().is_empty());
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    (harness.youtube.watch).insert("stream".into(), airing_page());
+    harness.run(start() + hours(4));
+    assert_eq!(
+        harness.started(harness.item("stream")),
+        Some(AIRED.parse().unwrap())
+    );
+    assert_eq!(harness.watch_reads().len(), 1);
+}
+
+#[test]
+fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes_also_without_automation() {
+    let mut harness = Harness::new(subscribed_channel());
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    harness.run(start() + hours(1));
+    let reads = harness.watch_reads();
+    assert!((3..=4).contains(&reads.len()), "{reads:?}");
+    let quarter = SignedDuration::from_mins(15);
+    assert!((reads.windows(2)).all(|pair| pair[1] - pair[0] >= quarter));
+
+    harness.monitor.set_automatic(false);
+    (harness.youtube.watch).insert("stream".into(), airing_page());
+    let before = harness.sent.len();
+    harness.run(start() + hours(2));
+    assert_eq!(
+        harness.started(harness.item("stream")),
+        Some(AIRED.parse().unwrap())
+    );
+    let sent: Vec<_> = harness.sent[before..].iter().map(|sent| sent.1).collect();
+    assert_eq!(sent, ["watch"]);
+}
+
+#[test]
+fn a_page_that_ends_a_stream_or_never_gives_its_start_is_read_once() {
+    use crate::live::probe::tests::{live, page};
+
+    let post_live = json!({
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"isPostLiveDvr": true},
+    });
+    let refused = |status: &str| json!({"playabilityStatus": {"status": status}});
+    let station = json!({"playerOverlays": {"playerOverlayRenderer": {
+        "liveIndicatorText": {"simpleText": "Station"},
+    }}});
+    let station = format!(
+        "{}<script>var ytInitialData = {station};</script>",
+        page(&live(AIRED, true, 2.0))
+    );
+    for (name, watch, ends) in [
+        ("ended", page(&post_live), true),
+        ("gone", page(&refused("ERROR")), true),
+        ("station", station, false),
+        ("sign-in", page(&refused("LOGIN_REQUIRED")), false),
+    ] {
+        let mut harness = Harness::new(subscribed_channel());
+        (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+        harness.run(start() + hours(1));
+        let item = harness.item("stream");
+        let broadcast = |harness: &Harness| {
+            let discovery = lock(&harness.workspace).discovery(item).unwrap();
+            discovery.unwrap().broadcast
+        };
+        assert_eq!(broadcast(&harness), Some(Broadcast::Live), "{name}");
+        assert_eq!(harness.dated, [], "{name}");
+
+        // No Live tab lists the stream again.
+        harness.monitor.set_automatic(false);
+        (harness.youtube.watch).insert("stream".into(), watch);
+        let before = harness.watch_reads().len();
+        harness.run(start() + hours(3));
+        assert_eq!(harness.watch_reads().len() - before, 1, "{name}");
+        assert_eq!(broadcast(&harness).is_none(), ends, "{name}");
+        let channel = lock(&harness.archive).catalog().items[&item].owner;
+        assert_eq!(
+            harness.dated,
+            Vec::from_iter(ends.then_some(channel)),
+            "{name}"
+        );
+        assert_eq!(harness.started(item), None, "{name}");
+    }
+}
+
+#[test]
+fn a_live_stream_that_is_recorded_or_whose_start_is_known_has_no_watch_page_read() {
+    use crate::queue::{self, Origin, Purpose};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(subscribed_channel());
+    for (at, video) in ["recorded", "dated"].into_iter().enumerate() {
+        let upcoming = (video, "Upcoming", "Scheduled for 1/1/30, 3:00 AM");
+        harness.youtube.live.insert(at, upcoming);
+        (harness.youtube.watch).insert(video.into(), airing_page());
+    }
+    harness.run(start() + hours(1));
+    let (recorded, dated) = (harness.item("recorded"), harness.item("dated"));
+    queue::enqueue(
+        &mut lock(&harness.workspace),
+        recorded,
+        Purpose::Record,
+        Quality::Best,
+        Origin::User,
+        harness.now,
+    )
+    .unwrap();
+    lock(&harness.archive)
+        .keep_started(dated, harness.now, &mut lock(&harness.workspace))
+        .unwrap();
+    harness.youtube.live[0].1 = "LIVE";
+    harness.youtube.live[1].1 = "LIVE";
+    harness.run(start() + hours(3));
+    assert!(harness.watch_reads().is_empty());
+}
+
+#[test]
+fn an_ended_streams_watch_page_gives_its_start() {
+    use crate::promotion::watch::tests::{page, player};
+
+    let mut harness = Harness::new(FakeYoutube::default());
+    let item = harness.ended_stream();
+    let mut processed = player("OK", &json!({"lengthSeconds": "600"}), true);
+    processed["microformat"] = json!({"playerMicroformatRenderer": {
+        "liveBroadcastDetails": {"isLiveNow": false, "startTimestamp": AIRED},
+    }});
+    (harness.youtube.watch).insert("ended000001".into(), page(&processed, &json!({})));
+    harness.run(start() + SignedDuration::from_mins(5));
+    assert_eq!(harness.started(item), Some(AIRED.parse().unwrap()));
 }
 
 impl Harness {

@@ -624,3 +624,40 @@ fn a_watch_page_probe_runs_even_while_live_polls_are_always_due() {
         );
     }
 }
+
+#[test]
+fn watch_pages_overdue_at_launch_leave_the_live_catch_up_its_slots() {
+    let mut schedule = watched(5, Mode::Foreground);
+    let probes: Vec<_> = (0..20)
+        .map(|n| {
+            let item = format!("00000000-0000-4000-8000-{n:012}").parse().unwrap();
+            (
+                item,
+                "v".to_owned(),
+                start() - SignedDuration::from_hours(1),
+            )
+        })
+        .collect();
+    schedule.set_probes(probes);
+    let ran = simulate(
+        &mut schedule,
+        &mut Backoffs::default(),
+        start(),
+        start() + SignedDuration::from_mins(3),
+        |_, _| Outcome::Done,
+    );
+    let first: Vec<_> = (ran.iter())
+        .filter(|(_, task)| task.context() == Context::Innertube)
+        .take(5)
+        .collect();
+    assert!(
+        (first.iter()).all(|(_, task)| matches!(
+            task,
+            Task::Poll {
+                poll: Poll::Live,
+                ..
+            }
+        )),
+        "{first:?}"
+    );
+}

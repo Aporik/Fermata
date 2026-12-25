@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::live::probe::start_timestamp;
 use crate::youtube::chat;
 
 /// Watching stops this long after the end.
@@ -40,6 +41,8 @@ pub struct Probe {
     pub watch: Watch,
     /// The page lists the full chat replay.
     pub chat_replay: bool,
+    /// When the broadcast went live.
+    pub started: Option<Timestamp>,
     /// The shorter side of the largest video format the page lists, in pixels.
     pub height: Option<u32>,
 }
@@ -78,8 +81,11 @@ pub fn read(html: &str) -> Result<Probe, String> {
     } else {
         Watch::Unprocessed
     };
+    // Before a broadcast airs, the page gives its schedule in the same place.
+    let aired = state == Some("OK") && !flag("isUpcoming");
     Ok(Probe {
         watch,
+        started: aired.then(|| start_timestamp(&player)).flatten(),
         chat_replay: chat::lists_replay(html),
         height: height(&player),
     })
