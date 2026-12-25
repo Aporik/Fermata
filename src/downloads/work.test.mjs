@@ -145,6 +145,13 @@ test("a failed or cancelled save is asked for again at its own quality", () => {
   });
 });
 
+test("a save of a station says that it is not saved and offers no other try", () => {
+  const [{ lead }] = group({ saves: { a: failed("station") } });
+  assert.equal(lead.state, "failed");
+  assert.equal(lead.reason, "방송국(Station)은 저장하지 않아요");
+  assert.equal(lead.again, undefined);
+});
+
 test("problems that the settings fix lead there, and passing ones do not", () => {
   const summary = (item, problem) => run(item, { state: "failed", failure: "model", problem });
   const entries = group({

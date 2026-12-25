@@ -30,7 +30,7 @@ use tauri::ipc::Channel as Events;
 use crate::account::Account;
 use crate::background::Background;
 use crate::diagnostics;
-use crate::live::{self, Recorder};
+use crate::live::{self, Recorder, StationCheck};
 use crate::media::{Library, Opened, blocking, lock};
 use crate::tools::YtDlp;
 
@@ -293,7 +293,11 @@ impl Downloads {
         let (send, ended) = mpsc::channel();
         let downloads = self.clone();
         let running = library.clone();
-        let (purpose, quality) = (job.purpose, job.quality);
+        let (purpose, quality, batch) = (
+            job.purpose,
+            job.quality,
+            matches!(job.origin, Origin::Batch(_)),
+        );
         let starts_signed_in = job.context == Context::SignedIn;
         let token = cancel.clone();
         let tool = yt_dlp.clone();
@@ -380,7 +384,44 @@ impl Downloads {
                     }
                 };
             let status = match purpose {
-                Purpose::Media => with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }, &token),
+                Purpose::Media => {
+                    let status = with_yt_dlp(&|yt_dlp| SaveJob::Media { yt_dlp, quality }, &token);
+                    if batch
+                        && matches!(
+                            &status,
+                            Status::Failed(DownloadError::YtDlp {
+                                failure: YtDlpFailure::Live,
+                                ..
+                            })
+                        )
+                    {
+                        match downloads.recorder.probe_station(
+                            &running,
+                            item,
+                            noted.context() == Context::SignedIn,
+                            &token,
+                        ) {
+                            StationCheck::Station => {
+                                let attempt = Attempt {
+                                    yt_dlp: used_tag.take(),
+                                    cookies: noted.cookies.load(Ordering::Relaxed),
+                                    bytes: received.borrow().iter().sum(),
+                                    context: noted.context(),
+                                };
+                                let outcome = Outcome::Failed {
+                                    reason: FailureReason::Station,
+                                    detail: "station".to_owned(),
+                                };
+                                let _ = send.send((Ended::Outcome(outcome), attempt));
+                                return;
+                            }
+                            StationCheck::Cancelled => Status::Cancelled,
+                            StationCheck::Other => status,
+                        }
+                    } else {
+                        status
+                    }
+                }
                 Purpose::Attachments => {
                     with_yt_dlp(&|yt_dlp| SaveJob::Attachments { yt_dlp }, &token)
                 }
@@ -407,7 +448,7 @@ impl Downloads {
                         bytes: received.borrow().iter().sum(),
                         context: noted.context(),
                     };
-                    let _ = send.send((Ended::Promoted(outcome), attempt));
+                    let _ = send.send((Ended::Outcome(outcome), attempt));
                     return;
                 }
                 Purpose::Chat | Purpose::Record => {
@@ -432,7 +473,7 @@ impl Downloads {
         let (status, attempt) = ended?;
         let status = match status {
             Ended::Saved(status) => status,
-            Ended::Promoted(outcome) => return Some((outcome, attempt)),
+            Ended::Outcome(outcome) => return Some((outcome, attempt)),
         };
         let outcome = match status {
             Status::Done { saved, .. } => {
@@ -621,7 +662,7 @@ impl Downloads {
 /// How a save attempt's thread ended.
 enum Ended {
     Saved(Status),
-    Promoted(Outcome),
+    Outcome(Outcome),
 }
 
 /// Saves a live item's later versions through yt-dlp, at the representative's kind.

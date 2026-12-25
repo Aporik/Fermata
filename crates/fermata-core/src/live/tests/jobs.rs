@@ -7,7 +7,9 @@ use crate::archive::Tab;
 use crate::discovery::{Listing, Sighting};
 use crate::live::jobs::{Ending, end};
 use crate::promotion::{self, Probe, SettleReason, Settled, Stage, Watch};
-use crate::queue::{self, Context, Failure, Job, Next, NoAccount, Outcome, Purpose, State};
+use crate::queue::{
+    self, Context, Failure, Job, Next, NoAccount, Outcome, Purpose, SaveEnd, State,
+};
 use crate::rules::{self, BatchId, RuleId, Saving};
 use crate::youtube::catalog::Broadcast;
 use crate::youtube::download::FailureReason;
@@ -212,6 +214,143 @@ fn an_open_save_stays_as_it_is_when_the_recording_misses() {
         assert_eq!(fixture.end(item, missed()).as_ref(), Some(&save));
         assert_eq!(fixture.open_jobs(), [save]);
     }
+}
+
+impl Fixture {
+    /// Ends the item's recording job as a Station, which leaves nothing open and the item off the
+    /// air. Returns what became of its save.
+    fn end_station(&self, item: ItemId) -> Option<SaveEnd> {
+        let archive = lock(&self.shared.archive);
+        let workspace = &mut lock(&self.shared.workspace);
+        let ended = end(&archive, workspace, item, Ending::Station, now()).unwrap();
+        assert_eq!((ended.next, ended.began), (None, None));
+        let record = ended.record.unwrap();
+        assert_eq!(station_failure(&record), STATION);
+        assert_eq!(workspace.job(item, Purpose::Record).unwrap(), Some(record));
+        assert_eq!(queue::open_jobs(workspace).unwrap(), []);
+        let discovery = workspace.discovery(item).unwrap().unwrap();
+        assert_eq!(discovery.broadcast, None);
+        ended.save
+    }
+}
+
+const STATION: (State, Option<Failure>, Option<FailureReason>) = (
+    State::Ended,
+    Some(Failure::Unsupported),
+    Some(FailureReason::Station),
+);
+
+fn station_failure(job: &Job) -> (State, Option<Failure>, Option<FailureReason>) {
+    (job.state, job.failure, job.reason)
+}
+
+#[test]
+fn a_station_drops_the_save_of_a_rule() {
+    for waits in [true, false] {
+        let fixture = Fixture::new();
+        let item = fixture.item("station");
+        fixture.list(item, Broadcast::Live);
+        if waits {
+            fixture.enqueue(item, Purpose::Media, RULE);
+        }
+        fixture.enqueue(item, Purpose::Record, RULE);
+        let dropped = waits.then_some(SaveEnd::Dropped);
+        assert_eq!(fixture.end_station(item), dropped);
+        let workspace = lock(&fixture.shared.workspace);
+        assert_eq!(workspace.job(item, Purpose::Media).unwrap(), None);
+    }
+}
+
+#[test]
+fn a_station_fails_the_save_that_a_person_or_a_batch_asked_for() {
+    let batch = queue::Origin::Batch(BatchId(1));
+    for (save, record, origin) in [
+        (None, queue::Origin::User, queue::Origin::User),
+        (Some(RULE), queue::Origin::User, queue::Origin::User),
+        (
+            Some(queue::Origin::User),
+            queue::Origin::User,
+            queue::Origin::User,
+        ),
+        (Some(queue::Origin::User), RULE, queue::Origin::User),
+        (Some(batch), RULE, batch),
+    ] {
+        let fixture = Fixture::new();
+        let item = fixture.item("station");
+        fixture.list(item, Broadcast::Live);
+        let waiting = save.map(|origin| fixture.enqueue(item, Purpose::Media, origin));
+        fixture.enqueue(item, Purpose::Record, record);
+        let Some(SaveEnd::Failed(failed)) = fixture.end_station(item) else {
+            panic!("{save:?} beside {record:?} did not fail");
+        };
+        assert_eq!(station_failure(&failed), STATION);
+        assert_eq!(
+            (failed.quality, failed.origin, failed.at),
+            (Quality::Audio, origin, None)
+        );
+        if let Some(waiting) = waiting {
+            assert_eq!(failed.id, waiting.id);
+        }
+        let kept = lock(&fixture.shared.workspace).job(item, Purpose::Media);
+        assert_eq!(kept.unwrap(), Some(failed));
+        let month = now() + SignedDuration::from_hours(30 * 24);
+        assert_eq!(fixture.run(month, &Outcome::Done), []);
+    }
+}
+
+#[test]
+fn a_running_save_that_finishes_after_its_recording_found_a_station_ends_too() {
+    let batch = queue::Origin::Batch(BatchId(1));
+    let live = Outcome::Live {
+        detail: "is_live".into(),
+    };
+    for (origin, kept) in [(RULE, false), (queue::Origin::User, true), (batch, true)] {
+        let fixture = Fixture::new();
+        let item = fixture.item("station");
+        fixture.enqueue(item, Purpose::Media, origin);
+        fixture.enqueue(item, Purpose::Record, RULE);
+        let backoff = Mutex::default();
+        let ran = queue::run_next(
+            &fixture.shared.workspace,
+            &backoff,
+            &backoff,
+            &NoAccount,
+            &[],
+            now,
+            |_| {
+                let archive = lock(&fixture.shared.archive);
+                let workspace = &mut lock(&fixture.shared.workspace);
+                let ended = end(&archive, workspace, item, Ending::Station, now()).unwrap();
+                assert_eq!(ended.save, None);
+                Some((live.clone(), Context::Anonymous))
+            },
+        )
+        .unwrap();
+        let Next::Ran(job) = ran else {
+            panic!("expected Ran for {origin:?}, got {ran:?}");
+        };
+        let stored = lock(&fixture.shared.workspace)
+            .job(item, Purpose::Media)
+            .unwrap();
+        if kept {
+            assert_eq!(station_failure(&job), STATION);
+            assert_eq!(stored, Some(job));
+        } else {
+            assert!(job.state.is_open());
+            assert_eq!(stored, None);
+        }
+        assert_eq!(fixture.open_jobs(), []);
+    }
+}
+
+#[test]
+fn a_recording_saved_before_its_stream_was_called_a_station_is_still_promoted() {
+    let fixture = Fixture::new();
+    let item = fixture.item("captured");
+    fixture.add_version(item, Origin::Recording, Some(Live::Provisional));
+    fixture.enqueue(item, Purpose::Record, queue::Origin::User);
+    let next = fixture.end(item, Ending::Station).unwrap();
+    assert_eq!(next.purpose, Purpose::Promote);
 }
 
 #[test]

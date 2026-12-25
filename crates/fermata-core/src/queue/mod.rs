@@ -243,9 +243,10 @@ pub enum Failure {
 impl From<FailureReason> for Failure {
     fn from(reason: FailureReason) -> Self {
         match reason {
-            FailureReason::MissingTool | FailureReason::NotYoutube | FailureReason::ChatOff => {
-                Self::Unsupported
-            }
+            FailureReason::MissingTool
+            | FailureReason::NotYoutube
+            | FailureReason::Station
+            | FailureReason::ChatOff => Self::Unsupported,
             FailureReason::NotReady => Self::NotReady,
             FailureReason::Limited | FailureReason::BotCheck | FailureReason::ChatLimited => {
                 Self::Limited
@@ -590,6 +591,55 @@ pub(crate) fn drop_save(workspace: &mut Workspace, item: ItemId) -> Result<bool>
     Ok(false)
 }
 
+/// What [`end_save`] did to a media save.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveEnd {
+    /// Only a rule wanted it, so it left the queue.
+    Dropped,
+    /// It ended with the failure of its recording.
+    Failed(Job),
+}
+
+/// Ends the media save of the item of `record`, a recording that failed in a way its save would
+/// too. A save that the person or a batch asked for ends with the same failure, even when only the
+/// recording was queued for it, and one of a rule is dropped. A running attempt goes on.
+pub(crate) fn end_save(
+    workspace: &mut Workspace,
+    record: &Job,
+    now: Timestamp,
+) -> Result<Option<SaveEnd>> {
+    let by_rule = |job: &Job| matches!(job.origin, Origin::Rule(_));
+    let save = match workspace.job(record.item, Purpose::Media)? {
+        Some(save) if save.state == State::Running => return Ok(None),
+        Some(save) if save.state.is_open() && !by_rule(&save) => save,
+        _ if by_rule(record) => {
+            return Ok(drop_save(workspace, record.item)?.then_some(SaveEnd::Dropped));
+        }
+        earlier => Job {
+            id: earlier.as_ref().map_or(JobId::NEW, |job| job.id),
+            round: earlier.map_or(1, |job| job.round + 1),
+            ..fresh(
+                record.item,
+                Purpose::Media,
+                record.quality,
+                record.origin,
+                now,
+            )
+        },
+    };
+    let mut save = Job {
+        state: State::Ended,
+        at: None,
+        session: None,
+        failure: record.failure,
+        reason: record.reason,
+        detail: record.detail.clone(),
+        ..save
+    };
+    workspace.put_job(&mut save)?;
+    Ok(Some(SaveEnd::Failed(save)))
+}
+
 /// Queues what follows `item`'s live capture, once the capture ended, for the runner of
 /// [`Purpose::Promote`]. An open promotion stays as it is. An ended one starts a new round, since
 /// a later capture of the same item, as after the stream came back, may hold more.
@@ -878,6 +928,25 @@ fn run(
     workspace.atomically(|workspace| {
         if job.purpose == Purpose::Media && job.state == State::Done {
             workspace.broadcast_ended(job.item)?;
+        }
+        if job.purpose == Purpose::Media
+            && job.state.is_open()
+            && let Some(record) = workspace.job(job.item, Purpose::Record)?
+            && record.state == State::Ended
+            && record.reason == Some(FailureReason::Station)
+        {
+            if matches!(job.origin, Origin::Rule(_)) {
+                workspace.delete_job(job.id)?;
+            } else {
+                job.state = State::Ended;
+                job.at = None;
+                job.session = None;
+                job.failure = record.failure;
+                job.reason = record.reason;
+                job.detail = record.detail;
+                workspace.put_job(&mut job)?;
+            }
+            return Ok(Next::Ran(job));
         }
         let record = if recordable && live {
             record_live(workspace, &job, now)?

@@ -469,3 +469,75 @@ fn a_wait_whose_job_is_gone_is_told_cancelled() {
     assert_eq!(waits(), 0);
     assert!(lock(&fixture.recorder.state).watches.is_empty());
 }
+
+#[test]
+fn station_probe_tells_stations_from_ordinary_streams_and_retries_signed_in() {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use fermata_core::live::{Airing, Probe, Probed, Status, Unknown};
+
+    struct Script(Mutex<VecDeque<Option<Status>>>);
+
+    impl Probe for Script {
+        fn probe(
+            &self,
+            _video: &str,
+            signed_in: bool,
+            _stopped: &dyn Fn() -> bool,
+        ) -> Option<Probed> {
+            let status = self.0.lock().unwrap().pop_front()??;
+            Some(Probed {
+                status,
+                start: Timestamp::now(),
+                took: Duration::ZERO,
+                http: Some(200),
+                sent: true,
+                signed_in,
+                backoff_until: None,
+            })
+        }
+    }
+
+    let run = |answers: Vec<Option<Status>>, signed_in, has_account| {
+        let script = Script(Mutex::new(answers.into()));
+        let mut seen = Vec::new();
+        let result = recording::probe_station_with(
+            &script,
+            "fakevideo01",
+            signed_in,
+            has_account,
+            &|| false,
+            |probed, _| seen.push(probed.signed_in),
+        );
+        (result, seen)
+    };
+
+    assert_eq!(
+        run(vec![Some(Status::Station)], false, false),
+        (StationCheck::Station, vec![false])
+    );
+    assert_eq!(
+        run(vec![Some(Status::Live(Airing::default()))], false, true),
+        (StationCheck::Other, vec![false])
+    );
+    assert_eq!(
+        run(
+            vec![
+                Some(Status::Unknown(Unknown::SignIn)),
+                Some(Status::Station)
+            ],
+            false,
+            true
+        ),
+        (StationCheck::Station, vec![false, true])
+    );
+    assert_eq!(
+        run(vec![Some(Status::Unknown(Unknown::SignIn))], false, false),
+        (StationCheck::Other, vec![false])
+    );
+    assert_eq!(
+        run(vec![None], false, false),
+        (StationCheck::Cancelled, vec![])
+    );
+}

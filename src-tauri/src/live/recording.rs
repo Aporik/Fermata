@@ -13,7 +13,7 @@ use fermata_core::diagnostics::{
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
 use fermata_core::monitor::Mode;
-use fermata_core::queue::{self, Job};
+use fermata_core::queue::{self, Job, SaveEnd};
 use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
 use fermata_core::youtube::download::Quality;
@@ -38,8 +38,23 @@ pub(super) struct Context {
     yt_dlp: Arc<YtDlp>,
     account: Arc<dyn SaveAccount + Send>,
     owner: Arc<Account>,
-    pub(super) prober: Prober,
+    pub(super) prober: Arc<Prober>,
     tools: PathBuf,
+}
+
+/// Probes a stream's watch page outside the supervisor, without holding a handle to `Downloads`.
+pub(super) struct StationProbe {
+    background: Arc<Background>,
+    owner: Arc<Account>,
+    prober: Arc<Prober>,
+}
+
+/// Whether a watch page called a stream a YouTube Station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StationCheck {
+    Station,
+    Other,
+    Cancelled,
 }
 
 impl Context {
@@ -51,16 +66,70 @@ impl Context {
             background: background.clone(),
             downloads: app.state::<Arc<Downloads>>().inner().clone(),
             yt_dlp: app.state::<Arc<YtDlp>>().inner().clone(),
-            prober: Prober::new(pacer, anonymous, account.clone()),
+            prober: Arc::new(Prober::new(pacer, anonymous, account.clone())),
             account,
             owner,
             tools: crate::tools::bundled_folder(),
         }
     }
 
+    pub(super) fn station_probe(&self) -> StationProbe {
+        StationProbe {
+            background: self.background.clone(),
+            owner: self.owner.clone(),
+            prober: self.prober.clone(),
+        }
+    }
+
     /// Whether someone is signed in.
     pub(super) fn is_signed_in(&self) -> bool {
         queue::Account::signed_in(&*self.owner)
+    }
+}
+
+impl StationProbe {
+    pub(super) fn check(
+        &self,
+        library: &Library,
+        item: ItemId,
+        signed_in: bool,
+        stopped: &dyn Fn() -> bool,
+    ) -> StationCheck {
+        let Some(stream) = Stream::of(library, item) else {
+            return StationCheck::Other;
+        };
+        let has_account = queue::Account::signed_in(&*self.owner);
+        probe_station_with(
+            self.prober.as_ref(),
+            &stream.video,
+            signed_in,
+            has_account,
+            stopped,
+            |probed, due| log_probe_with(&self.background, probed, item, &stream, due),
+        )
+    }
+}
+
+pub(super) fn probe_station_with(
+    prober: &dyn Probe,
+    video: &str,
+    signed_in: bool,
+    has_account: bool,
+    stopped: &dyn Fn() -> bool,
+    mut on_probe: impl FnMut(&Probed, Timestamp),
+) -> StationCheck {
+    let mut signed_in = signed_in;
+    loop {
+        let due = Timestamp::now();
+        let Some(probed) = prober.probe(video, signed_in, stopped) else {
+            return StationCheck::Cancelled;
+        };
+        on_probe(&probed, due);
+        match probed.status {
+            Status::Station => return StationCheck::Station,
+            Status::Unknown(Unknown::SignIn) if !signed_in && has_account => signed_in = true,
+            _ => return StationCheck::Other,
+        }
     }
 }
 
@@ -140,7 +209,7 @@ impl Recorder {
             live::record(
                 &target,
                 &capture as &dyn Capture,
-                &context.prober as &dyn Probe,
+                context.prober.as_ref() as &dyn Probe,
                 control,
                 &live::Config::default(),
                 &mut observe,
@@ -326,8 +395,10 @@ impl Recorder {
             );
         }
         let (ended, state) = self.end(library, item, outcome, versions, unfinalized);
+        let mut save = None;
         match ended {
             Ok(end) => {
+                save = end.save;
                 if let Some(next) = end.next {
                     diagnostics::queued(&next);
                     record(item, RecordingEvent::HandOff { job: next.id });
@@ -346,6 +417,12 @@ impl Recorder {
         // Before the recording's end, so the window shows no gap between them.
         context.downloads.promotion_changed(library, item);
         self.emit(item, state);
+        // After the recording's end, on which the window forgets the save.
+        match save {
+            Some(SaveEnd::Dropped) => context.downloads.dropped(vec![item]),
+            Some(SaveEnd::Failed(job)) => context.downloads.ended(library, job),
+            None => {}
+        }
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
     }
@@ -471,6 +548,16 @@ pub(super) fn log_probe(
     stream: &Stream,
     due: Timestamp,
 ) {
+    log_probe_with(&context.background, probed, item, stream, due);
+}
+
+fn log_probe_with(
+    background: &Background,
+    probed: &Probed,
+    item: ItemId,
+    stream: &Stream,
+    due: Timestamp,
+) {
     if !probed.sent {
         return;
     }
@@ -485,7 +572,7 @@ pub(super) fn log_probe(
         channel: stream.channel,
         youtube: stream.youtube.clone(),
         source: Source::LiveProbe,
-        mode: log_mode(context.background.mode()),
+        mode: log_mode(background.mode()),
         due,
         start: probed.start,
         duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),

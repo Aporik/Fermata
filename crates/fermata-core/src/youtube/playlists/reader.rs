@@ -57,7 +57,10 @@ fn channel(value: &Value) -> Option<String> {
 
 fn entry(item: &Value) -> Result<(u32, Entry), String> {
     let model = &item["lockupViewModel"];
-    if model["contentType"] != "LOCKUP_CONTENT_TYPE_VIDEO" {
+    if !matches!(
+        model["contentType"].as_str(),
+        Some("LOCKUP_CONTENT_TYPE_VIDEO" | "LOCKUP_CONTENT_TYPE_STATION")
+    ) {
         return Err("unexpected playlist entry".into());
     }
     let video = model["contentId"]
