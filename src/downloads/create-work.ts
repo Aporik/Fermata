@@ -230,7 +230,14 @@ export function createWork(options: {
       saves: new Map(
         [...saves].map((item) => {
           const { recording, promotion, save } = saveStates(downloads, live, item);
-          return [item, { recording: uncleared(recording), promotion, save: uncleared(save) }];
+          return [
+            item,
+            {
+              recording: uncleared(recording),
+              promotion: uncleared(promotion),
+              save: uncleared(save),
+            },
+          ];
         }),
       ),
       chats: new Map(
@@ -325,8 +332,9 @@ export function createWork(options: {
     const failures = new Set<object>(cleared());
     for (const item of of("save")) {
       downloads.forgetEnd({ item, chat: false });
-      const { recording, save } = saveStates(downloads, live, item);
+      const { recording, promotion, save } = saveStates(downloads, live, item);
       if (recording && !isOpen(recording)) failures.add(recording);
+      if (promotion?.state === "replayFailed") failures.add(promotion);
       if (save?.state === "failed") failures.add(save);
     }
     for (const item of of("chat")) {
