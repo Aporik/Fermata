@@ -442,6 +442,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_page_that_only_its_broadcast_details_call_live_is_live() {
+        let mut player = live("2026-12-17T10:00:00+00:00", true, 2.0);
+        let whole = status(&page(&player));
+        player["videoDetails"]
+            .as_object_mut()
+            .unwrap()
+            .remove("isLive");
+        assert_eq!(status(&page(&player)), whole);
+        player["playabilityStatus"]["status"] = json!("LIVE_STREAM_OFFLINE");
+        assert!(matches!(status(&page(&player)), Status::Upcoming { .. }));
+    }
+
+    #[test]
+    fn the_page_of_an_ended_stream_gives_its_start() {
+        let mut player = live("2026-12-17T10:00:00+00:00", true, 2.0);
+        player["videoDetails"]["isLive"] = json!(false);
+        player["videoDetails"]["isPostLiveDvr"] = json!(true);
+        player["microformat"]["playerMicroformatRenderer"]["liveBroadcastDetails"]["isLiveNow"] =
+            json!(false);
+        let ended = status(&page(&player));
+        assert_eq!(ended.ended(false), Some(Ended::Stream(Replay::PostLive)));
+        assert_eq!(
+            ended.broadcast_time(),
+            Some(BroadcastTime::Started(
+                "2026-12-17T10:00:00Z".parse().unwrap()
+            ))
+        );
+    }
+
+    #[test]
     fn only_a_live_page_that_youtube_calls_a_station_is_one() {
         let indicated = |player: &Value, text: &str| {
             let data = json!({ "playerOverlays": { "playerOverlayRenderer": {

@@ -365,7 +365,18 @@ mod tests {
             scheduled("Scheduled for 1/2/27, 12:05 AM"),
             Some("2027-01-02T00:05:00Z".parse().unwrap())
         );
+        for text in [
+            "Premieres 1/2/27, 12:05 AM",
+            "Scheduled for 1/2/2027, 12:05\u{a0}AM",
+        ] {
+            assert_eq!(
+                scheduled(text),
+                Some("2027-01-02T00:05:00Z".parse().unwrap()),
+                "{text}"
+            );
+        }
         assert_eq!(scheduled("Scheduled for tomorrow"), None);
+        assert_eq!(scheduled("Premiered 1/2/27, 12:05 AM"), None);
     }
 
     #[test]

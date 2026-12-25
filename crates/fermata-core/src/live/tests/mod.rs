@@ -898,6 +898,28 @@ fn the_copy_of_a_part_that_starts_late_or_was_cut_is_seekable() {
     }
 }
 
+#[test]
+fn a_finalized_recording_gives_its_item_the_start_that_its_parts_know() {
+    let fixture = Fixture::new();
+    let at = |second: i64| Timestamp::from_second(1_700_000_000 + second).unwrap();
+    let item = fixture.item("dated");
+    let folder = fixture.folder(item);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (number, start) in [(1, None), (2, Some(at(5))), (3, Some(at(9)))] {
+        crate::test_media::clip(&folder.join(format!("{}.ts", part::stem(number))), 0);
+        let record = part::Record {
+            video: "dated".into(),
+            began: Some(at(10)),
+            stream_start: start,
+            ..part::Record::default()
+        };
+        part::write(&folder, number, &record).unwrap();
+    }
+    assert_eq!(saved(&fixture.finalize(item)), 3);
+    let archive = lock(&fixture.shared.archive);
+    assert_eq!(archive.catalog().items[&item].record.started(), Some(at(5)));
+}
+
 /// A crash during a remux leaves the part, whose record already names the staged version.
 #[test]
 fn a_part_is_finalized_again_after_a_crash_whose_remux_was_cleared() {

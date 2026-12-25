@@ -1340,6 +1340,113 @@ fn with_automation_off_only_the_watch_pages_of_promotions_are_read() {
     assert!(harness.sent.len() > 1);
 }
 
+/// When the stream of [`airing_page`] started.
+const AIRED: &str = "2030-01-01T00:30:00Z";
+
+/// The watch page of a stream on air.
+fn airing_page() -> String {
+    use crate::live::probe::tests::{live, page};
+
+    page(&live(AIRED, true, 2.0))
+}
+
+impl Harness {
+    fn started(&self, item: ItemId) -> Option<Timestamp> {
+        lock(&self.archive).catalog().items[&item].record.started()
+    }
+
+    /// When each watch page was read.
+    fn watch_reads(&self) -> Vec<Timestamp> {
+        (self.sent.iter())
+            .filter(|(_, category)| *category == "watch")
+            .map(|(at, _)| *at)
+            .collect()
+    }
+}
+
+#[test]
+fn a_live_stream_whose_start_is_unknown_has_its_watch_page_read_once() {
+    let mut harness = Harness::new(subscribed_channel());
+    harness.run(start() + hours(1));
+    assert!(harness.watch_reads().is_empty());
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    (harness.youtube.watch).insert("stream".into(), airing_page());
+    harness.run(start() + hours(4));
+    assert_eq!(
+        harness.started(harness.item("stream")),
+        Some(AIRED.parse().unwrap())
+    );
+    assert_eq!(harness.watch_reads().len(), 1);
+}
+
+#[test]
+fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes_also_without_automation() {
+    let mut harness = Harness::new(subscribed_channel());
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    harness.run(start() + hours(1));
+    let reads = harness.watch_reads();
+    assert!((3..=4).contains(&reads.len()), "{reads:?}");
+    let quarter = SignedDuration::from_mins(15);
+    assert!((reads.windows(2)).all(|pair| pair[1] - pair[0] >= quarter));
+
+    harness.monitor.set_automatic(false);
+    (harness.youtube.watch).insert("stream".into(), airing_page());
+    let before = harness.sent.len();
+    harness.run(start() + hours(2));
+    assert_eq!(
+        harness.started(harness.item("stream")),
+        Some(AIRED.parse().unwrap())
+    );
+    let sent: Vec<_> = harness.sent[before..].iter().map(|sent| sent.1).collect();
+    assert_eq!(sent, ["watch"]);
+}
+
+#[test]
+fn a_live_stream_that_is_recorded_or_whose_start_is_known_has_no_watch_page_read() {
+    use crate::queue::{self, Origin, Purpose};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(subscribed_channel());
+    for (at, video) in ["recorded", "dated"].into_iter().enumerate() {
+        let upcoming = (video, "Upcoming", "Scheduled for 1/1/30, 3:00 AM");
+        harness.youtube.live.insert(at, upcoming);
+        (harness.youtube.watch).insert(video.into(), airing_page());
+    }
+    harness.run(start() + hours(1));
+    let (recorded, dated) = (harness.item("recorded"), harness.item("dated"));
+    queue::enqueue(
+        &mut lock(&harness.workspace),
+        recorded,
+        Purpose::Record,
+        Quality::Best,
+        Origin::User,
+        harness.now,
+    )
+    .unwrap();
+    lock(&harness.archive)
+        .keep_started(dated, harness.now, &mut lock(&harness.workspace))
+        .unwrap();
+    harness.youtube.live[0].1 = "LIVE";
+    harness.youtube.live[1].1 = "LIVE";
+    harness.run(start() + hours(3));
+    assert!(harness.watch_reads().is_empty());
+}
+
+#[test]
+fn an_ended_streams_watch_page_gives_its_start() {
+    use crate::promotion::watch::tests::{page, player};
+
+    let mut harness = Harness::new(FakeYoutube::default());
+    let item = harness.ended_stream();
+    let mut processed = player("OK", &json!({"lengthSeconds": "600"}), true);
+    processed["microformat"] = json!({"playerMicroformatRenderer": {
+        "liveBroadcastDetails": {"isLiveNow": false, "startTimestamp": AIRED},
+    }});
+    (harness.youtube.watch).insert("ended000001".into(), page(&processed, &json!({})));
+    harness.run(start() + SignedDuration::from_mins(5));
+    assert_eq!(harness.started(item), Some(AIRED.parse().unwrap()));
+}
+
 impl Harness {
     /// An item whose recording ended at [`start`] and which promotion watches.
     fn ended_stream(&self) -> ItemId {

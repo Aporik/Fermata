@@ -315,6 +315,8 @@ mod tests {
         assert_eq!(started("was_live"), at);
         assert_eq!(started("post_live"), at);
         assert_eq!(started("is_live"), at);
+        let fraction = br#"{"live_status":"is_live","release_timestamp":20.0}"#;
+        assert_eq!(super::started(fraction), at);
         // An upload has no start, and an upcoming stream only its schedule.
         assert_eq!(started("not_live"), None);
         assert_eq!(started("is_upcoming"), None);
