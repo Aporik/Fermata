@@ -1,39 +1,47 @@
-//! Screenshots of the public embed. The page cannot draw another site's frame, so a fixed script
-//! inside that frame draws its video when the page asks.
+//! Screenshots of YouTube's player. The app's page cannot draw the public embed, which is another
+//! site's frame, so a fixed script inside the embed draws its video when the page asks.
 
-/// Answers `{ fermata: "frame", id }` from the page around the embed with the PNG of the frame
-/// that shows, or `null` without one.
-const FRAME: &str = r#"(() => {
-    if (location.origin !== 'https://www.youtube-nocookie.com' || window.parent === window) return;
-    window.addEventListener('message', (event) => {
-        if (event.source !== window.parent || event.data?.fermata !== 'frame') return;
-        const { id } = event.data;
-        const reply = (png) =>
-            event.source.postMessage({ fermata: 'frame', id, png }, event.origin);
-        const video = document.querySelector('#movie_player video');
-        if (!(video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) return reply(null);
-        const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
-        canvas.toBlob(reply, 'image/png');
-    });
-})();"#;
+/// In a page with YouTube's player, the frame that shows as the data URL of a PNG at the source's
+/// size, or `null` without one. `toBlob` waits for idle time, which a paused embed can lack for
+/// seconds.
+pub const FRAME: &str = "(() => { \
+    const video = document.querySelector('#movie_player video'); \
+    if (!(video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) return null; \
+    const canvas = document.createElement('canvas'); \
+    canvas.width = video.videoWidth; \
+    canvas.height = video.videoHeight; \
+    canvas.getContext('2d').drawImage(video, 0, 0); \
+    return canvas.toDataURL('image/png'); })()";
+
+/// Answers `{ fermata: "frame", id }` from the page around the embed with `FRAME` as `png`.
+fn script() -> String {
+    format!(
+        "(() => {{ \
+         if (location.origin !== 'https://www.youtube-nocookie.com' || window.parent === window) \
+             return; \
+         window.addEventListener('message', (event) => {{ \
+             if (event.source !== window.parent || event.data?.fermata !== 'frame') return; \
+             const reply = {{ fermata: 'frame', id: event.data.id, png: {FRAME} }}; \
+             event.source.postMessage(reply, event.origin); \
+         }}); }})();"
+    )
+}
 
 /// Puts the script in every frame, before the frame's own scripts run.
 #[cfg(not(test))]
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("embed-frame")
-        .js_init_script_on_all_frames(FRAME)
+        .js_init_script_on_all_frames(script())
         .build()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::FRAME;
+    use super::script;
 
     #[test]
     fn only_the_page_around_the_embed_gets_its_frame() {
+        let script = script();
         let test = format!(
             r#"
             const assert = require('node:assert/strict');
@@ -46,7 +54,7 @@ mod tests {
                 querySelector: () => video,
                 createElement: () => ({{
                     getContext: () => ({{ drawImage: () => {{}} }}),
-                    toBlob(done, type) {{ done(`${{type}} ${{this.width}}x${{this.height}}`); }},
+                    toDataURL(type) {{ return `${{type}} ${{this.width}}x${{this.height}}`; }},
                 }}),
             }};
             const load = (origin, parent) => {{
@@ -54,7 +62,7 @@ mod tests {
                 globalThis.location = {{ origin }};
                 globalThis.window = {{ addEventListener: (_, listen) => listeners.push(listen) }};
                 window.parent = parent ?? window;
-                {FRAME}
+                {script}
             }};
             load('https://www.youtube.com', page);
             load('https://www.youtube-nocookie.com');

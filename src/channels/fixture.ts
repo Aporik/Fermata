@@ -353,9 +353,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
           throw new Error("미리보기에는 로그인한 계정이 없어요.");
         },
         control: async () => {},
-        frame: async () => {
-          throw new Error("no window");
-        },
+        frame: async () => null,
         close: async () => {},
         browse: async () => {},
       },

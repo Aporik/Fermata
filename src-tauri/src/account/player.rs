@@ -13,6 +13,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use super::profile;
+use crate::embed_frame::FRAME;
 
 const LABEL: &str = "youtube-player";
 /// How often the page's player is read.
@@ -76,16 +77,6 @@ const READOUT: &str = "(() => { \
         status: response?.playabilityStatus?.status ?? null, \
         state: player.getPlayerState(), seconds: player.getCurrentTime(), \
         length: player.getDuration(), advert: player.classList.contains('ad-showing') }; })()";
-
-/// The frame that shows, as the data URL of a PNG, or `null` without one.
-const FRAME: &str = "(() => { \
-    const video = document.querySelector('#movie_player video'); \
-    if (!(video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) return null; \
-    const canvas = document.createElement('canvas'); \
-    canvas.width = video.videoWidth; \
-    canvas.height = video.videoHeight; \
-    canvas.getContext('2d').drawImage(video, 0, 0); \
-    return canvas.toDataURL('image/png'); })()";
 
 #[derive(Debug, Deserialize)]
 struct Readout {
@@ -278,19 +269,16 @@ pub fn control_youtube_player(app: AppHandle, command: PlayerCommand) -> Result<
     window.eval(script).map_err(|error| error.to_string())
 }
 
-/// The frame that the signed-in window shows, as the base64 of a PNG at the source's size.
+/// The frame that the signed-in window shows, as the data URL of a PNG at the source's size. `None`
+/// while it shows none.
 #[tauri::command]
 #[specta::specta]
-pub async fn youtube_player_frame(app: AppHandle) -> Result<String, String> {
+pub async fn youtube_player_frame(app: AppHandle) -> Result<Option<String>, String> {
     let window = (app.get_webview_window(LABEL)).ok_or("the YouTube window is closed")?;
-    let url: Option<String> =
-        tauri::async_runtime::spawn_blocking(move || ask(&window, FRAME).flatten())
-            .await
-            .map_err(|error| error.to_string())?;
-    (url.as_deref())
-        .and_then(|url| url.strip_prefix("data:image/png;base64,"))
-        .map(str::to_owned)
-        .ok_or_else(|| "the YouTube window shows no picture".to_owned())
+    tauri::async_runtime::spawn_blocking(move || ask(&window, FRAME))
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "the YouTube window did not answer".to_owned())
 }
 
 /// Closes the signed-in window, which stops its reader.

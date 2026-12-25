@@ -1,4 +1,5 @@
 import type { Engine, EngineEvents } from "../engine";
+import { pngOf } from "./png";
 import { LIVE_EDGE, Reported, SETTLE_MS } from "./reported";
 
 /** The privacy-enhanced embed, which stores no cookies until the video plays. */
@@ -45,8 +46,7 @@ export class Embed implements Engine {
   #deferEndUntil = 0;
   #disposed = false;
   #state: number = -1;
-  /** Numbers the frames asked for. */
-  #asked = 0;
+  #frameId = 0;
   readonly #listen: (event: MessageEvent) => void;
   readonly #hello: ReturnType<typeof setInterval>;
   #deadline: ReturnType<typeof setTimeout> | undefined;
@@ -114,24 +114,23 @@ export class Embed implements Engine {
   frame(): Promise<Blob> | undefined {
     const embed = this.#frame.contentWindow;
     if (!this.#started || !embed) return undefined;
-    const id = ++this.#asked;
-    return new Promise((resolve, reject) => {
-      const settle = (png?: Blob) => {
+    const id = ++this.#frameId;
+    return new Promise<unknown>((resolve) => {
+      const settle = (png?: unknown) => {
         removeEventListener("message", listen);
         clearTimeout(deadline);
-        if (png) resolve(png);
-        else reject(new Error("no frame"));
+        resolve(png);
       };
       const listen = ({ source, origin, data }: MessageEvent<unknown>) => {
         if (source !== embed || origin !== EMBED_ORIGIN) return;
         if (!data || typeof data !== "object" || !("fermata" in data && "id" in data)) return;
         if (data.fermata !== "frame" || data.id !== id) return;
-        settle("png" in data && data.png instanceof Blob ? data.png : undefined);
+        settle("png" in data ? data.png : undefined);
       };
       const deadline = setTimeout(settle, FRAME_WITHIN_MS);
       addEventListener("message", listen);
       embed.postMessage({ fermata: "frame", id }, EMBED_ORIGIN);
-    });
+    }).then(pngOf);
   }
 
   play() {

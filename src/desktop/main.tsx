@@ -185,11 +185,7 @@ const channels: ChannelsSource = {
         await commands.openYoutubePlayer(video, start, title, events);
       },
       control: done(commands.controlYoutubePlayer),
-      frame: async () => {
-        const png = atob(await commands.youtubePlayerFrame());
-        const bytes = Uint8Array.from(png, (byte) => byte.charCodeAt(0));
-        return new Blob([bytes], { type: "image/png" });
-      },
+      frame: commands.youtubePlayerFrame,
       close: done(commands.closeYoutubePlayer),
       browse: async (video) => {
         await commands.openLink({ kind: "video", video });
