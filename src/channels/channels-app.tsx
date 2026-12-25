@@ -59,6 +59,7 @@ import { Videos, type VideoActions } from "../videos/video-actions";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
 import { PlayerScreen } from "../player/player-screen";
+import { WatchBoundary } from "../player/watch-layout";
 import { arrive, playingEntry, playlist } from "../player/playlist/playlist";
 import type { TranslationSource } from "../player/translation/source";
 import {
@@ -500,24 +501,28 @@ export function ChannelsApp(props: {
             />
           )}
         </Show>
-        <Show when={watching()} keyed>
-          {(shown) => (
-            <PlayerScreen
-              item={shown.item}
-              capture={live.recording(shown.item)}
-              step={itemStep(downloads, live, shown.item)}
-              turn={shown.turn}
-              changes={changes()}
-              start={asked()?.start}
-              online={shown.online}
-              version={asked()?.version}
-              transcript={asked()?.transcript}
-              overview={asked()?.overview}
-              notes={asked()?.notes}
-              source={props.channels.player}
-              organizer={organizer}
-            />
-          )}
+        <Show when={watching() !== undefined}>
+          <WatchBoundary>
+            <Show when={watching()} keyed>
+              {(shown) => (
+                <PlayerScreen
+                  item={shown.item}
+                  capture={live.recording(shown.item)}
+                  step={itemStep(downloads, live, shown.item)}
+                  turn={shown.turn}
+                  changes={changes()}
+                  start={asked()?.start}
+                  online={shown.online}
+                  version={asked()?.version}
+                  transcript={asked()?.transcript}
+                  overview={asked()?.overview}
+                  notes={asked()?.notes}
+                  source={props.channels.player}
+                  organizer={organizer}
+                />
+              )}
+            </Show>
+          </WatchBoundary>
         </Show>
         <Show when={shownShort()} keyed>
           {(item) => <ShortsScreen item={item} channels={props.channels} />}

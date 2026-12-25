@@ -1,3 +1,13 @@
+/* Around the panel of every item, so that fullscreen outlasts each. */
+.screen {
+  height: 100%;
+
+  &:fullscreen > main {
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
 .watch {
   position: relative;
   isolation: isolate;
@@ -106,7 +116,7 @@
 }
 
 /* The player fills the screen beside the chat. */
-.layout:fullscreen {
+.layout[data-fullscreen] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -149,7 +159,7 @@
 
 /* A screen about as tall as wide, or taller, has the chat below the player over what is left. */
 @media (aspect-ratio < 16 / 15) {
-  .layout:fullscreen[data-panel] {
+  .layout[data-fullscreen][data-panel] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
 

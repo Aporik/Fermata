@@ -14,6 +14,8 @@ const BLUR = { around: 2.4, bars: 3.5 };
 const EVERY_MS = 100;
 /** How much of each copy a new one replaces, so that a cut fades over in about 0.2 seconds. */
 const BLEND = 0.7;
+/** The light waits this long for the next picture before it goes out. */
+const LINGER_MS = 1_000;
 
 function small(className: string) {
   const canvas = document.createElement("canvas");
@@ -32,7 +34,8 @@ function fit(picture: HTMLVideoElement, width: number, height: number) {
 /**
  * Light that spills from the edges of the playing picture, around the player and into the black
  * bars beside the picture. The stylesheet hides what the theme, a system setting or a minimized
- * window rules out, and then nothing is drawn.
+ * window rules out, and then nothing is drawn. Place its canvases in an effect, or a page that Solid
+ * still holds off screen takes them from the one on screen.
  */
 export class Glow {
   /** Goes behind the page, over the player's place. */
@@ -44,6 +47,7 @@ export class Glow {
   #picture: HTMLVideoElement | undefined;
   /** Ends following `#picture`. */
   #leave: AbortController | undefined;
+  #out: ReturnType<typeof setTimeout> | undefined;
   /** The size and place that the scene was drawn for. */
   #placed = "";
 
@@ -52,14 +56,17 @@ export class Glow {
     this.#resized.observe(this.bars);
   }
 
-  /** Takes its light from `picture`, or goes out. */
+  /** Takes its light from `picture`. Without one it goes out, unless another follows soon. */
   follow(picture: HTMLVideoElement | undefined) {
     if (picture === this.#picture) return;
     this.#leave?.abort();
     this.#picture = picture;
+    clearTimeout(this.#out);
     if (!picture) {
-      for (const canvas of [this.around, this.bars]) delete canvas.dataset.on;
-      this.#placed = "";
+      this.#out = setTimeout(() => {
+        for (const canvas of [this.around, this.bars]) delete canvas.dataset.on;
+        this.#placed = "";
+      }, LINGER_MS);
       return;
     }
     const leave = new AbortController();
@@ -89,7 +96,10 @@ export class Glow {
 
   close() {
     this.follow(undefined);
+    clearTimeout(this.#out);
     this.#resized.disconnect();
+    this.around.remove();
+    this.bars.remove();
   }
 
   #draw(blend: number) {

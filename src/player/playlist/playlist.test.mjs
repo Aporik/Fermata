@@ -432,9 +432,6 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   assert.equal(playlist.skip(turn), false);
   flush();
   assert.equal(playing(playlist.playlist()), "a");
-  assert.equal(stuck(playlist.playlist()), true);
-  playlist.recheck(turn);
-  flush();
   assert.equal(stuck(playlist.playlist()), false);
   // A playlist goes on either way.
   playlist.finish(open("playlist"));
@@ -449,6 +446,26 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   playlist.arrive(undefined);
   flush();
 });
+
+test("a list whose every occurrence failed stays on the last until it can play again", () => {
+  playlist.follow(() => context([entry("a"), entry("b")], "playlist"), 0);
+  playlist.arrive(watch("a"));
+  assert.equal(playlist.skip(turnNow()), true);
+  assert.equal(playlist.skip(turnNow()), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  assert.equal(stuck(playlist.playlist()), true);
+  playlist.recheck(turnNow());
+  flush();
+  assert.equal(stuck(playlist.playlist()), false);
+  playlist.arrive(undefined);
+  flush();
+});
+
+function turnNow() {
+  flush();
+  return playlist.playlist().turn;
+}
 
 /** The items of `state` in play order. */
 const inOrder = (state) => state.order.map((index) => state.entries[index].item);
