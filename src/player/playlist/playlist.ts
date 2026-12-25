@@ -160,13 +160,13 @@ export function ended(state: Playlist, turn: number): Playlist {
 
 /**
  * The play `turn` could not start, and never plays again in this context. Moves on, even on
- * repeat, and stays when nothing else can play or `alone`.
+ * repeat, and stays when nothing else can play.
  */
-export function skipped(state: Playlist, turn: number, alone = false): Playlist {
+export function skipped(state: Playlist, turn: number): Playlist {
   const index = state.order[state.at];
   if (turn !== state.turn || index === undefined) return state;
   const marked = { ...state, failed: [...state.failed.filter((one) => one !== index), index] };
-  const at = alone ? undefined : following(marked, marked.repeat !== "off");
+  const at = following(marked, marked.repeat !== "off");
   return at === undefined ? marked : playAt(marked, at);
 }
 
@@ -295,10 +295,13 @@ export function finish(turn: number) {
   if (current?.turn === turn && listed(current)) update(ended(current, turn));
 }
 
-/** Skips the play `turn`, which failed. Returns whether another occurrence plays now. */
+/**
+ * Skips the play `turn`, which failed. Returns whether another occurrence plays now. A video on its
+ * own keeps what still plays, such as its other files.
+ */
 export function skip(turn: number): boolean {
-  if (current?.turn !== turn) return false;
-  update(skipped(current, turn, !listed(current)));
+  if (current?.turn !== turn || !listed(current)) return false;
+  update(skipped(current, turn));
   return current.turn !== turn;
 }
 

@@ -608,10 +608,13 @@ function Watch(props: Props & { onUnread: () => void }) {
       if (items) arrange(items);
     },
   );
-  /** Moves on in a list. A video on its own keeps what still plays, such as its other files. */
+  /**
+   * Moves on in a list. A failed read gets here while the page before still shows, when this page's
+   * memos cannot be read. That would throw what Solid takes for a read under way, for good.
+   */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
     setProblem({ title: message });
-    if (shownList() && skip(props.turn)) toast.error("재생하지 못해 건너뛰었어요.");
+    if (skip(props.turn)) toast.error("재생하지 못해 건너뛰었어요.");
   }
 
   /** What the page plays now: a version alone, else the item as it plays. */
