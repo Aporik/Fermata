@@ -15,6 +15,7 @@ import { activityPath } from "./activity";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import type { Glow } from "./glow";
+import { closedToTray, pauseWhenHidden } from "./hidden";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
 import { Scenes } from "./scenes";
@@ -226,6 +227,7 @@ export function Player(props: {
   const [row, setRow] = createSignal<HTMLElement>();
   const [host, setHost] = createSignal<HTMLElement>();
   const [engine, setEngine] = createSignal<Engine>();
+  pauseWhenHidden(() => engine()?.pause());
   /** The same, for seeks that come from outside any tracking scope, as a page's effects do. */
   let running: Engine | undefined;
   /** What plays, which a new value starts over. A lone file runs to wherever its element ends. */
@@ -380,9 +382,10 @@ export function Player(props: {
           },
           { held: range !== undefined },
         );
+        if (closedToTray()) created.pause();
       } else {
         const local = new Deck(to, styles.video, events);
-        local.load(media.pieces, from, props.paused);
+        local.load(media.pieces, from, props.paused || closedToTray());
         created = local;
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
         if (range && media.pieces.length === 0) props.onError();
