@@ -78,6 +78,18 @@ export function Shots(props: {
       .source()
       .revealScreenshot(keyOf(shot))
       .catch((error: unknown) => fail(error, "폴더를 열지 못했어요."));
+  /** Carries the PNGs out of the app, the selected ones where `shot` is one of them. */
+  const drag = (shot: Shot, chosen: ReadonlySet<string> | undefined) =>
+    props.organizer
+      .source()
+      .dragScreenshots(
+        chosen?.has(keyOf(shot))
+          ? shown()
+              .filter((one) => one.shot.picture && chosen.has(keyOf(one)))
+              .map(keyOf)
+          : [keyOf(shot)],
+      )
+      .catch((error: unknown) => fail(error, "스크린샷을 옮기지 못했어요."));
 
   function view(shot: Shot) {
     setViewed(keyOf(shot));
@@ -186,6 +198,7 @@ export function Shots(props: {
                   image={urlOf(shot(), "small")}
                   selection={selection.of(keyOf(shot()))}
                   onOpen={() => view(shot())}
+                  onDrag={() => void drag(shot(), selection.chosen())}
                   onReveal={() => void reveal(shot())}
                   onCopy={() => void copyPicture(urlOf(shot()))}
                   onDelete={() => void remove([shot()])}
@@ -323,11 +336,22 @@ function ShotTile(props: {
   image: string;
   selection: { selected: boolean; onToggle?: () => void } | undefined;
   onOpen: () => void;
+  onDrag: () => void;
   onReveal: () => void;
   onCopy: () => void;
   onDelete: () => void;
 }) {
   const there = () => props.shot.shot.picture !== null;
+  /**
+   * Whether the pointer can carry the picture out of the app. In selection mode only a selected one
+   * goes, with the rest of the selection, and a drag from any other covers cards instead.
+   */
+  const draggable = () => (there() && (props.selection?.selected ?? true) ? "true" : undefined);
+  function carry(event: DragEvent) {
+    // The app's window carries the files, which the page itself cannot hand over.
+    event.preventDefault();
+    props.onDrag();
+  }
   const label = () => `${nameOf(props.shot)}${there() ? "" : ", 파일 없음"}`;
   const href = () => screenshotHref(props.shot.shot);
   const caption = () => (
@@ -391,6 +415,8 @@ function ShotTile(props: {
                   aria-label={label()}
                   data-card=""
                   class={styles.target}
+                  draggable={draggable()}
+                  onDragStart={carry}
                   onClick={() => selection().onToggle?.()}
                 >
                   {caption()}
@@ -403,6 +429,8 @@ function ShotTile(props: {
                 aria-label={label()}
                 data-card=""
                 class={styles.target}
+                draggable={draggable()}
+                onDragStart={carry}
                 onClick={props.onOpen}
               >
                 {caption()}

@@ -44,6 +44,12 @@ export const commands = {
 	/**  Shows the PNG of the screenshot `id` in the file manager. */
 	revealScreenshot: (id: string) => __TAURI_INVOKE<null>("reveal_screenshot", { id }),
 	/**
+	 *  Lets the pointer carry copies of the PNGs of the screenshots `ids` to other programs while the
+	 *  button that began the drag on the page stays down. Those no longer in the folder stay behind.
+	 *  A drag that comes after [`LATE`] is dropped, since the button may be down for another press.
+	 */
+	dragScreenshots: (ids: string[]) => __TAURI_INVOKE<null>("drag_screenshots", { ids }),
+	/**
 	 *  Moves the PNGs of the screenshots `ids` to the Recycle Bin and forgets the screenshots. Returns
 	 *  those that stay because their PNG could not be moved. One without its PNG is forgotten too.
 	 */
