@@ -60,6 +60,7 @@ import { Glow, glows, setGlows } from "./glow";
 import { LinkedText } from "./linked-text";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
+import { createPlayable } from "./playable";
 import { playbackOf } from "./playback";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Player, type Media, type PlayerControls } from "./player";
@@ -157,17 +158,14 @@ export function PlayerScreen(props: Props) {
 }
 
 function Watch(props: Props & { onUnread: () => void }) {
-  /** Read once, and again when a recording ended. */
-  const [playable, setPlayable] = createSignal(() =>
-    props.source.playable(props.item).catch((error: unknown) => {
+  const { playable, reread, latest, readAgain, keep, play } = createPlayable({
+    read: () => props.source.playable(props.item),
+    onUnread: () => {
       props.onUnread();
       // An occurrence the Archive no longer plays moves on, as a failed start does.
       skipFailed();
-      throw error;
-    }),
-  );
-  /** Read again after a save, for the menu. What plays stays until the person switches to it. */
-  const [resaved, setResaved] = createSignal<Playable>();
+    },
+  });
   /** The save or promotion that runs for the item. */
   const saving = createMemo(() => {
     const from = props.step?.from;
@@ -175,7 +173,7 @@ function Watch(props: Props & { onUnread: () => void }) {
   });
   createEffect(saving, (now, before) => {
     if (before === undefined || now !== undefined) return;
-    void props.source.playable(props.item).then(setResaved, () => undefined);
+    readAgain();
   });
   const { deletion } = useContext(Videos);
   // A deletion of what plays goes on online, and its undo comes back to the file.
@@ -187,7 +185,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     props.source.playable(props.item).then(
       (found) => {
         if (!current) return;
-        setResaved(found);
+        keep(found);
         const saved = found.version !== null;
         if (saved === (untrack(playable).version !== null) && !gone) return;
         gone = false;
@@ -196,7 +194,7 @@ function Watch(props: Props & { onUnread: () => void }) {
         setBack({ at, paused: untrack(paused) });
         setProblem(undefined);
         setAlone(undefined);
-        setPlayable(found);
+        play(found);
       },
       (error: unknown) => {
         if (!current) return;
@@ -457,7 +455,7 @@ function Watch(props: Props & { onUnread: () => void }) {
 
   /** The saved item that could take over from the online video, once a save brought it. */
   const arrived = createMemo(() => {
-    const found = resaved();
+    const found = reread();
     return found?.version && found.seekable && playable().version === null && !airing()
       ? found
       : undefined;
@@ -469,7 +467,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     recheck(props.turn);
     setBack({ at: seconds, paused: paused() });
     setProblem(undefined);
-    setPlayable(saved);
+    play(saved);
     setHanded(true);
   }
 
@@ -488,8 +486,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     setBack({ at: seconds, paused: true });
     setProblem(undefined);
     recheck(props.turn);
-    setPlayable(saved.playable);
-    setResaved(undefined);
+    play(saved.playable);
     setUnseen(false);
     setHanded(true);
     setAiring(false);
@@ -940,7 +937,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                       )}
                     >
                       <VideoMenuItems
-                        video={playableVideo(props.item, resaved() ?? playable())}
+                        video={playableVideo(props.item, latest())}
                         withoutPlaylists
                         version={alone()?.version ?? versionAt(position()) ?? null}
                         own={
