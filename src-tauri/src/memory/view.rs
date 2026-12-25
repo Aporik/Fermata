@@ -1,17 +1,17 @@
 //! What `기억` shows, each row with what a list needs of its item, so the page asks once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fermata_core::archive::{ChannelId, ItemEntry, ItemId, VersionId, order};
+use fermata_core::archive::{ChannelId, Item, ItemEntry, ItemId, VersionId, order};
 use fermata_core::import::Cancel;
 use fermata_core::index::{
-    ChannelMemory, MemorySearch, SongLine, StreamMemory, TermAppearance, Workspace, length,
+    ChannelMemory, SongLine, StreamMemory, TermAppearance, Workspace, length,
 };
 use fermata_core::library::MediaState;
 use fermata_core::memory::search::Meaning;
 use fermata_core::memory::vectors::VectorStore;
 use fermata_core::memory::{
-    DistributionStream, MemoryMoment, MemorySourceKind, MomentKind, PeriodFilter, SearchFilter,
+    DistributionStream, MemoryLine, MemoryMoment, MemorySourceKind, PeriodFilter, SearchFilter,
     SearchHit, TermCount, Today,
 };
 use fermata_core::music::stats;
@@ -19,15 +19,11 @@ use serde::Serialize;
 use specta::Type;
 
 use super::indexer::MemoryIndexProgress;
-use super::sync::song_start;
+use super::sync::{singing, song_spans, song_start};
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::media::{Library, error, lock};
 
 const HITS: usize = 50;
-/// Hits read before a filter by moments drops some of them.
-const UNFILTERED_HITS: usize = 500;
-/// Seconds between a hit and a moment that it still belongs to.
-const NEAR_MOMENT: f64 = 30.0;
 const DETAIL_TERMS: usize = 20;
 
 /// What a list shows of an item.
@@ -147,6 +143,14 @@ pub struct MemorySong {
     pub start_s: f64,
 }
 
+/// What was said and sung around a time.
+#[derive(Debug, Serialize, Type)]
+pub struct MemoryContext {
+    pub lines: Vec<MemoryLine>,
+    /// In time order. One that is sung as the lines begin starts before them.
+    pub songs: Vec<MemorySong>,
+}
+
 #[derive(Debug, Serialize, Type)]
 pub struct MemorySearchResults {
     /// The best first.
@@ -201,8 +205,8 @@ struct Items {
     infos: HashMap<ItemId, MemoryItemInfo>,
     /// Song titles by their keys.
     titles: HashMap<String, String>,
-    /// Keys of each item's songs that have a place, once each.
-    songs: HashMap<ItemId, Vec<String>>,
+    /// Each item's songs that have a place, in time order.
+    songs: HashMap<ItemId, Vec<MemorySong>>,
 }
 
 impl Items {
@@ -219,11 +223,8 @@ impl Items {
         let lines = workspace.song_lines_by_id(&ids).map_err(error)?;
         let songs = (entries.iter())
             .map(|(item, entry)| {
-                let placed = songs(entry, lines.get(item).map_or(&[], Vec::as_slice));
-                let mut keys: Vec<String> = placed.into_iter().map(|song| song.key).collect();
-                keys.sort_unstable();
-                keys.dedup();
-                (*item, keys)
+                let lines = lines.get(item).map_or(&[][..], Vec::as_slice);
+                (*item, songs(&entry.record, lines))
             })
             .collect();
         Ok(Self {
@@ -240,6 +241,13 @@ impl Items {
 
     fn info(&self, item: ItemId) -> Option<MemoryItemInfo> {
         self.infos.get(&item).cloned()
+    }
+
+    /// Keys of the item's songs, once each.
+    fn song_keys(&self, item: ItemId) -> Vec<String> {
+        let songs = self.songs.get(&item).into_iter().flatten();
+        let keys: BTreeSet<&String> = songs.map(|song| &song.key).collect();
+        keys.into_iter().cloned().collect()
     }
 
     /// The title of the first of `keys` that is a song.
@@ -335,18 +343,16 @@ pub(super) fn streams(
     library: &Library,
     channel: ChannelId,
     period: PeriodFilter,
-    kind: Option<MomentKind>,
     today: Today,
 ) -> Result<Vec<MemoryStream>, String> {
     let workspace = lock(&library.workspace);
-    let streams =
-        (workspace.channel_memory_streams(channel, period, kind, today)).map_err(error)?;
-    let mut items = Items::read(&workspace, streams.iter().map(|one| one.item), today)?;
+    let streams = (workspace.channel_memory_streams(channel, period, today)).map_err(error)?;
+    let items = Items::read(&workspace, streams.iter().map(|one| one.item), today)?;
     Ok((streams.into_iter())
         .filter_map(|stream| {
             Some(MemoryStream {
                 info: items.info(stream.item)?,
-                songs: items.songs.remove(&stream.item).unwrap_or_default(),
+                songs: items.song_keys(stream.item),
                 stream,
             })
         })
@@ -363,13 +369,11 @@ pub(super) fn detail(
         .ok()
         .flatten();
     let workspace = lock(&library.workspace);
-    let entries = workspace.items_by_id(&[item]).map_err(error)?;
-    let Some(entry) = entries.get(&item) else {
+    let mut items = Items::read(&workspace, [item], today)?;
+    let Some(info) = items.info(item) else {
         return Ok(None);
     };
-    let items = Items::read(&workspace, [item], today)?;
     let memory = workspace.item_memory_detail(item).map_err(error)?;
-    let lines = workspace.song_lines_by_id(&[item]).map_err(error)?;
     let source_kind = memory.as_ref().map(|memory| memory.source_kind);
     let (moments, mut terms) =
         memory.map_or_else(Default::default, |memory| (memory.moments, memory.terms));
@@ -378,11 +382,7 @@ pub(super) fn detail(
     terms.truncate(DETAIL_TERMS);
     let mut detail = ItemMemoryDetail {
         item,
-        info: info(
-            entry,
-            &workspace.item_facts_of(&[item]).map_err(error)?.dates,
-            today,
-        ),
+        info,
         source_kind,
         overview: Vec::new(),
         topics: Vec::new(),
@@ -390,7 +390,7 @@ pub(super) fn detail(
         moments: (moments.into_iter())
             .map(|moment| items.moment(moment))
             .collect(),
-        songs: songs(entry, lines.get(&item).map_or(&[], Vec::as_slice)),
+        songs: items.songs.remove(&item).unwrap_or_default(),
         terms,
     };
     if let Some(reading) = reading {
@@ -421,9 +421,39 @@ pub(super) fn detail(
     Ok(Some(detail))
 }
 
-fn songs(entry: &ItemEntry, lines: &[SongLine]) -> Vec<MemorySong> {
+pub(super) fn context(
+    library: &Library,
+    item: ItemId,
+    center_s: f64,
+    window_s: f64,
+) -> Result<MemoryContext, String> {
+    let workspace = lock(&library.workspace);
+    let said = (workspace.item_memory_context(item, center_s, window_s)).map_err(error)?;
+    let entries = workspace.items_by_id(&[item]).map_err(error)?;
+    let mut sung = Vec::new();
+    if let Some(entry) = entries.get(&item) {
+        let record = &entry.record;
+        let lines = workspace.song_lines_by_id(&[item]).map_err(error)?;
+        let lines = lines.get(&item).map_or(&[][..], Vec::as_slice);
+        let mut spans = song_spans(record, lines, &singing(&workspace, record)?);
+        spans.retain(|span| {
+            span.end_s >= center_s - window_s && span.start_s <= center_s + window_s
+        });
+        sung = songs(record, lines);
+        sung.retain(|song| {
+            let same = |at: f64| at.total_cmp(&song.start_s).is_eq();
+            (spans.iter()).any(|span| span.song_key == song.key && same(span.start_s))
+        });
+    }
+    Ok(MemoryContext {
+        lines: said,
+        songs: sung,
+    })
+}
+
+fn songs(record: &Item, lines: &[SongLine]) -> Vec<MemorySong> {
     let mut songs: Vec<_> = (lines.iter())
-        .filter_map(|line| Some((song_start(&entry.record, line)?, line)))
+        .filter_map(|line| Some((song_start(record, line)?, line)))
         .flat_map(|(start_s, line)| {
             line.distinct().map(move |song| MemorySong {
                 key: song.key.clone(),
@@ -443,33 +473,25 @@ pub(super) fn search(
     channel: ChannelId,
     query: &str,
     filter: &SearchFilter,
-    kind: Option<MomentKind>,
     today: Today,
 ) -> Result<MemorySearchResults, String> {
-    let limit = if kind.is_some() {
-        UNFILTERED_HITS
-    } else {
-        HITS
-    };
+    let turn = embedder.next_search();
     let query = query.trim();
     let mut meant = (!query.is_empty())
-        .then(|| meaning(library, embedder, channel, query))
+        .then(|| meaning(library, embedder, channel, query, &turn))
         .flatten();
     let workspace = lock(&library.workspace);
-    let lexical = || workspace.search_memory_lexical(channel, query, filter, today, limit);
+    let lexical = || workspace.search_memory_lexical(channel, query, filter, today, HITS);
     let by_meaning = meant.as_mut().and_then(|(vectors, embedded)| {
         let meaning = Meaning {
             vectors,
             query: embedded,
         };
         // Files that a save replaced meanwhile leave the words.
-        (workspace.search_memory(channel, query, meaning, filter, today, limit)).ok()
+        (workspace.search_memory(channel, query, meaning, filter, today, HITS)).ok()
     });
     let semantic = by_meaning.is_some();
-    let mut found = by_meaning.map_or_else(lexical, Ok).map_err(error)?;
-    if let Some(kind) = kind {
-        near_moments(&workspace, channel, kind, filter, today, &mut found)?;
-    }
+    let found = by_meaning.map_or_else(lexical, Ok).map_err(error)?;
     let ids = (found.hits.iter().map(|hit| hit.item))
         .chain(found.streams.iter().map(|stream| stream.item));
     let items = Items::read(&workspace, ids, today)?;
@@ -495,12 +517,14 @@ pub(super) fn search(
     })
 }
 
-/// The channel's vectors and the query's, or `None` when only words can search.
+/// The channel's vectors and the query's, or `None` when only words can search, as while the model
+/// is busy.
 fn meaning(
     library: &Library,
     embedder: &Embedder,
     channel: ChannelId,
     query: &str,
+    turn: &Cancel,
 ) -> Option<(fermata_core::memory::vectors::ChannelVectors, Vec<f32>)> {
     if !embedder.is_ready() {
         return None;
@@ -509,49 +533,18 @@ fn meaning(
     if vectors.model() != embedder.model() {
         return None;
     }
-    let query = embedder.embed_query(query, &Cancel::default()).ok()?;
+    let query = embedder.embed_query(query, turn).ok()?;
     (query.len() == vectors.dim()).then_some((vectors, query))
-}
-
-/// Keeps the hits at a moment of `kind`, and the broadcasts that have one.
-fn near_moments(
-    workspace: &Workspace,
-    channel: ChannelId,
-    kind: MomentKind,
-    filter: &SearchFilter,
-    today: Today,
-    found: &mut MemorySearch,
-) -> Result<(), String> {
-    let period = SearchFilter {
-        period: filter.period,
-        anchor: None,
-    };
-    let mut moments: HashMap<ItemId, Vec<f64>> = HashMap::new();
-    for one in
-        (workspace.channel_memory_moments(channel, Some(kind), &period, today)).map_err(error)?
-    {
-        moments.entry(one.item).or_default().push(one.moment.t_s);
-    }
-    found.hits.retain(|hit| {
-        let near = hit.start_s - NEAR_MOMENT..=hit.end_s + NEAR_MOMENT;
-        (moments.get(&hit.item)).is_some_and(|times| times.iter().any(|at| near.contains(at)))
-    });
-    found.hits.truncate(HITS);
-    found
-        .streams
-        .retain(|stream| moments.contains_key(&stream.item));
-    Ok(())
 }
 
 pub(super) fn moments(
     library: &Library,
     channel: ChannelId,
-    kind: Option<MomentKind>,
     filter: &SearchFilter,
     today: Today,
 ) -> Result<Vec<ChannelMoment>, String> {
     let workspace = lock(&library.workspace);
-    let found = (workspace.channel_memory_moments(channel, kind, filter, today)).map_err(error)?;
+    let found = (workspace.channel_memory_moments(channel, filter, today)).map_err(error)?;
     let items = Items::read(&workspace, found.iter().map(|one| one.item), today)?;
     Ok((found.into_iter())
         .filter_map(|one| {

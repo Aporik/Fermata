@@ -2,12 +2,11 @@
 //! chat and saved summaries. Fixed rules do it, without a model or the internet.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::path::Path;
 
 use fermata_core::archive::music::{SetlistTime, Timebase};
 use fermata_core::archive::{AttachmentKind, ChannelId, Item, ItemId, TranscriptSource};
-use fermata_core::index::{CachedTranscript, MemoryItem, SongLine};
+use fermata_core::index::{CachedTranscript, MemoryItem, SongLine, Workspace};
 use fermata_core::memory::chunk::Talk;
 use fermata_core::memory::{
     MemoryMoment, MemorySourceKind, MemoryStamp, MomentKind, RawLine, SongSpan, StreamDigestInput,
@@ -16,7 +15,6 @@ use fermata_core::memory::{
 use fermata_core::music::tracks::Analyzed;
 use fermata_core::music::{On, place};
 use fermata_core::transcripts::{Line, caption_clock, captions, shown, shown_source};
-use jiff::Timestamp;
 use rsa::sha2::{Digest, Sha256};
 
 use crate::asset::hex;
@@ -41,7 +39,7 @@ pub(super) type ReadKorean<'a> = dyn Fn(ItemId, On) -> Korean + Send + Sync + 'a
 struct Known {
     record: Item,
     transcript: String,
-    stamp: Option<String>,
+    stamp: Option<MemoryStamp>,
     watched: bool,
 }
 
@@ -122,25 +120,19 @@ fn refresh(
     depth: Depth,
 ) -> Result<(), String> {
     let record = &known.record;
-    let stamp = |inputs: String| MemoryStamp {
-        transcript: known.transcript.clone(),
-        inputs,
-    };
-    let built = |stamp: MemoryStamp| {
-        (known.stamp.as_ref()).is_some_and(|built| built.starts_with(&stamp.to_string()))
-    };
-    if !connected && built(stamp(String::new())) {
+    let built = |same: &dyn Fn(&MemoryStamp) -> bool| known.stamp.as_ref().is_some_and(same);
+    if !connected && built(&|built| built.matches_transcript(&known.transcript)) {
         return Ok(());
     }
-    let songs = song_spans(record, lines, &singing(library, record)?);
-    let mut inputs = if connected {
+    let songs = song_spans(record, lines, &singing(&lock(&library.workspace), record)?);
+    let inputs = if connected {
         fingerprint(library, record, &songs)
     } else {
         // Differs from every fingerprint, so the Archive's return builds the item again.
         "away".to_owned()
     };
-    inputs.push('|');
-    let current = built(stamp(inputs.clone()));
+    let mut stamp = MemoryStamp::new(known.transcript.clone(), inputs, None);
+    let current = built(&|built| built.same_sources(&stamp));
     if current && depth == Depth::Changed {
         return Ok(());
     }
@@ -153,12 +145,9 @@ fn refresh(
         None if current => return Ok(()),
         None => {}
         Some(sentences) if sentences.is_empty() => {}
-        Some(sentences) => {
-            let _ = write!(inputs, "ko-{}", digest(&sentences));
-        }
+        Some(sentences) => stamp.korean = Some(digest(sentences)),
     }
-    let stamp = stamp(inputs);
-    if known.stamp.as_deref() == Some(&stamp.to_string()) {
+    if built(&|built| built.same_all(&stamp)) {
         return Ok(());
     }
     let transcript = {
@@ -197,7 +186,7 @@ fn refresh(
         digest: &digest,
     };
     lock(&library.workspace)
-        .put_memory_item(&new, Timestamp::now())
+        .put_memory_item(&new)
         .map_err(error)?;
     Ok(())
 }
@@ -285,8 +274,8 @@ fn attach(rows: &mut [RawLine], sentences: Vec<(f64, f64, String)>) {
 }
 
 /// Where analysis heard singing, from the audio it trusts most.
-fn singing(library: &Library, record: &Item) -> Result<Vec<(f64, f64)>, String> {
-    let audio = lock(&library.workspace)
+pub(super) fn singing(workspace: &Workspace, record: &Item) -> Result<Vec<(f64, f64)>, String> {
+    let audio = workspace
         .track_audio(record, record.duration.map(f64::from))
         .map_err(error)?;
     let Some((analyzed, analysis)) = audio.into_iter().next() else {
@@ -304,7 +293,11 @@ fn singing(library: &Library, record: &Item) -> Result<Vec<(f64, f64)>, String> 
 
 /// Each song from its listed start to the next one's. Before that it ends with the singing, or
 /// after [`LONGEST_SONG`] when nothing was heard there.
-fn song_spans(record: &Item, lines: &[SongLine], singing: &[(f64, f64)]) -> Vec<SongSpan> {
+pub(super) fn song_spans(
+    record: &Item,
+    lines: &[SongLine],
+    singing: &[(f64, f64)],
+) -> Vec<SongSpan> {
     let mut starts: Vec<(f64, &SongLine)> = (lines.iter())
         .filter_map(|line| Some((song_start(record, line)?, line)))
         .collect();

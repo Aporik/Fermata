@@ -169,7 +169,7 @@ impl Translator {
     ) -> Option<Vec<(f64, f64, String)>> {
         let engine = self.engine()?;
         let track = CaptionTrack::new(item, caption_track(library, item, on, None, None).ok()?);
-        let glossary = self.glossary(library, &engine, item, Some(&track));
+        let glossary = self.glossary_aside(library, &engine, item, &track);
         let messages = (track.sentences.iter())
             .filter_map(|sentence| {
                 let place = (sentence.start, sentence.end);

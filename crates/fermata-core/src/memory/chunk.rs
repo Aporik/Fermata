@@ -30,7 +30,7 @@ impl Talk {
         rows.sort_by(|a, b| {
             (a.start_s.total_cmp(&b.start_s)).then_with(|| a.end_s.total_cmp(&b.end_s))
         });
-        let mut lines: Vec<_> = rows.into_iter().map(|row| line(row, songs)).collect();
+        let lines: Vec<_> = rows.into_iter().map(|row| line(row, songs)).collect();
         let mut chunks = Vec::new();
         let mut start = 0;
         while start < lines.len() {
@@ -47,11 +47,6 @@ impl Talk {
             }
             split(&lines, start..end, &mut chunks);
             start = end;
-        }
-        for (idx, chunk) in (0..).zip(&chunks) {
-            for line in &mut lines[chunk.first_line as usize..=chunk.last_line as usize] {
-                line.chunk_idx.get_or_insert(idx);
-            }
         }
         Self { lines, chunks }
     }
@@ -73,7 +68,6 @@ fn line(row: RawLine, songs: &[SongSpan]) -> MemoryLine {
         start_s: row.start_s,
         end_s: row.end_s,
         is_lyric,
-        chunk_idx: None,
         after_song: near(ended),
         before_song: near(next),
         text: row.text.trim().to_owned(),
@@ -162,7 +156,9 @@ mod tests {
             .map(|n| f64::from(n) * 5.0)
             .map(|at| row(at, at + 4.5, "話"));
         let talk = Talk::new(rows.collect(), &[]);
-        assert!(talk.lines.iter().all(|line| line.chunk_idx.is_some()));
+        let held =
+            |at| (talk.chunks.iter()).any(|one| (one.first_line..=one.last_line).contains(&at));
+        assert!((0..60).all(held));
         assert_eq!(talk.chunks[0].first_line, 0);
         assert_eq!(talk.chunks.last().unwrap().last_line, 59);
         for pair in talk.chunks.windows(2) {
@@ -248,7 +244,6 @@ mod tests {
                 ("遠い話", false, (None, None)),
             ]
         );
-        assert!((talk.lines.iter()).all(|line| line.is_lyric == line.chunk_idx.is_none()));
         assert!(!talk.chunks.iter().any(|chunk| chunk.text.contains("歌")));
     }
 

@@ -31,6 +31,11 @@ const LONGEST: usize = 1200;
 const ROOMY: u64 = 12_000_000_000;
 /// Covers a start on the GPU, then one on the CPU, behind another batch.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
+/// How long a search waits for its turn behind documents before words alone have to do.
+const BUSY: Duration = Duration::from_millis(2_500);
+/// How long it waits otherwise, which covers most starts. One that takes longer goes on for the
+/// next search.
+const COLD: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -73,6 +78,10 @@ struct Shared {
 struct Desk {
     queries: VecDeque<Job>,
     documents: VecDeque<Job>,
+    /// The thread works on documents.
+    indexing: bool,
+    /// Ends the last search.
+    search: Cancel,
     /// The person asked for the model in this launch.
     asked: bool,
     loading: bool,
@@ -177,9 +186,23 @@ impl Embedder {
         self.0.models.wanted().id
     }
 
+    /// Ends the search before this one, which nobody waits for any more. The token is for
+    /// [`Self::embed_query`].
+    pub(crate) fn next_search(&self) -> Cancel {
+        let next = Cancel::default();
+        std::mem::replace(&mut lock(&self.0.desk).search, next.clone()).cancel();
+        next
+    }
+
+    /// Fails with [`Error::Timeout`] rather than keep a search waiting for long.
     pub(crate) fn embed_query(&self, text: &str, cancel: &Cancel) -> Result<Vec<f32>> {
         let input = format!("task: search result | query: {}", cut(text));
-        let vectors = self.ask(vec![input], cancel, |desk| &mut desk.queries)?;
+        let patience = {
+            let desk = lock(&self.0.desk);
+            let busy = desk.indexing || !desk.documents.is_empty();
+            if busy { BUSY } else { COLD }
+        };
+        let vectors = self.ask(vec![input], cancel, patience, |desk| &mut desk.queries)?;
         vectors.into_iter().next().ok_or(Error::Protocol)
     }
 
@@ -194,7 +217,7 @@ impl Embedder {
             let inputs = (batch.iter())
                 .map(|text| format!("title: none | text: {}", cut(text.as_ref())))
                 .collect();
-            vectors.extend(self.ask(inputs, cancel, |desk| &mut desk.documents)?);
+            vectors.extend(self.ask(inputs, cancel, PATIENCE, |desk| &mut desk.documents)?);
         }
         Ok(vectors)
     }
@@ -204,16 +227,18 @@ impl Embedder {
         &self,
         inputs: Vec<String>,
         cancel: &Cancel,
+        patience: Duration,
         queue: fn(&mut Desk) -> &mut VecDeque<Job>,
     ) -> Result<Vec<Vec<f32>>> {
         let (reply, answer) = mpsc::channel();
+        let job = cancel.child();
         {
             let mut desk = lock(&self.0.desk);
             // Checked under the lock, so nothing starts a thread after `stop` took it.
             super::check(&self.0.stop)?;
             queue(&mut desk).push_back(Job {
                 inputs,
-                cancel: cancel.clone(),
+                cancel: job.clone(),
                 reply,
             });
             if (desk.worker.as_ref()).is_none_or(thread::JoinHandle::is_finished) {
@@ -224,7 +249,12 @@ impl Embedder {
             }
         }
         self.0.wake.notify_all();
-        child::wait(cancel, Instant::now() + PATIENCE, answer)
+        let result = child::wait(cancel, Instant::now() + patience, answer);
+        if result.is_err() {
+            // Nobody waits for it, so it must not hold up the next one.
+            job.cancel();
+        }
+        result
     }
 
     /// Ends the server and waits for it. Every later call fails.
@@ -284,6 +314,7 @@ impl Shared {
                 return None;
             }
             let queued = desk.queries.pop_front();
+            desk.indexing = queued.is_none() && !desk.documents.is_empty();
             if let Some(job) = queued.or_else(|| desk.documents.pop_front()) {
                 return Some(job);
             }

@@ -7,8 +7,6 @@ pub mod l0;
 pub mod search;
 pub mod vectors;
 
-use std::fmt;
-
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::Offset;
@@ -63,8 +61,6 @@ pub struct MemoryLine {
     pub end_s: f64,
     /// The line overlaps a song. Such a line is in no chunk and near no song.
     pub is_lyric: bool,
-    /// The first chunk that holds the line.
-    pub chunk_idx: Option<u32>,
     /// The song that ended last, up to 90 seconds before the line.
     pub after_song: Option<String>,
     /// The song that starts next, up to 60 seconds after the line starts.
@@ -90,10 +86,7 @@ pub struct MemoryChunk {
 pub enum MomentKind {
     Announcement,
     ReactionPeak,
-    FanStamp,
     SummaryTopic,
-    SongTalk,
-    Qa,
 }
 
 impl MomentKind {
@@ -102,10 +95,7 @@ impl MomentKind {
         match self {
             Self::Announcement => "announcement",
             Self::ReactionPeak => "reaction_peak",
-            Self::FanStamp => "fan_stamp",
             Self::SummaryTopic => "summary_topic",
-            Self::SongTalk => "song_talk",
-            Self::Qa => "qa",
         }
     }
 }
@@ -116,8 +106,7 @@ impl MomentKind {
 pub struct MemoryMoment {
     pub kind: MomentKind,
     pub t_s: f64,
-    /// The announcement's keyword, a peak's number of chat messages, or the text of a stamp or
-    /// topic.
+    /// The announcement's keyword, a peak's number of chat messages, or the topic.
     pub label: String,
     pub quote: String,
     pub quote_ko: Option<String>,
@@ -148,7 +137,7 @@ pub struct StreamDigestInput<'a> {
     pub songs: &'a [SongSpan],
     /// Empty without a chat replay.
     pub chat: &'a [ChatCount],
-    /// Moments known already, such as fan stamps and the topics of a saved summary.
+    /// Moments known already, such as the topics of a saved summary.
     pub known: &'a [MemoryMoment],
 }
 
@@ -156,25 +145,44 @@ pub struct StreamDigestInput<'a> {
 /// whose transcripts changed. The other inputs are for the caller to compare.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryStamp {
+    /// The [`Self::RULES`] that derived the rows.
+    pub(crate) rules: u32,
     /// The stamp of the item's transcripts in the catalog.
     pub transcript: String,
-    /// Names the songs, chat, summary and translations that were read.
+    /// Names the songs, chat and summary that were read.
     pub inputs: String,
+    /// Names the saved Korean that was read, if there was any.
+    pub korean: Option<String>,
 }
 
 impl MemoryStamp {
     /// Names how [`chunk`] and [`l0`] derive rows. A change to either needs a new one.
-    const RULES: &str = "1";
+    const RULES: u32 = 1;
 
-    /// What every stamp of an item with these transcripts starts with.
-    pub(crate) fn prefix(transcript: &str) -> String {
-        format!("{}|{transcript}|", Self::RULES)
+    /// Of rows that today's rules derive.
+    pub fn new(transcript: String, inputs: String, korean: Option<String>) -> Self {
+        Self {
+            rules: Self::RULES,
+            transcript,
+            inputs,
+            korean,
+        }
     }
-}
 
-impl fmt::Display for MemoryStamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", Self::prefix(&self.transcript), self.inputs)
+    /// Whether today's rules derived the rows from these transcripts.
+    pub fn matches_transcript(&self, transcript: &str) -> bool {
+        self.rules == Self::RULES && self.transcript == transcript
+    }
+
+    /// Whether only the Korean can differ.
+    pub fn same_sources(&self, other: &Self) -> bool {
+        self.rules == other.rules
+            && self.transcript == other.transcript
+            && self.inputs == other.inputs
+    }
+
+    pub fn same_all(&self, other: &Self) -> bool {
+        self.same_sources(other) && self.korean == other.korean
     }
 }
 
@@ -184,6 +192,8 @@ impl fmt::Display for MemoryStamp {
 pub struct SearchFilter {
     pub period: PeriodFilter,
     pub anchor: Option<SongAnchor>,
+    /// Keeps only moments of this kind and what was said at one.
+    pub moment: Option<MomentKind>,
 }
 
 /// The person's day, which periods count from, and the time zone that days are read in.
@@ -242,6 +252,18 @@ pub struct SongAnchor {
     pub relation: SongRelation,
 }
 
+impl SongAnchor {
+    /// Whether a line of a broadcast with the song counts.
+    pub fn holds(&self, line: &MemoryLine) -> bool {
+        let song = Some(&self.song_key);
+        match self.relation {
+            SongRelation::SameStream => true,
+            SongRelation::AfterSong => line.after_song.as_ref() == song,
+            SongRelation::BeforeSong => line.before_song.as_ref() == song,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -275,7 +297,7 @@ pub struct DistributionStream {
     pub item: ItemId,
     /// The best score of any of its chunks.
     pub peak: f32,
-    /// Every five minutes from its start to its last talk.
+    /// Every five minutes from its start to its last talk that the filters keep.
     pub cells: Vec<DistributionCell>,
 }
 
@@ -294,6 +316,34 @@ mod tests {
     use jiff::tz;
 
     use super::*;
+
+    #[test]
+    fn a_stamp_tells_which_of_its_sources_changed() {
+        let stamp = |transcript: &str, inputs: &str, korean: Option<&str>| {
+            MemoryStamp::new(transcript.into(), inputs.into(), korean.map(str::to_owned))
+        };
+        let built = stamp("a", "songs", Some("ko"));
+        // Transcript, sources, all.
+        let same = |other: &MemoryStamp| {
+            (
+                built.matches_transcript(&other.transcript),
+                built.same_sources(other),
+                built.same_all(other),
+            )
+        };
+        assert_eq!(same(&built.clone()), (true, true, true));
+        assert_eq!(same(&stamp("a", "songs", None)), (true, true, false));
+        assert_eq!(same(&stamp("a", "son", Some("ko"))), (true, false, false));
+        assert_eq!(
+            same(&stamp("a|songs", "songs", Some("ko"))),
+            (false, false, false)
+        );
+        let older = MemoryStamp {
+            rules: MemoryStamp::RULES - 1,
+            ..built.clone()
+        };
+        assert!(!older.matches_transcript("a") && !older.same_sources(&built));
+    }
 
     #[test]
     fn a_period_counts_whole_local_days() {

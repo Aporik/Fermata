@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::import::Cancel;
 use fermata_core::language::Error;
+use fermata_core::memory::MemoryStamp;
 use fermata_core::memory::vectors::{ItemVectors, RowVector, VectorStore};
-use fermata_core::memory::{PeriodFilter, Today};
-use jiff::{Timestamp, tz::Offset};
 use serde::Serialize;
 use specta::Type;
 
@@ -82,7 +81,7 @@ struct Desk {
 #[derive(Clone)]
 struct Run {
     channel: ChannelId,
-    /// The person asked for it: reads all Korean again and gives vectors too.
+    /// The person asked for it: reads all Korean again, and gives vectors too if the model is here.
     embeds: bool,
     cancel: Cancel,
 }
@@ -242,40 +241,41 @@ impl MemoryIndexer {
         };
         let held = unsaved.store.open(channel).map_err(error)?;
         let usable = held.is_some_and(|held| held.model() == model);
-        let streams = {
+        let items = {
             let mut workspace = lock(&library.workspace);
             if !usable {
                 workspace.forget_memory_vectors(channel).map_err(error)?;
             }
-            let today = Today::new(Timestamp::now(), Offset::UTC);
-            (workspace.channel_memory_streams(channel, PeriodFilter::All, None, today))
-                .map_err(error)?
+            workspace.memory_embedding_state(channel).map_err(error)?
         };
-        let (done, pending): (Vec<_>, Vec<_>) = (streams.into_iter())
-            .partition(|stream| stream.embedded_model.as_deref() == Some(model));
+        let (done, pending): (Vec<_>, Vec<_>) =
+            (items.into_iter()).partition(|state| state.embedded_model.as_deref() == Some(model));
         unsaved.saved = (done.iter())
-            .map(|stream| (stream.line_count + stream.chunk_count) as usize)
+            .map(|state| (state.line_count + state.chunk_count) as usize)
             .sum();
         if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
             progress.total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
         }
         let mut result = Ok(());
-        for stream in pending {
-            match unsaved.add(&tools.embedder, stream.item, &run.cancel) {
+        for state in pending {
+            match unsaved.add(&tools.embedder, state.item, &run.cancel) {
                 Ok(()) => {}
                 Err(Failure::Embedder(Error::Cancelled)) => break,
                 Err(Failure::Embedder(failure)) => {
                     result = Err(format!("the embedding model failed: {failure:?}"));
                     break;
                 }
-                Err(Failure::Other(failure)) => return Err(failure),
+                Err(Failure::Other(failure)) => {
+                    result = Err(failure);
+                    break;
+                }
             }
             if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
                 progress.done += 1;
             }
         }
-        unsaved.save()?;
-        result
+        // What finished is kept whatever ended the run.
+        result.and(unsaved.save())
     }
 }
 
@@ -297,7 +297,7 @@ struct Unsaved<'a> {
     model: &'static str,
     store: VectorStore,
     /// Each with the stamp of the texts it was made of.
-    items: Vec<(String, ItemVectors)>,
+    items: Vec<(MemoryStamp, ItemVectors)>,
     vectors: usize,
     /// About how many vectors the files hold.
     saved: usize,

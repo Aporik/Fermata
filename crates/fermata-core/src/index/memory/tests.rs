@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use jiff::Timestamp;
 use jiff::civil::date;
 use jiff::tz::Offset;
 use rusqlite::Connection;
@@ -7,9 +10,12 @@ use crate::archive::{
     Archive, Channel, EditSegment, Item, Published, TranscriptEdits, TranscriptSpan,
 };
 use crate::memory::l0::digest;
-use crate::memory::search::tests::embedding;
+use crate::memory::search::{Meaning, tests::embedding};
 use crate::memory::vectors::{ItemVectors, RowVector, VectorStore};
-use crate::memory::{RawLine, SongAnchor, StreamDigestInput};
+use crate::memory::{
+    MomentKind, PeriodFilter, RawLine, SearchFilter, SongAnchor, SongRelation, StreamDigestInput,
+    Today,
+};
 
 const START: Timestamp = Timestamp::UNIX_EPOCH;
 const MODEL: &str = "model";
@@ -65,10 +71,8 @@ impl Fixture {
     }
 
     fn stamp(&self, item: ItemId) -> MemoryStamp {
-        MemoryStamp {
-            transcript: self.archive.catalog().transcripts[&item].clone(),
-            inputs: "songs".into(),
-        }
+        let transcript = self.archive.catalog().transcripts[&item].clone();
+        MemoryStamp::new(transcript, "songs".into(), None)
     }
 
     fn put(&mut self, item: ItemId, rows: Rows, songs: &[SongSpan]) -> Talk {
@@ -82,7 +86,7 @@ impl Fixture {
             talk: &talk,
             digest: &digest,
         };
-        assert!(self.w.put_memory_item(&new, START).unwrap());
+        assert!(self.w.put_memory_item(&new).unwrap());
         talk
     }
 
@@ -146,19 +150,18 @@ fn near(song_key: &str, relation: SongRelation) -> SearchFilter {
             song_key: song_key.into(),
             relation,
         }),
+        moment: None,
     }
 }
 
 fn within(period: PeriodFilter) -> SearchFilter {
-    SearchFilter {
-        period,
-        anchor: None,
-    }
+    SearchFilter { period, ..ALL }
 }
 
 const ALL: SearchFilter = SearchFilter {
     period: PeriodFilter::All,
     anchor: None,
+    moment: None,
 };
 
 #[test]
@@ -193,9 +196,15 @@ fn putting_an_item_again_replaces_it_and_keeps_its_vectors_only_for_the_same_sta
     let stamp = f.stamp(item);
     assert_eq!(
         f.w.memory_stamps(f.channel).unwrap(),
-        BTreeMap::from([(item, stamp.to_string())])
+        BTreeMap::from([(item, stamp.clone())])
     );
     assert!(f.w.mark_memory_embedded(item, &stamp, MODEL).unwrap());
+    // Vectors of what was read with other Korean do not fit.
+    let korean = MemoryStamp {
+        korean: Some("ko".into()),
+        ..stamp.clone()
+    };
+    assert!(!f.w.mark_memory_embedded(item, &korean, MODEL).unwrap());
     let before = f.w.item_memory_detail(item).unwrap().unwrap();
     assert_eq!(before.embedded_model.as_deref(), Some(MODEL));
     assert_eq!(before.moments[0].label, "告知");
@@ -227,7 +236,7 @@ fn putting_an_item_again_replaces_it_and_keeps_its_vectors_only_for_the_same_sta
         talk: &talk,
         digest: &digest,
     };
-    assert!(!f.w.put_memory_item(&unknown, START).unwrap());
+    assert!(!f.w.put_memory_item(&unknown).unwrap());
     assert_eq!(f.rows("memory_items"), 0);
 }
 
@@ -342,10 +351,6 @@ fn lists_go_by_broadcast_and_leave_hidden_items_out() {
 
     let overview = f.w.channel_memory_overview(f.channel).unwrap();
     assert_eq!((overview.indexed, overview.embedded), (2, 1));
-    assert_eq!(
-        overview.moments,
-        BTreeMap::from([(MomentKind::Announcement, 1)])
-    );
     let penguin = ChannelTerm {
         term: "ペンギン".into(),
         streams: 2,
@@ -353,22 +358,36 @@ fn lists_go_by_broadcast_and_leave_hidden_items_out() {
     };
     assert_eq!(overview.terms, [penguin]);
 
-    let streams =
-        |period, kind| (f.w.channel_memory_streams(f.channel, period, kind, today())).unwrap();
-    let all = streams(PeriodFilter::All, None);
+    let streams = |period| (f.w.channel_memory_streams(f.channel, period, today())).unwrap();
+    let all = streams(PeriodFilter::All);
     let order: Vec<_> = all.iter().map(|stream| stream.item).collect();
     assert_eq!(order, [second, first]);
     // The word of this broadcast alone comes before the one that both share.
     assert_eq!(all[0].terms[0].term, "イルカ");
     assert_eq!(all[1].terms[0].term, "ラッコ");
-    assert_eq!((all[1].line_count, all[1].chunk_count), (7, 3));
-    let announced = streams(PeriodFilter::All, Some(MomentKind::Announcement));
-    assert_eq!(announced, all[1..]);
-    assert!(streams(PeriodFilter::LastDays(7), None).is_empty());
+    assert!(streams(PeriodFilter::LastDays(7)).is_empty());
+
+    let state = |item, stamp, model: Option<&str>, chunk_count, line_count| MemoryEmbeddingState {
+        item,
+        stamp,
+        embedded_model: model.map(str::to_owned),
+        chunk_count,
+        line_count,
+    };
+    assert_eq!(
+        f.w.memory_embedding_state(f.channel).unwrap(),
+        [
+            state(second, stamp, Some(MODEL), 1, 2),
+            state(first, f.stamp(first), None, 3, 7),
+        ]
+    );
 
     let moments = |filter: &SearchFilter| {
-        let kind = Some(MomentKind::Announcement);
-        (f.w.channel_memory_moments(f.channel, kind, filter, today()))
+        let filter = SearchFilter {
+            moment: Some(MomentKind::Announcement),
+            ..filter.clone()
+        };
+        (f.w.channel_memory_moments(f.channel, &filter, today()))
             .unwrap()
             .into_iter()
             .map(|one| (one.item, one.moment.quote))
@@ -378,8 +397,11 @@ fn lists_go_by_broadcast_and_leave_hidden_items_out() {
     assert_eq!(moments(&ALL), announced);
     assert_eq!(moments(&near("a", SongRelation::BeforeSong)), announced);
     assert!(moments(&near("a", SongRelation::AfterSong)).is_empty());
-    let peaks = Some(MomentKind::ReactionPeak);
-    let none = f.w.channel_memory_moments(f.channel, peaks, &ALL, today());
+    let peaks = SearchFilter {
+        moment: Some(MomentKind::ReactionPeak),
+        ..ALL
+    };
+    let none = f.w.channel_memory_moments(f.channel, &peaks, today());
     assert!(none.unwrap().is_empty());
 
     let appearances = |filter: &SearchFilter| {
@@ -401,7 +423,67 @@ fn lists_go_by_broadcast_and_leave_hidden_items_out() {
     let context = f.w.item_memory_context(first, 50.0, 5.0).unwrap();
     let texts: Vec<_> = context.iter().map(|line| line.text.as_str()).collect();
     assert_eq!(texts, ["歌います", "歌詞のペンギン"]);
-    assert!(context[1].is_lyric && context[1].chunk_idx.is_none());
+    assert!(context[1].is_lyric);
+}
+
+#[test]
+fn a_kind_of_moment_narrows_a_search_before_it_is_ranked() {
+    let mut f = Fixture::new();
+    let [told, louder] = [1, 2].map(|day| f.item(day));
+    // The announcement is at 200 seconds. Rows 10 seconds apart leave it near the last ones only.
+    let mut rows = vec![("ペンギン", None); 20];
+    rows.push(("ペンギンの告知", None));
+    f.put(told, &rows, &[]);
+    f.put(louder, &[("ペンギン", None); 200], &[]);
+    let announced = SearchFilter {
+        moment: Some(MomentKind::Announcement),
+        ..ALL
+    };
+    let search = |filter: &SearchFilter, limit| {
+        (f.w)
+            .search_memory_lexical(f.channel, "ペンギン", filter, today(), limit)
+            .unwrap()
+    };
+    let streams = |filter| {
+        let mut found: Vec<_> = (search(filter, 1).streams.into_iter())
+            .map(|stream| stream.item)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(streams(&ALL), {
+        let mut both = [told, louder];
+        both.sort();
+        both
+    });
+    // The limit counts only what the filter keeps.
+    let found = search(&announced, 1);
+    assert_eq!(found.hits[0].item, told);
+    assert_eq!(streams(&announced), [told]);
+    let hits = search(&announced, 50).hits;
+    assert!(
+        hits.iter()
+            .all(|hit| hit.item == told && hit.end_s >= 170.0)
+    );
+    assert!(
+        search(&ALL, 500)
+            .hits
+            .iter()
+            .any(|hit| hit.item == told && hit.end_s < 170.0)
+    );
+    let peaks = SearchFilter {
+        moment: Some(MomentKind::ReactionPeak),
+        ..ALL
+    };
+    assert_eq!(search(&peaks, 50), MemorySearch::default());
+
+    let lines: Vec<_> = (f.w)
+        .channel_memory_term_appearances(f.channel, "ペンギン", &announced, today())
+        .unwrap()
+        .into_iter()
+        .map(|one| (one.item, one.line_idx))
+        .collect();
+    assert_eq!(lines, [17, 18, 19, 20].map(|line| (told, line)));
 }
 
 #[test]

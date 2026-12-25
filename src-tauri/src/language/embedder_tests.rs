@@ -70,6 +70,30 @@ pub(crate) fn working() -> (Embedder, impl Drop) {
     (embedder, Kept((server, dir)))
 }
 
+/// An embedder with the model of [`working`] that never gets through the documents it is at.
+pub(crate) fn busy() -> (Arc<Embedder>, impl Drop) {
+    struct Kept(
+        Arc<Embedder>,
+        #[expect(dead_code)] (Server, tempfile::TempDir),
+    );
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            self.0.stop();
+        }
+    }
+    let server = Server::new("embed-hang");
+    let (embedder, dir) = on(&server, Some(MODEL), |_| 0);
+    let embedder = Arc::new(embedder);
+    let documents = embedder.clone();
+    thread::spawn(move || documents.embed_documents(&["a"], &Cancel::default()));
+    let start = Instant::now();
+    while !server.events().contains("embed none") {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        thread::park_timeout(Duration::from_millis(10));
+    }
+    (embedder.clone(), Kept(embedder, (server, dir)))
+}
+
 /// The starts by their device and the requests that the fake runtime saw.
 fn seen(server: &Server) -> Vec<String> {
     (server.events().lines())
@@ -185,6 +209,21 @@ fn a_cancelled_caller_and_a_stop_return_at_once() {
         embedder.stop();
         assert!(stopping.elapsed() < Duration::from_secs(5));
     });
+}
+
+#[test]
+fn a_search_gives_up_soon_behind_documents_and_at_once_for_the_next_search() {
+    let (embedder, _kept) = busy();
+    let start = Instant::now();
+    let result = embedder.embed_query("a", &embedder.next_search());
+    assert_eq!(result, Err(Error::Timeout));
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    let first = embedder.next_search();
+    let start = Instant::now();
+    embedder.next_search();
+    assert_eq!(embedder.embed_query("a", &first), Err(Error::Cancelled));
+    assert!(start.elapsed() < BUSY);
 }
 
 #[test]

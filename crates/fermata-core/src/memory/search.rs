@@ -24,6 +24,7 @@ pub struct Candidate {
     pub item: ItemId,
     pub chunk_idx: u32,
     pub start_s: f64,
+    pub end_s: f64,
     pub first_line: u32,
     pub last_line: u32,
     /// How well it holds the words, from 0 to 1.
@@ -81,7 +82,11 @@ pub fn rank(
     let lowest = similar.iter().flatten().copied().reduce(f32::min);
     let floor = lowest.map_or(0.0, |lowest| MEANING * lowest);
     let streams = distribution_grid(
-        (candidates.iter().zip(&similar)).map(|(one, similar)| (one, score(one, *similar))),
+        (candidates.iter().zip(&similar)).map(|(one, similar)| {
+            // No match, which counts for no more than the least alike.
+            let unlike = similar.is_none() && one.lexical <= 0.0;
+            (one, if unlike { floor } else { score(one, *similar) })
+        }),
         floor,
     );
     let shortlist = shortlist(candidates, &similar);
@@ -223,6 +228,7 @@ pub(crate) mod tests {
             item,
             chunk_idx,
             start_s: f64::from(chunk_idx) * 40.0,
+            end_s: f64::from(chunk_idx) * 40.0 + 45.0,
             first_line: chunk_idx * 10,
             last_line: chunk_idx * 10 + 9,
             lexical: 0.0,
@@ -312,6 +318,34 @@ pub(crate) mod tests {
             query: &[1.0],
         };
         assert!(rank(&candidates, Some(short), 5).is_err());
+    }
+
+    #[test]
+    fn a_broadcast_without_vectors_stays_cold_when_the_query_is_unlike_all_talk() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = VectorStore::new(dir.path());
+        let channel = Channel::new("Creator", vec![]).id();
+        let [near, far, bare] = ids();
+        let of = |item, vector: [f32; 2]| ItemVectors {
+            item,
+            chunks: vec![RowVector::new(0, &vector)],
+            lines: vec![RowVector::new(0, &vector)],
+        };
+        let items = [of(near, [-0.2, 1.0]), of(far, [-1.0, 0.0])];
+        store.save(channel, "m", &items, &BTreeSet::new()).unwrap();
+        let mut vectors = store.open(channel).unwrap().unwrap();
+        let mut candidates = [near, far, bare].map(|item| candidate(item, 0));
+        let mut warm = |candidates: &[Candidate]| {
+            let meaning = Meaning {
+                vectors: &mut vectors,
+                query: &[1.0, 0.0],
+            };
+            let (_, streams) = rank(candidates, Some(meaning), 5).unwrap();
+            (streams.iter().map(|stream| stream.item)).collect::<Vec<_>>()
+        };
+        assert_eq!(warm(&candidates), [near]);
+        candidates[2].lexical = 1.0;
+        assert_eq!(warm(&candidates), [bare, near]);
     }
 
     #[test]

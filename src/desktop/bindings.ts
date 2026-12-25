@@ -356,8 +356,8 @@ export const commands = {
 	 *  background, which `indexing` tells.
 	 */
 	channelMemoryOverview: (channel: ChannelId, offset: number) => __TAURI_INVOKE<ChannelMemoryOverview>("channel_memory_overview", { channel, offset }),
-	/**  The channel's broadcasts with memory, newest first, or only those with a moment of `kind`. */
-	channelMemoryStreams: (channel: ChannelId, period: PeriodFilter, kind: "announcement" | "reaction_peak" | "fan_stamp" | "summary_topic" | "song_talk" | "qa" | null, offset: number) => __TAURI_INVOKE<MemoryStream[]>("channel_memory_streams", { channel, period, kind, offset }),
+	/**  The channel's broadcasts with memory, newest first. */
+	channelMemoryStreams: (channel: ChannelId, period: PeriodFilter, offset: number) => __TAURI_INVOKE<MemoryStream[]>("channel_memory_streams", { channel, period, offset }),
 	/**  One broadcast to catch up on, or `null` when the item is gone. */
 	itemMemoryDetail: (item: ItemId, offset: number) => __TAURI_INVOKE<({
 	item: ItemId,
@@ -373,23 +373,23 @@ export const commands = {
 	/**  The most frequent first. */
 	terms: TermCount[],
 }) & (MemoryItemInfo) | null>("item_memory_detail", { item, offset }),
-	/**  The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`. */
-	itemMemoryContext: (item: ItemId, centerS: number | null, windowS: number | null) => __TAURI_INVOKE<MemoryLine[]>("item_memory_context", { item, centerS, windowS }),
+	/**  The item's lines, lyrics included, and songs that reach within `window_s` seconds of `center_s`. */
+	itemMemoryContext: (item: ItemId, centerS: number | null, windowS: number | null) => __TAURI_INVOKE<MemoryContext>("item_memory_context", { item, centerS, windowS }),
 	/**
-	 *  Searches by meaning and words where the channel has vectors, else by words alone. `kind`
-	 *  keeps what was said at a moment of that kind.
+	 *  Searches by meaning and words where the channel has vectors, else by words alone. A
+	 *  newer search ends the wait of this one for the model.
 	 */
-	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, kind: "announcement" | "reaction_peak" | "fan_stamp" | "summary_topic" | "song_talk" | "qa" | null, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, kind, offset }),
+	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, offset }),
 	/**
-	 *  The channel's moments, or those of `kind`, of the newest broadcast first and then in time
+	 *  The channel's moments that `filter` allows, of the newest broadcast first and then in time
 	 *  order.
 	 */
-	channelMemoryMoments: (channel: ChannelId, kind: "announcement" | "reaction_peak" | "fan_stamp" | "summary_topic" | "song_talk" | "qa" | null, filter: SearchFilter, offset: number) => __TAURI_INVOKE<ChannelMoment[]>("channel_memory_moments", { channel, kind, filter, offset }),
+	channelMemoryMoments: (channel: ChannelId, filter: SearchFilter, offset: number) => __TAURI_INVOKE<ChannelMoment[]>("channel_memory_moments", { channel, filter, offset }),
 	/**  Every line of talk that holds `term`, the oldest first. */
 	channelMemoryTermAppearances: (channel: ChannelId, term: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryTermAppearance[]>("channel_memory_term_appearances", { channel, term, filter, offset }),
 	/**
-	 *  Brings the channel up to date in the background, and gives it vectors when the embedding model
-	 *  is here. The overview's `indexing` follows it.
+	 *  Brings the channel up to date in the background with all saved Korean, and gives it vectors
+	 *  when the embedding model is here. The overview's `indexing` follows it.
 	 */
 	indexChannelMemory: (channel: ChannelId) => __TAURI_INVOKE<null>("index_channel_memory", { channel }),
 	/**  What got vectors keeps them. */
@@ -882,7 +882,6 @@ export type ChannelMemory = {
 	indexed: number,
 	/**  How many of them have vectors. */
 	embedded: number,
-	moments: Partial<{ [key in MomentKind]: number }>,
 	/**  Words of the most broadcasts first. */
 	terms: ChannelTerm[],
 };
@@ -1242,7 +1241,7 @@ export type DistributionStream = {
 	item: ItemId,
 	/**  The best score of any of its chunks. */
 	peak: number | null,
-	/**  Every five minutes from its start to its last talk. */
+	/**  Every five minutes from its start to its last talk that the filters keep. */
 	cells: DistributionCell[],
 };
 
@@ -1760,6 +1759,13 @@ export type MediaState = "metadataOnly" |
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
 
+/**  What was said and sung around a time. */
+export type MemoryContext = {
+	lines: MemoryLine[],
+	/**  In time order. One that is sung as the lines begin starts before them. */
+	songs: MemorySong[],
+};
+
 export type MemoryDetailMoment = {
 	songTitle: string | null,
 } & MemoryMoment;
@@ -1798,8 +1804,6 @@ export type MemoryLine = {
 	endS: number | null,
 	/**  The line overlaps a song. Such a line is in no chunk and near no song. */
 	isLyric: boolean,
-	/**  The first chunk that holds the line. */
-	chunkIdx: number | null,
 	/**  The song that ended last, up to 90 seconds before the line. */
 	afterSong: string | null,
 	/**  The song that starts next, up to 60 seconds after the line starts. */
@@ -1811,10 +1815,7 @@ export type MemoryLine = {
 export type MemoryMoment = {
 	kind: MomentKind,
 	tS: number | null,
-	/**
-	 *  The announcement's keyword, a peak's number of chat messages, or the text of a stamp or
-	 *  topic.
-	 */
+	/**  The announcement's keyword, a peak's number of chat messages, or the topic. */
 	label: string,
 	quote: string,
 	quoteKo: string | null,
@@ -1899,7 +1900,7 @@ export type ModelDownload = {
 /**  What models are for. Each purpose has its own choice on this PC. */
 export type ModelPurpose = "summary" | "translation";
 
-export type MomentKind = "announcement" | "reaction_peak" | "fan_stamp" | "summary_topic" | "song_talk" | "qa";
+export type MomentKind = "announcement" | "reaction_peak" | "summary_topic";
 
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
@@ -2377,6 +2378,8 @@ export type ScreenshotDto = {
 export type SearchFilter = {
 	period: PeriodFilter,
 	anchor: SongAnchor | null,
+	/**  Keeps only moments of this kind and what was said at one. */
+	moment: MomentKind | null,
 };
 
 /**  A chunk that a search found, with its line that matches best. */
@@ -2598,11 +2601,6 @@ export type Start =
 
 export type StreamMemory = {
 	item: ItemId,
-	sourceKind: MemorySourceKind,
-	embeddedModel: string | null,
-	lineCount: number,
-	chunkCount: number,
-	moments: Partial<{ [key in MomentKind]: number }>,
 	/**  Words said often here and in few other broadcasts of the channel. */
 	terms: TermCount[],
 };

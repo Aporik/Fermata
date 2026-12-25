@@ -13,17 +13,17 @@ mod view;
 use std::sync::Arc;
 
 use fermata_core::archive::{ChannelId, ItemId};
-use fermata_core::memory::{MemoryLine, MomentKind, PeriodFilter, SearchFilter, Today};
+use fermata_core::memory::{PeriodFilter, SearchFilter, Today};
 use jiff::{Timestamp, tz::Offset};
 use tauri::State;
 
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::language::translator::Translator;
-use crate::media::{Opened, blocking, error, lock, run_blocking};
+use crate::media::{Opened, blocking, error, run_blocking};
 use indexer::{MemoryIndexer, Tools};
 use view::{
-    ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemorySearchResults, MemoryStream,
-    MemoryTermAppearance,
+    ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemoryContext, MemorySearchResults,
+    MemoryStream, MemoryTermAppearance,
 };
 
 fn today(offset: i32) -> Result<Today, String> {
@@ -59,18 +59,17 @@ pub async fn channel_memory_overview(
     .await
 }
 
-/// The channel's broadcasts with memory, newest first, or only those with a moment of `kind`.
+/// The channel's broadcasts with memory, newest first.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_memory_streams(
     channel: ChannelId,
     period: PeriodFilter,
-    kind: Option<MomentKind>,
     offset: i32,
     opened: State<'_, Opened>,
 ) -> Result<Vec<MemoryStream>, String> {
     blocking(opened, move |library| {
-        view::streams(&library, channel, period, kind, today(offset)?)
+        view::streams(&library, channel, period, today(offset)?)
     })
     .await
 }
@@ -89,7 +88,7 @@ pub async fn item_memory_detail(
     .await
 }
 
-/// The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`.
+/// The item's lines, lyrics included, and songs that reach within `window_s` seconds of `center_s`.
 #[tauri::command]
 #[specta::specta]
 pub async fn item_memory_context(
@@ -97,22 +96,21 @@ pub async fn item_memory_context(
     center_s: f64,
     window_s: f64,
     opened: State<'_, Opened>,
-) -> Result<Vec<MemoryLine>, String> {
+) -> Result<MemoryContext, String> {
     blocking(opened, move |library| {
-        (lock(&library.workspace).item_memory_context(item, center_s, window_s)).map_err(error)
+        view::context(&library, item, center_s, window_s)
     })
     .await
 }
 
-/// Searches by meaning and words where the channel has vectors, else by words alone. `kind`
-/// keeps what was said at a moment of that kind.
+/// Searches by meaning and words where the channel has vectors, else by words alone. A
+/// newer search ends the wait of this one for the model.
 #[tauri::command]
 #[specta::specta]
 pub async fn search_channel_memory(
     channel: ChannelId,
     query: String,
     filter: SearchFilter,
-    kind: Option<MomentKind>,
     offset: i32,
     opened: State<'_, Opened>,
     embedder: State<'_, Arc<Embedder>>,
@@ -120,24 +118,23 @@ pub async fn search_channel_memory(
     let embedder = embedder.inner().clone();
     blocking(opened, move |library| {
         let today = today(offset)?;
-        view::search(&library, &embedder, channel, &query, &filter, kind, today)
+        view::search(&library, &embedder, channel, &query, &filter, today)
     })
     .await
 }
 
-/// The channel's moments, or those of `kind`, of the newest broadcast first and then in time
+/// The channel's moments that `filter` allows, of the newest broadcast first and then in time
 /// order.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_memory_moments(
     channel: ChannelId,
-    kind: Option<MomentKind>,
     filter: SearchFilter,
     offset: i32,
     opened: State<'_, Opened>,
 ) -> Result<Vec<ChannelMoment>, String> {
     blocking(opened, move |library| {
-        view::moments(&library, channel, kind, &filter, today(offset)?)
+        view::moments(&library, channel, &filter, today(offset)?)
     })
     .await
 }
@@ -158,8 +155,8 @@ pub async fn channel_memory_term_appearances(
     .await
 }
 
-/// Brings the channel up to date in the background, and gives it vectors when the embedding model
-/// is here. The overview's `indexing` follows it.
+/// Brings the channel up to date in the background with all saved Korean, and gives it vectors
+/// when the embedding model is here. The overview's `indexing` follows it.
 #[tauri::command]
 #[specta::specta]
 pub async fn index_channel_memory(

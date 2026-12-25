@@ -1362,6 +1362,33 @@ fn items_that_take_turns_keep_their_search() {
 }
 
 #[test]
+fn reading_saved_korean_leaves_the_kept_lexicons_alone() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let others: Vec<_> = (0..KEPT).map(|_| f.another()).collect();
+    for item in &others {
+        f.glossary(*item, None);
+    }
+    let kept = || {
+        (lock(&f.translator.lexicons).iter())
+            .map(|kept| (kept.item, kept.read))
+            .collect::<Vec<_>>()
+    };
+    let before = kept();
+    for item in [f.item, others[0]] {
+        let saved = f.translator.saved_captions(&f.library, item, On::Item);
+        assert_eq!(saved, Some(vec![]));
+    }
+    assert_eq!(kept(), before);
+    // It finds the names that the page's own reading does.
+    let (engine, track) = (f.translator.engine().unwrap(), shown(f.item, "空音"));
+    let aside = (f.translator).glossary_aside(&f.library, &engine, f.item, &track);
+    assert_eq!(
+        format!("{aside:?}"),
+        format!("{:?}", f.glossary(f.item, Some(&track)))
+    );
+}
+
+#[test]
 fn a_search_ends_for_every_item_that_shares_it() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
     let items = [f.item, f.another()];

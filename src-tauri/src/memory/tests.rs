@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 use fermata_core::MediaKind;
 use fermata_core::archive::music::{Observation, Snapshot, SourceKind};
 use fermata_core::archive::{
-    self, Archive, Attachment, AttachmentKind, Channel, GeneratedTranscript, Item, Origin,
-    Published, Segment, SourceId, SpeechModel, TranscriptSpan, VersionId,
+    self, Archive, Attachment, AttachmentKind, Channel, EditSegment, GeneratedTranscript, Item,
+    Origin, Published, Segment, SourceId, SpeechModel, TranscriptEdits, TranscriptSpan, VersionId,
 };
-use fermata_core::memory::{MemorySourceKind, SongAnchor, SongRelation};
+use fermata_core::memory::{MemorySourceKind, MemoryStamp, MomentKind, SongAnchor, SongRelation};
 use fermata_core::music::On;
 use jiff::civil::date;
 
@@ -16,14 +16,14 @@ use super::*;
 use crate::chat::tests::say;
 use crate::language::embedder;
 use crate::language::jobs::tests::Fixture as Summarized;
-use crate::media::Library;
+use crate::media::{Library, lock};
 
 struct Fixture {
     library: Arc<Library>,
     channel: ChannelId,
     item: ItemId,
     version: VersionId,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 const CAPTIONS: &str = "WEBVTT
@@ -110,7 +110,7 @@ fn fixture() -> Fixture {
         channel: channel.id(),
         item: item.id(),
         version,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -142,7 +142,7 @@ impl Fixture {
             .unwrap();
     }
 
-    fn stamp(&self) -> String {
+    fn stamp(&self) -> MemoryStamp {
         let stamps = lock(&self.library.workspace).memory_stamps(self.channel);
         stamps.unwrap()[&self.item].clone()
     }
@@ -159,20 +159,41 @@ impl Fixture {
         query: &str,
         filter: &SearchFilter,
     ) -> MemorySearchResults {
-        view::search(
-            &self.library,
-            embedder,
-            self.channel,
-            query,
-            filter,
-            None,
-            utc(),
-        )
-        .unwrap()
+        view::search(&self.library, embedder, self.channel, query, filter, utc()).unwrap()
     }
 
-    fn context(&self) -> Vec<MemoryLine> {
-        (lock(&self.library.workspace).item_memory_context(self.item, 0.0, 1_000.0)).unwrap()
+    fn context(&self, center_s: f64, window_s: f64) -> MemoryContext {
+        view::context(&self.library, self.item, center_s, window_s).unwrap()
+    }
+
+    fn korean(&self) -> Vec<Option<String>> {
+        let lines = self.context(0.0, 1_000.0).lines;
+        lines.into_iter().map(|line| line.text_ko).collect()
+    }
+
+    /// Another item of a day in February 2026 that says `text`.
+    fn another(&self, day: i8, text: &str) -> ItemId {
+        let mut item = Item::new("Day", None);
+        item.published = Some(Published::Day {
+            on: date(2026, 2, day),
+        });
+        let mut edits = TranscriptEdits::new(item.id());
+        let span = TranscriptSpan::new(1.0, 2.0, None);
+        edits.segments.push(EditSegment::new(span, text));
+        let mut archive = lock(&self.library.archive);
+        let mut workspace = lock(&self.library.workspace);
+        let _: archive::Saved = archive
+            .create_item(self.channel, &item, None, &[], &mut workspace)
+            .unwrap();
+        let _: archive::Saved = archive
+            .save_transcript_edits(&mut edits, Timestamp::now(), &mut workspace)
+            .unwrap();
+        item.id()
+    }
+
+    fn embedded(&self, item: ItemId) -> Option<String> {
+        let memory = lock(&self.library.workspace).item_memory_detail(item);
+        memory.unwrap().unwrap().embedded_model
     }
 }
 
@@ -215,8 +236,7 @@ fn a_channel_is_read_and_searched_without_a_model() {
         year: 2026,
         month: 3,
     };
-    let kind = Some(MomentKind::Announcement);
-    let streams = view::streams(library, channel, march, kind, utc()).unwrap();
+    let streams = view::streams(library, channel, march, utc()).unwrap();
     let info = &streams[0].info;
     assert_eq!(
         (info.title.as_str(), info.date.as_deref()),
@@ -234,14 +254,13 @@ fn a_channel_is_read_and_searched_without_a_model() {
             .iter()
             .eq(keys.collect::<std::collections::BTreeSet<_>>())
     );
-    assert_eq!(streams[0].stream.source_kind, MemorySourceKind::AutoCaption);
     let week = PeriodFilter::LastDays(7);
     let later = Today {
         date: date(2026, 4, 1),
         ..utc()
     };
     assert!(
-        view::streams(library, channel, week, None, later)
+        view::streams(library, channel, week, later)
             .unwrap()
             .is_empty()
     );
@@ -265,10 +284,26 @@ fn a_channel_is_read_and_searched_without_a_model() {
         .map(|song| (song.title.as_str(), song.start_s))
         .collect();
     assert_eq!(songs, [("Sora", 60.0), ("Ame", 390.0)]);
+    assert_eq!(detail.source_kind, Some(MemorySourceKind::AutoCaption));
     assert!(detail.overview.is_empty() && detail.segments.is_empty());
 
-    let lyrics: Vec<_> = f.context().iter().map(|line| line.is_lyric).collect();
+    let lyrics: Vec<_> = f
+        .context(0.0, 1_000.0)
+        .lines
+        .iter()
+        .map(|line| line.is_lyric)
+        .collect();
     assert_eq!(lyrics, [false, true, false, false]);
+
+    let sung = |center, window| -> Vec<_> {
+        let songs = f.context(center, window).songs;
+        songs.into_iter().map(|song| song.title).collect()
+    };
+    // Without heard singing a song counts for 240 seconds from its start.
+    assert_eq!(sung(299.0, 10.0), ["Sora"]);
+    assert_eq!(sung(345.0, 45.0), ["Sora", "Ame"]);
+    assert_eq!(sung(340.0, 20.0), [""; 0]);
+    assert_eq!(sung(50.0, 9.0), [""; 0]);
 
     let found = f.search(&embedder, "告知", &SearchFilter::default());
     assert!(!found.semantic);
@@ -287,27 +322,21 @@ fn a_channel_is_read_and_searched_without_a_model() {
             song_key: sora.key.clone(),
             relation: SongRelation::AfterSong,
         }),
+        moment: None,
     };
     assert_eq!(f.search(&embedder, "告知", &after).hits.len(), 1);
     assert!(f.search(&embedder, "水族館", &after).hits.is_empty());
-    let at = |kind| {
-        let filter = SearchFilter::default();
-        view::search(
-            library,
-            &embedder,
-            channel,
-            "水族館",
-            &filter,
-            Some(kind),
-            utc(),
-        )
-        .unwrap()
+    let only = |kind| SearchFilter {
+        moment: Some(kind),
+        ..SearchFilter::default()
     };
+    let at = |kind| f.search(&embedder, "水族館", &only(kind));
     assert_eq!(at(MomentKind::ReactionPeak).hits.len(), 1);
     assert!(at(MomentKind::Announcement).hits.is_empty());
 
     let all = SearchFilter::default();
-    let moments = view::moments(library, channel, kind, &all, utc()).unwrap();
+    let announced = only(MomentKind::Announcement);
+    let moments = view::moments(library, channel, &announced, utc()).unwrap();
     assert_eq!(moments.len(), 1);
     assert_eq!(moments[0].moment.moment.label, "告知");
     let said = view::appearances(library, channel, "グッズ", &all, utc()).unwrap();
@@ -343,8 +372,7 @@ fn only_changed_items_are_built_again_from_the_better_source() {
         .unwrap();
     f.sync(&korean);
     let translated = f.stamp();
-    let lines: Vec<_> = f.context().into_iter().map(|line| line.text_ko).collect();
-    assert_eq!(lines, [None, Some("물고기가 있었다".to_owned())]);
+    assert_eq!(f.korean(), [None, Some("물고기가 있었다".to_owned())]);
     f.sync(&no_korean);
     assert_eq!(f.stamp(), translated);
 
@@ -354,7 +382,7 @@ fn only_changed_items_are_built_again_from_the_better_source() {
     assert_eq!(f.stamp(), translated);
     let all = PeriodFilter::All;
     assert!(
-        view::streams(&f.library, f.channel, all, None, utc())
+        view::streams(&f.library, f.channel, all, utc())
             .unwrap()
             .is_empty()
     );
@@ -460,13 +488,16 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
         (progress.total, progress.done, progress.error),
         (1, 1, None)
     );
-    let model = f.detail().source_kind.and_then(|_| {
-        let memory = lock(&f.library.workspace).item_memory_detail(f.item);
-        memory.unwrap().unwrap().embedded_model
-    });
-    assert_eq!(model.as_deref(), Some(tools.embedder.model()));
+    assert_eq!(f.embedded(f.item).as_deref(), Some(tools.embedder.model()));
     let found = f.search(&tools.embedder, "ocean", &all);
     assert!(found.semantic && !found.hits.is_empty());
+
+    // Words answer while the model is at documents.
+    let (busy, _kept) = embedder::tests::busy();
+    let start = Instant::now();
+    let found = f.search(&busy, "告知", &all);
+    assert!(!found.semantic && !found.hits.is_empty());
+    assert!(start.elapsed() < Duration::from_secs(5));
 
     indexer.start(&tools, f.channel, true);
     assert_eq!(settled(&indexer, f.channel).total, 0);
@@ -484,4 +515,63 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     f.library.jobs.stop();
     indexer.start(&tools, f.channel, true);
     assert!(!indexer.progress(f.channel).running);
+}
+
+#[test]
+fn asking_for_an_index_reads_saved_korean_without_the_embedding_model() {
+    let f = fixture();
+    f.sync(&no_korean);
+    lock(&f.library.workspace)
+        .set_position(f.item, 5.0)
+        .unwrap();
+    let models = tempfile::tempdir().unwrap();
+    let tools = Tools {
+        library: f.library.clone(),
+        embedder: Arc::new(Embedder::new(models.path())),
+        korean: Arc::new(|_, _| Some(vec![(10.0, 14.0, "수족관에 갔어요".to_owned())])),
+    };
+    let indexer = Arc::new(MemoryIndexer::default());
+    indexer.start(&tools, f.channel, true);
+    let progress = settled(&indexer, f.channel);
+    assert_eq!((progress.total, progress.error), (0, None));
+    assert_eq!(f.korean()[0].as_deref(), Some("수족관에 갔어요"));
+    let found = f.search(&tools.embedder, "수족관", &SearchFilter::default());
+    assert!(!found.semantic && found.hits.len() == 1);
+    assert_eq!(fs::read_dir(models.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn vectors_that_finished_before_an_error_are_kept() {
+    let f = fixture();
+    let rows: Vec<_> = (0..30)
+        .map(|n| (f64::from(n) * 10.0, f64::from(n) * 10.0 + 9.0, "話"))
+        .collect();
+    f.transcribe(&rows);
+    // The newest is embedded first, and its save leaves the next small one unsaved for a while.
+    let small = f.another(2, "水族館");
+    let broken = f.another(1, "遊園地");
+    f.sync(&no_korean);
+    let path = f.dir.path().join("workspaces");
+    let id = lock(&f.library.archive).id();
+    let db = rusqlite::Connection::open(path.join(format!("{id}.sqlite"))).unwrap();
+    let harmed = db
+        .execute(
+            "UPDATE memory_chunks SET idx = -1 WHERE item = ?1",
+            [broken.to_string()],
+        )
+        .unwrap();
+    assert_eq!(harmed, 1);
+    let (embedder, _kept) = embedder::tests::working();
+    let tools = Tools {
+        library: f.library.clone(),
+        embedder: Arc::new(embedder),
+        korean: Arc::new(no_korean),
+    };
+    let indexer = Arc::new(MemoryIndexer::default());
+    indexer.start(&tools, f.channel, true);
+    let progress = settled(&indexer, f.channel);
+    assert_eq!((progress.total, progress.done), (3, 2));
+    assert!(progress.error.is_some());
+    assert!(f.embedded(small).is_some());
+    assert_eq!(f.embedded(broken), None);
 }
