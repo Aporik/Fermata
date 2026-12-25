@@ -1431,7 +1431,8 @@ seg-30.ts
     let crate::live::Status::Live(airing) = crate::live::probe::status(&html) else {
         panic!("expected live status");
     };
-    let origin = crate::live::broadcast_start(&airing).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let origin = crate::live::broadcast_start(folder.path(), &airing).unwrap();
     server.join().unwrap();
     assert_eq!(origin, start());
 

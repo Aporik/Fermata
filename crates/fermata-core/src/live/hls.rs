@@ -6,26 +6,28 @@
 //! projecting back by `sequence × segment` when the playlist starts past sequence 0, falling back
 //! to `startTimestamp` when the manifest or date-time is unavailable.
 
+use std::path::Path;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use ureq::Agent;
 
+use super::part;
 use super::probe::Airing;
 use crate::youtube::http::{USER_AGENT, agent_with_timeout};
 
 /// Short timeout so a slow manifest never delays starting chat or recording for long.
-const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(3);
 /// Cap playlist reads in memory.
 const LIMIT: u64 = 4 * 1024 * 1024;
 
-/// The broadcast clock's zero for `airing`: sequence 0's `EXT-X-PROGRAM-DATE-TIME` from
+/// The broadcast clock's zero for a recording of `airing` in `folder`: the one that its parts
+/// already count from, without a request, else sequence 0's `EXT-X-PROGRAM-DATE-TIME` from
 /// [`Airing::hls_manifest`], falling back to [`Airing::start`] (`startTimestamp`).
-pub fn broadcast_start(airing: &Airing) -> Option<Timestamp> {
-    airing
-        .hls_manifest
-        .as_deref()
-        .and_then(|url| origin(url, airing.segment))
+pub fn broadcast_start(folder: &Path, airing: &Airing) -> Option<Timestamp> {
+    let measured = || origin(airing.hls_manifest.as_deref()?, airing.segment);
+    (part::stream_start(folder))
+        .or_else(measured)
         .or(airing.start)
 }
 
@@ -498,6 +500,8 @@ seg-0.ts
             ("/media.m3u8".into(), "200 OK", media.into()),
         ]);
         let start_timestamp = ts("2026-12-18T10:00:07.200Z");
+        let folder = tempfile::tempdir().unwrap();
+        let broadcast_start = |airing: &Airing| broadcast_start(folder.path(), airing);
         let airing = Airing {
             start: Some(start_timestamp),
             dvr: Some(true),
@@ -525,6 +529,36 @@ seg-0.ts
             ..airing
         };
         assert_eq!(broadcast_start(&without_manifest), Some(start_timestamp));
+    }
+
+    #[test]
+    fn a_resumed_recording_keeps_the_zero_of_its_newest_part_and_asks_nothing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let airing = Airing {
+            start: Some(ts("2026-12-18T10:00:07.200Z")),
+            hls_manifest: Some(format!(
+                "http://{}/live.m3u8",
+                listener.local_addr().unwrap()
+            )),
+            ..Airing::default()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let zero = ts("2026-12-18T10:00:00Z");
+        for (number, stream_start) in [
+            (1, Some(ts("2026-12-18T09:00:00Z"))),
+            (2, Some(zero)),
+            (3, None),
+        ] {
+            let record = part::Record {
+                stream_start,
+                ..part::Record::default()
+            };
+            part::write(folder.path(), number, &record).unwrap();
+        }
+        assert_eq!(broadcast_start(folder.path(), &airing), Some(zero));
+        let asked = listener.accept().map(|_| ());
+        assert_eq!(asked.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]

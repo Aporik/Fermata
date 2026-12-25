@@ -224,7 +224,7 @@ impl Recorder {
             return;
         };
         if !control.is_ended() {
-            target.airing.start = live::broadcast_start(&target.airing);
+            target.airing.start = live::broadcast_start(&target.folder, &target.airing);
         }
         let chat = start_chat(library, context, stream, &target);
         let ended = {

@@ -155,6 +155,13 @@ pub fn began(folder: &Path) -> Option<Timestamp> {
     parts.iter().filter_map(|part| part.record.began).min()
 }
 
+/// The broadcast's zero that the newest part which knows one was placed by. A resumed recording
+/// goes on with it, so its parts share one clock.
+pub fn stream_start(folder: &Path) -> Option<Timestamp> {
+    let parts = list(folder).ok()?;
+    (parts.iter().rev()).find_map(|part| part.record.stream_start)
+}
+
 /// Which part a file of the folder belongs to, and whether it is the part's record. `None` for
 /// a temporary file or anything else.
 fn file(name: &str) -> Option<(u32, bool)> {
