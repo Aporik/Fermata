@@ -541,6 +541,7 @@ pub enum RecordingEvent {
 #[serde(rename_all = "snake_case")]
 pub enum LiveVerdict {
     Live,
+    Station,
     Upcoming,
     Ended,
     PostLive,
@@ -556,6 +557,7 @@ impl From<&live::Status> for LiveVerdict {
     fn from(status: &live::Status) -> Self {
         match status {
             live::Status::Live(_) => Self::Live,
+            live::Status::Station => Self::Station,
             live::Status::Upcoming { .. } => Self::Upcoming,
             live::Status::Ended(live::Replay::PostLive) => Self::PostLive,
             live::Status::Ended(live::Replay::None | live::Replay::Processed) => Self::Ended,
@@ -607,6 +609,8 @@ pub enum RecordingEnd {
     Failed,
     /// Nothing new arrived for half an hour, and no probe said live.
     Quiet,
+    /// YouTube calls the stream a Station, which Fermata does not record.
+    Station,
 }
 
 impl From<live::Ended> for RecordingEnd {
@@ -619,6 +623,7 @@ impl From<live::Ended> for RecordingEnd {
             live::Ended::Finished => Self::Finished,
             live::Ended::Stopped => Self::Stopped,
             live::Ended::Quiet => Self::Quiet,
+            live::Ended::Station => Self::Station,
         }
     }
 }
@@ -635,6 +640,7 @@ impl RecordingEnd {
             Self::Stopped => "stopped",
             Self::Failed => "failed",
             Self::Quiet => "quiet",
+            Self::Station => "station",
         }
     }
 }

@@ -13,7 +13,7 @@ use fermata_core::diagnostics::{
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
 use fermata_core::monitor::Mode;
-use fermata_core::queue::{self, Job};
+use fermata_core::queue::{self, Job, SaveEnd};
 use fermata_core::youtube::account::Account as SaveAccount;
 use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
 use fermata_core::youtube::download::Quality;
@@ -326,8 +326,10 @@ impl Recorder {
             );
         }
         let (ended, state) = self.end(library, item, outcome, versions, unfinalized);
+        let mut save = None;
         match ended {
             Ok(end) => {
+                save = end.save;
                 if let Some(next) = end.next {
                     diagnostics::queued(&next);
                     record(item, RecordingEvent::HandOff { job: next.id });
@@ -346,6 +348,12 @@ impl Recorder {
         // Before the recording's end, so the window shows no gap between them.
         context.downloads.promotion_changed(library, item);
         self.emit(item, state);
+        // After the recording's end, on which the window forgets the save.
+        match save {
+            Some(SaveEnd::Dropped) => context.downloads.dropped(vec![item]),
+            Some(SaveEnd::Failed(job)) => context.downloads.ended(library, job),
+            None => {}
+        }
         // A finished recording frees yt-dlp, so the queue's next save may run now.
         context.background.wake();
     }

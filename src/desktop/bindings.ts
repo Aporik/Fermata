@@ -1408,7 +1408,9 @@ export type Failure =
  *  Why a save failed, precisely enough to tell the person. The queue's retry limits group these
  *  into [`queue::Failure`](crate::queue::Failure)s.
  */
-export type FailureReason = "missingTool" | "notYoutube" | "alreadySaving" | "notReady" | 
+export type FailureReason = "missingTool" | "notYoutube" | 
+/**  An official YouTube Station, which Fermata neither records nor saves. */
+"station" | "alreadySaving" | "notReady" | 
 /**  A rate limit. */
 "limited" | "botCheck" | 
 /**  The account's cookies stopped working. */
@@ -1769,7 +1771,7 @@ export type LiveChatPage = {
 	messages: ChatMessage[],
 };
 
-export type LiveVerdict = "live" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
+export type LiveVerdict = "live" | "station" | "upcoming" | "ended" | "post_live" | "private" | "deleted" | "sign_in" | "limited" | "network" | "unreadable";
 
 /**  What a check by hand shows while the person follows it. See [`Check::manual_state`]. */
 export type Manual = 
@@ -2304,7 +2306,9 @@ export type RecordingEnd = "ended" | "post_live" | "private" | "deleted" |
 /**  The capture broke, as when yt-dlp is missing. */
 "failed" | 
 /**  Nothing new arrived for half an hour, and no probe said live. */
-"quiet";
+"quiet" | 
+/**  YouTube calls the stream a Station, which Fermata does not record. */
+"station";
 
 export type RecordingStateDto = 
 /**

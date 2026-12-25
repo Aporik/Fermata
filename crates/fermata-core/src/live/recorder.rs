@@ -133,6 +133,8 @@ pub enum Ended {
     Stream(Replay),
     /// A probe found the video private or deleted.
     Gone { private: bool },
+    /// A probe found the stream to be a YouTube Station.
+    Station,
     /// Told to finish, as when the person cancels the recording.
     Finished,
     /// Told to stop, as when the app quits. The parts stay for the next run to resume.

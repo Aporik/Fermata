@@ -25,6 +25,9 @@ pub enum Status {
     Upcoming {
         scheduled: Option<Timestamp>,
     },
+    /// An official YouTube Station, which Fermata neither records nor saves. An ordinary stream that
+    /// runs around the clock is [`Self::Live`].
+    Station,
     Ended(Replay),
     /// The video turned private or was deleted, which ends its stream.
     Gone {
@@ -53,12 +56,13 @@ pub enum BroadcastTime {
 }
 
 impl Status {
-    /// Whether one page settles that the stream ended. YouTube serves a replay only once it
-    /// closed the broadcast, and a private or deleted video cannot go on.
+    /// Whether one page settles that there is nothing more to record. YouTube serves a replay only
+    /// once it closed the broadcast, a private or deleted video cannot go on, and a Station is never
+    /// recorded.
     pub fn is_final(&self) -> bool {
         matches!(
             self,
-            Self::Gone { .. } | Self::Ended(Replay::PostLive | Replay::Processed)
+            Self::Gone { .. } | Self::Station | Self::Ended(Replay::PostLive | Replay::Processed)
         )
     }
 
@@ -67,6 +71,7 @@ impl Status {
     pub fn ended(&self, ended_before: bool) -> Option<Ended> {
         match self {
             Self::Gone { private } => Some(Ended::Gone { private: *private }),
+            Self::Station => Some(Ended::Station),
             Self::Ended(replay) if self.is_final() || ended_before => Some(Ended::Stream(*replay)),
             _ => None,
         }
@@ -274,6 +279,9 @@ pub fn status(html: &str) -> Status {
             .and_then(|text| text.parse::<Timestamp>().ok())
     };
     if flag("isLive") == Some(true) && code == "OK" {
+        if is_station(html) {
+            return Status::Station;
+        }
         let segment = player
             .pointer("/streamingData/adaptiveFormats")
             .and_then(Value::as_array)
@@ -316,6 +324,15 @@ pub fn status(html: &str) -> Status {
         Replay::Processed
     } else {
         Replay::None
+    })
+}
+
+/// Whether the page of a live stream calls it a Station. Watch pages are asked for in English.
+fn is_station(html: &str) -> bool {
+    assigned(html, "ytInitialData").is_some_and(|data| {
+        data.pointer("/playerOverlays/playerOverlayRenderer/liveIndicatorText/simpleText")
+            .and_then(Value::as_str)
+            == Some("Station")
     })
 }
 
@@ -396,6 +413,30 @@ pub(crate) mod tests {
                 "2026-12-17T10:00:00Z".parse().unwrap()
             ))
         );
+    }
+
+    #[test]
+    fn only_a_live_page_that_youtube_calls_a_station_is_one() {
+        let indicated = |player: &Value, text: &str| {
+            let data = json!({ "playerOverlays": { "playerOverlayRenderer": {
+                "liveIndicatorText": { "simpleText": text },
+            }}});
+            status(&format!(
+                "{}<script>var ytInitialData = {data};</script>",
+                page(player)
+            ))
+        };
+        let player = live("2026-12-17T10:00:00+00:00", true, 2.0);
+        let station = indicated(&player, "Station");
+        assert_eq!(station, Status::Station);
+        assert!(station.is_final());
+        assert_eq!(station.ended(false), Some(Ended::Station));
+        assert_eq!(station.broadcast_time(), None);
+
+        let ordinary = indicated(&player, "Live");
+        assert_eq!(ordinary, status(&page(&player)));
+        assert!(matches!(ordinary, Status::Live(_)));
+        assert_eq!(ordinary.ended(false), None);
     }
 
     #[test]

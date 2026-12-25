@@ -219,6 +219,8 @@ impl fmt::Display for Failure {
 pub enum FailureReason {
     MissingTool,
     NotYoutube,
+    /// An official YouTube Station, which Fermata neither records nor saves.
+    Station,
     AlreadySaving,
     NotReady,
     /// A rate limit.

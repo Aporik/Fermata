@@ -19,6 +19,7 @@ export const parts: Record<PartDto, string> = {
 const failures: Record<FailureReason, { cause: string; advice?: string }> = {
   missingTool: { cause: "앱에 포함된 다운로드 도구가 없어요" },
   notYoutube: { cause: "YouTube 영상이 아니에요" },
+  station: { cause: "방송국(Station)은 저장하지 않아요" },
   alreadySaving: { cause: "이미 다운로드하고 있어요" },
   notReady: { cause: "방송 중이거나 처리 중이에요", advice: "나중에 다시 시도하세요" },
   limited: { cause: "YouTube가 요청을 제한했어요", advice: "잠시 뒤 다시 시도하세요" },

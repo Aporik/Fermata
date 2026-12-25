@@ -161,6 +161,7 @@ pub fn conclusion(
         Outcome::Finished | Outcome::Ended(Ended::Finished) => {
             (Ending::Cancelled, Concluded::Cancelled)
         }
+        Outcome::Ended(Ended::Station) => (Ending::Station, Concluded::Cancelled),
         Outcome::Ended(how) => {
             let detail = RecordingEnd::from(*how).name();
             missed(Miss::from(*how), detail, over(*how))
@@ -595,10 +596,23 @@ mod tests {
             after(&Status::Gone { private: true }, None),
             After::End(Ended::Gone { private: true })
         );
+        assert_eq!(after(&Status::Station, None), After::End(Ended::Station));
         let sign_in = Status::Unknown(live::Unknown::SignIn);
         assert_eq!(after(&sign_in, None), After::Again);
         assert!(signs_in(&sign_in, false, true));
         assert!(!signs_in(&sign_in, false, false));
+    }
+
+    #[test]
+    fn a_station_shows_no_missed_recording_and_keeps_what_was_received() {
+        let station = Outcome::Ended(Ended::Station);
+        assert_eq!(
+            concluded(&station, 0, 0),
+            (Ending::Station, Concluded::Cancelled)
+        );
+        let (ending, shown) = concluded(&station, 1, 0);
+        assert!(matches!(ending, Ending::Recorded { failed: false, .. }));
+        assert_eq!(shown, Concluded::Ended(RecordingEnd::Station));
     }
 
     #[test]

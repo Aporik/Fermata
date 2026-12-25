@@ -131,6 +131,7 @@ const cancel: Stop = { does: "cancel", label: "취소", disabled: false };
 const hopeless = new Set<FailureReason>([
   "unavailable",
   "notYoutube",
+  "station",
   "missingTool",
   "chatChanged",
 ]);
