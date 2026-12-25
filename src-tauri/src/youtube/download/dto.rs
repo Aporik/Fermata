@@ -152,6 +152,8 @@ pub struct PromotionDto {
 pub enum PromotionStateDto {
     /// The recording ended, and nothing that YouTube serves after the broadcast joined it yet.
     Waiting,
+    /// The replay failed too often to be saved again, and the VOD has not arrived.
+    ReplayFailed,
     Saving {
         version: Stage,
         status: DownloadStatusDto,

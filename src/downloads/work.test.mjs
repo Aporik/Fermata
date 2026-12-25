@@ -145,6 +145,15 @@ test("a failed or cancelled save is asked for again at its own quality", () => {
   });
 });
 
+test("a replay that failed too often is a problem that can be tried again", () => {
+  const entries = group({ saves: { a: { promotion: { state: "replayFailed" } } } });
+  const [{ lead }] = entries;
+  assert.deepEqual([lead.phase, lead.label], ["problem", "영상 다운로드 실패"]);
+  assert.equal(lead.reason, "다시보기를 다운로드하지 못했어요");
+  assert.deepEqual(lead.again, { kind: "save", quality: best });
+  assert.equal(badgeOf(entries).alerts, 1);
+});
+
 test("a save of a station says that it is not saved and offers no other try", () => {
   const [{ lead }] = group({ saves: { a: failed("station") } });
   assert.equal(lead.state, "failed");

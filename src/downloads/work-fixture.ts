@@ -170,6 +170,7 @@ export function workFixture(asked: string | null) {
     saves.set("gone", failed("unavailable"));
     saves.set("old", failed("outdated"));
     saves.set("save", { state: "downloading", part: "audio", received: 0.11e9, size: 0.19e9 });
+    promotions.set("replay", { state: "replayFailed" });
     recordings.set("cut", { state: "ended", ended: "failed", versions: 1, unfinalized: 1 });
     end("radio", false, { state: "done" });
     chats.set("radio", failed("chatNetwork"));

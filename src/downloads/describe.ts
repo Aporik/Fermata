@@ -85,6 +85,7 @@ export type OpenPromotion = Exclude<PromotionStateDto, { state: "idle" }>;
 /** What a promotion does now, without how far it is. */
 export function promotionLabel(promotion: OpenPromotion): string {
   if (promotion.state === "waiting") return "다시보기 대기 중";
+  if (promotion.state === "replayFailed") return "다시보기 다운로드 실패";
   const version = promotion.version === "post_live" ? "다시보기" : "VOD";
   switch (promotion.state) {
     case "comparing":

@@ -39,7 +39,7 @@ use crate::import::Cancel;
 use crate::process::bundled;
 use audio::{DecodeError, FPS, Track};
 pub use gate::{Gate, Held, busy, ready};
-pub use join::{awaits, drop_saves, gets_media};
+pub use join::{Awaiting, awaits, drop_saves, gets_media};
 pub(crate) use join::{begin_after_capture, join};
 pub use progress::{
     Check, Failures, Height, Lack, MAX_SAVE_FAILURES, Method, Outcome, Pending, Plan, Progress,

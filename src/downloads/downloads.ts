@@ -9,6 +9,7 @@ import type {
 import type { OpenPromotion } from "./describe";
 import { isOver, remember, type Ended } from "./ended";
 import type { DownloadsSource } from "./source";
+import { isPromoting } from "./step";
 
 export type Downloads = ReturnType<typeof createDownloads>;
 
@@ -116,8 +117,8 @@ export function createDownloads(options: {
     // Every version that is saved is applied last, so one that failed never gets there.
     if (before?.state === "applying" && state.state !== "applying")
       end({ item, chat: false }, { state: "done" });
-    // One that waits again has brought nothing yet.
-    if (state.state === "idle" && before && before.state !== "waiting") options.onSaved(item);
+    // One that waits again, or whose replay failed, has brought nothing yet.
+    if (state.state === "idle" && before && isPromoting(before)) options.onSaved(item);
   }
   let disposed = false;
   /** What events told of, which is newer than a list that is read later. */

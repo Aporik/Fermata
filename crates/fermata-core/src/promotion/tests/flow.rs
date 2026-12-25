@@ -24,12 +24,12 @@ use crate::promotion::audio::{self, Track};
 use crate::promotion::reference::{AUDIBLE, Reference};
 use crate::promotion::watch::{Probe, WATCH_WINDOW, Watch};
 use crate::promotion::{
-    Activity, Budget, Gate, Outcome, Part, Promoter, SaveError, Saver, SettleReason, Stage,
-    Verdict, begin, begin_after_capture, frames, observe, settle_now, time,
+    Activity, Awaiting, Budget, Gate, Outcome, Part, Promoter, SaveError, Saver, SettleReason,
+    Stage, Verdict, awaits, begin, begin_after_capture, frames, join, observe, settle_now, time,
 };
 use crate::queue::{self, Purpose};
 use crate::test_media::synth::{Encoding, Sound, encode, render};
-use crate::youtube::download::FailureReason;
+use crate::youtube::download::{FailureReason, Quality};
 use Piece::{Mute, Other, Take};
 use Sound::{Song, Talk};
 
@@ -192,6 +192,10 @@ impl Fixture {
         let path = self.dir.path().join(format!("{stage:?}.mkv"));
         encode(&ffmpeg(), &sound, encoding, &path);
         self.files.insert(stage, path);
+    }
+
+    fn awaits(&self) -> Option<Awaiting> {
+        awaits(&lock(&self.workspace), &self.record()).unwrap()
     }
 
     fn after(&self, minutes: i64) -> Timestamp {
@@ -637,6 +641,7 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
     assert_eq!(fixture.progress().save, Some(Stage::PostLive));
     fixture.fail = Some(FailureReason::Transient);
     for minutes in 0..crate::promotion::MAX_SAVE_FAILURES {
+        assert_eq!(fixture.awaits(), Some(Awaiting::Replay));
         assert_eq!(
             fixture.see(
                 Watch::PostLive,
@@ -650,6 +655,38 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
     assert_eq!(fixture.progress().failures.post_live, 5);
     assert_eq!(fixture.see(Watch::PostLive, false, fixture.after(30)), []);
     assert_eq!(fixture.origins(), [Origin::Recording]);
+    assert_eq!(fixture.awaits(), Some(Awaiting::ReplayFailed));
+
+    // A save by hand tries the replay again.
+    {
+        let archive = lock(&fixture.archive);
+        let mut workspace = lock(&fixture.workspace);
+        let now = fixture.after(31);
+        let _ = join(&archive, &mut workspace, fixture.item, Quality::Best, now).unwrap();
+    }
+    assert_eq!(fixture.awaits(), Some(Awaiting::Replay));
+    assert_eq!(
+        fixture.see(Watch::PostLive, false, fixture.after(32)),
+        [Purpose::Promote]
+    );
+}
+
+#[test]
+fn a_failed_save_logs_what_went_wrong() {
+    let mut fixture = Fixture::brief();
+    fixture.fail = Some(FailureReason::Transient);
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
+    assert_eq!(fixture.run(), queue::Outcome::Done);
+    let events = lock(&fixture.events);
+    let saves: Vec<_> = (events.iter())
+        .filter_map(|event| match event {
+            diagnostics::Promotion::Save { reason, detail, .. } => {
+                Some((*reason, detail.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saves, [(Some(FailureReason::Transient), Some("fake"))]);
 }
 
 #[test]

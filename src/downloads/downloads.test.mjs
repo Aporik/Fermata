@@ -17,7 +17,7 @@ registerHooks({
 const { createDownloads } = await import("./downloads.ts");
 
 /** What Downloads says ended after the promotion of a video went through `states`. */
-async function promoted(states) {
+async function promoted(states, onSaved = () => {}) {
   let tell;
   const source = {
     subscribe: async () => {},
@@ -31,7 +31,7 @@ async function promoted(states) {
     dispose,
     downloads: createDownloads({
       source: () => source,
-      onSaved() {},
+      onSaved,
       onAsked() {},
       onError: assert.fail,
     }),
@@ -52,4 +52,12 @@ test("a replay that joined the video is done, and one that failed is not", async
   assert.deepEqual(await promoted(["waiting", "saving", "idle"]), []);
   // The replay joined, and the VOD after it failed.
   assert.deepEqual(await promoted(["saving", "applying", "saving", "idle"]), [["a", "done"]]);
+});
+
+test("a promotion that ends after its replay failed brought nothing", async () => {
+  const saved = [];
+  await promoted(["replayFailed", "idle"], (item) => saved.push(item));
+  assert.deepEqual(saved, []);
+  await promoted(["replayFailed", "saving", "idle"], (item) => saved.push(item));
+  assert.deepEqual(saved, ["a"]);
 });
