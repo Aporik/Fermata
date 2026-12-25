@@ -444,3 +444,6 @@ mount(() => (
     <ToastHost />
   </WindowFrame>
 ));
+
+import planted from "./planted-missing.svg?raw";
+console.log(planted);
