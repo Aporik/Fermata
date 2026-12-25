@@ -61,3 +61,37 @@ test("a promotion that ends after its replay failed brought nothing", async () =
   await promoted(["replayFailed", "saving", "idle"], (item) => saved.push(item));
   assert.deepEqual(saved, ["a"]);
 });
+
+test("a watch page read that tells the same wait keeps the promotion a cleared row holds", async () => {
+  let tell;
+  const source = {
+    subscribe: async () => {},
+    subscribePromotions: async (listener) => {
+      tell = listener;
+    },
+    running: async () => [],
+    promotions: async () => [],
+  };
+  const { downloads, dispose } = createRoot((dispose) => ({
+    dispose,
+    downloads: createDownloads({
+      source: () => source,
+      onSaved() {},
+      onAsked() {},
+      onError: assert.fail,
+    }),
+  }));
+  flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  const failed = (error) => ({ item: "a", state: { state: "replayFailed", error } });
+  tell(failed("503"));
+  flush();
+  const first = downloads.promotion("a");
+  tell(failed("503"));
+  flush();
+  assert.equal(downloads.promotion("a"), first);
+  tell(failed("403"));
+  flush();
+  assert.notEqual(downloads.promotion("a"), first);
+  dispose();
+});

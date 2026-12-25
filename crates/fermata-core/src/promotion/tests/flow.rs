@@ -674,6 +674,27 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
 }
 
 #[test]
+fn a_save_by_hand_during_a_failing_replay_save_counts_the_failure_from_its_reset() {
+    let mut fixture = Fixture::brief();
+    fixture.fail = Some(FailureReason::Transient);
+    for minutes in 1..crate::promotion::MAX_SAVE_FAILURES {
+        let _ = fixture.see(Watch::PostLive, false, fixture.after(i64::from(minutes)));
+        assert_eq!(fixture.run(), queue::Outcome::Done);
+    }
+    let _ = fixture.see(Watch::PostLive, false, fixture.after(10));
+    let outcome = fixture.run_with(&Cancel::default(), &|| {
+        let archive = lock(&fixture.archive);
+        let mut workspace = lock(&fixture.workspace);
+        let now = fixture.after(11);
+        let _ = join(&archive, &mut workspace, fixture.item, Quality::Best, now).unwrap();
+        failed(FailureReason::Transient)
+    });
+    assert_eq!(outcome, queue::Outcome::Done);
+    assert_eq!(fixture.progress().failures.post_live, 1);
+    assert_eq!(fixture.awaits(), Some(Awaiting::Replay));
+}
+
+#[test]
 fn an_interrupted_discard_finishes_its_plan() {
     let whole = [Take(0.0, 320.0)];
     let mut fixture = Fixture::new(&whole);

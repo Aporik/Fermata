@@ -110,6 +110,8 @@ export function createDownloads(options: {
   }
   function receivePromotion({ item, state }: PromotionDto) {
     const before = promotions[item];
+    // A watch page read tells a wait again. Keeping it lets a row cleared from the list stay cleared.
+    if (before && sameWait(before, state)) return;
     setPromotions((draft) => {
       if (state.state === "idle") delete draft[item];
       else draft[item] = state;
@@ -230,4 +232,14 @@ export function createDownloads(options: {
       });
     },
   };
+}
+
+/** Whether `state` is the wait that `before` already is. */
+function sameWait(before: OpenPromotion, state: PromotionDto["state"]) {
+  if (state.state === "waiting") return before.state === "waiting";
+  return (
+    state.state === "replayFailed" &&
+    before.state === "replayFailed" &&
+    before.error === state.error
+  );
 }

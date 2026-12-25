@@ -578,6 +578,8 @@ impl Promoter<'_> {
                 duration_ms: millis(start),
             });
         };
+        // The detail of a failure that counts toward the stage's limit.
+        let mut counted = None;
         let stop = match saved {
             Ok(true) => {
                 log(StepOutcome::Done, None);
@@ -600,22 +602,22 @@ impl Promoter<'_> {
                     // The page moved on between the probe and the save, so the next probe says.
                     FailureReason::NotReady => Some(queue::Outcome::Done),
                     _ => {
-                        *progress.failures.of(stage) += 1;
-                        if stage == Stage::PostLive {
-                            progress.replay_error = Some(error.detail);
-                        }
+                        counted = Some(error.detail);
                         Some(queue::Outcome::Done)
                     }
                 }
             }
         };
         let retry = matches!(stop, Some(queue::Outcome::Failed { .. }));
-        let failures = progress.failures;
-        let replay_error = progress.replay_error.clone();
         let now = Timestamp::now();
+        // Counted on the latest record, which a save by hand may have reset while this one ran.
         self.update(progress, |latest| {
-            latest.failures = failures;
-            latest.replay_error = replay_error;
+            if let Some(detail) = counted {
+                *latest.failures.of(stage) += 1;
+                if stage == Stage::PostLive {
+                    latest.replay_error = Some(detail);
+                }
+            }
             if retry {
                 return;
             }
