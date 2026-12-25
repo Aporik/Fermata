@@ -97,6 +97,7 @@ import {
 import styles from "./player-screen.module.css";
 
 type PanelTab = "chat" | "timeline" | "playlist" | "notes";
+type PanelTabs = { value: PanelTab; label: string }[];
 /** The panel's value while its tabs are not known yet. */
 const UNSETTLED = "unsettled";
 
@@ -106,8 +107,11 @@ const ACTIVITY_PARTS = 160;
 /**
  * The person's panel tab on the latest page, with the item and list `run` it was picked in. The same
  * item again in that run keeps it, as repeat does, and another item keeps only `재생목록`.
+ * `tabs` are what the panel had, once settled.
  */
-let lastPick: { run: number; item: ItemId; tab: PanelTab | undefined } | undefined;
+let lastPick:
+  | { run: number; item: ItemId; tab: PanelTab | undefined; tabs?: PanelTabs }
+  | undefined;
 
 interface Props {
   item: ItemId;
@@ -423,11 +427,11 @@ function Watch(props: Props & { onUnread: () => void }) {
     },
   );
 
+  const { stills } = useContext(WatchVisit);
   const translation = useContext(TranslationContext);
   const chat = createItemChat({
     item: () => props.item,
     source: () => props.source.chat,
-  const { stills } = useContext(WatchVisit);
     version: local,
     airing,
     remote: () => playback()?.on === "remote" && playable().broadcast && !airing() && !alone(),
@@ -653,7 +657,7 @@ function Watch(props: Props & { onUnread: () => void }) {
       (talk.view()?.segments.length ?? 0) > 0 ||
       local() !== null,
   );
-  const tabs = createMemo(() => [
+  const tabs = createMemo((): PanelTabs => [
     ...(chat.exists() ? [{ value: "chat", label: "채팅" } as const] : []),
     ...(timelineShown() && !airing() ? [{ value: "timeline", label: "타임라인" } as const] : []),
     ...(shownList() ? [{ value: "playlist", label: "재생목록" } as const] : []),
@@ -680,7 +684,7 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** Keeps the person's pick where the next page reads it. */
   function keepPick(tab: PanelTab | undefined) {
     const list = untrack(queue);
-    lastPick = list && { run: list.run, item: props.item, tab };
+    lastPick = list && { run: list.run, item: props.item, tab, tabs: lastPick?.tabs };
   }
   /** The tab the person picked, here or as `lastPick` hands on. */
   const [chosenTab, setChosenTab] = createSignal(
@@ -691,7 +695,15 @@ function Watch(props: Props & { onUnread: () => void }) {
       return lastPick.tab === "playlist" ? "playlist" : undefined;
     }),
   );
+  /** The tabs of the page before, which show with `재생목록` open until this page's are settled. */
+  const handedTabs = untrack(chosenTab) === "playlist" ? lastPick?.tabs : undefined;
   keepPick(untrack(chosenTab));
+  createEffect(
+    () => (queue() && settled() ? tabs() : undefined),
+    (found) => {
+      if (found && lastPick) lastPick.tabs = found;
+    },
+  );
   const tab = createMemo(
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
@@ -723,6 +735,10 @@ function Watch(props: Props & { onUnread: () => void }) {
   const chatAlone = () => frame.fullscreen() && hasChat();
   const shownTabs = () => (chatAlone() ? tabs().slice(0, 1) : tabs());
   const openTab = createMemo(() => (chatAlone() ? "chat" : tab()));
+  const panelTabs = createMemo(() => {
+    if (settled()) return shownTabs();
+    return chatAlone() ? undefined : handedTabs;
+  });
   onSettled(() => {
     if (asked() !== undefined) frame.reveal();
   });
@@ -737,14 +753,14 @@ function Watch(props: Props & { onUnread: () => void }) {
             <PictureUrlsContext value={pictures}>
               <SidePanel
                 label="보조 패널"
-                tabs={settled() ? shownTabs() : undefined}
-                value={settled() ? openTab() : UNSETTLED}
+                tabs={panelTabs()}
+                value={panelTabs() ? openTab() : UNSETTLED}
                 onChange={(value) => {
                   const found = tabs().find((option) => option.value === value);
                   if (found) chooseTab(found.value);
                 }}
               >
-                <Show when={!settled()}>
+                <Show when={!panelTabs()}>
                   <SidePanelTab value={UNSETTLED}>
                     <ChatSkeleton />
                   </SidePanelTab>
@@ -852,6 +868,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                 tracks={tracks()}
                 activity={activity()}
                 glow={glow()}
+                stills={stills}
                 notes
                 videos={videos()}
                 autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
@@ -868,7 +885,6 @@ function Watch(props: Props & { onUnread: () => void }) {
                   if (playingAlone) setProblem({ title: message });
                   else skipFailed(message);
                 }}
-                stills={stills}
                 onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
                 onPosition={moved}
                 onPicture={setPicture}
