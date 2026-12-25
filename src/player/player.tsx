@@ -18,6 +18,7 @@ import type { Glow } from "./glow";
 import { closedToTray, pauseWhenHidden } from "./hidden";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
+import { keptMask } from "../ui/components/holes";
 import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
 import { captionLanguages, SettingsButton, type Choice } from "./settings";
@@ -115,7 +116,7 @@ export function Player(props: {
   range?: Range;
   /** Songs on the bar, by start. Previous and Next move between them. */
   tracks?: Track[];
-  /** How much chat each equal part of the bar has, from 0 to 1, drawn above it. */
+  /** How much chat each equal part of the bar has, from 0 to 1, drawn above it outside its gaps. */
   activity?: readonly number[];
   /** Takes its light from a saved file's picture. */
   glow?: Glow;
@@ -764,6 +765,9 @@ export function Player(props: {
                 {(parts) => (
                   <svg
                     class={styles.activity}
+                    style={{
+                      "mask-image": holes().length ? keptMask(holes(), 0, duration()) : undefined,
+                    }}
                     viewBox={`0 0 ${parts().length} 1`}
                     preserveAspectRatio="none"
                     aria-hidden="true"
