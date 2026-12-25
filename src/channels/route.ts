@@ -15,6 +15,7 @@ export const channelTabs = [
   { value: "shorts", label: "Shorts" },
   { value: "playlists", label: "재생목록" },
   { value: "posts", label: "게시글" },
+  { value: "memory", label: "기억" },
   { value: "statistics", label: "통계" },
 ] as const;
 

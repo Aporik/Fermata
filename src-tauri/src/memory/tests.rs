@@ -227,6 +227,13 @@ fn a_channel_is_read_and_searched_without_a_model() {
         (true, Some(f.version))
     );
     assert_eq!(info.duration_seconds, Some(1_200.0));
+    let keys = overview.available_songs.iter().map(|song| &song.key);
+    assert!(
+        streams[0]
+            .songs
+            .iter()
+            .eq(keys.collect::<std::collections::BTreeSet<_>>())
+    );
     assert_eq!(streams[0].stream.source_kind, MemorySourceKind::AutoCaption);
     let week = PeriodFilter::LastDays(7);
     let later = Today {

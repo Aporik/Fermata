@@ -1869,7 +1869,10 @@ export type MemorySongOption = {
 /**  Where an item's lines came from, the preferred source first. */
 export type MemorySourceKind = "transcript" | "publisher_caption" | "auto_caption";
 
-export type MemoryStream = StreamMemory & MemoryItemInfo;
+export type MemoryStream = {
+	/**  Keys of its songs, once each, as the overview's songs have them. */
+	songs: string[],
+} & StreamMemory & MemoryItemInfo;
 
 export type MemoryTermAppearance = {
 	songTitle: string | null,

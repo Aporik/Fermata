@@ -1,0 +1,126 @@
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+}
+
+.status {
+  padding-inline: var(--space-10);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+
+  &:empty {
+    display: none;
+  }
+}
+
+.scroller {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.item {
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-lg);
+  text-align: start;
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &[aria-current] {
+    background: var(--active);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Room for the strip, which lies over the row. */
+  [data-kind="spread"] > & {
+    padding-bottom: var(--space-28);
+  }
+}
+
+.title {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  overflow: hidden;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+
+.quote {
+  font-size: var(--text-control);
+  line-height: 1.5;
+}
+
+.term {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-10);
+}
+
+.count {
+  flex: none;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.strip {
+  position: absolute;
+  inset: auto var(--space-10) var(--space-8);
+  display: grid;
+  gap: 1px;
+  height: 12px;
+  /* Between the cells, a click still chooses the row. */
+  pointer-events: none;
+}
+
+.cell {
+  background: var(--active);
+
+  &:is(button) {
+    background: color-mix(in srgb, var(--primary) var(--heat), transparent);
+    pointer-events: auto;
+  }
+
+  &:is(button):hover {
+    background: var(--primary);
+  }
+
+  &[aria-pressed="true"] {
+    box-shadow: 0 0 0 2px var(--link);
+  }
+}

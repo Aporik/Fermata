@@ -8,6 +8,7 @@ import { ImportScreen } from "../import/import-screen";
 import { libraryFixtures } from "../library/fixture";
 import { liveFixture } from "../live/fixture";
 import { onboardingFixtures } from "../onboarding/fixture";
+import { memoryFixture } from "../memory/fixture";
 import { organizeFixture } from "../organize/fixture";
 import { transcriptFixture } from "../player/transcripts/fixture";
 import { chatFixture } from "../player/chat/fixture";
@@ -121,6 +122,10 @@ function Preview() {
     captions: search.get("captions"),
     chat: search.get("chat"),
   });
+  const memory = slow(
+    memoryFixture({ organize, player: (found ?? channelFixtures.channels()).channels.player }),
+    delay,
+  );
   // The preview has no log folder.
   const openLogs = () => Promise.resolve();
   if (fixture)
@@ -135,6 +140,7 @@ function Preview() {
           live={live}
           account={account}
           organize={organize}
+          memory={memory}
           translation={translation}
           openLogs={openLogs}
         />
@@ -162,6 +168,7 @@ function Preview() {
             live={live}
             account={account}
             organize={organize}
+            memory={memory}
             translation={translation}
             openLogs={openLogs}
           />
@@ -198,6 +205,7 @@ function Preview() {
           live={live}
           account={account}
           organize={lists}
+          memory={memory}
           translation={translation}
           openLogs={openLogs}
         />

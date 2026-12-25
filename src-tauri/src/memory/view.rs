@@ -78,6 +78,8 @@ pub struct MemoryMonthOption {
 pub struct MemoryStream {
     #[serde(flatten)]
     pub stream: StreamMemory,
+    /// Keys of its songs, once each, as the overview's songs have them.
+    pub songs: Vec<String>,
     #[serde(flatten)]
     pub info: MemoryItemInfo,
 }
@@ -199,6 +201,8 @@ struct Items {
     infos: HashMap<ItemId, MemoryItemInfo>,
     /// Song titles by their keys.
     titles: HashMap<String, String>,
+    /// Keys of each item's songs that have a place, once each.
+    songs: HashMap<ItemId, Vec<String>>,
 }
 
 impl Items {
@@ -213,7 +217,17 @@ impl Items {
         let entries = workspace.items_by_id(&ids).map_err(error)?;
         let dates = workspace.item_facts_of(&ids).map_err(error)?.dates;
         let lines = workspace.song_lines_by_id(&ids).map_err(error)?;
+        let songs = (entries.iter())
+            .map(|(item, entry)| {
+                let placed = songs(entry, lines.get(item).map_or(&[], Vec::as_slice));
+                let mut keys: Vec<String> = placed.into_iter().map(|song| song.key).collect();
+                keys.sort_unstable();
+                keys.dedup();
+                (*item, keys)
+            })
+            .collect();
         Ok(Self {
+            songs,
             infos: (entries.iter())
                 .map(|(item, entry)| (*item, info(entry, &dates, today)))
                 .collect(),
@@ -327,11 +341,12 @@ pub(super) fn streams(
     let workspace = lock(&library.workspace);
     let streams =
         (workspace.channel_memory_streams(channel, period, kind, today)).map_err(error)?;
-    let items = Items::read(&workspace, streams.iter().map(|one| one.item), today)?;
+    let mut items = Items::read(&workspace, streams.iter().map(|one| one.item), today)?;
     Ok((streams.into_iter())
         .filter_map(|stream| {
             Some(MemoryStream {
                 info: items.info(stream.item)?,
+                songs: items.songs.remove(&stream.item).unwrap_or_default(),
                 stream,
             })
         })

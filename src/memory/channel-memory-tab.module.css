@@ -1,0 +1,49 @@
+.tab {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  outline: none;
+}
+
+/* As tall as leaves the search and both panes in view together. */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(230px, 38%) minmax(0, 1fr);
+  gap: var(--space-20);
+  height: max(340px, calc(100dvh - 424px));
+  /* The page keeps this much room below, which the panes need more. */
+  margin-bottom: -24px;
+}
+
+.reading {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: 0;
+}
+
+@container (width < 500px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+
+    > :first-child {
+      max-height: 280px;
+    }
+  }
+}
+
+.field {
+  height: 32px;
+  border-radius: var(--radius-full);
+  background: var(--hover);
+}
+
+.waiting {
+  display: grid;
+  align-content: start;
+  gap: var(--space-24);
+  padding: var(--space-12) var(--space-10);
+}
