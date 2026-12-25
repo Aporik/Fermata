@@ -17,6 +17,8 @@ export interface OnlineMedia {
 type OnlineEvents = EngineEvents & {
   onElsewhere: (elsewhere: boolean) => void;
   onRate: (rate: number) => void;
+  /** The embed found that the video airs now, or no longer does. */
+  onLive: (live: boolean) => void;
 };
 
 /**
@@ -30,6 +32,8 @@ export class Online implements Engine {
   #disposed = false;
   #volume: [number, boolean] = [1, false];
   #rate = 1;
+  /** Airs now, as the media says until the embed tells. */
+  #live: boolean;
   /** What the person asked for, which a failed engine leaves as it was. */
   #playing = true;
 
@@ -41,10 +45,12 @@ export class Online implements Engine {
     events: OnlineEvents,
   ) {
     this.#media = media;
+    this.#live = media.live ?? false;
     this.#events = {
       ...events,
+      // A broadcast's length grows to wherever YouTube puts its end.
       onLength: (seconds) => {
-        if (media.live) return;
+        if (this.#live) return;
         hear(media.video, seconds);
         events.onLength(seconds);
       },
@@ -53,6 +59,11 @@ export class Online implements Engine {
       ...this.#events,
       onPlaying: (playing: boolean) => this.#onPlaying(playing),
       onError: () => void this.#fallBack(),
+      onVideo: ({ live }: { live: boolean }) => {
+        if (live === this.#live) return;
+        this.#live = live;
+        events.onLive(live);
+      },
     };
     this.#engine = new Embed(
       host,
@@ -117,7 +128,7 @@ export class Online implements Engine {
       this.#media.source,
       this.#media.video,
       this.#media.title,
-      this.#media.live ? undefined : position,
+      this.#live ? undefined : position,
       {
         ...this.#events,
         onPlaying: (now) => this.#onPlaying(now),
