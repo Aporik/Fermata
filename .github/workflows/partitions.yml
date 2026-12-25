@@ -1,0 +1,74 @@
+name: Partition prototype
+on: { pull_request: }
+permissions: { contents: read }
+jobs:
+  three:
+    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { partition: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+        with: { version: 2026.12.7 }
+      - id: paths
+        uses: ./.github/actions/paths
+      - run: mise run setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.core-target }}
+          shared-key: core
+          cache-bin: false
+          save-if: false
+      - run: mise run check:core:test -- --partition count:${{ matrix.partition }}/3
+  four:
+    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { partition: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+        with: { version: 2026.12.7 }
+      - id: paths
+        uses: ./.github/actions/paths
+      - run: mise run setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.core-target }}
+          shared-key: core
+          cache-bin: false
+          save-if: false
+      - run: mise run check:core:test -- --partition count:${{ matrix.partition }}/4
+  archive:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+        with: { version: 2026.12.7 }
+      - id: paths
+        uses: ./.github/actions/paths
+      - run: mise run setup
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ${{ steps.paths.outputs.core-target }}
+          shared-key: core
+          cache-bin: false
+          save-if: false
+      - run: node tools/dev/run.mjs core nextest archive --locked -p fermata-core --tests --archive-file core.tar.zst
+      - uses: actions/upload-artifact@v6
+        with: { name: core, path: core.tar.zst, compression-level: 0 }
+  archived:
+    needs: archive
+    runs-on: windows-latest
+    strategy: { fail-fast: false, matrix: { partition: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+        with: { version: 2026.12.7 }
+      - id: paths
+        uses: ./.github/actions/paths
+      - run: mise run setup
+      - uses: actions/download-artifact@v6
+        with: { name: core }
+      - run: node tools/dev/run.mjs core nextest run --archive-file core.tar.zst --workspace-remap . --partition count:${{ matrix.partition }}/3
