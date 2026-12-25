@@ -15,12 +15,18 @@ import {
 import { ModelList } from "./model-list";
 import type { SettingsState } from "./state";
 import type { ControlId } from "./target";
+import { ThemeTiles } from "./theme-tiles";
 
 const AUTOMATION: ControlId = "setting-automation";
 
 export function GeneralPane(props: { state: SettingsState }) {
   return (
     <>
+      <SettingGroup title="화면">
+        <SettingBox>
+          <SettingRow name="테마" below={<ThemeTiles />} />
+        </SettingBox>
+      </SettingGroup>
       <SettingGroup title="수집">
         <SettingBox>
           <SwitchRow
