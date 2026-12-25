@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { ItemId } from "../desktop/bindings";
+import { pauseWhenHidden } from "../player/hidden";
 import { sound } from "../player/volume";
 import { toastError } from "../ui/components/error-text";
 import { soundAt, spansOf, type Span } from "./clock";
@@ -131,6 +132,7 @@ export function createPreviewPlayer(options: {
     now = undefined;
     release();
   });
+  pauseWhenHidden(pause);
 
   function load({ broadcast: { item, hasMedia }, at }: Place) {
     if (now?.item === item) {

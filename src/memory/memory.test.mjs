@@ -5,6 +5,10 @@ import { createRoot, createSignal, flush } from "solid-js";
 
 globalThis.window ??= globalThis;
 globalThis.window.navigation ??= { currentEntry: { key: "test" } };
+// The tray tells the page through its window's events.
+const page = new EventTarget();
+for (const method of ["addEventListener", "removeEventListener", "dispatchEvent"])
+  globalThis[method] ??= page[method].bind(page);
 /** The one sound of a player under test. */
 let audio;
 globalThis.Audio = class extends EventTarget {
@@ -383,6 +387,27 @@ test("the preview stops and lets go of its broadcast once there is no place to s
   setStart({ broadcast: { ...broadcast, item: "6" }, at: 10 });
   await settle();
   assert.deepEqual([player.broadcast().item, player.seconds(), player.playing()], ["6", 10, false]);
+});
+
+test("closing the window to the tray pauses the preview where it was", async (t) => {
+  const { player, dispose } = createRoot((dispose) => {
+    const source = () => ({
+      playable: async () => ({ version: "v", program: null }),
+      mediaUrl: (item) => `media/${item}`,
+    });
+    return {
+      dispose,
+      player: createPreviewPlayer({ source, start: () => ({ broadcast, at: 90 }) }),
+    };
+  });
+  t.after(dispose);
+  await settle();
+  player.toggle();
+  await settle();
+  dispatchEvent(new Event("fermata-hidden"));
+  await settle();
+  assert.deepEqual([audio.src, audio.paused, player.playing()], ["media/5", true, false]);
+  assert.equal(player.seconds(), 90);
 });
 
 /** The memory of a channel whose source answers as `answers` says. */

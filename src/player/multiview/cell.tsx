@@ -17,6 +17,7 @@ import { Slider } from "../../ui/components/slider";
 import { Tooltip } from "../../ui/components/tooltip";
 import { formatClock } from "../../ui/format";
 import type { Engine, EngineEvents } from "../engine";
+import { pauseWhenHidden } from "../hidden";
 import { Embed } from "../online/embed";
 import type { PlayerSource } from "../source";
 import { File } from "./file";
@@ -225,6 +226,7 @@ function Screen(props: {
 }) {
   let host!: HTMLDivElement;
   const [engine, setEngine] = createSignal<Engine>();
+  pauseWhenHidden(() => engine()?.pause());
   const [position, setPosition] = createSignal(0);
   const [duration, setDuration] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);

@@ -1,5 +1,5 @@
-//! The tray icon. Closing the window hides it, and monitoring and saves keep running at the
-//! tray's rates until the window opens again or the person quits from the tray. Quitting asks in
+//! The tray icon. Closing the window hides it and stops playback, and monitoring and saves keep
+//! running at the tray's rates until the window opens again or the person quits from the tray. Quitting asks in
 //! the window first while a recording, a save, or an import runs.
 
 use std::sync::Arc;
@@ -23,6 +23,8 @@ const QUIT: &str = "quit";
 /// The app's own window. Windows on the `youtube` profile close normally and never keep the app
 /// running: quitting from the tray closes them with the app.
 const MAIN: &str = "main";
+/// The event the page hears when closing the window hides it, unlike minimizing, which plays on.
+const HIDDEN: &str = "fermata-hidden";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::new(app, "Fermata", false, None::<&str>)?;
@@ -135,6 +137,9 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             api.prevent_close();
             let _ = window.hide();
             mark_unseen(app, true);
+            if let Some(page) = app.get_webview_window(MAIN) {
+                let _ = page.eval(format!("dispatchEvent(new Event('{HIDDEN}'))"));
+            }
             set_mode(app, Mode::Tray);
         }
         // Minimizing and restoring resize it.
