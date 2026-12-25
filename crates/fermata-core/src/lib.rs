@@ -83,3 +83,5 @@ mod tests {
         assert_eq!(MediaKind::Audio.extension(), "mka");
     }
 }
+
+// Timing run.
