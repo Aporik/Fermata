@@ -455,6 +455,7 @@ export function Gallery() {
             holes={[
               { start: 0, end: 40 },
               { start: 150, end: 175 },
+              { start: 210, end: 211 },
             ]}
           />
           <Slider

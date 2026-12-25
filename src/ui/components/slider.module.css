@@ -55,6 +55,7 @@
   }
 }
 
+/* Its tile is `HOLE_PX` wide in slider.tsx. */
 .hole {
   position: absolute;
   top: 50%;
