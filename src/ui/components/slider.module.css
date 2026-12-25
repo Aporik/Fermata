@@ -55,14 +55,10 @@
   }
 }
 
-/* Its tile is `HOLE_PX` wide in slider.tsx. */
 .hole {
   position: absolute;
-  top: 50%;
-  height: 2px;
-  background: radial-gradient(circle, var(--media-gap-dot) 0.9px, transparent 1.1px) 0 0 / 5px 2px
-    space no-repeat;
-  translate: 0 -50%;
+  inset-block: 0;
+  background: repeating-linear-gradient(-45deg, var(--media-gap-stripe) 0 1px, transparent 1px 6px);
 }
 
 .thumb {
