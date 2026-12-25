@@ -226,6 +226,22 @@
   container-type: inline-size;
 }
 
+/* A broadcast's still, full bar. */
+.edge {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  margin: 0 var(--space-6) var(--space-6);
+
+  &::before {
+    content: "";
+    flex: 1;
+    height: 4px;
+    border-radius: var(--radius-full);
+    background: var(--media-fg);
+  }
+}
+
 /* How much chat each part of the bar has, standing on the seek track. */
 .activity {
   position: absolute;
@@ -411,6 +427,19 @@
   > span {
     font-weight: 400;
   }
+}
+
+/* A broadcast's dot beside `라이브`, dim while paused. */
+.onAir::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--media-fg);
+}
+
+.onAir[data-paused]::before {
+  background: var(--media-track);
 }
 
 /* Let the duration and speed drop out as the volume slider expands beside CC. */

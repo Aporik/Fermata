@@ -157,8 +157,10 @@ export function Player(props: {
   const [position, setPosition] = createSignal(0);
   const [fileLength, setFileLength] = createSignal(0);
   const program = () => (props.media?.kind === "program" ? props.media.program : undefined);
+  /** Whether the online video airs, once its embed contradicts the media. */
+  const [airs, setAirs] = createSignal<boolean>();
   /** A broadcast at its live edge, which has no bar to move along and no other speed. */
-  const live = () => props.media?.kind === "online" && props.media.online.live === true;
+  const live = () => props.media?.kind === "online" && (airs() ?? props.media.online.live === true);
   const length = createMemo(() => program()?.length ?? fileLength());
   createEffect(length, (seconds) => {
     props.onLength?.(seconds);
@@ -356,6 +358,7 @@ export function Player(props: {
       setFileLength(0);
       setElsewhere(false);
       setEmbedSpeed(undefined);
+      setAirs(undefined);
       setStalled(false);
       ended = false;
       dragged = undefined;
@@ -364,11 +367,19 @@ export function Player(props: {
       let created: Engine;
       if (media.kind === "online") {
         props.onPicture?.(undefined);
-        created = new Online(to, styles.frame, media.online, from ?? 0, {
-          ...events,
-          onElsewhere: setElsewhere,
-          onRate: (rate) => setEmbedSpeed(Math.round(rate * 100)),
-        });
+        created = new Online(
+          to,
+          styles.frame,
+          media.online,
+          from ?? 0,
+          {
+            ...events,
+            onElsewhere: setElsewhere,
+            onRate: (rate) => setEmbedSpeed(Math.round(rate * 100)),
+            onLive: setAirs,
+          },
+          { held: range !== undefined },
+        );
       } else {
         const local = new Deck(to, styles.video, events);
         local.load(media.pieces, from, props.paused);
@@ -706,7 +717,7 @@ export function Player(props: {
           onMouseDown={(event) => event.preventDefault()}
           onPointerUp={leaveSlider}
         >
-          <Show when={!live()}>
+          <Show when={!live()} fallback={<div class={styles.edge} aria-hidden="true" />}>
             <div
               class={styles.seek}
               onPointerMove={(event) => {
@@ -841,7 +852,17 @@ export function Player(props: {
                 />
               </div>
             </div>
-            <Show when={!live()}>
+            <Show
+              when={!live()}
+              fallback={
+                <p
+                  class={[styles.group, styles.time, styles.onAir]}
+                  data-paused={playing() ? undefined : ""}
+                >
+                  라이브
+                </p>
+              }
+            >
               <p class={[styles.group, styles.time]}>
                 {formatClock(Math.max(position() - origin(), 0))}{" "}
                 <span>/ {formatClock(duration())}</span>

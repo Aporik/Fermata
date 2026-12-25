@@ -17,6 +17,8 @@ export interface OnlineMedia {
 type OnlineEvents = EngineEvents & {
   onElsewhere: (elsewhere: boolean) => void;
   onRate: (rate: number) => void;
+  /** The embed found that the video airs now, or no longer does. */
+  onLive: (live: boolean) => void;
 };
 
 /**
@@ -30,6 +32,10 @@ export class Online implements Engine {
   #disposed = false;
   #volume: [number, boolean] = [1, false];
   #rate = 1;
+  /** Airs now, as the media says until the embed tells. */
+  #live: boolean;
+  /** The length YouTube reported while the video aired, which counts once it no longer does. */
+  #dropped: number | undefined;
   /** What the person asked for, which a failed engine leaves as it was. */
   #playing = true;
 
@@ -39,22 +45,37 @@ export class Online implements Engine {
     media: OnlineMedia,
     start: number,
     events: OnlineEvents,
+    /** `start` holds even where the video airs, as a song's range needs. */
+    options: { held?: boolean } = {},
   ) {
     this.#media = media;
+    this.#live = media.live ?? false;
+    const report = (seconds: number) => {
+      this.#dropped = undefined;
+      hear(media.video, seconds);
+      events.onLength(seconds);
+    };
     this.#events = {
       ...events,
+      // A broadcast's length grows to wherever YouTube puts its end.
       onLength: (seconds) => {
-        if (media.live) return;
-        hear(media.video, seconds);
-        events.onLength(seconds);
+        if (this.#live) this.#dropped = seconds;
+        else report(seconds);
       },
     };
     const embedEvents = {
       ...this.#events,
       onPlaying: (playing: boolean) => this.#onPlaying(playing),
       onError: () => void this.#fallBack(),
+      onVideo: ({ live }: { live: boolean }) => {
+        if (options.held || live === this.#live) return;
+        this.#live = live;
+        if (live) embed.goLive();
+        events.onLive(live);
+        if (!live && this.#dropped !== undefined) report(this.#dropped);
+      },
     };
-    this.#engine = new Embed(
+    const embed = new Embed(
       host,
       frameClass,
       media.video,
@@ -64,6 +85,7 @@ export class Online implements Engine {
         live: media.live,
       },
     );
+    this.#engine = embed;
   }
 
   get position() {
@@ -117,7 +139,7 @@ export class Online implements Engine {
       this.#media.source,
       this.#media.video,
       this.#media.title,
-      this.#media.live ? undefined : position,
+      this.#live ? undefined : position,
       {
         ...this.#events,
         onPlaying: (now) => this.#onPlaying(now),

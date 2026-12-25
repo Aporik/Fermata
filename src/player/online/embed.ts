@@ -115,6 +115,13 @@ export class Embed implements Engine {
     this.#command("playVideo");
   }
 
+  /** Moves a broadcast that a start put behind its live edge to the edge. */
+  goLive() {
+    // The first play would correct back to the start.
+    this.#start = 0;
+    this.#command("seekTo", LIVE_EDGE, true);
+  }
+
   pause() {
     this.#want(false);
     this.#command("pauseVideo");
@@ -254,10 +261,11 @@ export class Embed implements Engine {
           this.#clock.setRate(info.playbackRate);
           this.#events.onRate(info.playbackRate);
         }
+        // Before the length, which listeners ignore for a broadcast.
+        if ("videoData" in info) this.#onVideo(info.videoData);
         if ("duration" in info && typeof info.duration === "number") {
           if (this.#clock.setLength(info.duration)) this.#events.onLength(info.duration);
         }
-        if ("videoData" in info) this.#onVideo(info.videoData);
         // Before the state, so a report that catches up with a seek lets its end through.
         if ("currentTime" in info && typeof info.currentTime === "number") {
           if (this.#clock.report(info.currentTime) && !this.#playing)
