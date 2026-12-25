@@ -31,9 +31,13 @@ export function scope(files, { main = false } = {}) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // HEAD^1 is the PR's base or the previous commit on main.
-  const files = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"], {
-    encoding: "utf8",
-  })
+  const files = execFileSync(
+    "git",
+    ["diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD"],
+    {
+      encoding: "utf8",
+    },
+  )
     .split("\0")
     .filter(Boolean);
   const needed = scope(files, { main: process.env.GITHUB_EVENT_NAME === "push" });
