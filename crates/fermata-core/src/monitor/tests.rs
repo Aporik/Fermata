@@ -696,6 +696,53 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
 }
 
 #[test]
+fn a_step_that_queues_a_job_returns_before_it_sends_a_request() {
+    use crate::queue::Purpose;
+    use crate::rules::{Action, Condition, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    let mut harness = Harness::new(subscribed_channel());
+    let channel = lock(&harness.workspace).subscribed_channels().unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition::default(),
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(*channel.first().unwrap(), &mut rules)
+        .unwrap();
+    lock(&harness.workspace).set_automation(true).unwrap();
+    harness.run(start() + hours(1));
+    (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+    let mut queued = Vec::new();
+    for _ in 0..200 {
+        let before = harness.youtube.sent.len();
+        let stepped = harness.monitor.step(
+            harness.now,
+            &mut harness.youtube,
+            &harness.archive,
+            &harness.workspace,
+            &harness.backoff,
+            &harness.signed,
+            |_| Some(()),
+        );
+        if !stepped.queued.is_empty() {
+            assert_eq!(harness.youtube.sent.len(), before);
+            assert_eq!(stepped.wake, Some(harness.now));
+            queued = stepped.queued;
+            break;
+        }
+        harness.now = harness.now.max(stepped.wake.unwrap());
+    }
+    let queued: Vec<_> = queued.iter().map(|job| (job.item, job.purpose)).collect();
+    assert_eq!(queued, [(harness.item("stream"), Purpose::Record)]);
+    // The next step goes on with what was due.
+    let before = harness.youtube.sent.len();
+    harness.run(harness.now + SignedDuration::from_mins(15));
+    assert!(harness.youtube.sent.len() > before);
+}
+
+#[test]
 fn each_poll_and_each_whole_sweep_announces_its_new_items_once() {
     let mut harness = Harness::new(subscribed_channel());
     harness
