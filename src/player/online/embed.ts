@@ -7,6 +7,8 @@ const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 const READY_WITHIN_MS = 15_000;
 /** An embed that answered but has not played by then while asked to counts as failed. */
 const PLAYS_WITHIN_MS = 15_000;
+/** An embed that has not sent its frame by then does not. */
+const FRAME_WITHIN_MS = 5_000;
 /** How often the player hears where the embed is, between its own reports. */
 const TICK_MS = 250;
 
@@ -43,6 +45,8 @@ export class Embed implements Engine {
   #deferEndUntil = 0;
   #disposed = false;
   #state: number = -1;
+  /** Numbers the frames asked for. */
+  #asked = 0;
   readonly #listen: (event: MessageEvent) => void;
   readonly #hello: ReturnType<typeof setInterval>;
   #deadline: ReturnType<typeof setTimeout> | undefined;
@@ -104,6 +108,30 @@ export class Embed implements Engine {
   get position(): number {
     // A refused embed can report zero before it fails. Keep the target for the fallback.
     return this.#started ? this.#clock.position : this.#start;
+  }
+
+  /** `src-tauri/src/embed_frame.rs` answers inside the embed, whose video this page cannot draw. */
+  frame(): Promise<Blob> | undefined {
+    const embed = this.#frame.contentWindow;
+    if (!this.#started || !embed) return undefined;
+    const id = ++this.#asked;
+    return new Promise((resolve, reject) => {
+      const settle = (png?: Blob) => {
+        removeEventListener("message", listen);
+        clearTimeout(deadline);
+        if (png) resolve(png);
+        else reject(new Error("no frame"));
+      };
+      const listen = ({ source, origin, data }: MessageEvent<unknown>) => {
+        if (source !== embed || origin !== EMBED_ORIGIN) return;
+        if (!data || typeof data !== "object" || !("fermata" in data && "id" in data)) return;
+        if (data.fermata !== "frame" || data.id !== id) return;
+        settle("png" in data && data.png instanceof Blob ? data.png : undefined);
+      };
+      const deadline = setTimeout(settle, FRAME_WITHIN_MS);
+      addEventListener("message", listen);
+      embed.postMessage({ fermata: "frame", id }, EMBED_ORIGIN);
+    });
   }
 
   play() {

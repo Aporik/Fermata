@@ -195,6 +195,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             account::choose_youtube_channel,
             account::player::open_youtube_player,
             account::player::control_youtube_player,
+            account::player::youtube_player_frame,
             account::player::close_youtube_player,
         ])
         .error_handling(ErrorHandlingMode::Throw)

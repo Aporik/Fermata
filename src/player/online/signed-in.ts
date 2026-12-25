@@ -61,6 +61,10 @@ export class SignedIn implements Engine {
     return this.#clock.position;
   }
 
+  frame() {
+    return this.#open ? this.#source.frame() : undefined;
+  }
+
   play() {
     this.#ended = false;
     // A paused broadcast goes on from where it stopped, behind the chat.

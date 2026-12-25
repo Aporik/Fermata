@@ -144,7 +144,7 @@ export function Player(props: {
   onError: () => void;
   /**
    * Keeps a PNG of the picture at `seconds`. Called as the frame is taken, before the PNG is
-   * ready. Shows the screenshot button.
+   * ready. Shows the screenshot button, whose key is `S`.
    */
   onScreenshot?: (png: Promise<Blob>, seconds: number) => Promise<void>;
   /** Seconds into the file, or on the program's bar, as playback moves. */
@@ -336,9 +336,9 @@ export function Player(props: {
     onLength: setFileLength,
     onWaiting: setStalled,
     onScrubbed: (picture, seconds) => scenes.take(picture, seconds),
-    onPicture: (size) => {
-      setPicture(size && running?.picture);
-      props.onPicture?.(size);
+    onPicture: (shown) => {
+      setPicture(shown);
+      props.onPicture?.(shown && { width: shown.videoWidth, height: shown.videoHeight });
     },
     onPlaying: (now) => {
       // An ended file starts over on Play, and ends again.
@@ -577,9 +577,10 @@ export function Player(props: {
     show("speed");
   }
 
-  async function screenshot(save: NonNullable<typeof props.onScreenshot>) {
+  async function screenshot() {
     const current = engine();
-    const taken = current && (await takeScreenshot(current, save));
+    if (!current || !props.onScreenshot) return;
+    const taken = await takeScreenshot(current, props.onScreenshot);
     if (taken === "notSaved") toast.error("스크린샷을 저장하지 못했어요.");
     else if (taken === "notCopied") toast.error("스크린샷을 클립보드에 복사하지 못했어요.");
     else if (taken === "done") show("capture");
@@ -600,6 +601,7 @@ export function Player(props: {
     KeyM: toggleMuted,
     KeyC: toggleCaptions,
     KeyF: toggleFullscreen,
+    KeyS: screenshot,
     KeyT: () => props.panel?.toggle(),
     "Shift+Slash": () => setHelpOpen(true),
   };
@@ -634,8 +636,8 @@ export function Player(props: {
       const run = shortcuts[key] ?? (live() ? undefined : moves[key]);
       if (!run) return;
       event.preventDefault();
-      // Held, it would fade the screen again and again.
-      if (event.repeat && run === toggleFullscreen) return;
+      // Held, they would fade the screen or save a file again and again.
+      if (event.repeat && (run === toggleFullscreen || run === screenshot)) return;
       run();
       wake();
     };
@@ -875,15 +877,14 @@ export function Player(props: {
               </p>
             </Show>
             <div class={[styles.group, styles.end]}>
-              <Show when={props.media?.kind !== "online" && props.onScreenshot}>
-                {(save) => (
-                  <IconButton
-                    icon="capture"
-                    label="스크린샷"
-                    shape="player"
-                    onClick={() => void screenshot(save())}
-                  />
-                )}
+              <Show when={props.onScreenshot}>
+                <IconButton
+                  icon="capture"
+                  label="스크린샷"
+                  keys="S"
+                  shape="player"
+                  onClick={() => void screenshot()}
+                />
               </Show>
               <Show when={captions()}>
                 <IconButton

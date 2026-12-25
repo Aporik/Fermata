@@ -610,6 +610,8 @@ export const commands = {
 	openYoutubePlayer: (video: string, start: number | null, title: string, events: Channel<PlayerEvent>) => __TAURI_INVOKE<null>("open_youtube_player", { video, start, title, events }),
 	/**  Works the signed-in window's player. Does nothing without the window. */
 	controlYoutubePlayer: (command: PlayerCommand) => __TAURI_INVOKE<null>("control_youtube_player", { command }),
+	/**  The frame that the signed-in window shows, as the base64 of a PNG at the source's size. */
+	youtubePlayerFrame: () => __TAURI_INVOKE<string>("youtube_player_frame"),
 	/**  Closes the signed-in window, which stops its reader. */
 	closeYoutubePlayer: () => __TAURI_INVOKE<null>("close_youtube_player"),
 };

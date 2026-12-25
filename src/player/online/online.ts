@@ -92,6 +92,10 @@ export class Online implements Engine {
     return this.#engine.position;
   }
 
+  frame() {
+    return this.#engine.frame?.();
+  }
+
   play() {
     this.#engine.play();
   }

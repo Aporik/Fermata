@@ -78,9 +78,21 @@ export class Deck implements Engine {
   }
 
   /** The element that shows the picture now. */
-  get picture(): HTMLVideoElement | undefined {
+  get #picture(): HTMLVideoElement | undefined {
     const piece = this.#pieces[this.#index];
     return piece && this.#elements.get(piece.picture);
+  }
+
+  frame(): Promise<Blob> | undefined {
+    const picture = this.#picture;
+    if (!picture?.videoWidth) return undefined;
+    const canvas = document.createElement("canvas");
+    canvas.width = picture.videoWidth;
+    canvas.height = picture.videoHeight;
+    canvas.getContext("2d")?.drawImage(picture, 0, 0);
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
+    );
   }
 
   get position(): number {
@@ -112,7 +124,7 @@ export class Deck implements Engine {
     const last = this.#pieces.at(-1);
     if (!last || !Number.isFinite(seconds)) return;
     if (this.#held && this.#playing) {
-      const end = Number.isFinite(last.end) ? last.end : (this.picture?.duration ?? NaN);
+      const end = Number.isFinite(last.end) ? last.end : (this.#picture?.duration ?? NaN);
       if (seconds > end - LAST) seconds = Math.max(end - LAST, 0);
     }
     this.#letGo();
@@ -124,13 +136,13 @@ export class Deck implements Engine {
     this.#held = true;
     this.#wanted = seconds;
     this.#run();
-    if (this.picture?.seeking) this.#watch();
+    if (this.#picture?.seeking) this.#watch();
     else this.#step();
   }
 
   /** Tells of each frame that a drag shows. `seeked` can come before the frame does. */
   #watch() {
-    const picture = this.picture;
+    const picture = this.#picture;
     if (!picture || this.#watched === picture) return;
     this.#watched = picture;
     picture.requestVideoFrameCallback((_now, { mediaTime }) => {
@@ -197,7 +209,7 @@ export class Deck implements Engine {
   }
 
   /** Tells when the picture lacks the data to go on, which a failed file never gets. */
-  #tell(waiting = this.#moving && !this.picture?.error && (this.picture?.readyState ?? 0) < 3) {
+  #tell(waiting = this.#moving && !this.#picture?.error && (this.#picture?.readyState ?? 0) < 3) {
     if (this.#waiting === waiting) return;
     this.#waiting = waiting;
     this.#events.onWaiting?.(waiting);
@@ -319,12 +331,11 @@ export class Deck implements Engine {
     this.#measure();
   }
 
-  /** Tells the size of the picture, once its file is read. */
+  /** Tells of the picture, once its file is read. */
   #measure() {
-    const picture = this.picture;
+    const picture = this.#picture;
     if (!picture || picture.readyState === 0) return;
-    const { videoWidth: width, videoHeight: height } = picture;
-    this.#events.onPicture?.(width && height ? { width, height } : undefined);
+    this.#events.onPicture?.(picture.videoWidth && picture.videoHeight ? picture : undefined);
   }
 
   /** Cues the next piece's files that the current piece does not play. */
