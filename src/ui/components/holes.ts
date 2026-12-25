@@ -15,6 +15,15 @@ export function drawnHole(hole: Hole, min: number, max: number) {
   return { from: `calc(${middle}% - ${half})`, to: `calc(${middle}% + ${half})` };
 }
 
+/** Whether `x` pixels into a bar `width` pixels wide falls on a hole as `drawnHole` draws it. */
+export function onHole(holes: readonly Hole[], x: number, width: number, min: number, max: number) {
+  const pixels = (value: number) => ((value - min) / (max - min)) * width;
+  return holes.some((hole) => {
+    const middle = pixels((hole.start + hole.end) / 2);
+    return Math.abs(x - middle) < Math.max(pixels(hole.end) - middle, HOLE_PX / 2);
+  });
+}
+
 /** A mask the width of the bar: opaque where it holds something, clear across each hole. */
 export function keptMask(holes: readonly Hole[], min: number, max: number): string {
   const stops = ["black 0%"];

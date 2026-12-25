@@ -13,12 +13,12 @@ import { formatClock } from "../ui/format";
 import { Deck, pictureAt, type Piece } from "./deck";
 import { activityPath } from "./activity";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
-import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
+import { gapsOf, snap, type Gap, type Toward } from "./gaps";
 import type { Glow } from "./glow";
 import { closedToTray, pauseWhenHidden } from "./hidden";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
-import { keptMask } from "../ui/components/holes";
+import { keptMask, onHole } from "../ui/components/holes";
 import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
 import { captionLanguages, SettingsButton, type Choice } from "./settings";
@@ -221,6 +221,8 @@ export function Player(props: {
   const speed = () => (elsewhere() ? requestedSpeed() : (embedSpeed() ?? requestedSpeed()));
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [hoverAt, setHoverAt] = createSignal<number>();
+  /** The pointer is on a gap as the seek track draws it. */
+  const [overHole, setOverHole] = createSignal(false);
   /**
    * What a click on the picture or a shortcut just did. The controls show their own changes.
    * `again` where it follows another that still showed, which it replaces in place.
@@ -738,12 +740,13 @@ export function Player(props: {
               onPointerMove={(event) => {
                 const bar = event.currentTarget.getBoundingClientRect();
                 const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
+                setOverHole(onHole(holes(), part * bar.width, bar.width, 0, duration()));
                 hover(part);
               }}
               onPointerLeave={() => hover(undefined)}
             >
               {/* A gap has nothing to preview. */}
-              <Show when={duration() > 0 && hoverAt() !== undefined && !gapAt(gaps(), hovered())}>
+              <Show when={duration() > 0 && hoverAt() !== undefined && !overHole()}>
                 <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
                   {scenes.canvas}
                   <Show when={playingAt(props.tracks ?? [], hovered())}>
