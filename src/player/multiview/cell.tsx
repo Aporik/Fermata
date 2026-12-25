@@ -17,7 +17,7 @@ import { Slider } from "../../ui/components/slider";
 import { Tooltip } from "../../ui/components/tooltip";
 import { formatClock } from "../../ui/format";
 import type { Engine, EngineEvents } from "../engine";
-import { pauseWhenHidden } from "../hidden";
+import { closedToTray, pauseWhenHidden } from "../hidden";
 import { Embed } from "../online/embed";
 import type { PlayerSource } from "../source";
 import { File } from "./file";
@@ -275,7 +275,7 @@ function Screen(props: {
       // Starts only once its sound is set, so a muted cell never makes a sound.
       if (started) return;
       started = true;
-      player.play();
+      if (!closedToTray()) player.play();
     },
   );
 

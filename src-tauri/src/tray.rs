@@ -23,8 +23,10 @@ const QUIT: &str = "quit";
 /// The app's own window. Windows on the `youtube` profile close normally and never keep the app
 /// running: quitting from the tray closes them with the app.
 const MAIN: &str = "main";
-/// The event the page hears when closing the window hides it, unlike minimizing, which plays on.
+/// The events the page hears when closing the window hides it and when it shows again. Minimizing
+/// sends neither, and playback goes on there.
 const HIDDEN: &str = "fermata-hidden";
+const SHOWN: &str = "fermata-shown";
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::new(app, "Fermata", false, None::<&str>)?;
@@ -137,9 +139,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             api.prevent_close();
             let _ = window.hide();
             mark_unseen(app, true);
-            if let Some(page) = app.get_webview_window(MAIN) {
-                let _ = page.eval(format!("dispatchEvent(new Event('{HIDDEN}'))"));
-            }
+            tell(app, HIDDEN);
             set_mode(app, Mode::Tray);
         }
         // Minimizing and restoring resize it.
@@ -155,8 +155,15 @@ pub fn show(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.set_focus();
         mark_unseen(app, false);
+        tell(app, SHOWN);
     }
     set_mode(app, Mode::Foreground);
+}
+
+fn tell(app: &AppHandle, event: &str) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.eval(format!("dispatchEvent(new Event('{event}'))"));
+    }
 }
 
 /// Does nothing before setup manages [`Background`], which a second launch can come before.

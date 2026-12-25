@@ -15,7 +15,7 @@ import { activityPath } from "./activity";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapAt, gapsOf, snap, type Gap, type Toward } from "./gaps";
 import type { Glow } from "./glow";
-import { pauseWhenHidden } from "./hidden";
+import { closedToTray, pauseWhenHidden } from "./hidden";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
 import { Scenes } from "./scenes";
@@ -382,9 +382,10 @@ export function Player(props: {
           },
           { held: range !== undefined },
         );
+        if (closedToTray()) created.pause();
       } else {
         const local = new Deck(to, styles.video, events);
-        local.load(media.pieces, from, props.paused);
+        local.load(media.pieces, from, props.paused || closedToTray());
         created = local;
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
         if (range && media.pieces.length === 0) props.onError();
