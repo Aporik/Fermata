@@ -1,5 +1,7 @@
 //! Finds the chat messages that the person on air read aloud, without a model.
 
+use std::ops::Range;
+
 use super::{ChatEntry, MemoryLine, MemoryMoment, MomentKind, ReadAloudMatch};
 use crate::library::fold;
 
@@ -88,10 +90,8 @@ pub fn match_chat(lines: &[MemoryLine], chat: &[ChatEntry]) -> Vec<ReadAloudMatc
         let read = ReadAloudMatch {
             line_idx,
             end_line_idx: index(last.idx),
-            chat_t_s: message.t_s,
             spoken_t_s: first.line.start_s,
             chat_text: message.text.clone(),
-            chat_text_ko: None,
             paid: message.paid,
             is_question: is_question(&message.text),
         };
@@ -163,20 +163,24 @@ fn reading<'a>(
 ) -> Option<(&'a Spoken<'a>, &'a Spoken<'a>)> {
     let from = talk.partition_point(|one| one.line.start_s < t_s - EARLY);
     let to = talk.partition_point(|one| one.line.start_s <= t_s + LATE);
+    let windows = windows(talk, from..to, said);
+    // Most messages end here, before the costly comparison.
+    if windows.iter().all(|(_, most)| *most < SAID) {
+        return None;
+    }
     let mut best = 0.0;
     let mut window: &[Spoken] = &[];
-    for at in from..to {
-        let mut heard = Vec::new();
-        for (end, one) in talk.iter().enumerate().skip(at).take(LINES) {
-            heard.extend_from_slice(&one.letters);
-            if heard.len() > 4 * said.len() + 20 || heard.len() * 2 < said.len() {
-                continue;
-            }
-            let share = share(said, &heard);
-            if share > best + BETTER {
-                best = share;
-                window = &talk[at..=end];
-            }
+    for (lines, most) in windows {
+        if most <= best + BETTER {
+            continue;
+        }
+        let heard: Vec<char> = (lines.iter())
+            .flat_map(|one| one.letters.iter().copied())
+            .collect();
+        let share = share(said, &heard);
+        if share > best + BETTER {
+            best = share;
+            window = lines;
         }
     }
     if best < SAID {
@@ -186,6 +190,40 @@ fn reading<'a>(
         .filter(|one| !one.letters.is_empty() && share(&one.letters, said) >= READING);
     let first = reads.next()?;
     Some((first, reads.next_back().unwrap_or(first)))
+}
+
+/// The windows of up to [`LINES`] lines from each of `starts` that are about as long as `said`,
+/// each with the largest [`share`] of `said` that its letters allow in any order.
+fn windows<'a>(
+    talk: &'a [Spoken<'a>],
+    starts: Range<usize>,
+    said: &[char],
+) -> Vec<(&'a [Spoken<'a>], f64)> {
+    let mut sorted = said.to_vec();
+    sorted.sort_unstable();
+    let counts: Vec<(char, usize)> = (sorted.chunk_by(|a, b| a == b))
+        .map(|same| (same[0], same.len()))
+        .collect();
+    let mut windows = Vec::new();
+    for at in starts {
+        let mut left = counts.clone();
+        let (mut length, mut held) = (0, 0);
+        for (end, one) in talk.iter().enumerate().skip(at).take(LINES) {
+            length += one.letters.len();
+            for letter in &one.letters {
+                if let Ok(place) = left.binary_search_by_key(letter, |(letter, _)| *letter)
+                    && left[place].1 > 0
+                {
+                    left[place].1 -= 1;
+                    held += 1;
+                }
+            }
+            if length <= 4 * said.len() + 20 && length * 2 >= said.len() {
+                windows.push((&talk[at..=end], held as f64 / said.len() as f64));
+            }
+        }
+    }
+    windows
 }
 
 /// How much of `text` is in `other`, in the same order.
@@ -303,6 +341,74 @@ mod tests {
         assert!(read(&half, &[chat(0.0, whole)]).is_empty());
     }
 
+    /// [`reading`] without its shortcuts.
+    fn compared<'a>(talk: &'a [Spoken<'a>], t_s: f64, said: &[char]) -> Option<(usize, usize)> {
+        let near = |one: &&Spoken| (t_s - EARLY..=t_s + LATE).contains(&one.line.start_s);
+        let first = talk.iter().position(|one| near(&one))?;
+        let count = talk.iter().filter(near).count();
+        let (mut best, mut window) = (0.0, &talk[..0]);
+        for at in first..first + count {
+            for end in at..(at + LINES).min(talk.len()) {
+                let lines = &talk[at..=end];
+                let heard: Vec<char> = lines.iter().flat_map(|one| one.letters.clone()).collect();
+                let fits = heard.len() <= 4 * said.len() + 20 && heard.len() * 2 >= said.len();
+                if fits && share(said, &heard) > best + BETTER {
+                    (best, window) = (share(said, &heard), lines);
+                }
+            }
+        }
+        let reads: Vec<usize> = (window.iter())
+            .filter(|one| !one.letters.is_empty() && share(&one.letters, said) >= READING)
+            .map(|one| one.idx)
+            .collect();
+        (best >= SAID).then_some(())?;
+        Some((*reads.first()?, *reads.last()?))
+    }
+
+    #[test]
+    fn leaving_out_hopeless_windows_changes_no_match() {
+        // Few letters, so that many messages come close to a match.
+        let letters: Vec<char> = "あいうえおかきくけこ".chars().collect();
+        let mut state = 7_u32;
+        let mut next = |below: usize| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 16) as usize % below
+        };
+        let texts: Vec<Vec<char>> = (0..60)
+            .map(|_| (0..next(14)).map(|_| letters[next(10)]).collect())
+            .collect();
+        let lines: Vec<MemoryLine> = (0_u8..)
+            .zip(&texts)
+            .map(|(at, text)| line(f64::from(at) * 8.0, &text.iter().collect::<String>()))
+            .collect();
+        let talk: Vec<Spoken> = (lines.iter().zip(texts.clone()).enumerate())
+            .map(|(idx, (line, letters))| Spoken { idx, line, letters })
+            .collect();
+        let (mut found, mut missed) = (0, 0);
+        for _ in 0..1_500 {
+            let from = next(texts.len() - 2);
+            let mut said = texts[from..from + 2].concat();
+            for _ in 0..next(6) {
+                if !said.is_empty() {
+                    let at = next(said.len());
+                    said[at] = letters[next(10)];
+                }
+            }
+            if said.len() < FEWEST_LETTERS {
+                continue;
+            }
+            let t_s = lines[from].start_s - next(40) as f64;
+            let read = reading(&talk, t_s, &said).map(|(first, last)| (first.idx, last.idx));
+            assert_eq!(read, compared(&talk, t_s, &said), "{said:?} at {t_s}");
+            *(if read.is_some() {
+                &mut found
+            } else {
+                &mut missed
+            }) += 1;
+        }
+        assert!(found > 100 && missed > 100, "{found} {missed}");
+    }
+
     #[test]
     fn lyrics_read_nothing_and_keep_their_indexes() {
         let text = "夜空に咲いた花火のように";
@@ -352,10 +458,7 @@ mod tests {
         paid.paid = true;
         let found = match_chat(&lines, &[chat(20.0, text), paid]);
         assert_eq!(found.len(), 1);
-        assert_eq!(
-            (found[0].chat_t_s, found[0].spoken_t_s, found[0].paid),
-            (10.0, 30.0, true)
-        );
+        assert_eq!((found[0].spoken_t_s, found[0].paid), (30.0, true));
     }
 
     #[test]

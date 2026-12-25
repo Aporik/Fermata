@@ -6,11 +6,15 @@
 //! `offset` is the screen's minutes east of UTC, which sets where a day begins.
 
 mod backfill;
+mod fetcher;
 pub(crate) mod indexer;
+mod queue;
 mod song_talk;
+mod songs;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod view;
 
 use std::sync::Arc;
@@ -22,7 +26,8 @@ use tauri::{AppHandle, State};
 
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::media::{Opened, blocking, error, run_blocking};
-use indexer::{MemoryIndexer, Tools};
+use indexer::{Effort, MemoryIndexer};
+use tools::Tools;
 use view::{
     ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemoryContext, MemorySearchResults,
     MemoryStream, MemoryTermAppearance, Work,
@@ -163,7 +168,7 @@ pub async fn index_channel_memory(
 ) -> Result<(), String> {
     let indexer = indexer.inner().clone();
     blocking(opened, move |library| {
-        indexer.start(&Tools::new(&app, &library), channel, true);
+        indexer.start(&Tools::new(&app, &library), channel, Effort::Full);
         Ok(())
     })
     .await

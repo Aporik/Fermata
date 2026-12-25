@@ -12,7 +12,7 @@ use fermata_core::memory::song_talk::{SongTalkWindow, classify, extract_windows}
 use fermata_core::memory::{MemoryMoment, MemoryStamp};
 use fermata_core::music::detection::rest;
 
-use super::view::songs_of;
+use super::songs;
 use crate::language::choice::{Engine, ModelChoice, SongTalkTier};
 use crate::language::translator::Translator;
 use crate::media::{Library, error, lock};
@@ -91,10 +91,16 @@ impl Talker for SummaryTalker {
             }
             _ => Ok(()),
         };
-        match result {
-            Ok(()) | Err(Error::Cancelled) => Ok(()),
-            Err(failure) => Err(format!("the summary model failed: {failure:?}")),
-        }
+        outcome(result)
+    }
+}
+
+/// What a run of the model comes to. One that found too little free video memory, as while a game
+/// runs, is no failure: the talk stays unread until the next run.
+pub(super) fn outcome(result: Result<(), Error>) -> Result<(), String> {
+    match result {
+        Ok(()) | Err(Error::Cancelled | Error::Unavailable) => Ok(()),
+        Err(failure) => Err(format!("the summary model failed: {failure:?}")),
     }
 }
 
@@ -164,7 +170,7 @@ fn pending(
         let Some((stamp, lines, read_aloud)) = inputs else {
             continue;
         };
-        let titles = (songs_of(&workspace, item)?.into_iter())
+        let titles = (songs::of(&workspace, item)?.into_iter())
             .map(|song| (song.key, (song.title, song.artist)))
             .collect();
         let windows = extract_windows(&lines, &read_aloud, &titles);
@@ -200,8 +206,8 @@ fn read(
         }
         match classify(model, window) {
             Ok(found) => moments.extend(found),
-            // Asked again, it would answer the same.
-            Err(Error::Rejected | Error::OutputLimit) => {}
+            // Asked again, it would answer the same. A window can also be too long for the model.
+            Err(Error::Rejected | Error::OutputLimit | Error::InvalidInput | Error::Protocol) => {}
             Err(failure) => return Err(failure),
         }
     }

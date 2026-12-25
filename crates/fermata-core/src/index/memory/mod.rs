@@ -22,55 +22,29 @@ use crate::archive::{ChannelId, ItemId};
 use crate::library::fold;
 use crate::memory::chunk::Talk;
 use crate::memory::l0::StreamDigest;
+use crate::memory::stamps::RemoteSong;
 use crate::memory::{
     MemoryLine, MemoryMoment, MemorySourceKind, MemoryStamp, ReadAloudMatch, SongSpan,
 };
 
-pub use read::{ChannelMemory, ChannelTerm, ItemMemory, SourceCounts, StreamMemory, StreamMoment};
+pub use read::{ChannelMemory, ChannelTerm, ItemMemory, StreamMemory, StreamMoment};
 pub use search::{MemorySearch, TermAppearance};
 pub use song_talk::{MemorySongTalkState, SongTalkInputs};
 
-/// The tables that schema 36 added.
-macro_rules! tables_36 {
-    () => {
-        "
-    CREATE TABLE IF NOT EXISTS memory_read_aloud (
-        item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
-        idx INTEGER NOT NULL,
-        line_idx INTEGER NOT NULL,
-        end_line_idx INTEGER NOT NULL,
-        chat_t_s REAL NOT NULL,
-        spoken_t_s REAL NOT NULL,
-        chat_text TEXT NOT NULL,
-        chat_text_ko TEXT,
-        paid INTEGER NOT NULL,
-        is_question INTEGER NOT NULL,
-        PRIMARY KEY (item, idx)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS memory_read_aloud_by_item_line ON memory_read_aloud (item, line_idx);
-    CREATE TABLE IF NOT EXISTS memory_remote_cache (
-        item TEXT PRIMARY KEY,
-        video_id TEXT NOT NULL,
-        fetched_at TEXT NOT NULL,
-        status TEXT NOT NULL,
-        source_kind TEXT,
-        language TEXT,
-        captions_json TEXT,
-        comments_json TEXT,
-        stamp TEXT NOT NULL
-    ) STRICT;
-"
-    };
-}
-/// Brings the tables of schema 35 to schema 36.
-pub(super) const UPGRADE_36: &str = concat!(
-    "ALTER TABLE memory_items ADD COLUMN song_talk_model TEXT;",
-    tables_36!()
-);
-/// Added by schema 35.
-pub(super) const SCHEMA: &str = concat!(
-    "
-    CREATE TABLE IF NOT EXISTS memory_items (
+/// Drops the tables of any earlier shape. Everything in them can be built or fetched again.
+pub(super) const DROP: &str = "
+    DROP TABLE IF EXISTS memory_read_aloud;
+    DROP TABLE IF EXISTS memory_moments;
+    DROP TABLE IF EXISTS memory_terms;
+    DROP TABLE IF EXISTS memory_chunks;
+    DROP TABLE IF EXISTS memory_lines_fts;
+    DROP TABLE IF EXISTS memory_lines;
+    DROP TABLE IF EXISTS memory_items;
+    DROP TABLE IF EXISTS memory_remote_cache;
+";
+/// Added by schema 36.
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE memory_items (
         item TEXT PRIMARY KEY,
         channel TEXT NOT NULL,
         rules INTEGER NOT NULL,
@@ -82,10 +56,11 @@ pub(super) const SCHEMA: &str = concat!(
         line_count INTEGER NOT NULL,
         chunk_count INTEGER NOT NULL,
         songs TEXT NOT NULL,
+        remote_songs TEXT NOT NULL,
         song_talk_model TEXT
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS memory_items_by_channel ON memory_items (channel);
-    CREATE TABLE IF NOT EXISTS memory_lines (
+    CREATE INDEX memory_items_by_channel ON memory_items (channel);
+    CREATE TABLE memory_lines (
         item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
         idx INTEGER NOT NULL,
         start_s REAL NOT NULL,
@@ -98,14 +73,14 @@ pub(super) const SCHEMA: &str = concat!(
         text_ko TEXT,
         PRIMARY KEY (item, idx)
     ) STRICT;
-    CREATE VIRTUAL TABLE IF NOT EXISTS memory_lines_fts USING fts5(
+    CREATE VIRTUAL TABLE memory_lines_fts USING fts5(
         grams,
         content = '',
         contentless_delete = 1,
         tokenize = 'unicode61 remove_diacritics 0 categories ''L* N* M* So Co''',
         prefix = '1'
     );
-    CREATE TABLE IF NOT EXISTS memory_chunks (
+    CREATE TABLE memory_chunks (
         item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
         idx INTEGER NOT NULL,
         start_s REAL NOT NULL,
@@ -115,7 +90,7 @@ pub(super) const SCHEMA: &str = concat!(
         text TEXT NOT NULL,
         PRIMARY KEY (item, idx)
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS memory_moments (
+    CREATE TABLE memory_moments (
         item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
         idx INTEGER NOT NULL,
         kind TEXT NOT NULL,
@@ -126,18 +101,35 @@ pub(super) const SCHEMA: &str = concat!(
         song_key TEXT,
         PRIMARY KEY (item, idx)
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS memory_moments_by_kind ON memory_moments (kind, item);
-    CREATE TABLE IF NOT EXISTS memory_terms (
+    CREATE INDEX memory_moments_by_kind ON memory_moments (kind, item);
+    CREATE TABLE memory_terms (
         item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
         term TEXT NOT NULL,
         count INTEGER NOT NULL,
         first_s REAL NOT NULL,
         PRIMARY KEY (item, term)
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS memory_terms_by_term ON memory_terms (term);
-",
-    tables_36!()
-);
+    CREATE INDEX memory_terms_by_term ON memory_terms (term);
+    CREATE TABLE memory_read_aloud (
+        item TEXT NOT NULL REFERENCES memory_items (item) ON DELETE CASCADE,
+        idx INTEGER NOT NULL,
+        line_idx INTEGER NOT NULL,
+        end_line_idx INTEGER NOT NULL,
+        spoken_t_s REAL NOT NULL,
+        chat_text TEXT NOT NULL,
+        paid INTEGER NOT NULL,
+        is_question INTEGER NOT NULL,
+        PRIMARY KEY (item, idx)
+    ) STRICT;
+    CREATE TABLE memory_remote_cache (
+        item TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        source_kind TEXT,
+        captions_json TEXT NOT NULL,
+        comments_json TEXT NOT NULL,
+        stamp TEXT NOT NULL
+    ) STRICT;
+";
 
 /// The columns that [`line`] reads.
 const LINE: &str = "l.start_s, l.end_s, l.is_lyric, l.after_song, l.before_song, l.text,
@@ -152,8 +144,8 @@ const SAME_SOURCES: &str = "item = ?1 AND rules = ?2 AND transcript = ?3 AND inp
 /// The columns that [`moment`] reads.
 const MOMENT: &str = "m.kind, m.t_s, m.label, m.quote, m.quote_ko, m.song_key";
 /// The columns that [`read_aloud`] reads.
-const READ_ALOUD: &str = "r.line_idx, r.end_line_idx, r.chat_t_s, r.spoken_t_s, r.chat_text,
-    r.chat_text_ko, r.paid, r.is_question";
+const READ_ALOUD: &str = "r.line_idx, r.end_line_idx, r.spoken_t_s, r.chat_text, r.paid,
+    r.is_question";
 
 /// Everything to keep of one item.
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +154,9 @@ pub struct MemoryItem<'a> {
     pub stamp: &'a MemoryStamp,
     pub source_kind: MemorySourceKind,
     pub songs: &'a [SongSpan],
+    /// Those of `songs` that fetched chapters and comments list, on the item's clock. Empty for an
+    /// item with a setlist.
+    pub remote_songs: &'a [RemoteSong],
     pub talk: &'a Talk,
     pub digest: &'a StreamDigest,
     pub read_aloud: &'a [ReadAloudMatch],
@@ -284,12 +279,10 @@ fn read_aloud(row: &Row) -> rusqlite::Result<ReadAloudMatch> {
     Ok(ReadAloudMatch {
         line_idx: row.get(0)?,
         end_line_idx: row.get(1)?,
-        chat_t_s: row.get(2)?,
-        spoken_t_s: row.get(3)?,
-        chat_text: row.get(4)?,
-        chat_text_ko: row.get(5)?,
-        paid: row.get(6)?,
-        is_question: row.get(7)?,
+        spoken_t_s: row.get(2)?,
+        chat_text: row.get(3)?,
+        paid: row.get(4)?,
+        is_question: row.get(5)?,
     })
 }
 
@@ -323,8 +316,9 @@ fn put(tx: &Transaction, channel: &str, new: &MemoryItem) -> Result<()> {
     let Talk { lines, chunks } = new.talk;
     tx.prepare_cached(
         "INSERT INTO memory_items (item, channel, rules, transcript, inputs, korean, source_kind,
-             embedded_model, line_count, chunk_count, songs, song_talk_model)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             embedded_model, line_count, chunk_count, songs, remote_songs,
+             song_talk_model)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         id,
@@ -338,6 +332,7 @@ fn put(tx: &Transaction, channel: &str, new: &MemoryItem) -> Result<()> {
         lines.len() as i64,
         chunks.len() as i64,
         serde_json::to_string(&songs)?,
+        serde_json::to_string(new.remote_songs)?,
         talked.model,
     ])?;
     put_lines(tx, &id, lines)?;
@@ -394,9 +389,9 @@ fn put_moments<'a>(
 
 fn put_read_aloud(tx: &Transaction, item: &str, matches: &[ReadAloudMatch]) -> Result<()> {
     let mut put = tx.prepare_cached(
-        "INSERT INTO memory_read_aloud (item, idx, line_idx, end_line_idx, chat_t_s, spoken_t_s,
-             chat_text, chat_text_ko, paid, is_question)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO memory_read_aloud (item, idx, line_idx, end_line_idx, spoken_t_s, chat_text,
+             paid, is_question)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )?;
     for (idx, one) in (0_i64..).zip(matches) {
         put.execute(params![
@@ -404,10 +399,8 @@ fn put_read_aloud(tx: &Transaction, item: &str, matches: &[ReadAloudMatch]) -> R
             idx,
             one.line_idx,
             one.end_line_idx,
-            one.chat_t_s,
             one.spoken_t_s,
             one.chat_text,
-            one.chat_text_ko,
             one.paid,
             one.is_question,
         ])?;
@@ -455,7 +448,8 @@ fn put_lines(tx: &Transaction, item: &str, lines: &[MemoryLine]) -> Result<()> {
 
 impl Workspace {
     /// Replaces everything kept of the item in one transaction. Vectors marked for the same stamp
-    /// stay marked, and what was found about songs stays while only the Korean differs. Returns `false` and keeps nothing when the index no longer holds the item.
+    /// stay marked, and what was found about songs stays while only the Korean differs.
+    /// Returns `false` and keeps nothing when the index no longer holds the item.
     pub fn put_memory_item(&mut self, new: &MemoryItem) -> Result<bool> {
         let tx = self.write()?;
         let channel: Option<String> = tx
@@ -479,6 +473,14 @@ impl Workspace {
     /// Of each of the channel's items, hidden ones included.
     pub fn memory_stamps(&self, channel: ChannelId) -> Result<BTreeMap<ItemId, MemoryStamp>> {
         stamps(&self.db, Some(channel))
+    }
+
+    pub fn memory_stamp(&self, item: ItemId) -> Result<Option<MemoryStamp>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!("SELECT {STAMP} FROM memory_items WHERE item = ?1"))?
+            .query_row([item.to_string()], |row| stamp(row, 0))
+            .optional()?)
     }
 
     /// Of each of the channel's shown items, newest first.
@@ -539,12 +541,7 @@ impl Workspace {
         let id = item.to_string();
         // The rows must be of the stamp that is read with them.
         let _read = self.read()?;
-        let stamp = self
-            .db
-            .prepare_cached(&format!("SELECT {STAMP} FROM memory_items WHERE item = ?1"))?
-            .query_row([&id], |row| stamp(row, 0))
-            .optional()?;
-        let Some(stamp) = stamp else {
+        let Some(stamp) = self.memory_stamp(item)? else {
             return Ok(None);
         };
         let texts = |select| -> Result<Vec<(u32, String)>> {

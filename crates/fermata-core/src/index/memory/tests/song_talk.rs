@@ -26,10 +26,8 @@ fn read(line_idx: u32, end_line_idx: u32, chat_text: &str) -> ReadAloudMatch {
     ReadAloudMatch {
         line_idx,
         end_line_idx,
-        chat_t_s: 1.5,
         spoken_t_s: f64::from(line_idx) * 10.0,
         chat_text: chat_text.into(),
-        chat_text_ko: Some("ko".into()),
         paid: line_idx == 0,
         is_question: line_idx > 0,
     }
@@ -53,6 +51,7 @@ impl Fixture {
             stamp,
             source_kind,
             songs: &songs,
+            remote_songs: &[],
             talk: &talk,
             digest: &digest,
             read_aloud,
@@ -71,51 +70,6 @@ impl Fixture {
         let state = self.w.memory_song_talk_state(self.channel).unwrap();
         state[0].song_talk_model.clone()
     }
-}
-
-#[test]
-fn a_schema_35_workspace_keeps_its_memory_and_gains_the_new_tables() {
-    let mut f = Fixture::new();
-    f.w.db
-        .execute_batch(
-            "DROP TABLE memory_lines_fts; DROP TABLE memory_lines; DROP TABLE memory_chunks;
-             DROP TABLE memory_moments; DROP TABLE memory_terms; DROP TABLE memory_read_aloud;
-             DROP TABLE memory_items; DROP TABLE memory_remote_cache;",
-        )
-        .unwrap();
-    f.w.db
-        .execute_batch(include_str!("../../fixtures/memory-35.sql"))
-        .unwrap();
-    let path = f.dir.path().join("workspace.db");
-    let item: ItemId = "3d8f0a21-5e4b-4c7f-8a32-8b9d6e1f4c53".parse().unwrap();
-    for _ in 0..2 {
-        f.w = Workspace::open(&path).unwrap();
-        let detail = f.w.item_memory_detail(item).unwrap().unwrap();
-        assert_eq!(detail.embedded_model.as_deref(), Some(MODEL));
-        assert_eq!(detail.moments[0].kind, MomentKind::Announcement);
-        assert!(detail.read_aloud.is_empty());
-    }
-    assert_eq!(f.w.remote_caption_cache(item).unwrap(), None);
-    let (stamp, lines, _) = f.w.memory_song_talk_inputs(item).unwrap().unwrap();
-    assert_eq!(lines[0].text, "話");
-    // Older rules built it, so it is built again.
-    assert!(!stamp.matches_transcript("transcript"));
-    let found = [talked(5.0, "話", "사연")];
-    assert!(
-        f.w.save_memory_song_talks(item, &stamp, "gemma", &found)
-            .unwrap()
-    );
-    assert_eq!(f.moments_of(item, MomentKind::SongTalk), found);
-    let columns = |w: &Workspace| -> Vec<String> {
-        w.db.prepare("SELECT name FROM pragma_table_info('memory_items')")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap()
-    };
-    let new = Workspace::open(f.dir.path().join("new.db")).unwrap();
-    assert_eq!(columns(&f.w), columns(&new));
 }
 
 #[test]
@@ -244,35 +198,29 @@ fn new_korean_keeps_song_talk_and_other_sources_drop_it() {
 }
 
 #[test]
-fn the_overview_counts_sources_questions_and_song_talk_of_shown_items() {
+fn the_overview_counts_questions_and_song_talk_of_shown_items() {
     let mut f = Fixture::new();
-    let kinds = [
-        MemorySourceKind::Transcript,
-        MemorySourceKind::PublisherCaption,
-        MemorySourceKind::AutoCaption,
-        MemorySourceKind::RemoteCaption,
-        MemorySourceKind::Transcript,
-    ];
-    let mut last = None;
-    for (day, kind) in (1..).zip(kinds) {
-        let item = f.item(day);
+    let items = [1, 2, 3].map(|day| f.item(day));
+    for item in items {
         let stamp = f.stamp(item);
         let asked = MemoryMoment {
             kind: MomentKind::Qa,
             ..talked(10.0, "答え", "質問")
         };
         let known = [asked.clone(), asked, talked(10.0, "話", "사연")];
-        f.put_with(item, &stamp, kind, ROWS, &[], &known);
-        last = Some(item);
+        f.put_with(
+            item,
+            &stamp,
+            MemorySourceKind::Transcript,
+            ROWS,
+            &[],
+            &known,
+        );
     }
     let _ = (f.archive)
-        .edit_user_work(last.unwrap(), START, &mut f.w, |work| work.hidden = true)
+        .edit_user_work(items[2], START, &mut f.w, |work| work.hidden = true)
         .unwrap();
     let overview = f.w.channel_memory_overview(f.channel).unwrap();
-    let sources = overview.sources;
-    assert_eq!(
-        (sources.transcript, sources.caption, sources.remote_caption),
-        (1, 2, 1)
-    );
-    assert_eq!((overview.qa_count, overview.song_talk_count), (8, 4));
+    assert_eq!(overview.indexed, 2);
+    assert_eq!((overview.qa_count, overview.song_talk_count), (4, 2));
 }

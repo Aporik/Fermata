@@ -25,23 +25,11 @@ pub struct ChannelMemory {
     pub indexed: u32,
     /// How many of them have vectors.
     pub embedded: u32,
-    pub sources: SourceCounts,
     /// Chat questions that were read aloud.
     pub qa_count: u32,
     pub song_talk_count: u32,
     /// Words of the most broadcasts first.
     pub terms: Vec<ChannelTerm>,
-}
-
-/// How many items were built from each kind of source.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct SourceCounts {
-    pub transcript: u32,
-    /// The publisher's captions or automatic ones, from the Archive.
-    pub caption: u32,
-    pub remote_caption: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -88,23 +76,13 @@ impl Workspace {
     pub fn channel_memory_overview(&self, channel: ChannelId) -> Result<ChannelMemory> {
         let items = self.shown_memory(channel, None)?;
         let asked = serde_json::to_string(&items)?;
-        let (embedded, sources) = self
+        let embedded = self
             .db
             .prepare_cached(
-                "SELECT count(embedded_model),
-                    count(*) FILTER (WHERE source_kind = 'transcript'),
-                    count(*) FILTER (WHERE source_kind IN ('publisher_caption', 'auto_caption')),
-                    count(*) FILTER (WHERE source_kind = 'remote_caption')
-                 FROM memory_items WHERE item IN (SELECT value FROM json_each(?1))",
+                "SELECT count(embedded_model) FROM memory_items
+                 WHERE item IN (SELECT value FROM json_each(?1))",
             )?
-            .query_row([&asked], |row| {
-                let sources = SourceCounts {
-                    transcript: row.get(1)?,
-                    caption: row.get(2)?,
-                    remote_caption: row.get(3)?,
-                };
-                Ok((row.get(0)?, sources))
-            })?;
+            .query_row([&asked], |row| row.get(0))?;
         let mut moments = self.db.prepare_cached(
             "SELECT count(*) FROM memory_moments
              WHERE kind = ?2 AND item IN (SELECT value FROM json_each(?1))",
@@ -136,7 +114,6 @@ impl Workspace {
         Ok(ChannelMemory {
             indexed: u32::try_from(items.len()).unwrap_or(u32::MAX),
             embedded,
-            sources,
             qa_count,
             song_talk_count,
             terms,

@@ -2,14 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fermata_core::archive::{ChannelId, Item, ItemEntry, ItemId, VersionId, order};
+use fermata_core::archive::{ChannelId, ItemEntry, ItemId, VersionId, order};
 use fermata_core::import::Cancel;
-use fermata_core::index::{
-    ChannelMemory, SongLine, StreamMemory, TermAppearance, Workspace, length,
-};
+use fermata_core::index::{ChannelMemory, StreamMemory, TermAppearance, Workspace, length};
 use fermata_core::library::MediaState;
 use fermata_core::memory::search::Meaning;
-use fermata_core::memory::stamps::RemoteSong;
 use fermata_core::memory::vectors::VectorStore;
 use fermata_core::memory::{
     DistributionStream, MemoryLine, MemoryMoment, MemorySourceKind, PeriodFilter, ReadAloudMatch,
@@ -20,8 +17,10 @@ use serde::Serialize;
 use specta::Type;
 
 use super::backfill::{MemoryFetchProgress, uncached};
-use super::indexer::{MemoryIndexProgress, MemoryIndexer, Tools};
-use super::sync::{fetched_songs, singing, song_spans, song_start};
+use super::indexer::{MemoryIndexProgress, MemoryIndexer};
+use super::songs::{self, MemorySong};
+use super::sync::{singing, song_spans};
+use super::tools::Tools;
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::media::{Library, error, lock};
 
@@ -54,11 +53,10 @@ pub struct ChannelMemoryOverview {
     pub available_months: Vec<MemoryMonthOption>,
     pub embedding_model: EmbeddingModelState,
     pub indexing: MemoryIndexProgress,
-    /// Shown YouTube items without a transcript or captions that nothing was fetched for yet.
+    /// Shown YouTube items without a transcript or captions that nothing was fetched for yet. Without
+    /// an account, those known to be for members are left out.
     pub uncached_remote: u32,
     pub fetching: MemoryFetchProgress,
-    /// A model that can read the talk after songs is here.
-    pub song_talk_available: bool,
 }
 
 /// What an overview tells of the work around it.
@@ -66,7 +64,7 @@ pub(super) struct Work {
     pub embedding_model: EmbeddingModelState,
     pub indexing: MemoryIndexProgress,
     pub fetching: MemoryFetchProgress,
-    pub song_talk_available: bool,
+    pub signed_in: bool,
 }
 
 impl Work {
@@ -75,7 +73,7 @@ impl Work {
             embedding_model: tools.embedder.status(),
             indexing: indexer.progress(channel),
             fetching: indexer.fetching(channel),
-            song_talk_available: tools.talker.key().is_some(),
+            signed_in: (tools.remotes.signed_in)(),
         }
     }
 }
@@ -164,15 +162,6 @@ pub struct MemoryDetailMoment {
 
 #[derive(Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct MemorySong {
-    pub key: String,
-    pub title: String,
-    pub artist: Option<String>,
-    pub start_s: f64,
-}
-
-#[derive(Debug, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
 pub struct MemoryContextLine {
     /// Its index among all lines of the item, as [`ReadAloudMatch`] has them.
     pub idx: u32,
@@ -189,17 +178,6 @@ pub struct MemoryContext {
     pub songs: Vec<MemorySong>,
     /// Chat that the lines read aloud.
     pub read_aloud: Vec<ReadAloudMatch>,
-}
-
-impl From<RemoteSong> for MemorySong {
-    fn from(song: RemoteSong) -> Self {
-        Self {
-            key: song.key,
-            title: song.title,
-            artist: song.artist,
-            start_s: song.start_s,
-        }
-    }
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -257,7 +235,7 @@ struct Items {
     /// Song titles by their keys.
     titles: HashMap<String, String>,
     /// Each item's songs that have a place, in time order.
-    songs: HashMap<ItemId, Vec<MemorySong>>,
+    songs: BTreeMap<ItemId, Vec<MemorySong>>,
 }
 
 impl Items {
@@ -272,7 +250,7 @@ impl Items {
         let entries = workspace.items_by_id(&ids).map_err(error)?;
         let dates = workspace.item_facts_of(&ids).map_err(error)?.dates;
         let lines = workspace.song_lines_by_id(&ids).map_err(error)?;
-        let songs = placed_songs(workspace, &entries, &lines)?;
+        let songs = songs::placed(workspace, &entries, &lines)?;
         let placed: Vec<_> = (songs.values().flatten())
             .map(|song| (song.key.clone(), song.title.clone()))
             .collect();
@@ -339,7 +317,7 @@ pub(super) fn overview(
     let (workspace, uncached_remote) = {
         let archive = lock(&library.archive);
         let workspace = lock(&library.workspace);
-        let uncached = uncached(&archive, &workspace, channel)?;
+        let uncached = uncached(&archive, &workspace, channel, work.signed_in)?;
         (workspace, count(uncached.len()))
     };
     let memory = workspace.channel_memory_overview(channel).map_err(error)?;
@@ -351,8 +329,9 @@ pub(super) fn overview(
     items.retain(|item, _| kept.contains_key(item));
     let ids: Vec<ItemId> = items.keys().copied().collect();
     let dates = workspace.item_facts_of(&ids).map_err(error)?.dates;
-    let mut lines = workspace.song_lines_by_id(&ids).map_err(error)?;
-    let mut fetched = fetched_songs(&workspace, &items, &lines)?;
+    let lines = workspace.song_lines_by_id(&ids).map_err(error)?;
+    // A song without a place is in no search.
+    let mut placed = songs::placed(&workspace, &items, &lines)?;
     let mut months: BTreeMap<(i32, u8), u32> = BTreeMap::new();
     let mut songs: HashMap<String, MemorySongOption> = HashMap::new();
     for (item, entry) in &items {
@@ -361,15 +340,8 @@ pub(super) fn overview(
             let month = (day.year().into(), day.month().unsigned_abs());
             *months.entry(month).or_default() += 1;
         }
-        // A song without a place is in no search.
-        let sung: HashMap<String, _> = (lines.remove(item).unwrap_or_default().into_iter())
-            .filter(|line| song_start(record, line).is_some())
-            .flat_map(|line| line.songs)
+        let sung: HashMap<String, _> = (placed.remove(item).into_iter().flatten())
             .map(|song| (song.key, (song.title, song.artist)))
-            .chain(
-                (fetched.remove(item).into_iter().flatten())
-                    .map(|song| (song.key, (song.title, song.artist))),
-            )
             .collect();
         for (key, (title, artist)) in sung {
             let option = songs.entry(key.clone()).or_insert(MemorySongOption {
@@ -400,7 +372,6 @@ pub(super) fn overview(
         indexing,
         uncached_remote,
         fetching: work.fetching,
-        song_talk_available: work.song_talk_available,
     })
 }
 
@@ -505,11 +476,11 @@ pub(super) fn context(
     if let Some(entry) = entries.get(&item) {
         let record = &entry.record;
         let lines = workspace.song_lines_by_id(&[item]).map_err(error)?;
-        let fetched = fetched_songs(&workspace, &entries, &lines)?;
+        let fetched = songs::fetched(&workspace, [&item], &lines)?;
         let lines = lines.get(&item).map_or(&[][..], Vec::as_slice);
         let mut spans = song_spans(record, lines, &singing(&workspace, record)?);
         spans.retain(|span| near(span.start_s, span.end_s));
-        sung = songs(record, lines);
+        sung = songs::listed(record, lines);
         sung.retain(|song| {
             let same = |at: f64| at.total_cmp(&song.start_s).is_eq();
             (spans.iter()).any(|span| span.song_key == song.key && same(span.start_s))
@@ -524,50 +495,6 @@ pub(super) fn context(
         songs: sung,
         read_aloud,
     })
-}
-
-fn songs(record: &Item, lines: &[SongLine]) -> Vec<MemorySong> {
-    let mut songs: Vec<_> = (lines.iter())
-        .filter_map(|line| Some((song_start(record, line)?, line)))
-        .flat_map(|(start_s, line)| {
-            line.distinct().map(move |song| MemorySong {
-                key: song.key.clone(),
-                title: song.title.clone(),
-                artist: song.artist.clone(),
-                start_s,
-            })
-        })
-        .collect();
-    songs.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
-    songs
-}
-
-/// Each item's songs that have a place, listed or fetched, in time order.
-fn placed_songs(
-    workspace: &Workspace,
-    entries: &BTreeMap<ItemId, ItemEntry>,
-    lines: &BTreeMap<ItemId, Vec<SongLine>>,
-) -> Result<HashMap<ItemId, Vec<MemorySong>>, String> {
-    let mut fetched = fetched_songs(workspace, entries, lines)?;
-    Ok((entries.iter())
-        .map(|(item, entry)| {
-            let songs = match fetched.remove(item) {
-                Some(fetched) => fetched.into_iter().map(Into::into).collect(),
-                None => {
-                    let lines = lines.get(item).map_or(&[][..], Vec::as_slice);
-                    songs(&entry.record, lines)
-                }
-            };
-            (*item, songs)
-        })
-        .collect())
-}
-
-pub(super) fn songs_of(workspace: &Workspace, item: ItemId) -> Result<Vec<MemorySong>, String> {
-    let entries = workspace.items_by_id(&[item]).map_err(error)?;
-    let lines = workspace.song_lines_by_id(&[item]).map_err(error)?;
-    let songs = placed_songs(workspace, &entries, &lines)?.remove(&item);
-    Ok(songs.unwrap_or_default())
 }
 
 pub(super) fn search(

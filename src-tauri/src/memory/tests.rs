@@ -1,3 +1,4 @@
+mod queue;
 mod remote;
 mod song_talk;
 
@@ -14,6 +15,7 @@ use fermata_core::memory::{MemorySourceKind, MemoryStamp, MomentKind, SongAnchor
 use fermata_core::music::On;
 use jiff::civil::date;
 
+use super::indexer::MemoryIndexStage;
 use super::sync::{Depth, Korean, ReadKorean, sync};
 use super::*;
 use crate::chat::tests::say;
@@ -198,10 +200,22 @@ impl Fixture {
         item.id()
     }
 
+    /// Runs SQL on the Workspace behind the app's back.
+    fn sql(&self, sql: &str) {
+        change(&self.library, &self.dir, sql);
+    }
+
     fn embedded(&self, item: ItemId) -> Option<String> {
         let memory = lock(&self.library.workspace).item_memory_detail(item);
         memory.unwrap().unwrap().embedded_model
     }
+}
+
+fn change(library: &Library, dir: &tempfile::TempDir, sql: &str) {
+    let id = lock(&library.archive).id();
+    let path = dir.path().join("workspaces").join(format!("{id}.sqlite"));
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch(sql).unwrap();
 }
 
 /// Tools whose models and fetches are not to be used.
@@ -232,7 +246,6 @@ fn a_channel_is_read_and_searched_without_a_model() {
     let overview = view::overview(library, channel, utc(), work).unwrap();
     assert_eq!(overview.uncached_remote, 0);
     assert_eq!(overview.fetching, Default::default());
-    assert!(!overview.song_talk_available);
     assert_eq!((overview.total_items, overview.memory.indexed), (1, 1));
     let sora = overview
         .available_songs
@@ -494,8 +507,9 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     let all = SearchFilter::default();
     assert!(!f.search(&tools.embedder, "ocean", &all).semantic);
 
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     let progress = settled(&indexer, f.channel);
+    assert_eq!(progress.stage, MemoryIndexStage::SongTalk);
     assert_eq!(
         (progress.total, progress.done, progress.error),
         (1, 1, None)
@@ -511,21 +525,21 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     assert!(!found.semantic && !found.hits.is_empty());
     assert!(start.elapsed() < Duration::from_secs(5));
 
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     assert_eq!(settled(&indexer, f.channel).total, 0);
 
     // Deleted files are noticed, and made again.
     fs::remove_dir_all(&f.library.memory_dir).unwrap();
     assert!(!f.search(&tools.embedder, "告知", &all).semantic);
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     assert_eq!(settled(&indexer, f.channel).done, 1);
     assert!(f.search(&tools.embedder, "ocean", &all).semantic);
 
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     indexer.cancel(f.channel);
     settled(&indexer, f.channel);
     f.library.jobs.stop();
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     assert!(!indexer.progress(f.channel).running);
 }
 
@@ -542,7 +556,7 @@ fn asking_for_an_index_reads_saved_korean_without_the_embedding_model() {
         ..tools(&f.library, Embedder::new(models.path()))
     };
     let indexer = Arc::new(MemoryIndexer::default());
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     let progress = settled(&indexer, f.channel);
     assert_eq!((progress.total, progress.error), (0, None));
     assert_eq!(f.korean()[0].as_deref(), Some("수족관에 갔어요"));
@@ -562,20 +576,13 @@ fn vectors_that_finished_before_an_error_are_kept() {
     let small = f.another(2, "水族館");
     let broken = f.another(1, "遊園地");
     f.sync(&no_korean);
-    let path = f.dir.path().join("workspaces");
-    let id = lock(&f.library.archive).id();
-    let db = rusqlite::Connection::open(path.join(format!("{id}.sqlite"))).unwrap();
-    let harmed = db
-        .execute(
-            "UPDATE memory_chunks SET idx = -1 WHERE item = ?1",
-            [broken.to_string()],
-        )
-        .unwrap();
-    assert_eq!(harmed, 1);
+    f.sql(&format!(
+        "UPDATE memory_chunks SET idx = -1 WHERE item = '{broken}'"
+    ));
     let (_kept, embedder) = embedder::tests::working();
     let tools = tools(&f.library, embedder);
     let indexer = Arc::new(MemoryIndexer::default());
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     let progress = settled(&indexer, f.channel);
     assert_eq!((progress.total, progress.done), (3, 2));
     assert!(progress.error.is_some());

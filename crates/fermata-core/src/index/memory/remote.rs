@@ -8,9 +8,8 @@ use rusqlite::{OptionalExtension, params};
 use super::super::{Result, Transaction, Workspace};
 use super::{id, kind};
 use crate::archive::{ChannelId, ItemId, Provider};
-use crate::memory::{
-    MemorySourceKind, MemoryStamp, RemoteCacheStatus, RemoteCaptionCache, RemoteComment,
-};
+use crate::memory::stamps::RemoteSong;
+use crate::memory::{MemorySourceKind, MemoryStamp, RemoteCacheStatus, RemoteCaptionCache};
 
 /// The transcript stamp that each item with fetched captions is built with.
 pub(super) fn transcripts(tx: &Transaction) -> Result<BTreeMap<ItemId, String>> {
@@ -25,16 +24,13 @@ impl Workspace {
     /// Replaces what was fetched of the item before.
     pub fn put_remote_caption_cache(&mut self, cache: &RemoteCaptionCache) -> Result<()> {
         self.db.execute(
-            "INSERT OR REPLACE INTO memory_remote_cache (item, video_id, fetched_at, status,
-                 source_kind, language, captions_json, comments_json, stamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT OR REPLACE INTO memory_remote_cache (item, status, source_kind, captions_json,
+                 comments_json, stamp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 cache.item.to_string(),
-                cache.video_id,
-                cache.fetched_at,
                 cache.status.key(),
                 cache.source_kind.map(MemorySourceKind::key),
-                cache.language,
                 serde_json::to_string(&cache.cues)?,
                 serde_json::to_string(&cache.comments)?,
                 cache.stamp,
@@ -46,36 +42,45 @@ impl Workspace {
     pub fn remote_caption_cache(&self, item: ItemId) -> Result<Option<RemoteCaptionCache>> {
         self.db
             .prepare_cached(
-                "SELECT video_id, fetched_at, status, source_kind, language,
-                    coalesce(captions_json, '[]'), coalesce(comments_json, '[]'), stamp
+                "SELECT status, source_kind, captions_json, comments_json, stamp
                  FROM memory_remote_cache WHERE item = ?1",
             )?
-            .query_row([item.to_string()], |row| {
-                let read = || -> Result<_> {
-                    let sourced = row.get::<_, Option<String>>(3)?.is_some();
-                    Ok(RemoteCaptionCache {
-                        item,
-                        video_id: row.get(0)?,
-                        fetched_at: row.get(1)?,
-                        status: kind(row, 2)?,
-                        source_kind: sourced.then(|| kind(row, 3)).transpose()?,
-                        language: row.get(4)?,
-                        cues: serde_json::from_str(&row.get::<_, String>(5)?)?,
-                        comments: serde_json::from_str(&row.get::<_, String>(6)?)?,
-                        stamp: row.get(7)?,
-                    })
-                };
-                Ok(read())
-            })
-            .optional()?
+            .query_and_then([item.to_string()], |row| {
+                let sourced = row.get::<_, Option<String>>(1)?.is_some();
+                Ok(RemoteCaptionCache {
+                    item,
+                    status: kind(row, 0)?,
+                    source_kind: sourced.then(|| kind(row, 1)).transpose()?,
+                    cues: serde_json::from_str(&row.get::<_, String>(2)?)?,
+                    comments: serde_json::from_str(&row.get::<_, String>(3)?)?,
+                    stamp: row.get(4)?,
+                })
+            })?
+            .next()
             .transpose()
     }
 
+    /// The transcript stamp to build the item with from its fetched captions, if it has any.
+    pub fn remote_transcript(&self, item: ItemId) -> Result<Option<String>> {
+        let stamp: Option<String> = self
+            .db
+            .prepare_cached(
+                "SELECT stamp FROM memory_remote_cache WHERE item = ?1 AND status = ?2",
+            )?
+            .query_row([&item.to_string(), RemoteCacheStatus::Ok.key()], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(stamp.map(|stamp| MemoryStamp::remote(&stamp)))
+    }
+
     /// The YouTube IDs of the channel's shown items that nothing was fetched for and that
-    /// `has_transcript` does not hold for, newest first.
+    /// `has_transcript` does not hold for, newest first. Those known to be for members count only
+    /// with `members`.
     pub fn unfetched_videos(
         &self,
         channel: ChannelId,
+        members: bool,
         has_transcript: impl Fn(ItemId) -> bool,
     ) -> Result<Vec<(ItemId, String)>> {
         let fetched = self.channel_remote_cache_stamps(channel)?;
@@ -88,33 +93,28 @@ impl Workspace {
             .collect();
         let items: Vec<ItemId> = videos.keys().copied().collect();
         let hidden = self.hidden_of(&items)?;
-        let shown = items.into_iter().filter(|item| !hidden.contains(item));
+        let facts = self.item_facts_of(&items)?;
+        let shown = (items.into_iter())
+            .filter(|item| !hidden.contains(item) && (members || !facts.marks(*item).members));
         Ok((self.newest_first(shown.collect(), |_| true)?.into_iter())
             .filter_map(|item| Some((item, videos.remove(&item)?)))
             .collect())
     }
 
-    /// The fetched comments of those of `items` whose memory was built from fetched captions.
-    pub fn remote_comments(
-        &self,
-        items: &[ItemId],
-    ) -> Result<BTreeMap<ItemId, Vec<RemoteComment>>> {
+    /// The songs that fetched chapters and comments list, of those of `items` that were built with
+    /// any, on each item's clock.
+    pub fn remote_songs(&self, items: &[ItemId]) -> Result<BTreeMap<ItemId, Vec<RemoteSong>>> {
         self.db
             .prepare_cached(
-                "SELECT r.item, coalesce(r.comments_json, '[]') FROM memory_remote_cache r
-                 JOIN memory_items m USING (item)
-                 WHERE m.source_kind = ?2 AND r.item IN (SELECT value FROM json_each(?1))",
+                "SELECT item, remote_songs FROM memory_items
+                 WHERE item IN (SELECT value FROM json_each(?1)) AND remote_songs <> '[]'",
             )?
-            .query_and_then(
-                params![
-                    serde_json::to_string(items)?,
-                    MemorySourceKind::RemoteCaption.key()
-                ],
-                |row| {
-                    let comments = serde_json::from_str(&row.get::<_, String>(1)?)?;
-                    Ok((id(row, 0)?, comments))
-                },
-            )?
+            .query_and_then([serde_json::to_string(items)?], |row| {
+                Ok((
+                    id(row, 0)?,
+                    serde_json::from_str(&row.get::<_, String>(1)?)?,
+                ))
+            })?
             .collect()
     }
 
@@ -133,14 +133,5 @@ impl Workspace {
                 Ok((id(row, 0)?, (kind(row, 1)?, row.get(2)?)))
             })?
             .collect()
-    }
-
-    /// Leaves the memory that was built from it to the next rebuild.
-    pub fn delete_remote_caption_cache(&mut self, item: ItemId) -> Result<()> {
-        self.db.execute(
-            "DELETE FROM memory_remote_cache WHERE item = ?1",
-            [item.to_string()],
-        )?;
-        Ok(())
     }
 }

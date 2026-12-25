@@ -86,12 +86,7 @@ impl Workspace {
         let id = item.to_string();
         // The rows must be of the stamp that is read with them.
         let _read = self.read()?;
-        let stamp = self
-            .db
-            .prepare_cached(&format!("SELECT {STAMP} FROM memory_items WHERE item = ?1"))?
-            .query_row([&id], |row| stamp(row, 0))
-            .optional()?;
-        let Some(stamp) = stamp else {
+        let Some(stamp) = self.memory_stamp(item)? else {
             return Ok(None);
         };
         let lines = self

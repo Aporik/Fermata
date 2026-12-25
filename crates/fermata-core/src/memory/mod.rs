@@ -164,10 +164,8 @@ pub struct ReadAloudMatch {
     /// Indexes of the first and last line that read it.
     pub line_idx: u32,
     pub end_line_idx: u32,
-    pub chat_t_s: f64,
     pub spoken_t_s: f64,
     pub chat_text: String,
-    pub chat_text_ko: Option<String>,
     pub paid: bool,
     pub is_question: bool,
 }
@@ -197,9 +195,7 @@ impl RemoteCacheStatus {
 /// A fetched comment, or the video's chapters written as one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteComment {
-    pub id: String,
     pub text: String,
-    pub author: Option<String>,
     pub pinned: bool,
     pub uploader: bool,
     pub is_chapters: bool,
@@ -209,11 +205,8 @@ pub struct RemoteComment {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoteCaptionCache {
     pub item: ItemId,
-    pub video_id: String,
-    pub fetched_at: String,
     pub status: RemoteCacheStatus,
     pub source_kind: Option<MemorySourceKind>,
-    pub language: Option<String>,
     pub cues: Vec<Cue>,
     pub comments: Vec<RemoteComment>,
     /// Names the captions and comments. [`MemoryStamp::remote`] makes a transcript stamp of it.

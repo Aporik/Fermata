@@ -184,10 +184,8 @@ mod tests {
         ReadAloudMatch {
             line_idx,
             end_line_idx: line_idx,
-            chat_t_s: 0.0,
             spoken_t_s: 0.0,
             chat_text: "chat".into(),
-            chat_text_ko: None,
             paid: false,
             is_question: false,
         }

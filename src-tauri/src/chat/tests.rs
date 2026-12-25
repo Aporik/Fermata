@@ -153,6 +153,26 @@ fn falls_back_to_the_next_chat_when_one_cannot_be_read() {
 }
 
 #[test]
+fn chat_for_the_memory_is_read_whole_or_not_at_all() {
+    let said: Vec<_> = (0..3).map(|n| say(&format!("m{n}"), n * 1_000)).collect();
+    let (_dir, library, item, _) = library(vec![
+        (chat("live_chat.json", None), said),
+        (chat("live_chat-2.json", None), vec!["{}".into()]),
+        (chat("live_chat-3.json", None), vec![say("gone", 0)]),
+    ]);
+    let folder = lock(&library.archive).item_folder(item).unwrap();
+    fs::remove_file(folder.join("live_chat-3.json")).unwrap();
+    let (counts, entries) = memory_chat(&library, item).unwrap();
+    assert_eq!((counts.len(), entries.len()), (3, 3));
+
+    let path = folder.join("live_chat.json");
+    let index = ChatIndex::open(&path).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+    assert!(messages(&index).is_err());
+}
+
+#[test]
 fn an_item_without_chat_has_none() {
     let (_dir, library, item, _) = library(vec![]);
     assert!(

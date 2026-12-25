@@ -7,7 +7,7 @@ use fermata_core::import::Cancel;
 use fermata_core::language::{Error, Model, Request};
 use serde_json::{Value, json};
 
-use super::super::song_talk::{Job, Talker, run};
+use super::super::song_talk::{Job, Talker, outcome, run};
 use super::*;
 
 /// No model suits.
@@ -32,6 +32,8 @@ type Reply = Result<Value, Error>;
 struct Fake {
     key: Mutex<&'static str>,
     busy: AtomicBool,
+    /// Something else fills the video memory.
+    no_room: AtomicBool,
     loads: AtomicU32,
     /// The prompts it got.
     asked: Mutex<Vec<String>>,
@@ -43,6 +45,7 @@ impl Fake {
         Self {
             key: Mutex::new("model"),
             busy: AtomicBool::new(false),
+            no_room: AtomicBool::new(false),
             loads: AtomicU32::new(0),
             asked: Mutex::default(),
             reply: Box::new(reply),
@@ -80,10 +83,10 @@ impl Talker for Fake {
 
     fn run(&self, _: &str, _: &Cancel, job: &mut Job<'_>) -> Result<(), String> {
         self.loads.fetch_add(1, Ordering::Relaxed);
-        match job(&mut Loaded(self), &mut Duration::default()) {
-            Ok(()) | Err(Error::Cancelled) => Ok(()),
-            Err(failure) => Err(format!("{failure:?}")),
+        if self.no_room.load(Ordering::Relaxed) {
+            return outcome(Err(Error::Unavailable));
         }
+        outcome(job(&mut Loaded(self), &mut Duration::default()))
     }
 }
 
@@ -170,7 +173,13 @@ fn talk_about_a_song_is_found_once_and_survives_new_korean() {
 #[test]
 fn a_refused_window_is_skipped_and_a_failure_leaves_the_item_for_the_next_run() {
     let f = sung();
-    for refusal in [Error::Rejected, Error::OutputLimit] {
+    let refusals = [
+        (Error::Rejected, "a"),
+        (Error::OutputLimit, "b"),
+        (Error::InvalidInput, "c"),
+        (Error::Protocol, "d"),
+    ];
+    for (refusal, key) in refusals {
         let fake = Fake::new(move |prompt| {
             if prompt.contains(TALK) {
                 yes()
@@ -178,14 +187,17 @@ fn a_refused_window_is_skipped_and_a_failure_leaves_the_item_for_the_next_run() 
                 Err(refusal)
             }
         });
-        *lock(&fake.key) = if refusal == Error::Rejected { "a" } else { "b" };
+        *lock(&fake.key) = key;
         assert_eq!(f.talk(&fake), Ok(()));
         assert_eq!((f.talks().len(), fake.work()), (1, (1, 2)));
     }
     let failing = Fake::new(|_| Err(Error::Backend));
     assert!(f.talk(&failing).is_err());
     assert_eq!(f.talks().len(), 1);
-    assert_eq!(f.talk(&failing), Err("Backend".into()));
+    assert_eq!(
+        f.talk(&failing),
+        Err("the summary model failed: Backend".into())
+    );
 }
 
 #[test]
@@ -216,14 +228,13 @@ fn only_a_run_that_was_asked_for_reads_talk_and_a_busy_pc_makes_it_wait() {
         ..tools(&f.library, Embedder::new(models.path()))
     };
     let indexer = Arc::new(MemoryIndexer::default());
-    assert!(Work::of(&indexer, &tools, f.channel).song_talk_available);
     indexer.refresh(&tools, f.channel).unwrap();
-    indexer.start(&tools, f.channel, false);
+    indexer.start(&tools, f.channel, Effort::Refresh);
     settled(&indexer, f.channel);
     assert_eq!(fake.work(), (0, 0));
 
     fake.busy.store(true, Ordering::Relaxed);
-    indexer.start(&tools, f.channel, true);
+    indexer.start(&tools, f.channel, Effort::Full);
     let start = Instant::now();
     while fake.loads.load(Ordering::Relaxed) == 0 {
         assert!(start.elapsed() < Duration::from_secs(60));
@@ -235,7 +246,15 @@ fn only_a_run_that_was_asked_for_reads_talk_and_a_busy_pc_makes_it_wait() {
     assert!(f.talks().is_empty());
 
     fake.busy.store(false, Ordering::Relaxed);
-    indexer.start(&tools, f.channel, true);
+
+    // A full GPU leaves the talk for the next run.
+    fake.no_room.store(true, Ordering::Relaxed);
+    indexer.start(&tools, f.channel, Effort::Full);
+    assert_eq!(settled(&indexer, f.channel).error, None);
+    assert_eq!(fake.work(), (1, 0));
+    assert!(f.talks().is_empty());
+    fake.no_room.store(false, Ordering::Relaxed);
+    indexer.start(&tools, f.channel, Effort::Full);
     assert_eq!(settled(&indexer, f.channel).error, None);
     assert_eq!((fake.work(), f.talks().len()), ((1, 2), 1));
     let work = Work::of(&indexer, &tools, f.channel);

@@ -21,8 +21,7 @@ mod playback;
 pub(crate) use marks::Seen;
 pub use memory::{
     ChannelMemory, ChannelTerm, ItemMemory, MemoryEmbeddingState, MemoryItem, MemorySearch,
-    MemorySongTalkState, MemoryTexts, SongTalkInputs, SourceCounts, StreamMemory, StreamMoment,
-    TermAppearance,
+    MemorySongTalkState, MemoryTexts, SongTalkInputs, StreamMemory, StreamMoment, TermAppearance,
 };
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
@@ -283,10 +282,9 @@ impl Workspace {
         if version < 34 {
             tx.execute_batch(scanned_folders::SCHEMA)?;
         }
-        if version < 35 {
+        if version < 36 {
+            tx.execute_batch(memory::DROP)?;
             tx.execute_batch(memory::SCHEMA)?;
-        } else if version < 36 {
-            tx.execute_batch(memory::UPGRADE_36)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -501,7 +499,7 @@ impl Workspace {
     }
 
     /// Those of `items` that the person hid.
-    pub(crate) fn hidden_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
+    pub fn hidden_of(&self, items: &[ItemId]) -> Result<HashSet<ItemId>> {
         self.read_hidden(Some(&serde_json::to_string(items)?))
     }
 

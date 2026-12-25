@@ -892,7 +892,6 @@ export type ChannelMemory = {
 	indexed: number,
 	/**  How many of them have vectors. */
 	embedded: number,
-	sources: SourceCounts,
 	/**  Chat questions that were read aloud. */
 	qaCount: number,
 	songTalkCount: number,
@@ -909,11 +908,12 @@ export type ChannelMemoryOverview = {
 	availableMonths: MemoryMonthOption[],
 	embeddingModel: EmbeddingModelState,
 	indexing: MemoryIndexProgress,
-	/**  Shown YouTube items without a transcript or captions that nothing was fetched for yet. */
+	/**
+	 *  Shown YouTube items without a transcript or captions that nothing was fetched for yet. Without
+	 *  an account, those known to be for members are left out.
+	 */
 	uncachedRemote: number,
 	fetching: MemoryFetchProgress,
-	/**  A model that can read the talk after songs is here. */
-	songTalkAvailable: boolean,
 } & ChannelMemory;
 
 export type ChannelMoment = {
@@ -1809,6 +1809,8 @@ export type MemoryFetchProgress = {
 	done: number,
 	/**  Items that got captions. */
 	fetched: number,
+	/**  Items that only an account with access can read. */
+	skippedSignIn: number,
 	/**  Why the run ended early, or why the last item that failed did. */
 	error: string | null,
 };
@@ -1820,6 +1822,7 @@ export type MemoryHit = {
 
 export type MemoryIndexProgress = {
 	running: boolean,
+	stage: MemoryIndexStage,
 	/**  Items that this run gives vectors, 0 until it knows. */
 	total: number,
 	done: number,
@@ -1828,6 +1831,15 @@ export type MemoryIndexProgress = {
 	/**  Why the last run ended early. */
 	error: string | null,
 };
+
+/**  What a run is at, in this order. */
+export type MemoryIndexStage = 
+/**  Reads what the items hold. */
+"syncing" | 
+/**  Gives items vectors, which `total` and `done` count. */
+"embedding" | 
+/**  Reads the talk after songs. */
+"song_talk";
 
 /**  What a list shows of an item. */
 export type MemoryItemInfo = {
@@ -2235,10 +2247,8 @@ export type ReadAloudMatch = {
 	/**  Indexes of the first and last line that read it. */
 	lineIdx: number,
 	endLineIdx: number,
-	chatTS: number | null,
 	spokenTS: number | null,
 	chatText: string,
-	chatTextKo: string | null,
 	paid: boolean,
 	isQuestion: boolean,
 };
@@ -2636,14 +2646,6 @@ export type SoundDto = {
 	version: VersionId,
 	/**  Seconds into the version's file at the piece's `start`. */
 	at: number | null,
-};
-
-/**  How many items were built from each kind of source. */
-export type SourceCounts = {
-	transcript: number,
-	/**  The publisher's captions or automatic ones, from the Archive. */
-	caption: number,
-	remoteCaption: number,
 };
 
 /**  Where a stretch of the bar comes from. */

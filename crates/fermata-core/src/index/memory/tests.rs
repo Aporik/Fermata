@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use jiff::Timestamp;
 use jiff::civil::date;
 use jiff::tz::Offset;
-use rusqlite::Connection;
 
 use super::*;
 use crate::archive::{
@@ -86,6 +85,7 @@ impl Fixture {
             stamp: &stamp,
             source_kind: MemorySourceKind::Transcript,
             songs,
+            remote_songs: &[],
             talk: &talk,
             digest: &digest,
             read_aloud: &[],
@@ -169,26 +169,38 @@ const ALL: SearchFilter = SearchFilter {
 };
 
 #[test]
-fn a_schema_34_workspace_gains_channel_memory_and_keeps_its_settings() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("workspace.db");
-    let mut w = Workspace::open(&path).unwrap();
-    w.set_setting("theme", "dark").unwrap();
-    drop(w);
-    let old = Connection::open(&path).unwrap();
-    old.execute_batch(
+fn older_channel_memory_is_dropped_and_the_rest_of_the_workspace_stays() {
+    let mut f = Fixture::new();
+    let item = f.item(1);
+    f.put(item, &[("水族館", None)], &[]);
+    f.w.set_setting("theme", "dark").unwrap();
+    // The tables of schema 35 lacked these. One of schema 34 had no channel memory.
+    for older in [
+        "DROP TABLE memory_read_aloud; DROP TABLE memory_remote_cache;
+         ALTER TABLE memory_items DROP COLUMN song_talk_model;
+         ALTER TABLE memory_items DROP COLUMN remote_songs; PRAGMA user_version = 35;",
         "DROP TABLE memory_lines_fts; DROP TABLE memory_lines; DROP TABLE memory_chunks;
          DROP TABLE memory_moments; DROP TABLE memory_terms; DROP TABLE memory_read_aloud;
-         DROP TABLE memory_items; DROP TABLE memory_remote_cache;
-         PRAGMA user_version = 34;",
-    )
-    .unwrap();
-    drop(old);
-    let w = Workspace::open(&path).unwrap();
-    assert_eq!(w.setting("theme").unwrap().as_deref(), Some("dark"));
-    let channel = Channel::new("Creator", vec![]).id();
-    let overview = w.channel_memory_overview(channel).unwrap();
-    assert_eq!(overview, ChannelMemory::default());
+         DROP TABLE memory_items; DROP TABLE memory_remote_cache; PRAGMA user_version = 34;",
+    ] {
+        f.w.db.execute_batch(older).unwrap();
+        for _ in 0..2 {
+            f.w = Workspace::open(f.dir.path().join("workspace.db")).unwrap();
+        }
+        let version: i64 =
+            f.w.db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+        assert_eq!(version, 36);
+        for table in ["memory_items", "memory_lines", "memory_lines_fts"] {
+            assert_eq!(f.rows(table), 0, "{table}");
+        }
+        assert_eq!(f.w.setting("theme").unwrap().as_deref(), Some("dark"));
+        assert!(f.w.items().unwrap().contains_key(&item));
+        f.put(item, &[("水族館", None)], &[]);
+        assert_eq!(f.found("水族館", &ALL).len(), 1);
+        assert_eq!(f.w.remote_caption_cache(item).unwrap(), None);
+    }
 }
 
 #[test]
@@ -238,6 +250,7 @@ fn putting_an_item_again_replaces_it_and_keeps_its_vectors_only_for_the_same_sta
         stamp: &stamp,
         source_kind: MemorySourceKind::AutoCaption,
         songs: &songs,
+        remote_songs: &[],
         talk: &talk,
         digest: &digest,
         read_aloud: &[],

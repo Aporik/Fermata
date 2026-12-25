@@ -9,7 +9,8 @@ use fermata_core::import::Cancel;
 use fermata_core::memory::{RemoteCacheStatus, RemoteCaptionCache, RemoteComment};
 use fermata_core::transcripts::captions::Cue;
 
-use super::super::backfill::{Fetched, MemoryFetchProgress, RemoteFetcher, Remotes, uncached};
+use super::super::backfill::{MemoryFetchProgress, uncached};
+use super::super::fetcher::{Fetched, RemoteFetcher, Remotes};
 use super::*;
 
 struct Never;
@@ -24,6 +25,7 @@ pub(super) fn nothing() -> Arc<Remotes> {
     Arc::new(Remotes {
         fetcher: Box::new(Never),
         writing: Box::new(|| false),
+        signed_in: Box::new(|| false),
         spacing: Duration::ZERO,
     })
 }
@@ -107,7 +109,7 @@ struct Online {
     channel: ChannelId,
     /// The newest last.
     items: Vec<ItemId>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 fn online(days: i8, source: Option<SourceId>) -> Online {
@@ -136,7 +138,7 @@ fn online(days: i8, source: Option<SourceId>) -> Online {
         library: Arc::new(library),
         channel: channel.id(),
         items,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -147,11 +149,8 @@ fn youtube(days: i8) -> Online {
 fn missing(item: ItemId, video: &str, status: RemoteCacheStatus) -> RemoteCaptionCache {
     RemoteCaptionCache {
         item,
-        video_id: video.into(),
-        fetched_at: "2026-03-20T00:00:00Z".into(),
         status,
         source_kind: None,
-        language: None,
         cues: Vec::new(),
         comments: Vec::new(),
         stamp: video.into(),
@@ -165,25 +164,22 @@ fn captions(item: ItemId, video: &str) -> RemoteCaptionCache {
         end: start + 4.0,
         text: text.into(),
     };
-    let comment = |id: &str, text: &str| RemoteComment {
-        id: id.into(),
+    let comment = |text: &str| RemoteComment {
         text: text.into(),
-        author: None,
         pinned: false,
         uploader: false,
         is_chapters: false,
     };
     RemoteCaptionCache {
         source_kind: Some(MemorySourceKind::AutoCaption),
-        language: Some("ja".into()),
         cues: vec![
             cue(10.0, "水族館に行きました"),
             cue(65.0, "ラララ"),
             cue(302.0, "この曲は学生の頃に毎日聴いていました"),
         ],
         comments: vec![
-            comment("songs", "1:00 Sora / Kumo\n6:30 Ame / Kumo"),
-            comment("topics", "0:10 💬 水族館の話\n5:02 💬 学生の頃の話"),
+            comment("1:00 Sora / Kumo\n6:30 Ame / Kumo"),
+            comment("0:10 💬 水族館の話\n5:02 💬 学生の頃の話"),
         ],
         ..missing(item, video, RemoteCacheStatus::Ok)
     }
@@ -194,6 +190,7 @@ type Answer = dyn Fn(ItemId, &str) -> Fetched + Send + Sync;
 #[derive(Default)]
 struct Gate {
     writing: AtomicBool,
+    signed_in: AtomicBool,
     /// The videos asked for, in order.
     asked: Mutex<Vec<String>>,
     /// Fetches wait while it is held.
@@ -227,10 +224,11 @@ impl Online {
     fn run(&self, answer: impl Fn(ItemId, &str) -> Fetched + Send + Sync + 'static) -> Run {
         let models = tempfile::tempdir().unwrap();
         let gate = Arc::new(Gate::default());
-        let writes = gate.clone();
+        let (writes, account) = (gate.clone(), gate.clone());
         let remotes = Remotes {
             fetcher: Box::new(Fake(gate.clone(), Box::new(answer))),
             writing: Box::new(move || writes.writing.load(Ordering::Relaxed)),
+            signed_in: Box::new(move || account.signed_in.load(Ordering::Relaxed)),
             spacing: Duration::ZERO,
         };
         Run {
@@ -249,7 +247,7 @@ impl Online {
         let workspace = lock(&self.library.workspace);
         let caches = (self.items.iter())
             .filter_map(|item| workspace.remote_caption_cache(*item).unwrap())
-            .map(|cache| (cache.video_id, cache.status));
+            .map(|cache| (cache.stamp, cache.status));
         caches.collect()
     }
 
@@ -367,7 +365,7 @@ fn a_local_channel_has_nothing_to_fetch() {
     let run = f.run(|_, _| unreachable!());
     assert_eq!(run.overview().uncached_remote, 0);
     let archive = lock(&f.library.archive);
-    let left = uncached(&archive, &lock(&f.library.workspace), f.channel);
+    let left = uncached(&archive, &lock(&f.library.workspace), f.channel, true);
     assert_eq!(left, Ok(Vec::new()));
     drop(archive);
     assert_eq!(run.finish(), MemoryFetchProgress::default());
@@ -515,4 +513,104 @@ fn an_item_that_gets_a_transcript_during_the_run_is_left_out() {
     let progress = run.until(|progress| !progress.running);
     assert_eq!((progress.done, progress.fetched), (2, 1));
     assert_eq!(run.asked(), ["v2"]);
+}
+
+#[test]
+fn an_item_that_cannot_be_built_leaves_the_run_going() {
+    let f = youtube(3);
+    let broken = f.items[2];
+    let sql = format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON memory_items WHEN NEW.item = '{broken}'
+         BEGIN SELECT RAISE(ABORT, 'broken'); END;"
+    );
+    change(&f.library, &f.dir, &sql);
+    let run = f.run(|item, video| Fetched::Answer(captions(item, video)));
+    let progress = run.finish();
+    assert_eq!((progress.done, progress.fetched), (3, 3));
+    assert_eq!(progress.error, None);
+    assert_eq!(f.remembered(), f.items[..2]);
+    // Its captions are there for the next sync.
+    change(&f.library, &f.dir, "DROP TRIGGER broken");
+    f.sync();
+    assert_eq!(f.remembered(), f.items);
+}
+
+#[test]
+fn videos_that_keep_failing_are_asked_for_after_the_others() {
+    let f = youtube(6);
+    let run = f.run(|item, video| match video {
+        "v6" | "v5" | "v4" | "v2" => Fetched::Failed("lasting".into()),
+        _ => Fetched::Answer(captions(item, video)),
+    });
+    let progress = run.finish();
+    assert_eq!(progress.error.as_deref(), Some("lasting"));
+    assert_eq!((progress.done, progress.fetched), (2, 0));
+    assert_eq!(run.asked(), ["v6", "v5", "v4"]);
+    assert_eq!(run.finish().fetched, 2);
+    assert_eq!(run.asked(), ["v3", "v2", "v1", "v6", "v5", "v4"]);
+    // The one that failed longest ago comes first, so none is left out for good.
+    run.finish();
+    assert_eq!(run.asked(), ["v2", "v6", "v5"]);
+}
+
+#[test]
+fn captions_that_youtube_refuses_end_the_run() {
+    let f = youtube(2);
+    let run = f.run(|_, _| Fetched::Refused);
+    let progress = run.finish();
+    let limited = "YouTube is limiting requests";
+    assert_eq!(progress.error.as_deref(), Some(limited));
+    assert_eq!((progress.done, run.asked().len()), (0, 1));
+    assert!(f.cached().is_empty());
+}
+
+#[test]
+fn videos_for_members_wait_for_an_account_and_others_that_need_one_are_told() {
+    let f = youtube(3);
+    let members = f.items[2];
+    let sql = format!("INSERT INTO marks (item, members) VALUES ('{members}', 1)");
+    change(&f.library, &f.dir, &sql);
+    let run = f.run(|item, video| match video {
+        "v1" => Fetched::Answer(captions(item, video)),
+        _ => Fetched::SignInRequired,
+    });
+    assert_eq!(run.overview().uncached_remote, 2);
+    let progress = run.finish();
+    assert_eq!((progress.total, progress.done), (2, 2));
+    assert_eq!((progress.fetched, progress.skipped_sign_in), (1, 1));
+    assert_eq!(run.asked(), ["v2", "v1"]);
+
+    run.gate.signed_in.store(true, Ordering::Relaxed);
+    assert_eq!(run.overview().uncached_remote, 2);
+    assert_eq!(run.finish().skipped_sign_in, 2);
+    assert_eq!(run.asked(), ["v3", "v2"]);
+}
+
+#[test]
+fn fetched_songs_are_kept_as_placed_and_follow_the_length_of_the_video() {
+    let f = youtube(1);
+    let item = f.items[0];
+    let run = f.run(|item, video| Fetched::Answer(captions(item, video)));
+    run.finish();
+    let songs = || -> Vec<(String, f64, f64)> {
+        let songs = lock(&f.library.workspace).remote_songs(&[item]).unwrap();
+        (songs.into_values().flatten())
+            .map(|song| (song.title, song.start_s, song.end_s))
+            .collect()
+    };
+    let of = |title: &str, start_s, end_s| (title.to_owned(), start_s, end_s);
+    assert_eq!(songs(), [of("Sora", 60.0, 300.0), of("Ame", 390.0, 600.0)]);
+    // No reader looks at the comments again.
+    let sql = "UPDATE memory_remote_cache SET comments_json = '[]'";
+    change(&f.library, &f.dir, sql);
+    assert_eq!(f.detail(item).songs.len(), 2);
+    assert_eq!(run.overview().available_songs.len(), 2);
+
+    let _ = lock(&f.library.archive)
+        .update_item(item, None, &[], &mut lock(&f.library.workspace), |item| {
+            item.duration = Some(500);
+        })
+        .unwrap();
+    f.sync();
+    assert!(songs().is_empty());
 }

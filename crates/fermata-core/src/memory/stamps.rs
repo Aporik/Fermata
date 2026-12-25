@@ -1,5 +1,7 @@
 //! Topics and songs that chapters and comments give a time, without a model.
 
+use serde::{Deserialize, Serialize};
+
 use super::{MemoryLine, MemoryMoment, MomentKind, SongSpan};
 use crate::archive::music::{SourceKind, Stamp};
 use crate::library::fold;
@@ -56,13 +58,19 @@ pub struct StampSource<'a> {
 }
 
 /// A song of an item whose setlist the Archive does not hold.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RemoteSong {
     pub key: String,
     pub title: String,
     pub artist: Option<String>,
     pub start_s: f64,
     pub end_s: f64,
+}
+
+/// Where a song that starts at `start_s` ends: with the singing that was heard up to `sung_s`, else
+/// after [`LONGEST_SONG`], and before what starts at `next_s`.
+pub fn song_end(start_s: f64, sung_s: Option<f64>, next_s: f64) -> f64 {
+    sung_s.unwrap_or(start_s + LONGEST_SONG).min(next_s)
 }
 
 /// The topics of the best source, in time order. Songs, and labels such as the start of the
@@ -129,9 +137,7 @@ pub fn extract_remote_songs(
     let length = duration_s.unwrap_or(f64::INFINITY);
     for song in &mut songs {
         let next = starts.iter().copied().find(|at| *at > song.start_s);
-        song.end_s = (song.start_s + LONGEST_SONG)
-            .min(next.unwrap_or(f64::INFINITY))
-            .min(length);
+        song.end_s = song_end(song.start_s, None, next.unwrap_or(length).min(length));
     }
     songs.retain(|song| song.start_s < length);
     songs

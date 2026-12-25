@@ -8,6 +8,7 @@ pub mod pictures;
 pub(crate) mod tests;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -351,19 +352,31 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
 }
 
 /// How many messages each second of the item's saved chat has, and what those with words say, on
-/// the item's clock. Empty when no chat can be read. The index is not kept, so a run over many
-/// items leaves the kept ones alone.
-pub(crate) fn memory_chat(library: &Library, item: ItemId) -> (Vec<ChatCount>, Vec<ChatEntry>) {
+/// the item's clock. Both are empty without a chat file that holds messages. Fails when a file
+/// cannot be read to its end. The index is not kept, so a run over many items leaves the kept ones
+/// alone.
+pub(crate) fn memory_chat(
+    library: &Library,
+    item: ItemId,
+) -> Result<(Vec<ChatCount>, Vec<ChatEntry>), String> {
     let (root, files) = {
         let archive = lock(&library.archive);
-        let Ok(files) = chat_files(&archive, item) else {
-            return Default::default();
-        };
-        (archive.root().to_owned(), files)
+        (archive.root().to_owned(), chat_files(&archive, item)?)
     };
-    let Some(index) = files.iter().find_map(|path| open(&root, path).ok()) else {
-        return Default::default();
-    };
+    for path in files {
+        if chat_file(&root, &path).is_err() {
+            continue;
+        }
+        let failed = |error| format!("{}: {error}", path.display());
+        let index = ChatIndex::open(&path).map_err(failed)?;
+        if !index.is_empty() {
+            return messages(&index).map_err(failed);
+        }
+    }
+    Ok(Default::default())
+}
+
+fn messages(index: &ChatIndex) -> io::Result<(Vec<ChatCount>, Vec<ChatEntry>)> {
     let mut seconds: BTreeMap<i32, u32> = BTreeMap::new();
     for ms in (0..index.len()).filter_map(|line| index.time(line)) {
         *seconds.entry(ms.div_euclid(1_000)).or_default() += 1;
@@ -375,13 +388,12 @@ pub(crate) fn memory_chat(library: &Library, item: ItemId) -> (Vec<ChatCount>, V
         })
         .collect();
     let slice = MOST_LINES as usize;
-    let entries = (0..index.len())
-        .step_by(slice)
-        .map_while(|from| index.read(from..from + slice).ok())
-        .flatten()
-        .filter_map(entry)
-        .collect();
-    (counts, entries)
+    let mut entries = Vec::new();
+    for from in (0..index.len()).step_by(slice) {
+        let read = index.read(from..from + slice)?;
+        entries.extend(read.into_iter().filter_map(entry));
+    }
+    Ok((counts, entries))
 }
 
 /// `None` for a message that a person did not write words in.
