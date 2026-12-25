@@ -80,16 +80,6 @@
     color: var(--fg-3);
   }
 
-  &[data-paid] {
-    /* The quietest text is too faint on the tint. */
-    --fg-3: var(--fg-2);
-    background: var(--chat-paid);
-
-    &:hover {
-      background: linear-gradient(var(--hover), var(--hover)), var(--chat-paid);
-    }
-  }
-
   &[data-read-aloud] > :last-child {
     text-decoration: underline dotted var(--fg-3);
     text-underline-offset: 3px;
@@ -120,6 +110,7 @@
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .about {

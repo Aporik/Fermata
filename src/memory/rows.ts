@@ -183,22 +183,29 @@ const momentKinds: Record<MomentKind, string> = {
   summary_topic: "주제",
 };
 
+interface About {
+  text: string;
+  /** Absent where it is Korean. */
+  lang?: "ja";
+}
+
 export interface Highlight {
   at: number;
   /** What makes it one, in a word, and the song that it is about. */
   label: string;
   /** What it is about, such as the topic or the question. */
-  about?: string;
+  about?: About;
   said?: Said;
 }
 
 /** What a moment's label says beside its quote. */
-function aboutOf({ kind, label }: MemoryDetailMoment): string | undefined {
+function aboutOf({ kind, label }: MemoryDetailMoment): About | undefined {
   switch (kind) {
     case "fan_stamp":
-    case "song_talk":
     case "qa":
-      return label;
+      return label ? { text: label, lang: "ja" } : undefined;
+    case "song_talk":
+      return label ? { text: label } : undefined;
     // Their labels are a keyword, a count of messages, and what the summary shows.
     case "announcement":
     case "reaction_peak":
@@ -217,11 +224,11 @@ export function highlightsOf(moments: MemoryDetailMoment[]): Highlight[] {
   return moments.flatMap((moment) => {
     const { kind, tS, quote, quoteKo, songTitle } = moment;
     const [about, text] = [aboutOf(moment), quote.trim()];
-    const key = `${about ?? ""}\n${text}`;
+    const key = `${about?.text ?? ""}\n${text}`;
     if (kind === "summary_topic" || !(about || text) || seen.has(key)) return [];
     seen.add(key);
     // A topic without talk near it quotes itself.
-    const said = text && text !== about ? { text: quote, textKo: quoteKo } : undefined;
+    const said = text && text !== about?.text ? { text: quote, textKo: quoteKo } : undefined;
     const song = kind === "song_talk" && songTitle ? ` · ♪ ${songTitle}` : "";
     return [{ at: tS ?? 0, label: momentKinds[kind] + song, about, said }];
   });

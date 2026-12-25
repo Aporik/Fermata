@@ -140,7 +140,11 @@ function Gist(props: { memory: Memory; detail: ItemMemoryDetail }) {
                     <span class={styles.time}>{formatClock(highlight.at)}</span>
                     <span class={styles.moment}>
                       <Show when={highlight.about}>
-                        {(about) => <span class={styles.about}>{about()}</span>}
+                        {(about) => (
+                          <span class={styles.about} lang={about().lang}>
+                            {about().text}
+                          </span>
+                        )}
                       </Show>
                       <Show when={highlight.said}>
                         {(said) => <SaidText said={said()} original={props.memory.original()} />}
@@ -240,6 +244,9 @@ function Segment(props: {
   );
 }
 
+const marksOf = ({ paid, isQuestion }: ReadAloudMatch) =>
+  [paid && "후원", isQuestion && "질문"].filter(Boolean).join(" · ");
+
 /** The chat that was read aloud. The time is when it was read. */
 function ReadAloudList(props: { memory: Memory; messages: ReadAloudMatch[] }) {
   return (
@@ -250,17 +257,13 @@ function ReadAloudList(props: { memory: Memory; messages: ReadAloudMatch[] }) {
             <button
               type="button"
               class={styles.line}
-              data-paid={message.paid ? "" : undefined}
               onClick={() => props.memory.player.seek(message.spokenTS ?? 0)}
             >
               <span class={styles.time}>{formatClock(message.spokenTS ?? 0)}</span>
               <span class={styles.moment}>
-                <SaidText
-                  said={{ text: message.chatText, textKo: message.chatTextKo }}
-                  original={props.memory.original()}
-                />
-                <Show when={message.isQuestion}>
-                  <span class={styles.meta}>질문</span>
+                <span lang="ja">{message.chatText}</span>
+                <Show when={marksOf(message)}>
+                  {(marks) => <span class={styles.meta}>{marks()}</span>}
                 </Show>
               </span>
             </button>

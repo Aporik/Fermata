@@ -136,7 +136,13 @@ function MomentLine(props: { moment: ChannelMoment; original: boolean }) {
   const highlight = () => highlightsOf([props.moment])[0];
   return (
     <>
-      <Show when={highlight()?.about}>{(text) => <span class={styles.about}>{text()}</span>}</Show>
+      <Show when={highlight()?.about}>
+        {(about) => (
+          <span class={styles.about} lang={about().lang}>
+            {about().text}
+          </span>
+        )}
+      </Show>
       <Show when={highlight()?.said}>
         {(said) => (
           <Quoted>

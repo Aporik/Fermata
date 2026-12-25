@@ -42,7 +42,6 @@ type Spoken = [start: number, text: string, korean?: string];
 interface Read {
   lines: [first: number, last: number];
   text: string;
-  korean?: string;
   paid?: boolean;
   question?: boolean;
 }
@@ -98,7 +97,7 @@ const broadcasts: Broadcast[] = [
       {
         kind: "fan_stamp",
         tS: 31,
-        label: "첫눈 이야기",
+        label: "初雪の話",
         quote: "今日は雪が降りましたね。",
         quoteKo: "오늘은 눈이 내렸네요.",
       },
@@ -219,13 +218,11 @@ const broadcasts: Broadcast[] = [
       {
         lines: [5, 5],
         text: "朝ごはんは何を食べましたか？",
-        korean: "아침으로 뭘 먹었나요?",
         question: true,
       },
       {
         lines: [7, 8],
         text: "ラジオの曲は誰が作ったんですか？",
-        korean: "라디오 곡은 누가 만들었나요?",
         paid: true,
         question: true,
       },
@@ -233,19 +230,16 @@ const broadcasts: Broadcast[] = [
       {
         lines: [11, 11],
         text: "傘は見つかりましたか？",
-        korean: "우산은 찾았나요?",
         question: true,
       },
       {
         lines: [13, 13],
         text: "次の公演はどこですか？",
-        korean: "다음 공연은 어디인가요?",
         question: true,
       },
       {
         lines: [15, 15],
         text: "ケーキは何味が好きですか？",
-        korean: "케이크는 무슨 맛을 좋아하나요?",
         question: true,
       },
     ],
@@ -412,15 +406,13 @@ function anchored(broadcast: Broadcast, line: MemoryLine | undefined, anchor: So
 }
 
 const readOf = ({ read, spoken }: Broadcast): ReadAloudMatch[] =>
-  (read ?? []).map(({ lines: [lineIdx, endLineIdx], text, korean, paid, question }) => {
+  (read ?? []).map(({ lines: [lineIdx, endLineIdx], text, paid, question }) => {
     const spokenTS = spoken[lineIdx]?.[0] ?? 0;
     return {
       lineIdx,
       endLineIdx,
-      chatTS: spokenTS - 12,
       spokenTS,
       chatText: text,
-      chatTextKo: korean ?? null,
       paid: !!paid,
       isQuestion: !!question,
     };
@@ -483,6 +475,7 @@ export function memoryFixture(options: {
   let model: EmbeddingModelState = { state: "notInstalled", size: SIZE };
   let indexing: MemoryIndexProgress = {
     running: false,
+    stage: "syncing",
     total: 0,
     done: 0,
     embedded: 0,
@@ -494,6 +487,7 @@ export function memoryFixture(options: {
     total: 0,
     done: 0,
     fetched: 0,
+    skippedSignIn: 0,
     error: null,
   };
   let uncached = UNCACHED;
@@ -553,17 +547,10 @@ export function memoryFixture(options: {
         const known = months.get(`${year}-${month}`);
         months.set(`${year}-${month}`, { year, month, count: (known?.count ?? 0) + 1 });
       }
-      const from = (...kinds: MemorySourceKind[]) =>
-        all.filter(({ source }) => kinds.includes(source)).length;
       const told = all.flatMap(momentsOf);
       return {
         indexed: all.length,
         embedded: vectors(channel),
-        sources: {
-          transcript: from("transcript"),
-          caption: from("publisher_caption", "auto_caption"),
-          remoteCaption: from("remote_caption"),
-        },
         qaCount: told.filter(({ kind }) => kind === "qa").length,
         songTalkCount: told.filter(({ kind }) => kind === "song_talk").length,
         terms: [...terms]
@@ -578,7 +565,6 @@ export function memoryFixture(options: {
         indexing: { ...indexing, running: indexing.running && all.length > 0 },
         uncachedRemote: all.length && uncached,
         fetching: { ...fetching, running: fetching.running && all.length > 0 },
-        songTalkAvailable: true,
       };
     },
     streams: async (channel, period) =>
@@ -693,11 +679,21 @@ export function memoryFixture(options: {
     index: async (channel) => {
       if (indexing.running || !of(channel).length) return;
       const total = broadcasts.length;
-      indexing = { running: true, total, done: 0, embedded: 0, error: null };
+      const stage = "embedding";
+      indexing = { running: true, stage, total, done: 0, embedded: 0, error: null };
       run = setInterval(() => {
+        if (indexing.stage === "song_talk") {
+          clearInterval(run);
+          indexing = { ...indexing, running: false };
+          return;
+        }
         const done = indexing.done + 1;
-        indexing = { running: done < total, total, done, embedded: done, error: null };
-        if (done >= total) clearInterval(run);
+        indexing = {
+          ...indexing,
+          stage: done < total ? "embedding" : "song_talk",
+          done,
+          embedded: done,
+        };
       }, STEP * 4);
     },
     cancelIndexing: async () => {
@@ -707,7 +703,15 @@ export function memoryFixture(options: {
     fetchCaptions: async (channel) => {
       if (fetching.running || !of(channel).length) return;
       const total = uncached;
-      fetching = { running: true, paused: false, total, done: 0, fetched: 0, error: null };
+      fetching = {
+        running: true,
+        paused: false,
+        total,
+        done: 0,
+        fetched: 0,
+        skippedSignIn: 0,
+        error: null,
+      };
       let paused = false;
       fetch = setInterval(() => {
         // It gives way to a save once.
@@ -718,9 +722,16 @@ export function memoryFixture(options: {
         }
         const done = fetching.done + 1;
         uncached -= 1;
-        // The last one has no captions.
+        // The last one is for members.
         const fetched = Math.min(done, total - 1);
-        fetching = { ...fetching, running: done < total, paused: false, done, fetched };
+        fetching = {
+          ...fetching,
+          running: done < total,
+          paused: false,
+          done,
+          fetched,
+          skippedSignIn: done - fetched,
+        };
         if (done >= total) clearInterval(fetch);
       }, STEP * 5);
     },

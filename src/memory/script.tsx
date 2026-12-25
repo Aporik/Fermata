@@ -125,7 +125,7 @@ export function Script(props: {
                   {(line) => (
                     <Line
                       chat={line()
-                        .read.map(({ chatText, chatTextKo }) => chatTextKo ?? chatText)
+                        .read.map(({ chatText }) => chatText)
                         .join(" · ")}
                       data-target={line().line === script()?.target ? "" : undefined}
                       data-lyric={line().line.isLyric ? "" : undefined}

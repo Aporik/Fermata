@@ -1,5 +1,5 @@
-import { For, Match, Show, Switch } from "solid-js";
-import type { ChannelMemoryOverview, EmbeddingModelState, SourceCounts } from "../desktop/bindings";
+import { Match, Show, Switch } from "solid-js";
+import type { ChannelMemoryOverview, EmbeddingModelState } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
@@ -8,6 +8,7 @@ import { Progress } from "../ui/components/progress";
 import { formatWhole } from "../ui/format";
 import type { Memory } from "./memory";
 import styles from "./memory-bar.module.css";
+import { indexingBar, signInNotice } from "./work";
 
 /** How many broadcasts can be searched, over what lets them be searched by meaning. */
 export function Coverage(props: { memory: Memory; overview: ChannelMemoryOverview }) {
@@ -32,14 +33,6 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
           <span>
             {formatWhole(props.overview.indexed)}/{formatWhole(props.overview.totalItems)}
           </span>
-          <For each={sourcesOf(props.overview.sources)} keyed={({ label }) => label}>
-            {(source) => (
-              <>
-                <span class={styles.part}>{source().label}</span>
-                <span class={styles.part}>{formatWhole(source().count)}</span>
-              </>
-            )}
-          </For>
           <span>의미 검색</span>
           <span>
             {formatWhole(props.overview.embedded)}/{formatWhole(props.overview.indexed)}
@@ -62,20 +55,12 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
   );
 }
 
-/** Where the text of the broadcasts comes from. */
-function sourcesOf({ transcript, caption, remoteCaption }: SourceCounts) {
-  return [
-    { label: "음성 인식", count: transcript },
-    { label: "저장된 자막", count: caption },
-    { label: "가져온 자막", count: remoteCaption },
-  ].filter(({ count }) => count > 0);
-}
-
 /** Captions of past broadcasts, which nothing fetches until the person asks. */
 function Fetching(props: { memory: Memory; overview: ChannelMemoryOverview }) {
   const run = () => props.overview.fetching;
+  const notice = () => signInNotice(run());
   return (
-    <Show when={run().running || run().error || props.overview.uncachedRemote > 0}>
+    <Show when={run().running || run().error || notice() || props.overview.uncachedRemote > 0}>
       <div class={styles.work}>
         <Show
           when={run().running}
@@ -88,6 +73,7 @@ function Fetching(props: { memory: Memory; overview: ChannelMemoryOverview }) {
                   </p>
                 )}
               </Show>
+              <Show when={notice()}>{(text) => <p>{text()}</p>}</Show>
               <Show when={props.overview.uncachedRemote > 0}>
                 <Button size="sm" onClick={props.memory.fetchCaptions}>
                   과거 방송 자막으로 더 읽기 ({formatWhole(props.overview.uncachedRemote)}개)
@@ -115,14 +101,10 @@ function Fetching(props: { memory: Memory; overview: ChannelMemoryOverview }) {
 }
 
 function Running(props: { memory: Memory; overview: ChannelMemoryOverview }) {
-  const run = () => props.overview.indexing;
+  const bar = () => indexingBar(props.overview.indexing);
   return (
     <>
-      <Progress
-        label={run().total ? `${run().done} / ${run().total}` : "정리 중"}
-        value={run().total ? (run().done / run().total) * 100 : null}
-        labelled
-      />
+      <Progress label={bar().label} value={bar().value} labelled />
       <Button size="sm" onClick={props.memory.cancelIndexing}>
         취소
       </Button>

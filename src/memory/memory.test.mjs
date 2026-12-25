@@ -53,6 +53,7 @@ const { appendNote } = await import("./source.ts");
 const { createLatest } = await import("./latest.ts");
 const { createPreviewPlayer } = await import("./player.ts");
 const { createMemory } = await import("./memory.ts");
+const { indexingBar, signInNotice } = await import("./work.ts");
 
 const settle = async () => {
   for (let turn = 0; turn < 4; turn++) {
@@ -194,15 +195,15 @@ test("a highlight tells what it is about beside what was said", () => {
     moment("reaction_peak", "58", "The cat came in"),
   ]);
   assert.deepEqual(
-    found.map(({ label, about, said }) => [label, about, said?.text]),
+    found.map(({ label, about, said }) => [label, about?.text, about?.lang, said?.text]),
     [
-      ["팬 표시", "The lost umbrella", "I left it on a train"],
-      ["팬 표시", "The new desk", undefined],
-      ["노래 곁의 말 · ♪ Rain", "연습이 길었어요", "I practiced for weeks"],
-      ["질문·답변", "Do you like tea?", "I drink it daily"],
-      ["질문·답변", "Do you like tea?", "Still daily"],
-      ["공지", undefined, "A concert in May"],
-      ["채팅 반응", undefined, "The cat came in"],
+      ["팬 표시", "The lost umbrella", "ja", "I left it on a train"],
+      ["팬 표시", "The new desk", "ja", undefined],
+      ["노래 곁의 말 · ♪ Rain", "연습이 길었어요", undefined, "I practiced for weeks"],
+      ["질문·답변", "Do you like tea?", "ja", "I drink it daily"],
+      ["질문·답변", "Do you like tea?", "ja", "Still daily"],
+      ["공지", undefined, undefined, "A concert in May"],
+      ["채팅 반응", undefined, undefined, "The cat came in"],
     ],
   );
 });
@@ -393,8 +394,8 @@ async function memoryOf(t, answers, channel = () => "studio") {
     songTalkCount: 0,
     terms: [{ term: "snow", streams: 1, count: 2 }],
     embeddingModel: { state: "notInstalled", size: 1 },
-    indexing: { running: false },
-    fetching: { running: false, fetched: 0 },
+    indexing: { running: false, stage: "syncing", total: 0, done: 0 },
+    fetching: { running: false, fetched: 0, skippedSignIn: 0 },
   };
   const source = {
     overview: async () => overview,
@@ -473,7 +474,7 @@ test("a look that fails during a run does not end the looks", async (t) => {
     overview: async () => {
       looks++;
       if (looks === 2 || looks === 3) throw new Error("busy");
-      return { ...overview, indexing: { running: looks < 4 } };
+      return { ...overview, indexing: { ...overview.indexing, running: looks < 4 } };
     },
   }));
   for (const expected of [2, 3, 4, 4]) {
@@ -495,6 +496,24 @@ test("a run that ends before anyone looks still reads the lists again", async (t
   memory.index();
   await settle();
   assert.equal(memory.current().stream.title, "첫눈");
+});
+
+test("a run counts broadcasts only while it gives them vectors", () => {
+  const bar = (stage, done, total) => {
+    const { label, value } = indexingBar({ running: true, stage, done, total });
+    return [label, value];
+  };
+  assert.deepEqual(bar("syncing", 0, 0), ["정리 중", null]);
+  assert.deepEqual(bar("embedding", 0, 0), ["정리 중", null]);
+  assert.deepEqual(bar("embedding", 3, 12), ["3 / 12", 25]);
+  // The count of the stage before stays full.
+  assert.deepEqual(bar("song_talk", 12, 12), ["노래 곁의 말 찾는 중", null]);
+});
+
+test("an ended fetch tells how many broadcasts need an account with access", () => {
+  assert.match(signInNotice({ running: false, skippedSignIn: 3 }), /로그인.* 3개/);
+  assert.equal(signInNotice({ running: true, skippedSignIn: 3 }), undefined);
+  assert.equal(signInNotice({ running: false, skippedSignIn: 0 }), undefined);
 });
 
 test("questions show from five on and song talk from one, in the list and in a search", () => {
