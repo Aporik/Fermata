@@ -274,23 +274,11 @@
   }
 }
 
-/* Where nothing plays, hatched on the seek track over its fill. */
+/* Feedback at the gaps of the seek track. */
 .gaps {
   position: absolute;
   inset: 0;
   pointer-events: none;
-}
-
-.gap {
-  position: absolute;
-  inset-block: 0;
-  min-width: 2px;
-  border-radius: var(--radius-full);
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--media-gap-stripe) 0 1px,
-    var(--media-gap) 1px 3px
-  );
 }
 
 /* The edge a seek into a gap landed on, which nudges toward the gap once with the thumb. */

@@ -102,9 +102,8 @@
   /* Media overlays stay dark in both themes. */
   --media-fg: #fff;
   --media-track: rgb(255 255 255 / 25%);
-  /* A stretch of the seek track where nothing plays, hatched over the track and its fill. */
-  --media-gap: rgb(0 0 0 / 55%);
-  --media-gap-stripe: rgb(255 255 255 / 45%);
+  /* The dots of a stretch of the seek track where nothing plays. */
+  --media-gap-dot: rgb(255 255 255 / 40%);
   --media-control: rgb(0 0 0 / 30%);
   --media-badge: rgb(14 14 16 / 60%);
   --media-badge-blur: blur(10px) saturate(1.5);
