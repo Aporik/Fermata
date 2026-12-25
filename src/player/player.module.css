@@ -226,7 +226,7 @@
   container-type: inline-size;
 }
 
-/* A broadcast's bar, full at its live edge, in place of the seek bar. */
+/* A broadcast's still, full bar. */
 .edge {
   display: flex;
   align-items: center;
@@ -429,7 +429,7 @@
   }
 }
 
-/* A broadcast's time, which its delay behind the live edge leaves unknown. */
+/* A broadcast's dot beside `라이브`, dim while paused. */
 .onAir::before {
   content: "";
   width: 8px;
@@ -438,7 +438,6 @@
   background: var(--media-fg);
 }
 
-/* Play goes back to the live edge. */
 .onAir[data-paused]::before {
   background: var(--media-track);
 }

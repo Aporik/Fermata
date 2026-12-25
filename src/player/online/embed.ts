@@ -30,8 +30,6 @@ export class Embed implements Engine {
   readonly #clock: Reported;
   /** Airs now, so playing after a pause goes to the live edge. */
   #live: boolean;
-  /** Started at a given place, which puts a broadcast behind its live edge. */
-  readonly #placed: boolean;
   #start: number;
   /** Commands sent before the embed answered, in order. */
   #waiting: { func: string; args: unknown[] }[] = [];
@@ -64,7 +62,6 @@ export class Embed implements Engine {
   ) {
     this.#events = events;
     this.#live = options.live ?? false;
-    this.#placed = start !== undefined;
     this.#clock = new Reported(start ?? 0);
     this.#start = this.#clock.position;
     const query = new URLSearchParams({
@@ -116,6 +113,13 @@ export class Embed implements Engine {
     if (this.#live && !this.#playing) this.#command("seekTo", LIVE_EDGE, true);
     this.#want(true);
     this.#command("playVideo");
+  }
+
+  /** Moves a broadcast that a start put behind its live edge to the edge. */
+  goLive() {
+    // The first play would correct back to the start.
+    this.#start = 0;
+    this.#command("seekTo", LIVE_EDGE, true);
   }
 
   pause() {
@@ -257,7 +261,7 @@ export class Embed implements Engine {
           this.#clock.setRate(info.playbackRate);
           this.#events.onRate(info.playbackRate);
         }
-        // Before the length, which a broadcast's does not count as.
+        // Before the length, which listeners ignore for a broadcast.
         if ("videoData" in info) this.#onVideo(info.videoData);
         if ("duration" in info && typeof info.duration === "number") {
           if (this.#clock.setLength(info.duration)) this.#events.onLength(info.duration);
@@ -277,10 +281,7 @@ export class Embed implements Engine {
   #onVideo(data: unknown) {
     if (!data || typeof data !== "object") return;
     if (!("title" in data) || typeof data.title !== "string" || !data.title) return;
-    if ("isLive" in data && typeof data.isLive === "boolean") {
-      if (data.isLive && !this.#live && this.#placed) this.#command("seekTo", LIVE_EDGE, true);
-      this.#live = data.isLive;
-    }
+    if ("isLive" in data && typeof data.isLive === "boolean") this.#live = data.isLive;
     this.#events.onVideo?.({ title: data.title, live: this.#live });
   }
 
