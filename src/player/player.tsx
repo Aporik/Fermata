@@ -912,11 +912,10 @@ export function Player(props: {
               <Show when={props.panel}>
                 {(panel) => (
                   <IconButton
-                    icon="panelRight"
+                    icon={panel().open ? "panelRightHide" : "panelRightShow"}
                     label={`${panel().label} ${panel().open ? "숨기기" : "보기"}`}
                     keys="T"
                     shape="player"
-                    aria-pressed={panel().open ? "true" : "false"}
                     onClick={() => panel().toggle()}
                   />
                 )}
