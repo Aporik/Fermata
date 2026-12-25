@@ -443,6 +443,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_skips_a_station_and_keeps_the_videos_around_it() {
+        let mut page: Value = serde_json::from_str(include_str!("fixtures/videos.json")).unwrap();
+        let ids = |page: &Value| -> Vec<_> {
+            let listing = first(&page.to_string(), Tab::Videos, seen()).unwrap();
+            assert!(listing.next.is_some());
+            (listing.observations.into_iter())
+                .map(|observation| observation.video.id)
+                .collect()
+        };
+        assert_eq!(ids(&page), ["vid-recent1", "vid-older2", "vid-older3"]);
+        let items = "/contents/twoColumnBrowseResultsRenderer/tabs/1/tabRenderer/content/\
+                     richGridRenderer/contents";
+        let video = (page.pointer_mut(items).unwrap().as_array_mut().unwrap())
+            .iter_mut()
+            .filter_map(|item| item.pointer_mut("/richItemRenderer/content/lockupViewModel"))
+            .find(|lockup| lockup["contentId"] == "vid-older2")
+            .unwrap();
+        video["contentType"] = "LOCKUP_CONTENT_TYPE_STATION".into();
+        assert_eq!(ids(&page), ["vid-recent1", "vid-older3"]);
+    }
+
+    #[test]
     fn reads_a_shorts_tab() {
         let listing = first(include_str!("fixtures/shorts.json"), Tab::Shorts, seen()).unwrap();
         let short = &listing.observations[0];

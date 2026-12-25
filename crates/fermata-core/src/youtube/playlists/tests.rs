@@ -66,6 +66,22 @@ fn order_occurrences_and_return() {
     );
 }
 #[test]
+fn a_station_is_an_available_entry() {
+    let mut page = page(&["a", "station"], false);
+    let station = &mut page["contents"]["sectionListRenderer"]["contents"][0]["itemSectionRenderer"]
+        ["contents"][1]["lockupViewModel"];
+    station["contentType"] = "LOCKUP_CONTENT_TYPE_STATION".into();
+    station["metadata"]["lockupMetadataViewModel"]["metadata"] = Value::Null;
+    station["contentImage"] = json!({"collectionThumbnailViewModel":{"primaryThumbnail":{"thumbnailViewModel":{"rendererContext":{"browseEndpoint":{"browseId":OWNER}}}}}});
+    let source = SourceId::youtube("PLfake");
+    let playlist = confirmed(&mut Pages(vec![page]), &source, None).unwrap();
+    let station = &playlist.entries()[1];
+    assert_eq!(station.video, "station");
+    assert_eq!(station.title.as_deref(), Some("station"));
+    assert_eq!(station.uploader.as_deref(), Some(OWNER));
+    assert_eq!(station.availability, Availability::Available);
+}
+#[test]
 fn complete_pages_only() {
     let old = read(None, &["a", "b", "c"]);
     let run = |pages| confirmed(&mut Pages(pages), old.source(), Some(&old));
