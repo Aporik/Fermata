@@ -70,7 +70,9 @@ export function createWatchFrame(options: {
   });
 
   // Its button left with the player, and only the page around it leads on.
-  const leave = () => void document.exitFullscreen();
+  const leave = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+  };
   createEffect(() => fullscreen() && !options.player(), {
     effect: (stranded) => {
       if (stranded) leave();

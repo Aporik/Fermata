@@ -341,9 +341,14 @@ export class Deck implements Engine {
     const picture = this.#picture;
     if (!this.#cover || !picture) return;
     if (picture.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return this.#uncover();
-    picture.requestVideoFrameCallback(() => {
-      if (this.#isPicture(picture)) this.#uncover();
-    });
+    // Asked for a frame before its first seek ends, a file would be read through up to there.
+    picture.addEventListener(
+      "loadeddata",
+      () => {
+        if (this.#isPicture(picture)) this.#uncover();
+      },
+      { once: true },
+    );
   }
 
   #uncover() {

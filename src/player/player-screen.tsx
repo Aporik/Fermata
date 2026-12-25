@@ -733,7 +733,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   const openTab = createMemo(() => (chatAlone() ? "chat" : tab()));
   const panelTabs = createMemo(() => {
     if (settled()) return shownTabs();
-    return chatAlone() ? undefined : handedTabs;
+    // Fullscreen shows only the chat, which this item may lack.
+    return frame.fullscreen() ? undefined : handedTabs;
   });
   onSettled(() => {
     if (asked() !== undefined) frame.reveal();
