@@ -26,7 +26,7 @@ pub(super) const RETRY: SignedDuration = SignedDuration::from_mins(1);
 pub(super) struct Look {
     /// The probe that goes first.
     pub(super) due: Option<Due>,
-    ends: Vec<(Job, Outcome)>,
+    pub(super) ends: Vec<(Job, Outcome)>,
     /// When to look again.
     wake: Option<Timestamp>,
 }

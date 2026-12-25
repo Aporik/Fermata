@@ -1,17 +1,23 @@
+use std::collections::VecDeque;
 use std::sync::mpsc;
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{self, Item, SourceId};
-use fermata_core::live::Ended;
+use fermata_core::live::{self, Ended, Pace, Probe, Probed, Status, Unknown};
 use fermata_core::queue::{Origin, State};
+use fermata_core::youtube::account::{Answer, Innertube};
 use fermata_core::youtube::catalog::Broadcast;
 use fermata_core::youtube::download::Quality;
 use jiff::SignedDuration;
 
 use super::plan::{Miss, Outcome, Plan, Watch, plan};
-use super::supervisor::RETRY;
+use super::recording::Stream;
+use super::supervisor::{Look, RETRY};
 use super::*;
 use crate::channels::tests::{on_workspace, open, registered};
+
+/// How the Workspace keeps that a Live tab lists a stream as live.
+const LIVE: &str = r#"{"state":"live"}"#;
 
 /// An Archive with one item whose recording job waits.
 struct Fixture {
@@ -25,30 +31,75 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library = open(&dir);
-        let channel = registered(&library).id;
-        let item = Item::new("Live", Some(SourceId::youtube("fakevideo01")));
-        let mut workspace = lock(&library.workspace);
-        let _saved = lock(&library.archive)
-            .create_item(channel, &item, None, &[], &mut workspace)
-            .unwrap();
-        drop(workspace);
+        let item = added(&library, registered(&library).id, "fakevideo01");
         let recorder = Arc::new(Recorder::default());
         let fixture = Self {
             library,
             recorder,
-            item: item.id(),
+            item,
             dir,
         };
         fixture.record(Quality::Audio);
         fixture
     }
 
+    /// Another item of the same channel whose recording job waits.
+    fn another(&self, video: &str) -> ItemId {
+        let channel = lock(&self.library.archive).catalog().items[&self.item].owner;
+        let item = added(&self.library, channel, video);
+        self.record_item(item, Quality::Audio);
+        item
+    }
+
+    /// Has the last Live tab listing show `item` as `broadcast`, in the Workspace's words.
+    fn list(&self, item: ItemId, broadcast: &str) {
+        let channel = lock(&self.library.archive).catalog().items[&item].owner;
+        on_workspace(
+            &self.dir,
+            &format!(
+                "INSERT OR REPLACE INTO discoveries (item, channel, class, first_seen, broadcast)
+                 VALUES ('{item}', '{channel}', 'new', '2026-01-01T00:00:00Z', '{broadcast}')"
+            ),
+        );
+    }
+
+    /// Leaves a part of `item`'s recording, as an earlier run that quit does.
+    fn leave_part(&self, item: ItemId) {
+        let folder = lock(&self.library.archive).item_folder(item).unwrap();
+        let folder = folder.join(live::part::FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        let part = live::part::Record::default();
+        std::fs::write(folder.join("001.json"), serde_json::to_vec(&part).unwrap()).unwrap();
+    }
+
+    fn look_at(&self, now: Timestamp) -> Look {
+        self.recorder.look(&self.library, now).unwrap()
+    }
+
+    /// Has the supervisor send the probe that goes first at `now`, if one is due.
+    fn probe(&self, script: &Arc<Script>, now: Timestamp) {
+        let Some(due) = self.look_at(now).due else {
+            return;
+        };
+        let pages = Pages {
+            background: Arc::default(),
+            owner: Arc::new(Launching),
+            prober: script.clone(),
+        };
+        let stream = Stream::of(&self.library, due.job.item).unwrap();
+        (self.recorder).ask(&self.library, &pages, &stream, &due);
+    }
+
     /// Saves the item by hand while a Live tab lists it.
     fn record(&self, quality: Quality) {
+        self.record_item(self.item, quality);
+    }
+
+    fn record_item(&self, item: ItemId, quality: Quality) {
         let mut workspace = lock(&self.library.workspace);
         let job = queue::enqueue(
             &mut workspace,
-            self.item,
+            item,
             Purpose::Record,
             quality,
             Origin::User,
@@ -93,6 +144,172 @@ impl Fixture {
         let jobs = live_jobs::open(&lock(&self.library.workspace)).unwrap();
         assert_eq!(jobs[0].state, State::Waiting);
         plan(&jobs[0], Some(&Broadcast::Live), parts, watch, now)
+    }
+}
+
+fn added(library: &Library, channel: archive::ChannelId, video: &str) -> ItemId {
+    let item = Item::new("Live", Some(SourceId::youtube(video)));
+    let mut workspace = lock(&library.workspace);
+    let _saved = lock(&library.archive)
+        .create_item(channel, &item, None, &[], &mut workspace)
+        .unwrap();
+    item.id()
+}
+
+/// The account while its stored session still loads at launch: nothing says that it works, but
+/// requests may already sign in.
+struct Launching;
+
+impl queue::Account for Launching {
+    fn signed_in(&self) -> bool {
+        false
+    }
+
+    fn session(&self) -> u64 {
+        0
+    }
+
+    fn sign_in(&self) -> Option<u64> {
+        None
+    }
+}
+
+impl Innertube for Launching {
+    fn signed_in(&self) -> bool {
+        true
+    }
+
+    fn browse(&self, _body: serde_json::Value) -> Answer {
+        Answer::SignedOut
+    }
+}
+
+/// Answers each probe with the next status, and then with a network error. `None` is a probe that
+/// was cancelled.
+#[derive(Default)]
+struct Script {
+    answers: Mutex<VecDeque<Option<Status>>>,
+    /// The video of each probe, whether it signed in, and its pace.
+    asked: Mutex<Vec<(String, bool, Pace)>>,
+}
+
+impl Script {
+    fn new(answers: impl IntoIterator<Item = Option<Status>>) -> Arc<Self> {
+        Arc::new(Self {
+            answers: Mutex::new(answers.into_iter().collect()),
+            ..Self::default()
+        })
+    }
+
+    fn asked(&self) -> Vec<(String, bool, Pace)> {
+        lock(&self.asked).clone()
+    }
+}
+
+impl Probe for Script {
+    fn probe(
+        &self,
+        video: &str,
+        signed_in: bool,
+        pace: Pace,
+        _stopped: &dyn Fn() -> bool,
+    ) -> Option<Probed> {
+        lock(&self.asked).push((video.to_owned(), signed_in, pace));
+        let answer = lock(&self.answers).pop_front();
+        Some(Probed {
+            status: answer.unwrap_or(Some(Status::Unknown(Unknown::Network)))?,
+            start: Timestamp::now(),
+            took: Duration::ZERO,
+            http: Some(200),
+            sent: true,
+            signed_in,
+            backoff_until: None,
+        })
+    }
+}
+
+#[test]
+fn an_interrupted_recording_resumes_before_a_stream_that_only_waits() {
+    let fixture = Fixture::new();
+    fixture.list(fixture.item, LIVE);
+    let interrupted = fixture.another("fakevideo02");
+    fixture.list(interrupted, LIVE);
+    fixture.leave_part(interrupted);
+    let script = Script::new([]);
+    let now = Timestamp::now();
+    fixture.probe(&script, now);
+    // It stays offline, and its next probe comes due too before the other stream had one.
+    fixture.probe(&script, now + SignedDuration::from_mins(1));
+    fixture.probe(&script, now + SignedDuration::from_mins(1));
+    assert_eq!(
+        script.asked(),
+        [
+            ("fakevideo02".to_owned(), false, Pace::First),
+            ("fakevideo01".to_owned(), false, Pace::First),
+            ("fakevideo02".to_owned(), false, Pace::Paced),
+        ]
+    );
+}
+
+#[test]
+fn only_a_stream_that_should_air_already_skips_the_spacing_of_its_first_probe() {
+    let now = Timestamp::now();
+    for (minutes, pace) in [(1, Pace::Paced), (-1, Pace::First)] {
+        let fixture = Fixture::new();
+        let at = now + SignedDuration::from_mins(minutes);
+        let upcoming = format!(r#"{{"state":"upcoming","scheduled":"{at}"}}"#);
+        fixture.list(fixture.item, &upcoming);
+        let script = Script::new([]);
+        fixture.probe(&script, now);
+        assert_eq!(script.asked(), [("fakevideo01".to_owned(), false, pace)]);
+    }
+}
+
+#[test]
+fn a_members_stream_is_probed_signed_in_at_once_while_the_session_still_loads() {
+    let fixture = Fixture::new();
+    fixture.list(fixture.item, LIVE);
+    let sign_in = || Some(Status::Unknown(Unknown::SignIn));
+    let script = Script::new([sign_in(), sign_in()]);
+    let now = Timestamp::now();
+    for _ in 0..3 {
+        fixture.probe(&script, now);
+    }
+    fixture.probe(&script, now + SignedDuration::from_mins(3));
+    let asked: Vec<_> = (script.asked().into_iter())
+        .map(|(_, signed_in, pace)| (signed_in, pace))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (false, Pace::First),
+            (true, Pace::First),
+            (true, Pace::Paced)
+        ]
+    );
+}
+
+#[test]
+fn a_waiting_room_open_for_over_a_week_is_recorded_when_its_schedule_was_recent() {
+    let now = Timestamp::now();
+    for (scheduled, airs) in [
+        (Some(now - SignedDuration::from_hours(1)), true),
+        (None, false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.list(fixture.item, r#"{"state":"upcoming","scheduled":null}"#);
+        // The job counts its wait from this look.
+        fixture.look_at(now - SignedDuration::from_hours(9 * 24));
+        if let Some(at) = scheduled {
+            let mut workspace = lock(&fixture.library.workspace);
+            workspace.note_schedule(fixture.item, at).unwrap();
+        }
+        fixture.list(fixture.item, LIVE);
+        let look = fixture.look_at(now);
+        assert_eq!(look.due.is_some(), airs);
+        let ends: Vec<_> = look.ends.into_iter().map(|(_, outcome)| outcome).collect();
+        let missed = (!airs).then_some(Outcome::Missed(Miss::NeverAired));
+        assert_eq!(ends, Vec::from_iter(missed));
     }
 }
 
@@ -472,39 +689,13 @@ fn a_wait_whose_job_is_gone_is_told_cancelled() {
 
 #[test]
 fn station_probe_tells_stations_from_ordinary_streams_and_retries_signed_in() {
-    use std::collections::VecDeque;
-    use std::sync::Mutex;
-
-    use fermata_core::live::{Airing, Pace, Probe, Probed, Status, Unknown};
-
-    struct Script(Mutex<VecDeque<Option<Status>>>);
-
-    impl Probe for Script {
-        fn probe(
-            &self,
-            _video: &str,
-            signed_in: bool,
-            _pace: Pace,
-            _stopped: &dyn Fn() -> bool,
-        ) -> Option<Probed> {
-            let status = self.0.lock().unwrap().pop_front()??;
-            Some(Probed {
-                status,
-                start: Timestamp::now(),
-                took: Duration::ZERO,
-                http: Some(200),
-                sent: true,
-                signed_in,
-                backoff_until: None,
-            })
-        }
-    }
+    use fermata_core::live::Airing;
 
     let run = |answers: Vec<Option<Status>>, signed_in, has_account| {
-        let script = Script(Mutex::new(answers.into()));
+        let script = Script::new(answers);
         let mut seen = Vec::new();
         let result = recording::probe_station_with(
-            &script,
+            &*script,
             "fakevideo01",
             signed_in,
             has_account,
