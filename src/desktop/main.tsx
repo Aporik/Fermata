@@ -257,6 +257,7 @@ const organize: OrganizeSource = {
   screenshotUrl: (id, size) =>
     `${convertFileSrc("screenshot", "thumb")}/${id}${size === "small" ? "/small" : ""}`,
   revealScreenshot: done(commands.revealScreenshot),
+  dragScreenshots: done(commands.dragScreenshots),
   deleteScreenshots: commands.deleteScreenshots,
   // The range is only there to ask again once the clip moved.
   clipUrl: (item, { id, start, end }) =>

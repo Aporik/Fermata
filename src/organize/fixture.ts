@@ -260,6 +260,7 @@ export function organizeFixture(records: "some" | "long" | "empty" = "some"): Or
     screenshotUrl: (id) =>
       artwork(Number(id.slice(4)) + 20, shots.find((shot) => shot.id === id)?.picture ?? undefined),
     revealScreenshot: async () => {},
+    dragScreenshots: async () => {},
     deleteScreenshots: async (ids) => {
       await wait();
       shots = shots.filter(({ id }) => !ids.includes(id));

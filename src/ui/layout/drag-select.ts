@@ -127,6 +127,8 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     if (key === undefined) return;
     const chosen = selecting.chosen();
     if (chosen) {
+      // A card that the pointer can carry out of the app keeps its drag.
+      if (card.querySelector<HTMLElement>("[data-card]")?.draggable) return;
       start(key, !chosen.has(key), chosen, chosen, event);
       return;
     }
@@ -155,6 +157,12 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     frame = requestAnimationFrame(scroll);
   }
 
+  /** A card carried out of the app is no hold, and the release after it is no click. */
+  function carry() {
+    stop();
+    eatClick = true;
+  }
+
   function lift() {
     if (drag?.moved) eatClick = true;
     stop();
@@ -174,6 +182,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
   list.addEventListener("pointermove", move);
   list.addEventListener("pointerup", lift);
   list.addEventListener("pointercancel", stop);
+  list.addEventListener("dragstart", carry);
   list.addEventListener("pointerleave", release);
   list.addEventListener("click", click, { capture: true });
   return () => {
@@ -182,6 +191,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     list.removeEventListener("pointermove", move);
     list.removeEventListener("pointerup", lift);
     list.removeEventListener("pointercancel", stop);
+    list.removeEventListener("dragstart", carry);
     list.removeEventListener("pointerleave", release);
     list.removeEventListener("click", click, { capture: true });
   };

@@ -20,6 +20,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             media::playback::version_gain,
             media::screenshots::save_screenshot,
             media::screenshots::reveal_screenshot,
+            media::screenshots::drag_screenshots,
             media::screenshots::delete_screenshots,
             chat::open_item_chat,
             chat::item_chat_window,

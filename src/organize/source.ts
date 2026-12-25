@@ -29,6 +29,8 @@ export interface OrganizeSource {
   screenshotUrl(id: string, size?: "small"): string;
   /** Shows the PNG of a screenshot in the file manager. */
   revealScreenshot(id: string): Promise<void>;
+  /** Lets the pointer carry copies of the PNGs to other programs while its button stays down. */
+  dragScreenshots(ids: string[]): Promise<void>;
   /** Moves the PNGs to the Recycle Bin. Resolves with those that stay since theirs did not move. */
   deleteScreenshots(ids: string[]): Promise<string[]>;
   /** A frame of a clip. */
