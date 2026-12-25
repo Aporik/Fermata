@@ -12,7 +12,6 @@ pub const MAX_PASSAGE_CHARS: usize = 650;
 /// The context that a runtime needs for the prompt and the answer.
 pub const CONTEXT_TOKENS: u32 = 8192;
 const OUTPUT_TOKENS: u32 = 512;
-pub const NO_EVIDENCE_NOTE: &str = "분석된 방송에서 관련 근거를 찾지 못했어요.";
 
 /// One numbered excerpt of a broadcast.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,25 +34,6 @@ pub struct RagBullet {
     pub claim: String,
     /// The [`RagPassage::n`] of each passage that supports the claim. Never empty.
     pub cites: Vec<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct RagAnswer {
-    pub has_evidence: bool,
-    pub bullets: Vec<RagBullet>,
-    pub note: String,
-}
-
-impl RagAnswer {
-    fn abstain(note: &str) -> Self {
-        Self {
-            has_evidence: false,
-            bullets: Vec::new(),
-            note: note.to_owned(),
-        }
-    }
 }
 
 /// Runtimes parse special tokens, so the data of a prompt holds no delimiter of one.
@@ -115,9 +95,8 @@ pub fn schema(passage_count: usize) -> Value {
                     "additionalProperties": false,
                 },
             },
-            "note": { "type": "string" },
         },
-        "required": ["has_evidence", "bullets", "note"],
+        "required": ["has_evidence", "bullets"],
         "additionalProperties": false,
     })
 }
@@ -147,7 +126,7 @@ pub fn prompt(query: &str, passages: &[RagPassage]) -> String {
          3. 엄격한 인용: 각 claim의 cites에는 그 내용을 실제로 뒷받침하는 발췌 번호(1부터 \
          {count}까지)만 넣으세요. 발췌에 없는 날짜·숫자·이유·감정은 추측하지 마세요.\n\
          4. 근거 없음: 발췌에 질문에 답하는 실제 근거가 없거나 단어만 우연히 겹치면 반드시 \
-         has_evidence=false, bullets=[], note=\"{NO_EVIDENCE_NOTE}\"로 답하세요.\n\
+         has_evidence=false, bullets=[]로 답하세요.\n\
          5. 문체: 과장 없이 간결한 한국어로 2개에서 {MAX_BULLETS}개의 bullet만 쓰세요. 근거가 \
          하나뿐이면 1개만 쓰세요.\n\n\
          질문: {query}\n\n[발췌]\n{blocks}",
@@ -162,7 +141,6 @@ pub fn prompt(query: &str, passages: &[RagPassage]) -> String {
 struct RawAnswer {
     has_evidence: bool,
     bullets: Vec<RawBullet>,
-    note: String,
 }
 
 #[derive(Deserialize)]
@@ -173,20 +151,13 @@ struct RawBullet {
     cites: Vec<i64>,
 }
 
-/// Keeps only claims that cite one of the `passage_count` passages. Without any, the answer is
-/// that there is no evidence.
-pub fn parse_and_verify(raw: Value, passage_count: usize) -> Result<RagAnswer, Error> {
+/// Keeps only claims that cite one of the `passage_count` passages. None are left without evidence.
+pub fn parse_and_verify(raw: Value, passage_count: usize) -> Result<Vec<RagBullet>, Error> {
     let raw: RawAnswer = serde_json::from_value(raw).map_err(|_| Error::Rejected)?;
-    let note = raw.note.trim();
     if !raw.has_evidence {
-        let note = if note.is_empty() {
-            NO_EVIDENCE_NOTE
-        } else {
-            note
-        };
-        return Ok(RagAnswer::abstain(note));
+        return Ok(Vec::new());
     }
-    let bullets: Vec<RagBullet> = (raw.bullets.iter().take(MAX_BULLETS))
+    Ok((raw.bullets.iter().take(MAX_BULLETS))
         .filter_map(|bullet| {
             let claim = bullet.claim.trim();
             let mut cites = Vec::new();
@@ -200,26 +171,18 @@ pub fn parse_and_verify(raw: Value, passage_count: usize) -> Result<RagAnswer, E
                 cites,
             })
         })
-        .collect();
-    if bullets.is_empty() {
-        return Ok(RagAnswer::abstain(NO_EVIDENCE_NOTE));
-    }
-    Ok(RagAnswer {
-        has_evidence: true,
-        bullets,
-        note: note.to_owned(),
-    })
+        .collect())
 }
 
 /// Answers from the first [`MAX_PASSAGES`] passages, or as many of them as fit the context. Asks the
-/// model only when there is a question and something to answer it from.
+/// model only when there is a question and something to answer it from. Empty without evidence.
 pub fn answer(
     model: &mut (impl Model + ?Sized),
     query: &str,
     passages: &[RagPassage],
-) -> Result<RagAnswer, Error> {
+) -> Result<Vec<RagBullet>, Error> {
     if query.trim().is_empty() || passages.is_empty() {
-        return Ok(RagAnswer::abstain(NO_EVIDENCE_NOTE));
+        return Ok(Vec::new());
     }
     let budget = (CONTEXT_TOKENS - OUTPUT_TOKENS) as usize;
     let mut shown = passages.len().min(MAX_PASSAGES);
@@ -288,14 +251,6 @@ mod tests {
         }
     }
 
-    fn abstention(note: &str) -> RagAnswer {
-        RagAnswer {
-            has_evidence: false,
-            bullets: vec![],
-            note: note.into(),
-        }
-    }
-
     #[test]
     fn a_passage_leaves_out_lyrics_blanks_and_delimiters() {
         let mut lyric = line(1, "歌詞");
@@ -360,7 +315,7 @@ mod tests {
              [2] (날짜 미상 · 잡담)\n発話2"
         ));
         assert!(prompt.contains("1부터 2까지"));
-        assert!(prompt.contains(NO_EVIDENCE_NOTE));
+        assert!(prompt.contains("has_evidence=false, bullets=[]로"));
         assert!(!prompt.contains(['<', '>']));
     }
 
@@ -389,50 +344,43 @@ mod tests {
                 { "claim": "자주 먹는다", "cites": [2] },
                 { "claim": "다섯째", "cites": [1] },
             ],
-            "note": " 참고 ",
         });
         assert_eq!(
             parse_and_verify(raw, 3),
-            Ok(RagAnswer {
-                has_evidence: true,
-                bullets: vec![
-                    bullet("치킨을 좋아한다", &[3, 1]),
-                    bullet("자주 먹는다", &[2])
-                ],
-                note: "참고".into(),
-            })
+            Ok(vec![
+                bullet("치킨을 좋아한다", &[3, 1]),
+                bullet("자주 먹는다", &[2])
+            ])
         );
     }
 
     #[test]
     fn an_answer_without_evidence_has_no_claims() {
-        let of = |has_evidence: bool, cite: u32, note: &str| {
+        let of = |has_evidence: bool, cite: u32| {
             let bullets = json!([{ "claim": "주장", "cites": [cite] }]);
-            let raw = json!({ "has_evidence": has_evidence, "bullets": bullets, "note": note });
-            parse_and_verify(raw, 2).unwrap()
+            parse_and_verify(
+                json!({ "has_evidence": has_evidence, "bullets": bullets }),
+                2,
+            )
         };
-        assert_eq!(of(false, 1, " 없어요 "), abstention("없어요"));
-        assert_eq!(of(false, 1, "  "), abstention(NO_EVIDENCE_NOTE));
-        assert_eq!(of(true, 3, "있어요"), abstention(NO_EVIDENCE_NOTE));
+        assert_eq!(of(true, 1), Ok(vec![bullet("주장", &[1])]));
+        assert_eq!(of(false, 1), Ok(vec![]));
+        assert_eq!(of(true, 3), Ok(vec![]));
     }
 
     #[test]
     fn a_malformed_answer_is_rejected() {
         for broken in [
             json!([]),
-            json!({ "has_evidence": false, "bullets": [] }),
-            json!({ "has_evidence": "true", "bullets": [], "note": "" }),
-            json!({ "has_evidence": false, "bullets": [], "note": "", "more": 1 }),
-            json!({ "has_evidence": true, "bullets": [{ "claim": "주장" }], "note": "" }),
-            json!({
-                "has_evidence": true,
-                "bullets": [{ "claim": "주장", "cites": ["1"] }],
-                "note": "",
-            }),
+            json!({ "bullets": [] }),
+            json!({ "has_evidence": "true", "bullets": [] }),
+            // Words without a citation have no place in an answer.
+            json!({ "has_evidence": false, "bullets": [], "note": "근거 없는 말" }),
+            json!({ "has_evidence": true, "bullets": [{ "claim": "주장" }] }),
+            json!({ "has_evidence": true, "bullets": [{ "claim": "주장", "cites": ["1"] }] }),
             json!({
                 "has_evidence": true,
                 "bullets": [{ "claim": "주장", "cites": [1], "more": 1 }],
-                "note": "",
             }),
         ] {
             let parsed = parse_and_verify(broken.clone(), 2);
@@ -481,21 +429,18 @@ mod tests {
         json!({
             "has_evidence": true,
             "bullets": [{ "claim": "주장", "cites": cites }],
-            "note": "",
         })
     }
 
     #[test]
     fn nothing_to_answer_never_asks_the_model() {
         let mut model = Fake::new(Ok(cites(&[1])));
-        let none = Ok(abstention(NO_EVIDENCE_NOTE));
-        assert_eq!(answer(&mut model, " \n", &[passage(1)]), none);
-        assert_eq!(answer(&mut model, "질문", &[]), none);
+        assert_eq!(answer(&mut model, " \n", &[passage(1)]), Ok(vec![]));
+        assert_eq!(answer(&mut model, "질문", &[]), Ok(vec![]));
         assert!(model.prompts.is_empty());
-        assert!(
-            answer(&mut model, "질문", &[passage(1)])
-                .unwrap()
-                .has_evidence
+        assert_eq!(
+            answer(&mut model, "질문", &[passage(1)]),
+            Ok(vec![bullet("주장", &[1])])
         );
         assert_eq!(model.prompts.len(), 1);
     }
@@ -505,7 +450,7 @@ mod tests {
         let passages: Vec<_> = (1..=9).map(passage).collect();
         let mut model = Fake::new(Ok(cites(&[8, 9])));
         let answered = answer(&mut model, "질문", &passages).unwrap();
-        assert_eq!(answered.bullets, [bullet("주장", &[8])]);
+        assert_eq!(answered, [bullet("주장", &[8])]);
         assert!(model.prompts[0].ends_with("発話8"));
     }
 
@@ -519,12 +464,12 @@ mod tests {
         };
         // Five passages fill the 7,680 tokens beside the answer.
         let (answered, model) = ask(1536);
-        assert_eq!(answered.unwrap().bullets, [bullet("주장", &[1, 5])]);
+        assert_eq!(answered.unwrap(), [bullet("주장", &[1, 5])]);
         assert!(model.prompts[0].ends_with("発話5") && model.prompts[0].contains("1부터 5까지"));
         assert_eq!(model.maximums, [5]);
 
         let (answered, model) = ask(1537);
-        assert_eq!(answered.unwrap().bullets, [bullet("주장", &[1])]);
+        assert_eq!(answered.unwrap(), [bullet("주장", &[1])]);
         assert!(model.prompts[0].ends_with("発話4"));
 
         let (answered, model) = ask(7681);
@@ -535,8 +480,8 @@ mod tests {
     #[test]
     fn abstentions_and_failures_of_the_model_are_passed_on() {
         let ask = |reply| answer(&mut Fake::new(reply), "질문", &[passage(1)]);
-        let no = json!({ "has_evidence": false, "bullets": [], "note": "" });
-        assert_eq!(ask(Ok(no)), Ok(abstention(NO_EVIDENCE_NOTE)));
+        let no = json!({ "has_evidence": false, "bullets": [] });
+        assert_eq!(ask(Ok(no)), Ok(vec![]));
         assert_eq!(ask(Ok(json!("text"))), Err(Error::Rejected));
         for error in [Error::Busy, Error::Cancelled] {
             assert_eq!(ask(Err(error)), Err(error));

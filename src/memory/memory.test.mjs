@@ -616,9 +616,10 @@ test("fetched captions refresh the lists while the fetch runs, until it is cance
 });
 
 /** A search with two hits, whose summaries the test answers in the order they were asked. */
-async function summaryOf(t, { ragTier = "local12b", channel } = {}) {
+async function summaryOf(t, { canSummarize = true, channel, search } = {}) {
   const asked = [];
   const cancelled = [];
+  let summarizes = canSummarize;
   const hit = (item, startS) => ({
     ...broadcast,
     item,
@@ -629,12 +630,15 @@ async function summaryOf(t, { ragTier = "local12b", channel } = {}) {
   const memory = await memoryOf(
     t,
     (overview) => ({
-      overview: async () => ({ ...overview, ragTier }),
-      search: async (_, query) => ({
-        hits: query === "nowhere" ? [] : [hit("5", 90), hit("6", 200)],
-        streams: [],
-        semantic: false,
-      }),
+      overview: async () => ({ ...overview, canSummarize: summarizes }),
+      search: async (_, query) => {
+        await search?.(query);
+        return {
+          hits: query === "nowhere" ? [] : [hit("5", 90), hit("6", 200)],
+          streams: [],
+          semantic: false,
+        };
+      },
       summarizeSearch: (channel, query, filter) =>
         new Promise((resolve, reject) => asked.push({ channel, query, filter, resolve, reject })),
       cancelRag: async (channel) => {
@@ -655,8 +659,12 @@ async function summaryOf(t, { ragTier = "local12b", channel } = {}) {
     memory,
     asked,
     cancelled,
+    /** The model that could sum up goes away. */
+    lose: () => {
+      summarizes = false;
+    },
     ask: async () => {
-      void memory.summarizeSearch();
+      void memory.summary.ask();
       await settle();
     },
     finish: async (at, answer) => {
@@ -681,55 +689,58 @@ const citation = (n, item, startS) => ({
   n,
   item,
   startS,
-  endS: startS + 5,
   quote: `quote ${n}`,
   quoteKo: null,
-  songTitle: null,
 });
 const answer = {
-  hasEvidence: true,
+  status: "done",
   bullets: [{ claim: "Tea was served.", cites: [1, 2] }],
-  note: "",
   citations: [citation(1, "5", 90), citation(2, "8", 640)],
   estimated: true,
 };
 
 test("a search is summed up only where a model can and something was found", async (t) => {
-  const without = await summaryOf(t, { ragTier: null });
-  assert.equal(without.memory.summarizable(), false);
+  const without = await summaryOf(t, { canSummarize: false });
+  assert.equal(without.memory.summary.offered(), false);
   await without.ask();
-  assert.deepEqual([without.asked.length, without.memory.rag().kind], [0, "idle"]);
+  assert.deepEqual([without.asked.length, without.memory.summary.state().kind], [0, "idle"]);
 
   const s = await summaryOf(t);
-  assert.equal(s.memory.summarizable(), true);
+  assert.equal(s.memory.summary.offered(), true);
   s.memory.search("nowhere");
   await settle();
-  assert.equal(s.memory.summarizable(), false);
+  assert.equal(s.memory.summary.offered(), false);
   await s.ask();
   s.memory.search("");
   await settle();
-  assert.equal(s.memory.summarizable(), false);
+  assert.equal(s.memory.summary.offered(), false);
   await s.ask();
   assert.equal(s.asked.length, 0);
 });
 
 test("a citation opens its broadcast at its line until a row is chosen", async (t) => {
   const s = await summaryOf(t);
-  assert.equal(s.memory.rag().kind, "idle");
+  assert.equal(s.memory.summary.state().kind, "idle");
   await s.ask();
-  assert.equal(s.memory.rag().kind, "loading");
+  assert.equal(s.memory.summary.state().kind, "loading");
   const { channel, query, filter } = s.asked[0];
   assert.deepEqual(
     [channel, query, filter],
     ["studio", "tea", { period: "all", anchor: null, moment: null }],
   );
   await s.finish(0, answer);
-  assert.deepEqual(s.memory.rag(), { kind: "done", answer });
+  const { bullets, citations } = answer;
+  assert.deepEqual(s.memory.summary.state(), {
+    kind: "done",
+    bullets,
+    citations,
+    estimated: true,
+  });
   assert.deepEqual(s.place(), ["5", 90, "5", 90]);
 
   s.memory.openCitation(answer.citations[1]);
   await settle();
-  assert.equal(s.memory.cited(), 2);
+  assert.equal(s.memory.summary.cited(), 2);
   assert.deepEqual(s.place(), ["8", 640, "8", 640]);
   assert.equal(s.memory.scene().said.text, "quote 2");
   // Opening it again goes back to its start.
@@ -741,39 +752,86 @@ test("a citation opens its broadcast at its line until a row is chosen", async (
 
   s.memory.choose(s.memory.rows()[1].key);
   await settle();
-  assert.equal(s.memory.cited(), undefined);
+  assert.equal(s.memory.summary.cited(), undefined);
   assert.deepEqual(s.place(), ["6", 200, "6", 200]);
-  assert.equal(s.memory.rag().kind, "done");
+  assert.equal(s.memory.summary.state().kind, "done");
 
   s.memory.openCitation(answer.citations[1]);
   await settle();
-  s.memory.closeRag();
+  s.memory.summary.close();
   await settle();
-  assert.deepEqual([s.memory.rag().kind, s.memory.cited()], ["idle", undefined]);
+  assert.deepEqual([s.memory.summary.state().kind, s.memory.summary.cited()], ["idle", undefined]);
   assert.deepEqual(s.place(), ["6", 200, "6", 200]);
   assert.deepEqual(s.cancelled, []);
 });
 
-test("a summary without evidence claims nothing and says so", async (t) => {
-  const { memoryFixture } = await import("./fixture.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const filter = { period: "all", anchor: null, moment: null };
-  const source = memoryFixture({ organize: {}, player: {} });
-  const summarize = async (query) => {
-    const asked = source.summarizeSearch("studio", query, filter);
-    t.mock.timers.tick(5000);
-    return asked;
+test("opening a passage that is open already asks to show it again", async (t) => {
+  const s = await summaryOf(t);
+  await s.ask();
+  await s.finish(0, answer);
+  // The first passage is the hit that is open without a click.
+  const open = s.place();
+  const reveals = [s.memory.summary.reveal()];
+  for (const cite of [0, 0, 1, 1]) {
+    s.memory.openCitation(answer.citations[cite]);
+    await settle();
+    reveals.push(s.memory.summary.reveal());
+    if (cite === 0) assert.deepEqual(s.place(), open);
+  }
+  assert.equal(new Set(reveals).size, 5);
+  s.memory.choose(s.memory.rows()[1].key);
+  await settle();
+  assert.equal(s.memory.summary.reveal(), reveals.at(-1));
+});
+
+test("a summary waits for the hits of the search that is typed now", async (t) => {
+  let land;
+  const s = await summaryOf(t, {
+    search: (query) => query === "cake" && new Promise((resolve) => (land = resolve)),
+  });
+  assert.equal(s.memory.summary.canAsk(), true);
+  s.memory.search("cake");
+  await settle();
+  // The hits of the last search still show, so the button stays but does nothing.
+  assert.equal(s.memory.rows().length, 2);
+  assert.deepEqual([s.memory.summary.offered(), s.memory.summary.canAsk()], [true, false]);
+  await s.ask();
+  assert.deepEqual([s.asked.length, s.memory.summary.state().kind], [0, "idle"]);
+  land();
+  await settle();
+  assert.equal(s.memory.summary.canAsk(), true);
+  await s.ask();
+  assert.equal(s.asked[0].query, "cake");
+});
+
+test("each way a summary ends shows what the person can do", async (t) => {
+  const s = await summaryOf(t);
+  const end = async (outcome) => {
+    await s.ask();
+    await s.finish(s.asked.length - 1, outcome);
+    return s.memory.summary.state();
   };
-  const found = await summarize("공연");
-  assert.deepEqual(
-    found.bullets.map(({ cites }) => cites),
-    [[1], [2]],
-  );
-  // The talk about concerts is found, but it says nothing of space.
-  assert.ok((await source.search("studio", "공연 우주", filter)).hits.length > 0);
-  const nothing = await summarize("공연 우주");
-  assert.deepEqual([nothing.hasEvidence, nothing.bullets], [false, []]);
-  assert.match(nothing.note, /근거를 찾지 못했어요/);
+  const nothing = { bullets: [], citations: [], estimated: false };
+  assert.deepEqual(await end({ status: "done", ...nothing }), { kind: "done", ...nothing });
+  assert.deepEqual(await end({ status: "cancelled" }), { kind: "idle" });
+  const full = await end({ status: "lowVram" });
+  assert.deepEqual([full.kind, full.retryable], ["problem", true]);
+  assert.match(full.message, /비디오 메모리가 부족해요/);
+  assert.deepEqual(await end({ status: "apiError", problem: "key" }), {
+    kind: "problem",
+    message: "API 키를 확인하세요",
+    retryable: true,
+  });
+  assert.equal(s.memory.summary.canAsk(), true);
+
+  s.lose();
+  const gone = await end({ status: "unavailable" });
+  assert.deepEqual([gone.kind, gone.retryable], ["problem", false]);
+  await settle();
+  // The overview was read again, so nothing offers what no model can do.
+  assert.equal(s.memory.overview.value().canSummarize, false);
+  assert.deepEqual([s.memory.summary.offered(), s.memory.summary.canAsk()], [false, false]);
+  assert.equal(s.memory.summary.state().kind, "problem");
 });
 
 test("another search cancels the summary and never shows what the earlier one said", async (t) => {
@@ -787,13 +845,13 @@ test("another search cancels the summary and never shows what the earlier one sa
   ];
   for (const [at, change] of changes.entries()) {
     await s.ask();
-    assert.equal(s.memory.rag().kind, "loading");
+    assert.equal(s.memory.summary.state().kind, "loading");
     change();
     await settle();
-    assert.equal(s.memory.rag().kind, "idle");
+    assert.equal(s.memory.summary.state().kind, "idle");
     assert.equal(s.cancelled.length, at + 1);
     await (at % 2 ? s.fail(at, new Error("late")) : s.finish(at, answer));
-    assert.equal(s.memory.rag().kind, "idle");
+    assert.equal(s.memory.summary.state().kind, "idle");
   }
   assert.deepEqual(s.cancelled, ["studio", "studio", "studio", "other"]);
 });
@@ -806,33 +864,29 @@ test("an answer goes with its search and does not come back with it", async (t) 
   await settle();
   s.memory.setPeriod({ last_days: 7 });
   await settle();
-  assert.deepEqual([s.memory.rag().kind, s.memory.cited()], ["idle", undefined]);
+  assert.deepEqual([s.memory.summary.state().kind, s.memory.summary.cited()], ["idle", undefined]);
   s.memory.setPeriod("all");
   await settle();
-  assert.equal(s.memory.rag().kind, "idle");
+  assert.equal(s.memory.summary.state().kind, "idle");
   assert.deepEqual(s.cancelled, []);
 });
 
 test("a cancelled summary is no error, and a failed one can be asked for again", async (t) => {
   const s = await summaryOf(t);
   await s.ask();
-  s.memory.cancelRag();
+  s.memory.summary.cancel();
   await settle();
-  assert.deepEqual([s.memory.rag().kind, s.cancelled], ["idle", ["studio"]]);
+  assert.deepEqual([s.memory.summary.state().kind, s.cancelled], ["idle", ["studio"]]);
   await s.ask();
   // The one before ends only now.
-  await s.fail(0, "answer summary was cancelled");
-  assert.equal(s.memory.rag().kind, "loading");
-  await s.fail(1, "answer summary was cancelled");
-  assert.equal(s.memory.rag().kind, "idle");
-
+  await s.finish(0, { status: "cancelled" });
+  assert.equal(s.memory.summary.state().kind, "loading");
+  const error = "the summary model failed: Backend";
+  await s.fail(1, error);
+  assert.deepEqual(s.memory.summary.state(), { kind: "error", error });
   await s.ask();
-  const error = "the summary model needs more free video memory";
-  await s.fail(2, error);
-  assert.deepEqual(s.memory.rag(), { kind: "error", error });
-  await s.ask();
-  await s.finish(3, answer);
-  assert.equal(s.memory.rag().kind, "done");
+  await s.finish(2, answer);
+  assert.equal(s.memory.summary.state().kind, "done");
 });
 
 test("leaving the tab cancels the summary", async (t) => {
@@ -844,7 +898,7 @@ test("leaving the tab cancels the summary", async (t) => {
       source: () => ({
         overview: async () => ({
           terms: [],
-          ragTier: "api",
+          canSummarize: true,
           embeddingModel: { state: "ready" },
           indexing: { running: false },
           fetching: { running: false },
@@ -865,7 +919,7 @@ test("leaving the tab cancels the summary", async (t) => {
     flush();
   });
   await settle();
-  void memory.summarizeSearch();
+  void memory.summary.ask();
   await settle();
   dispose();
   await settle();

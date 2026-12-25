@@ -10,7 +10,7 @@ import type {
   MemoryIndexProgress,
   MemoryItemInfo,
   MemoryLine,
-  MemoryRagAnswer,
+  MemoryRagOutcome,
   MemorySearchResults,
   MemorySong,
   MemorySourceKind,
@@ -448,16 +448,9 @@ function momentsOf(broadcast: Broadcast): MemoryDetailMoment[] {
 }
 
 /** What the first two hits said, or that nothing answers. */
-function answerTo(query: string, hits: MemoryHit[]): MemoryRagAnswer {
+function answerTo(query: string, hits: MemoryHit[]): MemoryRagOutcome {
   const answers = hits.length > 0 && !UNANSWERED.some((word) => query.includes(word));
-  if (!answers)
-    return {
-      hasEvidence: false,
-      bullets: [],
-      note: "분석된 방송에서 관련 근거를 찾지 못했어요.",
-      citations: [],
-      estimated: true,
-    };
+  if (!answers) return { status: "done", bullets: [], citations: [], estimated: true };
   const citations = hits.slice(0, 8).map(({ line, ...hit }, index) => ({
     n: index + 1,
     item: hit.item,
@@ -467,18 +460,15 @@ function answerTo(query: string, hits: MemoryHit[]): MemoryRagAnswer {
     hasMedia: hit.hasMedia,
     representativeVersion: hit.representativeVersion,
     startS: line.startS,
-    endS: line.endS,
     quote: line.text,
     quoteKo: line.textKo,
-    songTitle: hit.songTitle,
   }));
   return {
-    hasEvidence: true,
+    status: "done",
     bullets: citations.slice(0, 2).map(({ n, quote, quoteKo }) => ({
       claim: `“${quoteKo ?? quote}”라고 말했어요.`,
       cites: [n],
     })),
-    note: "",
     citations,
     estimated: true,
   };
@@ -653,7 +643,7 @@ export function memoryFixture(options: {
           .filter(({ count }) => count > 0),
         availableMonths: [...months.values()],
         embeddingModel: model,
-        ragTier: all.length ? "local12b" : null,
+        canSummarize: all.length > 0,
         indexing: { ...indexing, running: indexing.running && all.length > 0 },
         uncachedRemote: all.length && uncached,
         fetching: { ...fetching, running: fetching.running && all.length > 0 },
@@ -705,14 +695,16 @@ export function memoryFixture(options: {
     search: async (channel, query, filter) => search(channel, query, filter),
     summarizeSearch: async (channel, query, filter) => {
       endRag?.();
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, STEP * 2);
+      return new Promise((resolve) => {
+        const timer = setTimeout(
+          () => resolve(answerTo(query, search(channel, query, filter).hits)),
+          STEP * 2,
+        );
         endRag = () => {
           clearTimeout(timer);
-          reject(new Error("answer summary was cancelled"));
+          resolve({ status: "cancelled" });
         };
       });
-      return answerTo(query, search(channel, query, filter).hits);
     },
     cancelRag: async () => endRag?.(),
     moments: async (channel, filter) => moments(channel, filter),

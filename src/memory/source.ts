@@ -6,7 +6,7 @@ import type {
   ItemId,
   ItemMemoryDetail,
   MemoryContext,
-  MemoryRagAnswer,
+  MemoryRagOutcome,
   MemorySearchResults,
   MemoryStream,
   MemoryTermAppearance,
@@ -27,14 +27,14 @@ export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"
   context(item: ItemId, center: number, reach: number): Promise<MemoryContext>;
   search(channel: ChannelId, query: string, filter: SearchFilter): Promise<MemorySearchResults>;
   /**
-   * Answers `query` from the best hits of the same search, where the overview has a `ragTier`.
-   * Rejects once it is cancelled or another call for the channel starts.
+   * Answers `query` from the best hits of the same search, where the overview has
+   * `canSummarize`. Another call for the channel cancels this one.
    */
   summarizeSearch(
     channel: ChannelId,
     query: string,
     filter: SearchFilter,
-  ): Promise<MemoryRagAnswer>;
+  ): Promise<MemoryRagOutcome>;
   cancelRag(channel: ChannelId): Promise<void>;
   moments(channel: ChannelId, filter: SearchFilter): Promise<ChannelMoment[]>;
   /** Every line of talk with the word, oldest first. */

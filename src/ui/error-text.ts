@@ -198,11 +198,6 @@ export const said: [string, string][] = [
   ["analysis already queued", queued],
   ["transcript already queued", queued],
   ["summary already queued", queued],
-  [
-    "the summary model needs more free video memory",
-    "비디오 메모리가 부족해요. 다른 프로그램을 닫고 다시 시도하세요.",
-  ],
-  ["answer summary is unavailable", "근거 정리를 쓸 수 없는 설정이에요."],
   ["there is no earlier yt-dlp to roll back to", "되돌릴 이전 버전이 없어요."],
   ["yt-dlp {} is no longer there", "이전 버전의 파일이 없어 되돌릴 수 없어요."],
   [

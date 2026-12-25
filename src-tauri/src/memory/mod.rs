@@ -28,7 +28,7 @@ use tauri::{AppHandle, State};
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::media::{Opened, blocking, error, run_blocking};
 use indexer::{Effort, MemoryIndexer};
-use rag::{MemoryRagAnswer, Question, RagRuns};
+use rag::{MemoryRagOutcome, Question, RagRuns};
 use tools::Tools;
 use view::{
     ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemoryContext, MemorySearchResults,
@@ -120,13 +120,14 @@ pub async fn search_channel_memory(
     let embedder = embedder.inner().clone();
     blocking(opened, move |library| {
         let today = today(offset)?;
-        view::search(&library, &embedder, channel, &query, &filter, today)
+        let turn = embedder.next_search();
+        view::search(&library, &embedder, channel, &query, &filter, today, &turn)
     })
     .await
 }
 
-/// Answers `query` from the best hits of the same search, where the overview has a `ragTier`. A
-/// newer call for the channel ends this one, which then fails.
+/// Answers `query` from the best hits of the same search, where the overview has `canSummarize`. A
+/// newer call for the channel cancels this one.
 #[tauri::command]
 #[specta::specta]
 pub async fn summarize_memory_search(
@@ -137,8 +138,9 @@ pub async fn summarize_memory_search(
     app: AppHandle,
     opened: State<'_, Opened>,
     rag_runs: State<'_, Arc<RagRuns>>,
-) -> Result<MemoryRagAnswer, String> {
-    let runs = rag_runs.inner().clone();
+) -> Result<MemoryRagOutcome, String> {
+    // Before any wait, so that a cancel that comes soon finds it.
+    let cancel = rag_runs.start(channel);
     blocking(opened, move |library| {
         let tools = Tools::new(&app, &library);
         let question = Question {
@@ -147,12 +149,12 @@ pub async fn summarize_memory_search(
             filter: &filter,
             today: today(offset)?,
         };
-        rag::summarize(&library, &tools.embedder, &*tools.rag, &runs, &question)
+        rag::summarize(&library, &tools.embedder, &*tools.rag, &cancel, &question)
     })
     .await
 }
 
-/// Ends the channel's running [`summarize_memory_search`], which then fails.
+/// Ends the channel's running [`summarize_memory_search`].
 #[tauri::command]
 #[specta::specta]
 pub fn cancel_memory_rag(channel: ChannelId, rag_runs: State<'_, Arc<RagRuns>>) {

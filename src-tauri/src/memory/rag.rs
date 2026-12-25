@@ -3,17 +3,13 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use fermata_core::archive::{Archive, ChannelId, ItemId};
 use fermata_core::channels::kind_of;
-use fermata_core::diagnostics::{Event, LanguageApi, RuntimeOutcome};
 use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
-use fermata_core::language::{Error, Gemma, Model};
-use fermata_core::memory::rag::{
-    self, MAX_PASSAGES, NO_EVIDENCE_NOTE, RagAnswer, RagBullet, RagPassage,
-};
+use fermata_core::language::{Error, Model};
+use fermata_core::memory::rag::{self, MAX_PASSAGES, RagBullet, RagPassage};
 use fermata_core::memory::{SearchFilter, Today};
 use fermata_core::tags::Tags;
 use serde::Serialize;
@@ -21,7 +17,8 @@ use specta::Type;
 
 use super::songs;
 use super::view::{self, MemoryHit, MemoryItemInfo};
-use crate::language::choice::{Engine, ModelChoice, RAG_LOCAL_MODEL, RagTier};
+use crate::language::api::ApiProblem;
+use crate::language::choice::{Halt, ModelChoice, SummaryTier};
 use crate::language::embedder::Embedder;
 use crate::media::{Library, error, lock};
 
@@ -29,25 +26,6 @@ use crate::media::{Library, error, lock};
 const WINDOW: f64 = 25.0;
 /// Hits of one broadcast this many seconds apart or less share most of their talk.
 const SAME_TALK: f64 = 30.0;
-const UNAVAILABLE: &str = "answer summary is unavailable";
-const CANCELLED: &str = "answer summary was cancelled";
-
-/// What answers questions about a channel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum MemoryRagTier {
-    Api,
-    Local12b,
-}
-
-impl From<&RagTier> for MemoryRagTier {
-    fn from(tier: &RagTier) -> Self {
-        match tier {
-            RagTier::Api { .. } => Self::Api,
-            RagTier::Local12b { .. } => Self::Local12b,
-        }
-    }
-}
 
 /// Where one passage comes from.
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
@@ -60,24 +38,29 @@ pub struct MemoryRagCitation {
     pub info: MemoryItemInfo,
     /// The line that the search found, on the item's clock.
     pub start_s: f64,
-    pub end_s: f64,
     pub quote: String,
     pub quote_ko: Option<String>,
-    /// The song that the line follows, else the one it leads to.
-    pub song_title: Option<String>,
 }
 
+/// How a summary ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryRagAnswer {
-    pub has_evidence: bool,
-    /// Empty without evidence.
-    pub bullets: Vec<RagBullet>,
-    pub note: String,
-    /// Every passage found, in the order of `n`, cited or not.
-    pub citations: Vec<MemoryRagCitation>,
-    /// The model on this PC wrote it, which errs more than a service.
-    pub estimated: bool,
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum MemoryRagOutcome {
+    Done {
+        /// Empty when nothing found answers the question.
+        bullets: Vec<RagBullet>,
+        /// Every passage found, in the order of `n`, cited or not.
+        citations: Vec<MemoryRagCitation>,
+        /// The model on this PC wrote it, which errs more than a service.
+        estimated: bool,
+    },
+    Cancelled,
+    /// No model suits, or the person chose another meanwhile.
+    Unavailable,
+    LowVram,
+    ApiError {
+        problem: ApiProblem,
+    },
 }
 
 /// The run of each channel. A new one ends the one before.
@@ -108,13 +91,18 @@ impl RagRuns {
 }
 
 /// What a run does with the loaded model.
-pub(super) type Job<'a> = dyn FnMut(&mut dyn Model) -> Result<RagAnswer, Error> + 'a;
+pub(super) type Job<'a> = dyn FnMut(&mut dyn Model) -> Result<Vec<RagBullet>, Error> + 'a;
 
 pub(super) trait RagEngine: Send + Sync {
     /// What would answer now, or `None` where nothing suits.
-    fn tier(&self) -> Option<RagTier>;
+    fn tier(&self) -> Option<SummaryTier>;
     /// Loads the model of `tier` for `job`.
-    fn run(&self, tier: &RagTier, cancel: &Cancel, job: &mut Job<'_>) -> Result<RagAnswer, String>;
+    fn run(
+        &self,
+        tier: &SummaryTier,
+        cancel: &Cancel,
+        job: &mut Job<'_>,
+    ) -> Result<Vec<RagBullet>, Halt>;
 }
 
 pub(super) struct SummaryRagEngine {
@@ -122,50 +110,17 @@ pub(super) struct SummaryRagEngine {
 }
 
 impl RagEngine for SummaryRagEngine {
-    fn tier(&self) -> Option<RagTier> {
+    fn tier(&self) -> Option<SummaryTier> {
         self.summary.rag()
     }
 
-    fn run(&self, tier: &RagTier, cancel: &Cancel, job: &mut Job<'_>) -> Result<RagAnswer, String> {
-        let engine = match self.summary.open(cancel) {
-            Ok(engine) => engine,
-            Err(_) if cancel.is_cancelled() => return Err(CANCELLED.into()),
-            Err(stopped) => return Err(format!("the summary model failed: {stopped:?}")),
-        };
-        let result = match (engine, tier) {
-            (Engine::Local { opened, runtime }, RagTier::Local12b { memory })
-                if opened.id == RAG_LOCAL_MODEL =>
-            {
-                (runtime.on_gpu(*memory))
-                    .run(&opened.gguf, rag::CONTEXT_TOKENS, cancel, |session, _| {
-                        job(&mut Gemma(session))
-                    })
-                    .map(|done| done.value)
-            }
-            (Engine::Api(mut session), RagTier::Api { .. }) => {
-                let start = Instant::now();
-                let result = job(&mut session);
-                crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
-                    check: false,
-                    requests: session.requests(),
-                    duration_ms: start.elapsed().as_millis() as u64,
-                    outcome: RuntimeOutcome::of(&result),
-                }));
-                result
-            }
-            // The person chose another model meanwhile.
-            _ => return Err(UNAVAILABLE.into()),
-        };
-        result.map_err(failure)
-    }
-}
-
-/// What the person is told of a run that failed.
-pub(super) fn failure(error: Error) -> String {
-    match error {
-        Error::Unavailable => "the summary model needs more free video memory".into(),
-        Error::Cancelled => CANCELLED.into(),
-        other => format!("the summary model failed: {other:?}"),
+    fn run(
+        &self,
+        tier: &SummaryTier,
+        cancel: &Cancel,
+        job: &mut Job<'_>,
+    ) -> Result<Vec<RagBullet>, Halt> {
+        (self.summary).run(tier, rag::CONTEXT_TOKENS, cancel, |model, _| job(model))
     }
 }
 
@@ -177,16 +132,17 @@ pub(super) struct Question<'a> {
     pub today: Today,
 }
 
-/// Answers from the best hits of the same search that the page shows.
+/// Answers from the best hits of the same search that the page shows. `cancel` is from
+/// [`RagRuns::start`].
 pub(super) fn summarize(
     library: &Library,
     embedder: &Embedder,
     engine: &dyn RagEngine,
-    runs: &RagRuns,
+    cancel: &Cancel,
     question: &Question<'_>,
-) -> Result<MemoryRagAnswer, String> {
+) -> Result<MemoryRagOutcome, String> {
     let Some(tier) = engine.tier() else {
-        return Err(UNAVAILABLE.into());
+        return Ok(MemoryRagOutcome::Unavailable);
     };
     let &Question {
         channel,
@@ -194,33 +150,30 @@ pub(super) fn summarize(
         filter,
         today,
     } = question;
-    let cancel = runs.start(channel);
-    let found = view::search(library, embedder, channel, query, filter, today)?;
+    let found = view::search(library, embedder, channel, query, filter, today, cancel)?;
     let (passages, citations) = passages(library, found.hits)?;
     if cancel.is_cancelled() {
-        return Err(CANCELLED.into());
+        return Ok(MemoryRagOutcome::Cancelled);
     }
     let answer = if passages.is_empty() {
-        RagAnswer {
-            has_evidence: false,
-            bullets: Vec::new(),
-            note: NO_EVIDENCE_NOTE.to_owned(),
-        }
+        Ok(Vec::new())
     } else {
-        let answer = engine.run(&tier, &cancel, &mut |model| {
+        engine.run(&tier, cancel, &mut |model| {
             rag::answer(model, query, &passages)
-        });
-        if cancel.is_cancelled() {
-            return Err(CANCELLED.into());
-        }
-        answer?
+        })
     };
-    Ok(MemoryRagAnswer {
-        has_evidence: answer.has_evidence,
-        bullets: answer.bullets,
-        note: answer.note,
-        citations,
-        estimated: matches!(tier, RagTier::Local12b { .. }),
+    Ok(match answer {
+        _ if cancel.is_cancelled() => MemoryRagOutcome::Cancelled,
+        Ok(bullets) => MemoryRagOutcome::Done {
+            bullets,
+            citations,
+            estimated: matches!(tier, SummaryTier::Local { .. }),
+        },
+        Err(Halt::Cancelled) => MemoryRagOutcome::Cancelled,
+        Err(Halt::Switched) => MemoryRagOutcome::Unavailable,
+        Err(Halt::LowVram) => MemoryRagOutcome::LowVram,
+        Err(Halt::Api(problem)) => MemoryRagOutcome::ApiError { problem },
+        Err(Halt::Failed(failure)) => return Err(failure),
     })
 }
 
@@ -233,12 +186,7 @@ fn passages(
     let workspace = lock(&library.workspace);
     let mut passages = Vec::new();
     let mut citations: Vec<MemoryRagCitation> = Vec::new();
-    for MemoryHit {
-        hit,
-        info,
-        song_title,
-    } in hits
-    {
+    for MemoryHit { hit, info, .. } in hits {
         if passages.len() == MAX_PASSAGES {
             break;
         }
@@ -255,7 +203,7 @@ fn passages(
         if clean_text.is_empty() {
             continue;
         }
-        // `song_title` can also be of the song that the line leads to.
+        // The `song_title` of a hit can also be of the song that the line leads to.
         let after_song = match &line.after_song {
             Some(key) => (songs::of(&workspace, item)?.into_iter())
                 .find(|song| song.key == *key)
@@ -275,10 +223,8 @@ fn passages(
             item,
             info,
             start_s: line.start_s,
-            end_s: line.end_s,
             quote: line.text,
             quote_ko: line.text_ko,
-            song_title,
         });
     }
     Ok((passages, citations))

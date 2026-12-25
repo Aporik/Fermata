@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, Match, Show, Switch } from "solid-js";
 import { Icon } from "../ui/components/icon";
 import { formatClock } from "../ui/format";
 import type { Memory } from "./memory";
@@ -13,8 +13,15 @@ import { TermReader } from "./term-reader";
 /** What the chosen row leads to: a broadcast, the script around a moment, or a word. */
 export function MemoryReader(props: { memory: Memory }) {
   let scroller: HTMLDivElement | undefined;
+  /** Names what is open. A passage of the summary can be what already was, which stays in place. */
+  const view = createMemo(() => {
+    const row = props.memory.current();
+    if (row?.kind === "stream" || row?.kind === "term") return `${row.kind} ${row.key}`;
+    const scene = props.memory.scene();
+    return scene && `${scene.broadcast.item} ${scene.at}`;
+  });
   createEffect(
-    () => [props.memory.current()?.key, props.memory.cited()],
+    () => view(),
     () => {
       if (scroller) scroller.scrollTop = 0;
     },
@@ -29,7 +36,7 @@ export function MemoryReader(props: { memory: Memory }) {
   };
   return (
     <div class={styles.pane}>
-      <Show when={props.memory.rag().kind !== "idle"}>
+      <Show when={props.memory.summary.state().kind !== "idle"}>
         <RagPanel memory={props.memory} />
       </Show>
       <div class={styles.reader} data-reader="" ref={(element) => (scroller = element)}>
