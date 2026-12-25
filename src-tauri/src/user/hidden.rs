@@ -61,7 +61,7 @@ pub async fn hide_items(
 
 /// Hides the item or shows it again. Returns the save that a rule queued for it, whose state the
 /// windows show anew.
-fn hide(library: &Library, item: ItemId, hidden: bool) -> Result<Option<Job>, String> {
+pub(crate) fn hide(library: &Library, item: ItemId, hidden: bool) -> Result<Option<Job>, String> {
     let mut archive = lock(&library.archive);
     let mut workspace = lock(&library.workspace);
     let _: archive::Saved = archive

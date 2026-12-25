@@ -14,6 +14,7 @@ mod language;
 mod library;
 mod live;
 mod media;
+mod memory;
 mod music;
 mod promotion;
 mod quit;
@@ -68,6 +69,8 @@ fn main() {
                 summary.clone(),
                 translator.clone(),
             ));
+            app.manage(Arc::new(language::embedder::Embedder::new(&models)));
+            app.manage(Arc::new(memory::indexer::MemoryIndexer::default()));
             app.manage(summary);
             app.manage(translator);
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
@@ -115,6 +118,8 @@ fn main() {
                 // Each recording keeps its parts and its job for the next launch.
                 app.state::<Arc<live::Recorder>>().stop();
                 background.stop();
+                // An indexing run that waits for it ends at once.
+                app.state::<Arc<language::embedder::Embedder>>().stop();
                 library.jobs.stop();
                 background.join();
             }

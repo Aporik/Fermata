@@ -232,6 +232,15 @@ impl VectorStore {
         self.folder.join(format!("{channel}.{table}.{extension}"))
     }
 
+    /// Whether the channel has files, which [`Self::open`] may still find to be of no use.
+    pub fn exists(&self, channel: ChannelId) -> bool {
+        TABLES.iter().all(|table| {
+            ["meta", "i8"]
+                .iter()
+                .all(|extension| self.path(channel, table, extension).is_file())
+        })
+    }
+
     /// The channel's vectors, or `None` when there are none to use.
     pub fn open(&self, channel: ChannelId) -> io::Result<Option<ChannelVectors>> {
         let Some([mut chunks, lines]) = self.tables(channel)? else {

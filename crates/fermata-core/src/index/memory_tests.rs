@@ -482,3 +482,39 @@ fn a_rebuild_drops_gone_and_changed_items_and_keeps_the_rest() {
         assert_eq!(f.rows(table), 1, "{table}");
     }
 }
+
+#[test]
+fn vectors_are_made_of_talk_and_forgotten_where_the_store_has_none() {
+    let mut f = Fixture::new();
+    let item = f.item(1);
+    let rows: Rows = &[("ペンギン", None), ("歌詞", None), ("水族館", None)];
+    f.put(item, rows, &[song("a", 10.0, 19.0)]);
+    let texts = f.w.memory_texts(item).unwrap().unwrap();
+    let own = |rows: &[(u32, &str)]| -> Vec<(u32, String)> {
+        rows.iter()
+            .map(|(at, text)| (*at, (*text).into()))
+            .collect()
+    };
+    assert_eq!(texts.lines, own(&[(0, "ペンギン"), (2, "水族館")]));
+    assert_eq!(texts.chunks, own(&[(0, "ペンギン"), (1, "水族館")]));
+    let model = |w: &Workspace| w.item_memory_detail(item).unwrap().unwrap().embedded_model;
+    assert!((f.w.mark_memory_embedded(item, &texts.stamp, MODEL)).unwrap());
+    assert_eq!(model(&f.w).as_deref(), Some(MODEL));
+    f.w.forget_memory_vectors(f.channel).unwrap();
+    assert_eq!(model(&f.w), None);
+
+    // Another channel's files hold no vectors of an item that moves there.
+    assert!((f.w.mark_memory_embedded(item, &texts.stamp, MODEL)).unwrap());
+    let other = Channel::new("Other", vec![]);
+    let _ = f.archive.create_channel(&other, &mut f.w).unwrap();
+    let catalog = f.archive.catalog();
+    let (root, from) = (f.archive.root(), &catalog.items[&item].folder);
+    let own = &catalog.channels[&f.channel].folder;
+    let to = from.replacen(own, &catalog.channels[&other.id()].folder, 1);
+    std::fs::create_dir_all(root.join(&to).parent().unwrap()).unwrap();
+    std::fs::rename(root.join(from), root.join(&to)).unwrap();
+    f.archive.rescan().unwrap();
+    f.archive.reindex(&mut f.w).unwrap();
+    assert_eq!(f.w.memory_stamps(other.id()).unwrap().len(), 1);
+    assert_eq!(model(&f.w), None);
+}

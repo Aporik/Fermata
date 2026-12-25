@@ -1,12 +1,14 @@
 //! llama.cpp servers, or a service behind an API. [`Runtime::run`] holds one server per job
 //! attempt, whose caller publishes only the value it returns, so every partial result belongs
-//! inside the job. [`Runtime::load`] gives the translator one that outlives its requests.
+//! inside the job. [`Runtime::load`] gives the translator and the embedder one
+//! that outlives its requests.
 
 pub(crate) mod api;
 pub(crate) mod catalog;
 mod child;
 pub(crate) mod choice;
 pub(crate) mod commands;
+pub(crate) mod embedder;
 #[cfg(test)]
 mod harness;
 pub(crate) mod jobs;
@@ -110,6 +112,21 @@ impl Runtime {
         self.limits.request = Duration::from_secs(30);
         // The server's copy of past prompts grew to gigabytes and helps no other line.
         self.flags = &["--cache-ram", "0"];
+        self
+    }
+
+    /// For the vectors of texts, each of which has to fit one batch.
+    fn embedding(mut self) -> Self {
+        self.limits.request = Duration::from_secs(60);
+        self.flags = &[
+            "--embedding",
+            "--pooling",
+            "mean",
+            "--batch-size",
+            "2048",
+            "--ubatch-size",
+            "2048",
+        ];
         self
     }
 

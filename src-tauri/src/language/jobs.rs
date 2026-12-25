@@ -2,7 +2,7 @@
 //! with media probes, model verification and both passes outside it.
 #[cfg(test)]
 #[path = "jobs_tests.rs"]
-pub(super) mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

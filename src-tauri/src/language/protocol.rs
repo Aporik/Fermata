@@ -37,6 +37,32 @@ impl Session<'_> {
         }
         Ok(())
     }
+
+    /// One vector per input, in their order.
+    pub(super) fn embed(&mut self, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        #[derive(Deserialize)]
+        struct Reply {
+            data: Vec<Vector>,
+        }
+        #[derive(Deserialize)]
+        struct Vector {
+            index: usize,
+            embedding: Vec<f32>,
+        }
+        let body = encode(&json!({ "input": inputs }))?;
+        let Reply { mut data } = decode(&self.server.send("v1/embeddings", Some(body))?)?;
+        data.sort_by_key(|vector| vector.index);
+        let whole = data.iter().map(|vector| vector.index).eq(0..inputs.len())
+            && data.iter().all(|vector| {
+                !vector.embedding.is_empty()
+                    && vector.embedding.len() == data[0].embedding.len()
+                    && vector.embedding.iter().all(|value| value.is_finite())
+            });
+        if !whole {
+            return Err(Error::Protocol);
+        }
+        Ok(data.into_iter().map(|vector| vector.embedding).collect())
+    }
 }
 
 impl translation::Writer for Session<'_> {

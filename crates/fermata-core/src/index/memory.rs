@@ -5,6 +5,7 @@
 //! after it. Lyrics are kept for reading around a moment and never searched.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Display;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
@@ -113,6 +114,15 @@ pub struct MemoryItem<'a> {
     pub digest: &'a StreamDigest,
 }
 
+/// What an item's vectors are made of, each text by its index. Lyrics are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryTexts {
+    /// To mark the vectors with.
+    pub stamp: String,
+    pub chunks: Vec<(u32, String)>,
+    pub lines: Vec<(u32, String)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -208,8 +218,9 @@ pub(super) fn rebuild(tx: &Transaction, catalog: &Catalog) -> Result<()> {
             delete(tx, item)?;
         }
     }
+    // The vectors stay behind in the files of the channel that the item left.
     tx.execute(
-        "UPDATE memory_items SET channel = items.owner FROM items
+        "UPDATE memory_items SET channel = items.owner, embedded_model = NULL FROM items
          WHERE items.id = memory_items.item AND items.owner <> memory_items.channel",
         [],
     )?;
@@ -421,7 +432,7 @@ impl Workspace {
     pub fn mark_memory_embedded(
         &mut self,
         item: ItemId,
-        stamp: &MemoryStamp,
+        stamp: impl Display,
         model: &str,
     ) -> Result<bool> {
         let marked = self.db.execute(
@@ -429,6 +440,44 @@ impl Workspace {
             params![item.to_string(), stamp.to_string(), model],
         )?;
         Ok(marked > 0)
+    }
+
+    /// Records that the store holds no vectors of the channel.
+    pub fn forget_memory_vectors(&mut self, channel: ChannelId) -> Result<()> {
+        self.db.execute(
+            "UPDATE memory_items SET embedded_model = NULL
+             WHERE channel = ?1 AND embedded_model IS NOT NULL",
+            [channel.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn memory_texts(&self, item: ItemId) -> Result<Option<MemoryTexts>> {
+        let id = item.to_string();
+        // The rows must be of the stamp that is read with them.
+        let _read = self.read()?;
+        let stamp = self
+            .db
+            .prepare_cached("SELECT stamp FROM memory_items WHERE item = ?1")?
+            .query_row([&id], |row| row.get(0))
+            .optional()?;
+        let Some(stamp) = stamp else {
+            return Ok(None);
+        };
+        let texts = |select| -> Result<Vec<(u32, String)>> {
+            Ok(self
+                .db
+                .prepare_cached(select)?
+                .query_map([&id], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        Ok(Some(MemoryTexts {
+            stamp,
+            chunks: texts("SELECT idx, text FROM memory_chunks WHERE item = ?1 ORDER BY idx")?,
+            lines: texts(
+                "SELECT idx, text FROM memory_lines WHERE item = ?1 AND NOT is_lyric ORDER BY idx",
+            )?,
+        }))
     }
 
     pub fn channel_memory_overview(&self, channel: ChannelId) -> Result<ChannelMemory> {

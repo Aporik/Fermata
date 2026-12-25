@@ -1,8 +1,9 @@
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
-    account, background, channels, chat, clips, diagnostics, language, library, live, media, music,
-    promotion, quit, rules, screen_cover, speech, tools, user, window, workspace, youtube,
+    account, background, channels, chat, clips, diagnostics, language, library, live, media,
+    memory, music, promotion, quit, rules, screen_cover, speech, tools, user, window, workspace,
+    youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -104,6 +105,17 @@ pub fn builder() -> Builder<tauri::Wry> {
             music::setlists::search_song_lines,
             music::songs::song_page,
             music::songs::channel_song_stats,
+            memory::channel_memory_overview,
+            memory::channel_memory_streams,
+            memory::item_memory_detail,
+            memory::item_memory_context,
+            memory::search_channel_memory,
+            memory::channel_memory_moments,
+            memory::channel_memory_term_appearances,
+            memory::index_channel_memory,
+            memory::cancel_memory_indexing,
+            memory::prepare_embedding_model,
+            memory::retry_embedding_model,
             clips::pick_export_folder,
             clips::export_clip,
             clips::cancel_export,

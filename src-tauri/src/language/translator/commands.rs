@@ -158,6 +158,32 @@ impl Translator {
         })
     }
 
+    /// The item's saved Korean sentences, each with its start and end on the item's clock, or on
+    /// the online video's when nothing is saved of it. `None` without a model that tells which
+    /// answers count. Asks for no translation.
+    pub(crate) fn saved_captions(
+        &self,
+        library: &Library,
+        item: ItemId,
+        on: On,
+    ) -> Option<Vec<(f64, f64, String)>> {
+        let engine = self.engine()?;
+        let track = CaptionTrack::new(item, caption_track(library, item, on, None, None).ok()?);
+        let glossary = self.glossary(library, &engine, item, Some(&track));
+        let messages = (track.sentences.iter())
+            .filter_map(|sentence| {
+                let place = (sentence.start, sentence.end);
+                Some((place, Message::talk(&sentence.text, &glossary)?))
+            })
+            .collect();
+        let known = known(library, &engine.model, messages).ok()?;
+        Some(
+            (known.into_iter())
+                .map(|((start, end), runs)| (start, end, text(runs)))
+                .collect(),
+        )
+    }
+
     pub(super) fn chat(
         &self,
         library: &Library,

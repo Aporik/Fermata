@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::*;
 
-pub(super) fn say(id: &str, ms: i64) -> String {
+pub(crate) fn say(id: &str, ms: i64) -> String {
     json!({ "replayChatItemAction": {
         "actions": [{ "addChatItemAction": { "item": { "liveChatTextMessageRenderer": {
             "id": id,

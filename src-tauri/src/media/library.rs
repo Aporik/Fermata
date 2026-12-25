@@ -45,6 +45,12 @@ pub struct Library {
     pub downloader: Arc<Downloader>,
     /// Scratch of this Workspace, never Archive data.
     pub temp: PathBuf,
+    /// Holds the vectors of what each channel said. They derive from the Archive and outlast a
+    /// launch.
+    pub memory_dir: PathBuf,
+    /// Held while a channel's memory is brought up to date. Never wait for it while holding the
+    /// Archive or Workspace.
+    pub remembering: Mutex<()>,
     /// Compares a live item's later versions. `None` without the bundled ffmpeg and ffprobe.
     pub comparator: Option<Comparator>,
     /// What ffprobe read of version files in this run. Read it through [`Self::facts`].
@@ -151,6 +157,7 @@ impl Library {
         let tools = crate::tools::bundled_folder();
         let temp = temp_folder(workspaces, archive.id());
         let chats = chat_folder(workspaces, archive.id());
+        let memory_dir = memory_folder(workspaces, archive.id());
         let connected = archive.is_connected();
         Ok(Self {
             connected: AtomicBool::new(connected),
@@ -177,6 +184,8 @@ impl Library {
             importer: MediaTool::in_folder(&tools).map(Importer::new),
             downloader: Arc::new(Downloader::in_folder(&tools, &temp, &chats)),
             temp,
+            memory_dir,
+            remembering: Mutex::default(),
             comparator: Comparator::in_folder(&tools),
             probed: Mutex::default(),
             measuring: Mutex::default(),
@@ -337,6 +346,10 @@ fn workspace_file(workspaces: &Path, id: ArchiveId) -> PathBuf {
 
 fn temp_folder(workspaces: &Path, id: ArchiveId) -> PathBuf {
     workspaces.join(format!("{id}.temp"))
+}
+
+fn memory_folder(workspaces: &Path, id: ArchiveId) -> PathBuf {
+    workspaces.join(format!("{id}.memory"))
 }
 
 /// The chat replays that chat jobs are fetching, which outlast a launch so a fetch continues.

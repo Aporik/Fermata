@@ -5,8 +5,9 @@ pub mod live;
 pub mod online;
 pub mod pictures;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
+use fermata_core::memory::ChatCount;
 use fermata_core::youtube::chat::online::OnlineChat;
 use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, next_index};
 use serde::{Deserialize, Serialize};
@@ -344,6 +346,31 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
         return Err(format!("{} holds no messages", path.display()));
     }
     Ok(index)
+}
+
+/// How many messages each second of the item's saved chat has, on the item's clock. Empty when no
+/// chat can be read. The index is not kept, so a run over many items leaves the kept ones alone.
+pub(crate) fn counts(library: &Library, item: ItemId) -> Vec<ChatCount> {
+    let (root, files) = {
+        let archive = lock(&library.archive);
+        let Ok(files) = chat_files(&archive, item) else {
+            return Vec::new();
+        };
+        (archive.root().to_owned(), files)
+    };
+    let Some(index) = files.iter().find_map(|path| open(&root, path).ok()) else {
+        return Vec::new();
+    };
+    let mut seconds: BTreeMap<i32, u32> = BTreeMap::new();
+    for ms in (0..index.len()).filter_map(|line| index.time(line)) {
+        *seconds.entry(ms.div_euclid(1_000)).or_default() += 1;
+    }
+    (seconds.into_iter())
+        .map(|(second, messages)| ChatCount {
+            t_s: second.into(),
+            messages,
+        })
+        .collect()
 }
 
 /// The item's folder and the chat its record lists.

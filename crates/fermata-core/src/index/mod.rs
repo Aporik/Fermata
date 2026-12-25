@@ -19,8 +19,8 @@ mod music;
 mod playback;
 pub(crate) use marks::Seen;
 pub use memory::{
-    ChannelMemory, ChannelTerm, ItemMemory, MemoryItem, MemorySearch, StreamMemory, StreamMoment,
-    TermAppearance,
+    ChannelMemory, ChannelTerm, ItemMemory, MemoryItem, MemorySearch, MemoryTexts, StreamMemory,
+    StreamMoment, TermAppearance,
 };
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
