@@ -742,23 +742,14 @@ export function Player(props: {
               }}
               onPointerLeave={() => hover(undefined)}
             >
-              <Show when={duration() > 0 && hoverAt() !== undefined}>
+              {/* A gap has nothing to preview. */}
+              <Show when={duration() > 0 && hoverAt() !== undefined && !gapAt(gaps(), hovered())}>
                 <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
                   {scenes.canvas}
                   <Show when={playingAt(props.tracks ?? [], hovered())}>
                     {(track) => <span class={styles.hoverSong}>{track().title}</span>}
                   </Show>
-                  <span class={styles.hoverTime}>
-                    <Show
-                      when={gapAt(gaps(), hovered())}
-                      keyed
-                      fallback={formatClock(hovered() - origin())}
-                    >
-                      {(gap) =>
-                        `${formatClock(gap.start - origin())} – ${formatClock(gap.end - origin())}`
-                      }
-                    </Show>
-                  </span>
+                  <span class={styles.hoverTime}>{formatClock(hovered() - origin())}</span>
                 </div>
               </Show>
               <Show when={props.activity}>
