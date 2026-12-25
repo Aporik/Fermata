@@ -983,3 +983,56 @@ fn media_saved_during_a_recording_leaves_its_folder_in_place() {
     assert_eq!(fixture.folder(item), folder);
     assert_eq!(saved(&fixture.finalize(item)), 1);
 }
+
+#[test]
+fn a_recording_told_to_end_before_it_starts_runs_no_capture_and_leaves_no_part() {
+    struct Refused;
+
+    impl Capture for Refused {
+        fn start(
+            &self,
+            _: &str,
+            _: Option<bool>,
+            _: i64,
+            _: &std::path::Path,
+            _: &str,
+        ) -> std::io::Result<super::Running> {
+            panic!("the capture started");
+        }
+    }
+
+    impl Probe for Refused {
+        fn probe(&self, _: &str, _: bool, _: Pace, _: &dyn Fn() -> bool) -> Option<Probed> {
+            panic!("the probe was asked");
+        }
+    }
+
+    let fixture = Fixture::new();
+    let item = fixture.item("local");
+    for (tell, how) in [
+        (Control::stop as fn(&Control), Ended::Stopped),
+        (Control::finish, Ended::Finished),
+    ] {
+        let (folder, pin) = lock(&fixture.shared.archive).pin_folder(item).unwrap();
+        let target = Target {
+            item,
+            video: "local".into(),
+            folder: folder.join(part::FOLDER),
+            pin,
+            signed_in: false,
+            airing: Airing::default(),
+        };
+        let control = Control::default();
+        tell(&control);
+        let ended = record(
+            &target,
+            &Refused,
+            &Refused,
+            &control,
+            &config(),
+            &mut |_| {},
+        );
+        assert_eq!(ended.unwrap(), how);
+        assert!(part::list(&target.folder).unwrap().is_empty());
+    }
+}
