@@ -11,7 +11,7 @@ use fermata_core::diagnostics::{
     RecordingEvent, Source,
 };
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Capture, Control, Probe, Probed, Prober, Status, Unknown};
+use fermata_core::live::{self, Capture, Control, Pace, Probe, Probed, Prober, Status, Unknown};
 use fermata_core::monitor::Mode;
 use fermata_core::queue::{self, Job, SaveEnd};
 use fermata_core::youtube::account::Account as SaveAccount;
@@ -121,7 +121,7 @@ pub(super) fn probe_station_with(
     let mut signed_in = signed_in;
     loop {
         let due = Timestamp::now();
-        let Some(probed) = prober.probe(video, signed_in, stopped) else {
+        let Some(probed) = prober.probe(video, signed_in, Pace::Paced, stopped) else {
             return StationCheck::Cancelled;
         };
         on_probe(&probed, due);

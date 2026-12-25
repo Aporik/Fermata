@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 use self::hls::{First, Mode, SEGMENT, Stream};
 use super::capture::{Capture, Ffmpeg, YtDlp};
-use super::probe::{Airing, Probe, Probed, Replay, Status, Unknown};
+use super::probe::{Airing, Pace, Probe, Probed, Replay, Status, Unknown};
 use super::recorder::{Config, Control, Ended, Event, PartEnd, Target, record};
 use super::{Finalized, finalize, part};
 use crate::MediaKind;
@@ -188,7 +188,7 @@ impl Page {
 }
 
 impl Probe for Page {
-    fn probe(&self, _: &str, signed_in: bool, _: &dyn Fn() -> bool) -> Option<Probed> {
+    fn probe(&self, _: &str, signed_in: bool, _: Pace, _: &dyn Fn() -> bool) -> Option<Probed> {
         let status = lock(&self.script)
             .pop_front()
             .unwrap_or_else(|| match self.stream.mode() {

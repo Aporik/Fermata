@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use super::assume;
 use super::capture::Capture;
 use super::part::{self, Line, Record};
-use super::probe::{Airing, Probe, Probed, Replay, Status};
+use super::probe::{Airing, Pace, Probe, Probed, Replay, Status};
 use crate::archive::{ItemId, Pin};
 
 /// The stream to record.
@@ -253,7 +253,7 @@ impl Asked<'_> {
         let ended_before = std::mem::take(&mut self.ended);
         let stopped = || control.command() != Command::Run;
         let (video, signed_in) = (&self.target.video, self.target.signed_in);
-        let Some(probed) = self.probe.probe(video, signed_in, &stopped) else {
+        let Some(probed) = (self.probe).probe(video, signed_in, Pace::Paced, &stopped) else {
             return Decision::End(control.ended().unwrap_or(Ended::Stopped));
         };
         observe(Event::Probed(&probed));

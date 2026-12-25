@@ -132,11 +132,27 @@ pub struct Probed {
     pub backoff_until: Option<Timestamp>,
 }
 
+/// How a probe takes its pacer slot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    /// At once, as for the first probe of a stream that airs now. See [`Pacer::take_first`].
+    First,
+    /// Spaced from the request before it.
+    #[default]
+    Paced,
+}
+
 /// Asks watch pages. Tests stand in a fake.
 pub trait Probe: Send + Sync {
-    /// Waits for a pacer slot and asks once, signed in when `signed_in`. `None` once `stopped`
-    /// returns `true` before a slot came.
-    fn probe(&self, video: &str, signed_in: bool, stopped: &dyn Fn() -> bool) -> Option<Probed>;
+    /// Waits for a pacer slot as `pace` says and asks once, signed in when `signed_in`. `None` once
+    /// `stopped` returns `true` before a slot came.
+    fn probe(
+        &self,
+        video: &str,
+        signed_in: bool,
+        pace: Pace,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Probed>;
 }
 
 /// Makes the transport that sends signed in as a session.
@@ -169,7 +185,13 @@ impl Prober {
 }
 
 impl Probe for Prober {
-    fn probe(&self, video: &str, signed_in: bool, stopped: &dyn Fn() -> bool) -> Option<Probed> {
+    fn probe(
+        &self,
+        video: &str,
+        signed_in: bool,
+        pace: Pace,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Probed> {
         let backoff = if signed_in {
             self.account.backoff()
         } else {
@@ -196,7 +218,11 @@ impl Probe for Prober {
         } else {
             None
         };
-        if !self.pacer.take(&Timestamp::now, stopped) {
+        let taken = match pace {
+            Pace::First => self.pacer.take_first(&Timestamp::now, stopped),
+            Pace::Paced => self.pacer.take(&Timestamp::now, stopped),
+        };
+        if !taken {
             return None;
         }
         let start = Timestamp::now();

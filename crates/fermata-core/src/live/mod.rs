@@ -23,5 +23,5 @@ pub mod watch;
 pub use capture::{Capture, Running};
 pub use finalize::{Finalized, Saved, finalize};
 pub use hls::broadcast_start;
-pub use probe::{Airing, BroadcastTime, Probe, Probed, Prober, Replay, Status, Unknown};
+pub use probe::{Airing, BroadcastTime, Pace, Probe, Probed, Prober, Replay, Status, Unknown};
 pub use recorder::{Config, Control, Ended, Event, PartEnd, Target, record};

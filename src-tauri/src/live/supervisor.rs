@@ -9,7 +9,7 @@ use std::thread;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{LiveVerdict, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Airing, BroadcastTime, Control, Probe, watch};
+use fermata_core::live::{self, Airing, BroadcastTime, Control, Pace, Probe, watch};
 use fermata_core::queue::{self, Job};
 use jiff::{SignedDuration, Timestamp};
 
@@ -287,9 +287,10 @@ impl Recorder {
         let due = Timestamp::now();
         // A cancel while the probe waits for a slot ends the wait, and the next step the job.
         let stopped = || self.is_stopping() || lock(&self.state).finish.contains_key(&item);
-        let Some(probed) = context
-            .prober
-            .probe(&stream.video, watch.signed_in, &stopped)
+        let Some(probed) =
+            context
+                .prober
+                .probe(&stream.video, watch.signed_in, Pace::Paced, &stopped)
         else {
             return;
         };

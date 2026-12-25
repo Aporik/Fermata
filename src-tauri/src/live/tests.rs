@@ -475,7 +475,7 @@ fn station_probe_tells_stations_from_ordinary_streams_and_retries_signed_in() {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    use fermata_core::live::{Airing, Probe, Probed, Status, Unknown};
+    use fermata_core::live::{Airing, Pace, Probe, Probed, Status, Unknown};
 
     struct Script(Mutex<VecDeque<Option<Status>>>);
 
@@ -484,6 +484,7 @@ fn station_probe_tells_stations_from_ordinary_streams_and_retries_signed_in() {
             &self,
             _video: &str,
             signed_in: bool,
+            _pace: Pace,
             _stopped: &dyn Fn() -> bool,
         ) -> Option<Probed> {
             let status = self.0.lock().unwrap().pop_front()??;
