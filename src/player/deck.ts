@@ -1,3 +1,4 @@
+import { motion } from "../ui/motion";
 import type { Engine, EngineEvents } from "./engine";
 import type { Place } from "./scenes";
 
@@ -55,12 +56,27 @@ export class Deck implements Engine {
   #gain = 1;
   #rate = 1;
   #frame = 0;
+  /** Lies over the videos until the picture has its first frame. */
+  #cover: HTMLCanvasElement | undefined;
 
-  /** `onLength` gives a lone file's seconds, once its element knows them. */
-  constructor(host: HTMLElement, videoClass: string, events: EngineEvents) {
+  /**
+   * `onLength` gives a lone file's seconds, once its element knows them. `cover` is the still of
+   * the deck before.
+   */
+  constructor(
+    host: HTMLElement,
+    videoClass: string,
+    events: EngineEvents,
+    cover?: HTMLCanvasElement,
+  ) {
     this.#host = host;
     this.#class = videoClass;
     this.#events = events;
+    this.#cover = cover;
+    if (!cover) return;
+    cover.className = videoClass;
+    cover.toggleAttribute("data-shown", true);
+    host.append(cover);
   }
 
   /** Starts `pieces` at `start` on the bar, or from the first, playing unless `paused`. */
@@ -72,7 +88,7 @@ export class Deck implements Engine {
     this.#playing = pieces.length > 0 && !paused;
     this.#events.onPlaying(this.#playing);
     const first = pieces[0];
-    if (!first) return;
+    if (!first) return this.#uncover();
     if (start === undefined) this.#enter(0, first.start);
     else this.seek(start);
   }
@@ -83,16 +99,28 @@ export class Deck implements Engine {
     return piece && this.#elements.get(piece.picture);
   }
 
+  /** What shows now, for the next deck to start under. */
+  still(): HTMLCanvasElement | undefined {
+    return this.#cover ?? this.#draw();
+  }
+
   frame(): Promise<Blob> | undefined {
+    const canvas = this.#draw();
+    if (!canvas) return undefined;
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
+    );
+  }
+
+  /** The picture at the source's size. */
+  #draw(): HTMLCanvasElement | undefined {
     const picture = this.#picture;
     if (!picture?.videoWidth) return undefined;
     const canvas = document.createElement("canvas");
     canvas.width = picture.videoWidth;
     canvas.height = picture.videoHeight;
     canvas.getContext("2d")?.drawImage(picture, 0, 0);
-    return new Promise((resolve, reject) =>
-      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("no frame"))), "image/png"),
-    );
+    return canvas;
   }
 
   get position(): number {
@@ -199,6 +227,7 @@ export class Deck implements Engine {
   dispose() {
     cancelAnimationFrame(this.#frame);
     for (const src of this.#elements.keys()) this.#drop(src);
+    this.#cover?.remove();
     this.#pieces = [];
     this.#letGo();
   }
@@ -303,8 +332,28 @@ export class Deck implements Engine {
     const offset = seconds - piece.start;
     this.#cue(piece.picture, piece.at + offset);
     if (piece.sound) this.#cue(piece.sound.src, piece.sound.at + offset);
+    this.#awaitPicture();
     this.#run();
     this.#events.onTime(seconds);
+  }
+
+  /** Takes the cover off once the picture has a frame. */
+  #awaitPicture() {
+    const picture = this.#picture;
+    if (!this.#cover || !picture) return;
+    if (picture.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return this.#uncover();
+    picture.requestVideoFrameCallback(() => {
+      if (this.#isPicture(picture)) this.#uncover();
+    });
+  }
+
+  #uncover() {
+    const cover = this.#cover;
+    if (!cover) return;
+    this.#cover = undefined;
+    const fade = motion("--dur-slow", "--ease-out");
+    if (fade) cover.animate({ opacity: [1, 0] }, fade).onfinish = () => cover.remove();
+    else cover.remove();
   }
 
   #cue(src: string, seconds: number) {
@@ -335,7 +384,9 @@ export class Deck implements Engine {
   #measure() {
     const picture = this.#picture;
     if (!picture || picture.readyState === 0) return;
-    this.#events.onPicture?.(picture.videoWidth && picture.videoHeight ? picture : undefined);
+    const shows = picture.videoWidth > 0 && picture.videoHeight > 0;
+    if (!shows) this.#uncover();
+    this.#events.onPicture?.(shows ? picture : undefined);
   }
 
   /** Cues the next piece's files that the current piece does not play. */
@@ -396,7 +447,10 @@ export class Deck implements Engine {
     });
     element.addEventListener("error", () => {
       if (this.#elements.get(src) !== element) return;
-      if (isPicture()) this.#tell(false);
+      if (isPicture()) {
+        this.#tell(false);
+        this.#uncover();
+      }
       this.#events.onError();
     });
     element.addEventListener("seeked", () => {
@@ -407,7 +461,7 @@ export class Deck implements Engine {
         if (isPicture()) this.#tell();
       });
     this.#elements.set(src, element);
-    this.#host.append(element);
+    this.#host.insertBefore(element, this.#cover ?? null);
     return element;
   }
 

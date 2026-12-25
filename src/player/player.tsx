@@ -22,6 +22,7 @@ import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
 import { captionLanguages, SettingsButton, type Choice } from "./settings";
 import { clampSpeed, formatSpeed } from "./speed";
+import type { StillHandOff } from "./still";
 import { nextStart, playingAt, previousStart, type Track } from "./tracks";
 import { setVolume, sound, toggleMuted as toggleSound } from "./volume";
 import styles from "./player.module.css";
@@ -118,6 +119,8 @@ export function Player(props: {
   activity?: readonly number[];
   /** Takes its light from a saved file's picture. */
   glow?: Glow;
+  /** Shows the last picture of the player before until this one has its own. */
+  stills?: StillHandOff;
   /** The panel beside the player, which the `T` key and a button open and close. */
   panel?: { open: boolean; label: string; toggle: () => void };
   /** One of a feed, whose page handles Up and Down in place of the volume. */
@@ -388,7 +391,7 @@ export function Player(props: {
         );
         if (closedToTray()) created.pause();
       } else {
-        const local = new Deck(to, styles.video, events);
+        const local = new Deck(to, styles.video, events, props.stills?.take());
         local.load(media.pieces, from, props.paused || closedToTray());
         created = local;
         // A range where no file plays, such as a gap in a broadcast, cannot play at all.
@@ -398,6 +401,7 @@ export function Player(props: {
       setEngine(created);
       return () => {
         if (running === created) running = undefined;
+        if (created instanceof Deck) props.stills?.leave(created.still());
         created.dispose();
         scenes.close();
         setPicture(undefined);

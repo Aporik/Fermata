@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { pictureAt } from "./deck.ts";
+
+// The app's modules name their imports without extensions, as the bundler resolves them.
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (!specifier.startsWith(".")) throw error;
+      return next(`${specifier}.ts`, context);
+    }
+  },
+});
+
+const { pictureAt } = await import("./deck.ts");
 
 const pieces = [
   { start: 10, end: 70, picture: "recording", at: 5 },
