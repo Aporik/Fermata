@@ -15,6 +15,8 @@ export interface OnlineSource {
     onEvent: (event: PlayerEvent) => void,
   ): Promise<void>;
   control(command: PlayerCommand): Promise<void>;
+  /** The frame that the window shows, as the data URL of a PNG. `null` while it shows none. */
+  frame(): Promise<string | null>;
   close(): Promise<void>;
   /** Opens the video on YouTube in the browser. */
   browse(video: string): Promise<void>;

@@ -610,6 +610,11 @@ export const commands = {
 	openYoutubePlayer: (video: string, start: number | null, title: string, events: Channel<PlayerEvent>) => __TAURI_INVOKE<null>("open_youtube_player", { video, start, title, events }),
 	/**  Works the signed-in window's player. Does nothing without the window. */
 	controlYoutubePlayer: (command: PlayerCommand) => __TAURI_INVOKE<null>("control_youtube_player", { command }),
+	/**
+	 *  The frame that the signed-in window shows, as the data URL of a PNG at the source's size. `None`
+	 *  while it shows none.
+	 */
+	youtubePlayerFrame: () => __TAURI_INVOKE<string | null>("youtube_player_frame"),
 	/**  Closes the signed-in window, which stops its reader. */
 	closeYoutubePlayer: () => __TAURI_INVOKE<null>("close_youtube_player"),
 };
@@ -2487,7 +2492,7 @@ export type ScreenshotDto = {
 	picture: Size | null,
 	/**  When the PNG was written, in UTC. `None` where it is not where it was saved. */
 	taken: string | null,
-	/**  The moment still plays from saved media. */
+	/**  The moment still plays, from saved media or online. */
 	playable: boolean,
 };
 

@@ -185,6 +185,7 @@ const channels: ChannelsSource = {
         await commands.openYoutubePlayer(video, start, title, events);
       },
       control: done(commands.controlYoutubePlayer),
+      frame: commands.youtubePlayerFrame,
       close: done(commands.closeYoutubePlayer),
       browse: async (video) => {
         await commands.openLink({ kind: "video", video });

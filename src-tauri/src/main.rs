@@ -9,6 +9,7 @@ mod clips;
 mod context_menu;
 mod diagnostics;
 mod dpapi;
+mod embed_frame;
 mod ipc;
 mod language;
 mod library;
@@ -48,6 +49,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(context_menu::plugin())
+        .plugin(embed_frame::plugin())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .register_asynchronous_uri_scheme_protocol(media::stream::SCHEME, media::stream::handle)
         .setup(|app| {

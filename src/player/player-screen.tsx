@@ -235,8 +235,8 @@ function Watch(props: Props & { onUnread: () => void }) {
     }),
   );
   /**
-   * The saved version that plays, which positions, saved chat, clips, screenshots, loudness, extraction
-   * and multiview need. `null` online, which has none of them.
+   * The saved version that plays, which positions, saved chat, clips, loudness, extraction and multiview
+   * need. `null` online, which has none of them.
    */
   const local = createMemo(() => {
     const found = playback();
@@ -853,7 +853,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                     if (playingAlone) setProblem({ title: message });
                     else skipFailed(message);
                   }}
-                  onScreenshot={playable().video && playsFile() ? saveScreenshot : undefined}
+                  onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
                   onPosition={moved}
                   onPicture={setPicture}
                   onFullscreen={frame.toggleFullscreen}

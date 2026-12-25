@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use fermata_core::MediaKind;
-use fermata_core::archive::{Clip, ItemId, VersionId};
+use fermata_core::archive::{Clip, ItemId, Provider, VersionId};
 use fermata_core::library::{self, LibraryItem, MediaState};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -42,7 +42,7 @@ pub struct ScreenshotDto {
     /// When the PNG was written, in UTC. `None` where it is not where it was saved.
     #[specta(type = Option<String>)]
     taken: Option<Timestamp>,
-    /// The moment still plays from saved media.
+    /// The moment still plays, from saved media or online.
     playable: bool,
 }
 
@@ -110,8 +110,14 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
         let items = library::items(&workspace, &named).map_err(|error| error.to_string())?;
         (taken, work, listed, items)
     };
-    let saved: HashSet<ItemId> = (items.iter())
-        .filter(|item| item.media == MediaState::Saved)
+    let playing: HashSet<ItemId> = (items.iter())
+        .filter(|item| match item.media {
+            MediaState::Saved => true,
+            MediaState::MetadataOnly => {
+                (item.source.as_ref()).is_some_and(|source| source.provider == Provider::Youtube)
+            }
+            MediaState::FileMissing => false,
+        })
         .map(|item| item.id)
         .collect();
 
@@ -125,7 +131,7 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
                 taken: picture.map(|picture| picture.taken),
                 playable: match shot.moment.version {
                     Some(version) => listed.contains(&version),
-                    None => saved.contains(&shot.moment.item),
+                    None => playing.contains(&shot.moment.item),
                 },
                 id: shot.id,
                 file: shot.file,
@@ -146,7 +152,7 @@ pub(crate) fn records(library: &Library, folder: &Path) -> Result<RecordsDto, St
 mod tests {
     use std::fs;
 
-    use fermata_core::archive::{Item, Origin};
+    use fermata_core::archive::{Item, Origin, SourceId};
     use fermata_core::index::Moment;
 
     use super::*;
@@ -154,11 +160,20 @@ mod tests {
 
     /// Adds an item with a version for each of `payloads`. The first is its representative.
     fn item(library: &Library, title: &str, payloads: &[&[u8]]) -> (ItemId, Vec<VersionId>) {
+        sourced(library, title, None, payloads)
+    }
+
+    fn sourced(
+        library: &Library,
+        title: &str,
+        source: Option<SourceId>,
+        payloads: &[&[u8]],
+    ) -> (ItemId, Vec<VersionId>) {
         let known = (lock(&library.archive).catalog().channels.keys())
             .next()
             .copied();
         let channel = known.unwrap_or_else(|| registered(library).id);
-        let item = Item::new(title, None);
+        let item = Item::new(title, source);
         let mut archive = lock(&library.archive);
         let workspace = &mut lock(&library.workspace);
         let _saved = archive
@@ -260,6 +275,23 @@ mod tests {
             .map(|one| (one.item, one.picture.is_some(), one.playable))
             .collect();
         assert_eq!(shown, [(second, true, true), (first, false, true)]);
+    }
+
+    #[test]
+    fn a_screenshot_of_an_unsaved_item_plays_only_from_youtube() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = open(&dir);
+        let folder = dir.path().join("pictures");
+        let youtube = SourceId::youtube("abcDEF_-123");
+        for (source, seconds) in [(None, 1.0), (Some(youtube), 2.0)] {
+            let item = sourced(&library, "Video", source, &[]).0;
+            shoot(&library, &folder, on_item(item, seconds), b"frame");
+        }
+        let found = records(&library, &folder).unwrap();
+        let shown: Vec<_> = (found.screenshots.iter())
+            .map(|one| (one.seconds, one.playable))
+            .collect();
+        assert_eq!(shown, [(2.0, true), (1.0, false)]);
     }
 
     #[test]

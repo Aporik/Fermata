@@ -18,7 +18,7 @@ The `Layout`, `Retention`, `Search`, and `Analysis` rows hold the decisions. Cop
 - **Chat:** beside the video from `live_chat.json` or `live_chat.realtime.json`, mapped from broadcast time. It shows only when the item has chat.
 - **Resume:** for items of 10 minutes or longer, in the item's clock, so a promotion keeps the position. An item is finished at 95% or within 2 minutes of its end.
 - **Loudness:** measured once per version with ffmpeg's `ebur128` when first played. Playback turns loud files down to -16 LUFS and never turns a quiet one up. The slider shows the person's own volume.
-- **Screenshot:** a PNG of the current frame at the source's size, saved to `Pictures\Fermata` and copied to the clipboard.
+- **Screenshot:** the `스크린샷` button or `S` takes a PNG of the current frame at the source's size, saved to `Pictures\Fermata` and copied to the clipboard. It works on a saved file with video and on any online video, in the public embed or the signed-in window, also while it airs.
 - **Multiview:** saved items only, each with its own sound. Adding or removing one never reloads the others.
 
 ## User work

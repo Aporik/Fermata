@@ -1,5 +1,6 @@
 import type { PlayerEvent } from "../../desktop/bindings";
 import type { Engine, EngineEvents } from "../engine";
+import { pngOf } from "./png";
 import { LIVE_EDGE, Reported } from "./reported";
 import type { OnlineSource } from "./source";
 
@@ -59,6 +60,10 @@ export class SignedIn implements Engine {
 
   get position(): number {
     return this.#clock.position;
+  }
+
+  frame() {
+    return this.#open ? this.#source.frame().then(pngOf) : undefined;
   }
 
   play() {

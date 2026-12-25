@@ -6,12 +6,14 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use super::profile;
+use crate::embed_frame::FRAME;
 
 const LABEL: &str = "youtube-player";
 /// How often the page's player is read.
@@ -235,9 +237,14 @@ fn follow(
 }
 
 fn read(window: &WebviewWindow) -> Option<Readout> {
+    ask(window, READOUT)
+}
+
+/// What `script` gives in the window's page.
+fn ask<T: DeserializeOwned>(window: &WebviewWindow, script: &str) -> Option<T> {
     let (sender, answer) = mpsc::channel();
     window
-        .eval_with_callback(READOUT, move |result| {
+        .eval_with_callback(script, move |result| {
             let _ = sender.send(result);
         })
         .ok()?;
@@ -260,6 +267,18 @@ pub fn control_youtube_player(app: AppHandle, command: PlayerCommand) -> Result<
         return Ok(());
     };
     window.eval(script).map_err(|error| error.to_string())
+}
+
+/// The frame that the signed-in window shows, as the data URL of a PNG at the source's size. `None`
+/// while it shows none.
+#[tauri::command]
+#[specta::specta]
+pub async fn youtube_player_frame(app: AppHandle) -> Result<Option<String>, String> {
+    let window = (app.get_webview_window(LABEL)).ok_or("the YouTube window is closed")?;
+    tauri::async_runtime::spawn_blocking(move || ask(&window, FRAME))
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "the YouTube window did not answer".to_owned())
 }
 
 /// Closes the signed-in window, which stops its reader.

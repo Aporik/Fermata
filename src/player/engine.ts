@@ -10,8 +10,11 @@ export interface EngineEvents {
   onTime: (seconds: number) => void;
   /** Seconds of the media, once known. */
   onLength: (seconds: number) => void;
-  /** The size of the picture shown now, or `undefined` where it has none. An embed never tells. */
-  onPicture?: (size: PictureSize | undefined) => void;
+  /**
+   * The element that shows the picture now, once its size is known, or `undefined` where it has
+   * none. An embed never tells.
+   */
+  onPicture?: (picture: HTMLVideoElement | undefined) => void;
   onPlaying: (playing: boolean) => void;
   /** Whether playback stands still for data. An embed shows this itself. */
   onWaiting?: (waiting: boolean) => void;
@@ -27,8 +30,8 @@ export interface EngineEvents {
 export interface Engine {
   /** Seconds on the bar now, ahead of the last `onTime` while keys are pressed in a row. */
   readonly position: number;
-  /** The element that shows a saved file's picture, for screenshots. */
-  readonly picture?: HTMLVideoElement;
+  /** A PNG of the frame that shows now, at the source's size. `undefined` while none shows. */
+  frame?(): Promise<Blob> | undefined;
   play(): void;
   pause(): void;
   seek(seconds: number): void;

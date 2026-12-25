@@ -32,6 +32,7 @@ const groups: { name: string; rows: Row[] }[] = [
     name: "화면",
     rows: [
       { label: "자막 켜기 · 끄기", keys: ["C"] },
+      { label: "스크린샷", keys: ["S"], only: "watch" },
       { label: "전체 화면", keys: ["F"] },
       { label: "전체 화면 나가기", keys: ["Esc"] },
       { label: "오른쪽 패널 보기 · 숨기기", keys: ["T"], only: "watch" },
