@@ -143,7 +143,7 @@ impl Fixture {
     fn look(&self, watch: &Watch, parts: bool, now: Timestamp) -> Plan {
         let jobs = live_jobs::open(&lock(&self.library.workspace)).unwrap();
         assert_eq!(jobs[0].state, State::Waiting);
-        plan(&jobs[0], Some(&Broadcast::Live), parts, watch, now)
+        plan(&jobs[0], Some(&Broadcast::Live), None, parts, watch, now)
     }
 }
 

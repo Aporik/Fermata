@@ -11,6 +11,7 @@ use fermata_core::diagnostics::{LiveVerdict, RecordingEvent};
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Airing, BroadcastTime, Control, Pace, watch};
 use fermata_core::queue::{self, Job};
+use fermata_core::youtube::catalog::Broadcast;
 use jiff::{SignedDuration, Timestamp};
 
 use super::plan::{self, After, Outcome, Plan, Watch};
@@ -36,6 +37,18 @@ pub(super) struct Due {
     at: Timestamp,
     pub(super) job: Job,
     watch: Watch,
+    /// The stream should be on air, and nothing asked it yet.
+    first: bool,
+    /// An earlier run left parts, and nothing asked its stream yet.
+    resumes: bool,
+}
+
+impl Due {
+    /// The interrupted recordings go first, then the one that has been due longest. One that was
+    /// asked waits its turn, so a stream that stays offline holds back no other.
+    fn order(&self) -> (bool, Timestamp) {
+        (!self.resumes, self.at)
+    }
 }
 
 impl Recorder {
@@ -201,9 +214,18 @@ impl Recorder {
             }
             let parts = has_parts(library, item);
             let job = live_jobs::watched(&mut lock(&library.workspace), job, now)?;
-            let broadcast = lock(&library.workspace)
-                .discovery(item)?
-                .and_then(|discovery| discovery.broadcast);
+            let (broadcast, noted) = {
+                let workspace = lock(&library.workspace);
+                let discovery = workspace.discovery(item)?;
+                (
+                    discovery.and_then(|discovery| discovery.broadcast),
+                    workspace.dates_of(&[item])?.scheduled(item),
+                )
+            };
+            let scheduled = noted.or(match broadcast {
+                Some(Broadcast::Upcoming { scheduled }) => scheduled,
+                _ => None,
+            });
             let watch = {
                 let mut state = lock(&self.state);
                 let watch = state.watches.entry(item).or_default();
@@ -217,11 +239,22 @@ impl Recorder {
                 }
                 watch.clone()
             };
-            match plan::plan(&job, broadcast.as_ref(), parts, &watch, now) {
+            match plan::plan(&job, broadcast.as_ref(), scheduled, parts, &watch, now) {
                 Plan::Probe(at) if at <= now => {
                     self.waiting(item, Some(at), watch.verdict, now);
-                    if look.due.as_ref().is_none_or(|first| at < first.at) {
-                        look.due = Some(Due { at, job, watch });
+                    let unasked = watch.last.is_none();
+                    let airs = parts
+                        || broadcast == Some(Broadcast::Live)
+                        || scheduled.is_some_and(|at| at <= now);
+                    let due = Due {
+                        at,
+                        job,
+                        watch,
+                        first: unasked && airs,
+                        resumes: unasked && parts,
+                    };
+                    if (look.due.as_ref()).is_none_or(|first| due.order() < first.order()) {
+                        look.due = Some(due);
                     }
                 }
                 Plan::Probe(at) => {
@@ -328,7 +361,8 @@ impl Recorder {
         let asked = Timestamp::now();
         // A cancel while the probe waits for a slot ends the wait, and the next step the job.
         let stopped = || self.is_stopping() || lock(&self.state).finish.contains_key(&item);
-        let probed = (pages.prober).probe(&stream.video, watch.signed_in, Pace::Paced, &stopped)?;
+        let pace = if due.first { Pace::First } else { Pace::Paced };
+        let probed = (pages.prober).probe(&stream.video, watch.signed_in, pace, &stopped)?;
         pages.log(&probed, item, stream, asked);
         // Before a recording starts, so the list it reloads dates the item by its start.
         if let Some(time) = probed.status.broadcast_time() {

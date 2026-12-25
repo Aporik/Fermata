@@ -14,7 +14,7 @@ use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{self, Capture, Control, Pace, Probe, Probed, Prober, Status, Unknown};
 use fermata_core::monitor::Mode;
 use fermata_core::queue::{self, Job, SaveEnd};
-use fermata_core::youtube::account::Account as SaveAccount;
+use fermata_core::youtube::account::{Account as SaveAccount, Innertube};
 use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
 use fermata_core::youtube::download::Quality;
 use jiff::Timestamp;
@@ -43,7 +43,7 @@ pub(super) struct Context {
 /// Asks streams' watch pages, also outside the supervisor, so it holds no handle to `Downloads`.
 pub(super) struct Pages {
     pub(super) background: Arc<Background>,
-    pub(super) owner: Arc<dyn queue::Account>,
+    pub(super) owner: Arc<dyn Innertube>,
     pub(super) prober: Arc<dyn Probe>,
 }
 
@@ -74,7 +74,8 @@ impl Context {
 }
 
 impl Pages {
-    /// Whether someone is signed in.
+    /// Whether a session may sign requests. A stored one that still loads at launch may, and a
+    /// signed-in probe waits for it.
     pub(super) fn is_signed_in(&self) -> bool {
         self.owner.signed_in()
     }

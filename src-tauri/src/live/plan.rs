@@ -178,12 +178,13 @@ pub enum Concluded {
     Cancelled,
 }
 
-/// When to probe the stream of `job`, given what its channel's Live tab shows and whether
-/// parts of an earlier run wait in its item folder. A held job says to
-/// probe when its hold ends, and is planned again then.
+/// When to probe the stream of `job`, given what its channel's Live tab shows, the start last
+/// `scheduled` for it, and whether parts of an earlier run wait in its item folder. A held job says
+/// to probe when its hold ends, and is planned again then.
 pub fn plan(
     job: &Job,
     broadcast: Option<&Broadcast>,
+    scheduled: Option<Timestamp>,
     parts: bool,
     watch: &Watch,
     now: Timestamp,
@@ -198,10 +199,7 @@ pub fn plan(
     if let Some(at) = watch.airs.and_then(|airs| watch::next(airs, watch.last)) {
         return Plan::Probe(at);
     }
-    let scheduled = match broadcast {
-        Some(Broadcast::Upcoming { scheduled }) => *scheduled,
-        _ => None,
-    };
+    // A stream listed as live no longer shows the schedule that its wait counts from.
     let from = job.ready_from.max(scheduled).unwrap_or(now);
     if from + jobs::WAIT <= now {
         return Plan::Miss(Miss::NeverAired);
@@ -294,7 +292,7 @@ mod tests {
         let watch = Watch::default();
         let job = job(Some(at(0)));
         assert_eq!(
-            plan(&job, Some(&upcoming), false, &watch, at(0)),
+            plan(&job, Some(&upcoming), None, false, &watch, at(0)),
             Plan::Probe(at(58))
         );
         let probed = Watch {
@@ -302,7 +300,7 @@ mod tests {
             ..Watch::default()
         };
         assert_eq!(
-            plan(&job, Some(&upcoming), false, &probed, at(58)),
+            plan(&job, Some(&upcoming), None, false, &probed, at(58)),
             Plan::Probe(at(58) + SignedDuration::from_secs(30))
         );
         // An hour past its start, only the Live tab can tell.
@@ -311,11 +309,11 @@ mod tests {
             ..Watch::default()
         };
         assert_eq!(
-            plan(&job, Some(&upcoming), false, &late, at(122)),
+            plan(&job, Some(&upcoming), None, false, &late, at(122)),
             Plan::Wait
         );
         assert_eq!(
-            plan(&job, Some(&Broadcast::Live), false, &late, at(123)),
+            plan(&job, Some(&Broadcast::Live), None, false, &late, at(123)),
             Plan::Probe(at(124))
         );
     }
@@ -328,12 +326,41 @@ mod tests {
         let job = job(Some(at(0)));
         let watch = Watch::default();
         assert_eq!(
-            plan(&job, Some(&upcoming), false, &watch, at(9 * 24 * 60)),
+            plan(
+                &job,
+                Some(&upcoming),
+                Some(at(10 * 24 * 60)),
+                false,
+                &watch,
+                at(9 * 24 * 60)
+            ),
             Plan::Probe(at(10 * 24 * 60 - 2))
+        );
+        assert_eq!(
+            plan(
+                &job,
+                Some(&Broadcast::Live),
+                Some(at(9 * 24 * 60 - 60)),
+                false,
+                &watch,
+                at(9 * 24 * 60)
+            ),
+            Plan::Probe(Timestamp::UNIX_EPOCH)
+        );
+        assert_eq!(
+            plan(
+                &job,
+                Some(&Broadcast::Live),
+                None,
+                false,
+                &watch,
+                at(9 * 24 * 60)
+            ),
+            Plan::Miss(Miss::NeverAired)
         );
         let gone = Broadcast::Upcoming { scheduled: None };
         assert_eq!(
-            plan(&job, Some(&gone), false, &watch, at(7 * 24 * 60)),
+            plan(&job, Some(&gone), None, false, &watch, at(7 * 24 * 60)),
             Plan::Miss(Miss::NeverAired)
         );
     }
@@ -346,14 +373,14 @@ mod tests {
             ..Watch::default()
         };
         assert_eq!(
-            plan(&job, None, true, &found, at(100)),
+            plan(&job, None, None, true, &found, at(100)),
             Plan::Probe(at(100))
         );
         let closed = Watch {
             last: Some(at(162)),
             ..found
         };
-        assert_eq!(plan(&job, None, true, &closed, at(162)), Plan::Finish);
+        assert_eq!(plan(&job, None, None, true, &closed, at(162)), Plan::Finish);
     }
 
     #[test]
@@ -364,7 +391,7 @@ mod tests {
             hold: Some(at(week + 1)),
             ..Watch::default()
         };
-        let next = |parts, now| plan(&job, Some(&Broadcast::Live), parts, &held, now);
+        let next = |parts, now| plan(&job, Some(&Broadcast::Live), None, parts, &held, now);
         for parts in [false, true] {
             assert_eq!(next(parts, at(week)), Plan::Probe(at(week + 1)));
         }
@@ -379,7 +406,10 @@ mod tests {
             left: Some(at(5)),
             ..Watch::default()
         };
-        assert_eq!(plan(&job, None, false, &left, at(5)), Plan::Probe(at(5)));
+        assert_eq!(
+            plan(&job, None, None, false, &left, at(5)),
+            Plan::Probe(at(5))
+        );
         // A probe that could not tell leaves the next one on the cadence.
         let unknown = Watch {
             last: Some(at(5)),
@@ -387,7 +417,7 @@ mod tests {
             ..left
         };
         assert_eq!(
-            plan(&job, None, false, &unknown, at(5)),
+            plan(&job, None, None, false, &unknown, at(5)),
             Plan::Probe(at(5) + SignedDuration::from_secs(30))
         );
         let closed = Watch {
@@ -395,7 +425,7 @@ mod tests {
             ..unknown
         };
         assert_eq!(
-            plan(&job, None, false, &closed, at(66)),
+            plan(&job, None, None, false, &closed, at(66)),
             Plan::Miss(Miss::Ended)
         );
     }
@@ -418,7 +448,7 @@ mod tests {
             }),
         ] {
             assert_eq!(
-                plan(&job, broadcast.as_ref(), false, &airs, at(week)),
+                plan(&job, broadcast.as_ref(), None, false, &airs, at(week)),
                 Plan::Probe(at(week)),
                 "{broadcast:?}"
             );
@@ -429,7 +459,7 @@ mod tests {
             ..airs
         };
         assert_eq!(
-            plan(&job, None, false, &closed, at(week + 62)),
+            plan(&job, None, None, false, &closed, at(week + 62)),
             Plan::Miss(Miss::NeverAired)
         );
     }
@@ -535,7 +565,7 @@ mod tests {
                 asked,
                 ..Watch::default()
             };
-            plan(&job, Some(&Broadcast::Live), false, &watch, at(5))
+            plan(&job, Some(&Broadcast::Live), None, false, &watch, at(5))
         };
         let soon = Plan::Probe(at(5) + SignedDuration::from_secs(30));
         assert_eq!(next(LiveVerdict::Ended, None), soon);
@@ -554,7 +584,7 @@ mod tests {
             watch.probed(sent, at(5), LiveVerdict::from(&page), signed_in);
             watch
         };
-        let next = |watch: &Watch| plan(&job, Some(&Broadcast::Live), false, watch, at(5));
+        let next = |watch: &Watch| plan(&job, Some(&Broadcast::Live), None, false, watch, at(5));
         let cadence = Plan::Probe(at(7));
         for last in [None, Some(at(3))] {
             let anonymous = Watch {

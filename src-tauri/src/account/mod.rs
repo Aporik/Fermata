@@ -30,6 +30,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
 use crate::diagnostics;
+use crate::live::Recorder;
 use crate::media::{lock, run_blocking};
 use session::{Owner, SourceKind, Status};
 
@@ -182,9 +183,12 @@ pub fn start(app: &AppHandle, folder: PathBuf) -> Arc<Account> {
             move |status, source| {
                 let event = dto(status, source);
                 lock(&notify).retain(|listener| listener.send(event.clone()).is_ok());
-                // Saves waiting for a sign-in run again once the session changes.
+                // What waits for a sign-in runs again once the session changes.
                 if let Some(background) = app.try_state::<Arc<Background>>() {
                     background.wake();
+                }
+                if let Some(recorder) = app.try_state::<Arc<Recorder>>() {
+                    recorder.wake();
                 }
             }
         }),

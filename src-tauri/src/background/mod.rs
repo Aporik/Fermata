@@ -139,12 +139,13 @@ impl Background {
             state.library = Some(library.clone());
             state.automation = automation;
         });
+        // First, so a stream on air is probed before the rest of the launch asks YouTube for more.
+        let recorder = app.state::<Arc<Recorder>>().inner().clone();
+        recorder.start(app, &background, library.clone());
         let runtime = app.state::<Arc<ChannelRuntime>>().inner().clone();
         let downloads = app.state::<Arc<Downloads>>().inner().clone();
         let signed_in = app.state::<Arc<SignedIn>>().inner().clone();
-        let _ = background
-            .recorder
-            .set(Arc::downgrade(&app.state::<Arc<Recorder>>()));
+        let _ = background.recorder.set(Arc::downgrade(&recorder));
         let followers = background.clone();
         let active = library.clone();
         let saves = downloads.clone();
@@ -185,11 +186,9 @@ impl Background {
         thread::spawn(move || infos.read_infos(&read, &infos_runtime));
         let lookups = background.clone();
         thread::spawn(move || lookups.run_musicbrainz());
-        let recorder = app.state::<Arc<Recorder>>().inner().clone();
         crate::chat::pictures::start(library.clone(), background.backoff.clone());
         crate::music::detection::start(app, &library);
         crate::language::translator::start(app, &library);
-        recorder.start(app, &background, library);
     }
 
     /// The InnerTube pacer and the anonymous InnerTube context's backoff, which live probes
