@@ -328,10 +328,12 @@ export function Player(props: {
     () => ({ glow: props.glow, shown: picture() }),
     ({ glow, shown }) => glow?.follow(shown),
   );
-  // The light goes out with the player.
   createEffect(
     () => props.glow,
-    (glow) => () => glow?.follow(undefined),
+    (glow) => {
+      if (glow) player?.prepend(glow.bars);
+      return () => glow?.follow(undefined);
+    },
   );
 
   const events: EngineEvents = {
@@ -675,7 +677,6 @@ export function Player(props: {
         onPointerDown={wake}
         aria-label="플레이어"
       >
-        {props.glow?.bars}
         <div ref={setHost} class={styles.deck} />
         <Show when={elsewhere()}>
           <div class={styles.elsewhere} role="status">

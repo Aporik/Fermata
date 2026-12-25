@@ -5,7 +5,6 @@ import {
   createSignal,
   Errored,
   For,
-  onCleanup,
   onSettled,
   Show,
   untrack,
@@ -55,7 +54,7 @@ import { Collaborators } from "./collaborators";
 import { EarlierDetailsDialog, EarlierDetailsItem } from "./earlier-details";
 import { createGain } from "./gain";
 import type { PictureSize } from "./engine";
-import { Glow, glows, setGlows } from "./glow";
+import { glows, setGlows } from "./glow";
 import { LinkedText } from "./linked-text";
 import { handOver } from "./hand-over";
 import { heardLength } from "./online/heard";
@@ -427,7 +426,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     },
   );
 
-  const { stills } = useContext(WatchVisit);
+  const { stills, glow } = useContext(WatchVisit);
   const translation = useContext(TranslationContext);
   const chat = createItemChat({
     item: () => props.item,
@@ -525,12 +524,6 @@ function Watch(props: Props & { onUnread: () => void }) {
       };
     },
   );
-  const glow = createMemo(() => {
-    if (!glows()) return undefined;
-    const made = new Glow();
-    onCleanup(() => made.close());
-    return made;
-  });
 
   /** The clock setlists place on, with the length an online player reported before. */
   const clock = createMemo(
@@ -751,7 +744,7 @@ function Watch(props: Props & { onUnread: () => void }) {
       <Errored fallback={(error) => <Failed title="영상을 불러오지 못했어요" error={error()} />}>
         <WatchLayout
           frame={frame}
-          glow={glow()?.around}
+          glow={glow()}
           side={
             <PictureUrlsContext value={pictures}>
               <SidePanel

@@ -2,9 +2,11 @@ import type { JSX } from "@solidjs/web";
 import {
   createContext,
   createEffect,
+  createMemo,
   createSignal,
   flush,
   Loading,
+  onCleanup,
   onSettled,
   useContext,
 } from "solid-js";
@@ -16,6 +18,7 @@ import { Panel } from "../ui/layout/panel";
 import { SidePanelSkeleton } from "../ui/layout/side-panel";
 import { ChatSkeleton } from "./chat/chat-view";
 import type { PictureSize } from "./engine";
+import { Glow, glows } from "./glow";
 import page from "./player-screen.module.css";
 import { createStillHandOff, type StillHandOff } from "./still";
 import styles from "./watch-layout.module.css";
@@ -29,6 +32,8 @@ export const WatchVisit = createContext<{
   /** Holds the page, and goes to fullscreen for it. */
   screen: () => HTMLElement | undefined;
   stills: StillHandOff;
+  /** `undefined` while the person has it off. */
+  glow: () => Glow | undefined;
 }>();
 
 export type WatchFrame = ReturnType<typeof createWatchFrame>;
@@ -115,13 +120,20 @@ export function WatchLayout(props: {
     Partial<Pick<WatchFrame, "fullscreen">>;
   side: JSX.Element;
   /** Lies behind everything, over the place of the `WatchStage`. */
-  glow?: JSX.Element;
+  glow?: Glow;
   /** A `WatchStage`, and what goes below it in `WatchDetails`. */
   children: JSX.Element;
 }) {
   const open = () => props.frame?.open() ?? true;
+  let watch: HTMLElement | undefined;
+  createEffect(
+    () => props.glow,
+    (glow) => {
+      if (glow) watch?.append(glow.around);
+    },
+  );
   return (
-    <div class={styles.watch}>
+    <div ref={(element) => (watch = element)} class={styles.watch}>
       <div
         ref={(element) => props.frame?.attach(element)}
         class={styles.layout}
@@ -136,7 +148,6 @@ export function WatchLayout(props: {
           {props.side}
         </div>
       </div>
-      {props.glow}
     </div>
   );
 }
@@ -226,12 +237,18 @@ function WatchLoading() {
 
 /**
  * Holds the page of one item on screen until the next one's is ready, so a move along the list
- * never shows the skeleton. Only the first item of a visit does. Fullscreen and the last picture
- * outlast the page too.
+ * never shows the skeleton. Only the first item of a visit does. Fullscreen, the last picture and
+ * its glow outlast the page too.
  */
 export function WatchBoundary(props: { children: JSX.Element }) {
   let screen: HTMLElement | undefined;
-  const visit = { screen: () => screen, stills: createStillHandOff() };
+  const glow = createMemo(() => {
+    if (!glows()) return undefined;
+    const made = new Glow();
+    onCleanup(() => made.close());
+    return made;
+  });
+  const visit = { screen: () => screen, stills: createStillHandOff(), glow };
   return (
     <WatchVisit value={visit}>
       <div ref={(element) => (screen = element)} class={styles.screen}>
