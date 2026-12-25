@@ -2,18 +2,17 @@
 //! it. Only a run that the person asked for does this, after everything else in it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fermata_core::archive::{ChannelId, ItemId};
-use fermata_core::diagnostics::{Event, LanguageApi, RuntimeOutcome};
 use fermata_core::import::Cancel;
-use fermata_core::language::{Error, Gemma, Model};
+use fermata_core::language::{Error, Model};
 use fermata_core::memory::song_talk::{SongTalkWindow, classify, extract_windows};
 use fermata_core::memory::{MemoryMoment, MemoryStamp};
 use fermata_core::music::detection::rest;
 
 use super::songs;
-use crate::language::choice::{Engine, ModelChoice, SongTalkTier};
+use crate::language::choice::{Halt, ModelChoice, SummaryTier};
 use crate::language::translator::Translator;
 use crate::media::{Library, error, lock};
 use crate::youtube::download::Downloads;
@@ -27,12 +26,12 @@ const LOOK: Duration = Duration::from_millis(500);
 pub(super) type Job<'a> = dyn FnMut(&mut dyn Model, &mut Duration) -> Result<(), Error> + 'a;
 
 pub(super) trait Talker: Send + Sync {
-    /// Names the model that would read now, or `None` where none suits.
-    fn key(&self) -> Option<String>;
+    /// What would read now, or `None` where nothing suits.
+    fn tier(&self) -> Option<SummaryTier>;
     /// Something that the person waits for needs the PC.
     fn busy(&self) -> bool;
-    /// Loads the model of `key` once for all of `job`. Being cancelled is no failure.
-    fn run(&self, key: &str, cancel: &Cancel, job: &mut Job<'_>) -> Result<(), String>;
+    /// Loads the model of `tier` once for all of `job`.
+    fn run(&self, tier: &SummaryTier, cancel: &Cancel, job: &mut Job<'_>) -> Result<(), Halt>;
 }
 
 pub(super) struct SummaryTalker {
@@ -41,66 +40,25 @@ pub(super) struct SummaryTalker {
     pub translator: Arc<Translator>,
 }
 
-fn api_key(model: &str) -> String {
-    format!("api:{model}")
-}
-
 impl Talker for SummaryTalker {
-    fn key(&self) -> Option<String> {
-        Some(match self.summary.song_talk()? {
-            SongTalkTier::Api { model } => api_key(&model),
-            SongTalkTier::Local { id, .. } => id.into(),
-        })
+    fn tier(&self) -> Option<SummaryTier> {
+        self.summary.song_talk()
     }
 
     fn busy(&self) -> bool {
         self.downloads.writing() || self.translator.on_screen()
     }
 
-    fn run(&self, key: &str, cancel: &Cancel, job: &mut Job<'_>) -> Result<(), String> {
-        let Some(tier) = self.summary.song_talk() else {
-            return Ok(());
-        };
-        let engine = match self.summary.open(cancel) {
-            Ok(engine) => engine,
-            Err(_) if cancel.is_cancelled() => return Ok(()),
-            Err(stopped) => return Err(format!("the summary model failed: {stopped:?}")),
-        };
-        // The person can choose another model at any time. The next run reads with that one.
-        let result = match (engine, tier) {
-            (Engine::Local { opened, runtime }, SongTalkTier::Local { memory, .. })
-                if opened.id == key =>
-            {
-                (runtime.on_gpu(memory))
-                    .run(&opened.gguf, CONTEXT_TOKENS, cancel, |session, paused| {
-                        job(&mut Gemma(session), paused)
-                    })
-                    .map(|done| done.value)
-            }
-            (Engine::Api(mut session), _) if api_key(session.model()) == key => {
-                let start = Instant::now();
-                let mut paused = Duration::ZERO;
-                let result = job(&mut session, &mut paused);
-                crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
-                    check: false,
-                    requests: session.requests(),
-                    duration_ms: start.elapsed().saturating_sub(paused).as_millis() as u64,
-                    outcome: RuntimeOutcome::of(&result),
-                }));
-                result
-            }
-            _ => Ok(()),
-        };
-        outcome(result)
+    fn run(&self, tier: &SummaryTier, cancel: &Cancel, job: &mut Job<'_>) -> Result<(), Halt> {
+        self.summary.run(tier, CONTEXT_TOKENS, cancel, job)
     }
 }
 
-/// What a run of the model comes to. One that found too little free video memory, as while a game
-/// runs, is no failure: the talk stays unread until the next run.
-pub(super) fn outcome(result: Result<(), Error>) -> Result<(), String> {
-    match result {
-        Ok(()) | Err(Error::Cancelled | Error::Unavailable) => Ok(()),
-        Err(failure) => Err(format!("the summary model failed: {failure:?}")),
+/// Names the model in what it read.
+fn key(tier: &SummaryTier) -> String {
+    match tier {
+        SummaryTier::Api { model } => format!("api:{model}"),
+        SummaryTier::Local { id, .. } => (*id).into(),
     }
 }
 
@@ -122,15 +80,16 @@ pub(super) fn run(
     if cancel.is_cancelled() {
         return Ok(());
     }
-    let Some(key) = talker.key() else {
+    let Some(tier) = talker.tier() else {
         return Ok(());
     };
+    let key = key(&tier);
     let pending = pending(library, &key, channel, cancel)?;
     if pending.is_empty() || cancel.is_cancelled() {
         return Ok(());
     }
     let mut unsaved = None;
-    talker.run(&key, cancel, &mut |model, paused| {
+    let ran = talker.run(&tier, cancel, &mut |model, paused| {
         for one in &pending {
             let moments = read(model, &one.windows, talker, cancel, paused)?;
             let saved = lock(&library.workspace)
@@ -142,7 +101,14 @@ pub(super) fn run(
             }
         }
         Ok(())
-    })?;
+    });
+    match ran {
+        // The next run reads with the model that is chosen by then, or once a game or the like
+        // leaves enough video memory.
+        Ok(()) | Err(Halt::Cancelled | Halt::Switched | Halt::LowVram) => {}
+        Err(Halt::Api(problem)) => return Err(format!("the summary model failed: {problem:?}")),
+        Err(Halt::Failed(failure)) => return Err(failure),
+    }
     unsaved.map_or(Ok(()), Err)
 }
 

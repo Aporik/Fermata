@@ -5,6 +5,7 @@
 
 pub mod chunk;
 pub mod l0;
+pub mod rag;
 pub mod read_aloud;
 pub mod search;
 pub mod song_talk;

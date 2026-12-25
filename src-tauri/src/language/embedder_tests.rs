@@ -224,6 +224,15 @@ fn a_cancelled_caller_and_a_stop_return_at_once() {
     });
 }
 
+/// Waits until a search is in line for the model.
+pub(crate) fn wait_for_query(embedder: &Embedder) {
+    let start = Instant::now();
+    while lock(&embedder.0.desk).queries.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        thread::park_timeout(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_search_gives_up_soon_behind_documents_and_at_once_for_the_next_search() {
     let (_kept, embedder) = busy();

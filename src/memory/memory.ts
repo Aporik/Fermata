@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type {
   ChannelId,
   ChannelMemoryOverview,
+  MemoryRagCitation,
   MemoryTermAppearance,
   MomentKind,
   PeriodFilter,
@@ -24,10 +25,12 @@ import {
   rowsOf,
   type Said,
   type Scope,
+  sceneAround,
   sceneOf,
   scopesOf,
 } from "./rows";
 import type { MemorySource } from "./source";
+import { createSummary } from "./summary";
 
 /** The kind of moment that a list of moments shows. */
 const listed = {
@@ -170,7 +173,24 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
   const current = createMemo(() => rows()?.find(({ key }) => key === chosen()) ?? rows()?.[0], {
     equals: same,
   });
+
+  const summary = createSummary({
+    search: () => {
+      const ask = asks();
+      return ask?.kind === "search"
+        ? { channel: channel(), query: ask.query, filter: ask.filter }
+        : undefined;
+    },
+    found,
+    canSummarize: () => overview.value()?.canSummarize ?? false,
+    source,
+    onUnavailable: overview.reload,
+  });
+
   const scene = createMemo(() => {
+    const cite = summary.citation();
+    if (cite)
+      return sceneAround(cite, { startS: cite.startS, text: cite.quote, textKo: cite.quoteKo });
     const row = current();
     return row && sceneOf(row, cell());
   });
@@ -254,6 +274,7 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
   function choose(key: string | undefined, at?: number) {
     setChosen(key);
     setCell(at);
+    summary.clearCitation();
   }
 
   return {
@@ -295,6 +316,12 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     current,
     scene,
     choose,
+    summary,
+    openCitation(cite: MemoryRagCitation) {
+      summary.open(cite);
+      // Opening it again goes back to its start.
+      player.cue({ broadcast: cite, at: cite.startS ?? 0 });
+    },
     step(delta: number) {
       const next = rowBeside(rows() ?? [], current()?.key, delta);
       if (next) choose(next.key);

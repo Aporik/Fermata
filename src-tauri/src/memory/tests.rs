@@ -1,4 +1,5 @@
 mod queue;
+mod rag;
 mod remote;
 mod song_talk;
 
@@ -168,7 +169,17 @@ impl Fixture {
         query: &str,
         filter: &SearchFilter,
     ) -> MemorySearchResults {
-        view::search(&self.library, embedder, self.channel, query, filter, utc()).unwrap()
+        let turn = embedder.next_search();
+        view::search(
+            &self.library,
+            embedder,
+            self.channel,
+            query,
+            filter,
+            utc(),
+            &turn,
+        )
+        .unwrap()
     }
 
     fn context(&self, center_s: f64, window_s: f64) -> MemoryContext {
@@ -225,6 +236,7 @@ fn tools(library: &Arc<Library>, embedder: Embedder) -> Tools {
         embedder: Arc::new(embedder),
         korean: Arc::new(no_korean),
         talker: Arc::new(song_talk::Nobody),
+        rag: Arc::new(rag::Nobody),
         remotes: remote::nothing(),
     }
 }

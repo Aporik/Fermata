@@ -14,7 +14,7 @@ mod harness;
 pub(crate) mod jobs;
 pub(crate) mod model_commands;
 pub(crate) mod models;
-mod pc;
+pub(crate) mod pc;
 mod protocol;
 #[cfg(test)]
 mod tests;

@@ -383,6 +383,13 @@ export const commands = {
 	 */
 	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, offset }),
 	/**
+	 *  Answers `query` from the best hits of the same search, where the overview has `canSummarize`. A
+	 *  newer call for the channel cancels this one.
+	 */
+	summarizeMemorySearch: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryRagOutcome>("summarize_memory_search", { channel, query, filter, offset }),
+	/**  Ends the channel's running [`summarize_memory_search`]. */
+	cancelMemoryRag: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_rag", { channel }),
+	/**
 	 *  The channel's moments that `filter` allows, of the newest broadcast first and then in time
 	 *  order.
 	 */
@@ -914,6 +921,8 @@ export type ChannelMemoryOverview = {
 	 */
 	uncachedRemote: number,
 	fetching: MemoryFetchProgress,
+	/**  A model that suits can sum up what a search finds. */
+	canSummarize: boolean,
 } & ChannelMemory;
 
 export type ChannelMoment = {
@@ -1885,6 +1894,28 @@ export type MemoryMonthOption = {
 	count: number,
 };
 
+/**  Where one passage comes from. */
+export type MemoryRagCitation = {
+	/**  What [`RagBullet::cites`] calls it. */
+	n: number,
+	item: ItemId,
+	/**  The line that the search found, on the item's clock. */
+	startS: number | null,
+	quote: string,
+	quoteKo: string | null,
+} & MemoryItemInfo;
+
+/**  How a summary ended. */
+export type MemoryRagOutcome = { status: "done"; 
+/**  Empty when nothing found answers the question. */
+bullets: RagBullet[]; 
+/**  Every passage found, in the order of `n`, cited or not. */
+citations: MemoryRagCitation[]; 
+/**  The model on this PC wrote it, which errs more than a service. */
+estimated: boolean } | { status: "cancelled" } | 
+/**  No model suits, or the person chose another meanwhile. */
+{ status: "unavailable" } | { status: "lowVram" } | { status: "apiError"; problem: ApiProblem };
+
 export type MemorySearchResults = {
 	/**  The best first. */
 	hits: MemoryHit[],
@@ -2236,6 +2267,12 @@ export type Published =
 export type QualityDto = { kind: "best" } | 
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
+
+export type RagBullet = {
+	claim: string,
+	/**  The [`RagPassage::n`] of each passage that supports the claim. Never empty. */
+	cites: number[],
+};
 
 export type Range = {
 	start: number | null,

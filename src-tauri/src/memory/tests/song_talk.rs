@@ -7,14 +7,15 @@ use fermata_core::import::Cancel;
 use fermata_core::language::{Error, Model, Request};
 use serde_json::{Value, json};
 
-use super::super::song_talk::{Job, Talker, outcome, run};
+use super::super::song_talk::{Job, Talker, run};
 use super::*;
+use crate::language::choice::{Halt, SummaryTier};
 
 /// No model suits.
 pub(super) struct Nobody;
 
 impl Talker for Nobody {
-    fn key(&self) -> Option<String> {
+    fn tier(&self) -> Option<SummaryTier> {
         None
     }
 
@@ -22,7 +23,7 @@ impl Talker for Nobody {
         false
     }
 
-    fn run(&self, _: &str, _: &Cancel, _: &mut Job<'_>) -> Result<(), String> {
+    fn run(&self, _: &SummaryTier, _: &Cancel, _: &mut Job<'_>) -> Result<(), Halt> {
         panic!("no model was to be loaded");
     }
 }
@@ -73,20 +74,21 @@ impl Model for Loaded<'_> {
 }
 
 impl Talker for Fake {
-    fn key(&self) -> Option<String> {
-        Some((*lock(&self.key)).into())
+    fn tier(&self) -> Option<SummaryTier> {
+        let id = *lock(&self.key);
+        Some(SummaryTier::Local { id, memory: 1 })
     }
 
     fn busy(&self) -> bool {
         self.busy.load(Ordering::Relaxed)
     }
 
-    fn run(&self, _: &str, _: &Cancel, job: &mut Job<'_>) -> Result<(), String> {
+    fn run(&self, tier: &SummaryTier, _: &Cancel, job: &mut Job<'_>) -> Result<(), Halt> {
         self.loads.fetch_add(1, Ordering::Relaxed);
         if self.no_room.load(Ordering::Relaxed) {
-            return outcome(Err(Error::Unavailable));
+            return Err(Halt::of(tier, Error::Unavailable));
         }
-        outcome(job(&mut Loaded(self), &mut Duration::default()))
+        job(&mut Loaded(self), &mut Duration::default()).map_err(|error| Halt::of(tier, error))
     }
 }
 

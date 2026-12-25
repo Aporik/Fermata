@@ -10,6 +10,8 @@ import type {
   MemoryIndexProgress,
   MemoryItemInfo,
   MemoryLine,
+  MemoryRagOutcome,
+  MemorySearchResults,
   MemorySong,
   MemorySourceKind,
   PeriodFilter,
@@ -27,6 +29,8 @@ const SIZE = 333_590_944;
 /** Milliseconds between steps of the made-up download and run. */
 const STEP = 400;
 const CELL = 300;
+/** A search with one of these words finds talk beside it, but none of it answers. */
+const UNANSWERED = ["우주", "없는이야기"];
 
 /** Made-up songs, by their keys. */
 const songs = {
@@ -443,6 +447,33 @@ function momentsOf(broadcast: Broadcast): MemoryDetailMoment[] {
   });
 }
 
+/** What the first two hits said, or that nothing answers. */
+function answerTo(query: string, hits: MemoryHit[]): MemoryRagOutcome {
+  const answers = hits.length > 0 && !UNANSWERED.some((word) => query.includes(word));
+  if (!answers) return { status: "done", bullets: [], citations: [], estimated: true };
+  const citations = hits.slice(0, 8).map(({ line, ...hit }, index) => ({
+    n: index + 1,
+    item: hit.item,
+    title: hit.title,
+    date: hit.date,
+    durationSeconds: hit.durationSeconds,
+    hasMedia: hit.hasMedia,
+    representativeVersion: hit.representativeVersion,
+    startS: line.startS,
+    quote: line.text,
+    quoteKo: line.textKo,
+  }));
+  return {
+    status: "done",
+    bullets: citations.slice(0, 2).map(({ n, quote, quoteKo }) => ({
+      claim: `“${quoteKo ?? quote}”라고 말했어요.`,
+      cites: [n],
+    })),
+    citations,
+    estimated: true,
+  };
+}
+
 /** Two silent hours, so that the preview bar moves. */
 function silence() {
   const rate = 3000;
@@ -494,6 +525,7 @@ export function memoryFixture(options: {
   let run: ReturnType<typeof setInterval> | undefined;
   let fetch: ReturnType<typeof setInterval> | undefined;
   let file: string | undefined;
+  let endRag: (() => void) | undefined;
   const of = (channel: ChannelId) => (channel === "studio" ? broadcasts : []);
   const find = (item: ItemId) => broadcasts.find((broadcast) => broadcast.item === item);
   const filtered = (channel: ChannelId, period: PeriodFilter) =>
@@ -513,6 +545,55 @@ export function memoryFixture(options: {
         })
         .map((moment) => ({ item: broadcast.item, ...infoOf(broadcast), ...moment }));
     });
+  }
+
+  function search(channel: ChannelId, query: string, filter: SearchFilter): MemorySearchResults {
+    const words = wordsOf(query);
+    const near = filter.moment === null ? undefined : moments(channel, { ...filter, anchor: null });
+    const hits = filtered(channel, filter.period).flatMap((broadcast): MemoryHit[] =>
+      linesOf(broadcast).flatMap((line, lineIdx): MemoryHit[] => {
+        const hay = fold(`${line.text}\n${line.textKo ?? ""}`);
+        const score = words.filter((word) => hay.includes(word)).length / words.length;
+        const marked =
+          near?.some(
+            ({ item, tS }) =>
+              item === broadcast.item && Math.abs((tS ?? 0) - (line.startS ?? 0)) <= 30,
+          ) ?? true;
+        if (!(score > 0) || !marked || !anchored(broadcast, line, filter.anchor)) return [];
+        return [
+          {
+            item: broadcast.item,
+            ...infoOf(broadcast),
+            songTitle: titleOf(line.afterSong, line.beforeSong),
+            chunkIdx: lineIdx,
+            startS: line.startS,
+            endS: line.endS,
+            text: line.text,
+            score,
+            lineIdx,
+            line,
+          },
+        ];
+      }),
+    );
+    hits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    const items = [...new Set(hits.map(({ item }) => item))].slice(0, 15);
+    return {
+      hits,
+      streams: items.flatMap((item) => {
+        const broadcast = find(item);
+        if (!broadcast) return [];
+        const last = Math.max(...broadcast.spoken.map(([start]) => start));
+        const cells = Array.from({ length: Math.floor(last / CELL) + 1 }, (_, index) => ({
+          startS: index * CELL,
+          intensity: hits
+            .filter((hit) => hit.item === item && Math.floor((hit.startS ?? 0) / CELL) === index)
+            .reduce((most, hit) => Math.min(1, most + (hit.score ?? 0) * 0.6), 0),
+        }));
+        return [{ item, ...infoOf(broadcast), peak: 1, cells }];
+      }),
+      semantic: vectors(channel) > 0,
+    };
   }
 
   function download() {
@@ -562,6 +643,7 @@ export function memoryFixture(options: {
           .filter(({ count }) => count > 0),
         availableMonths: [...months.values()],
         embeddingModel: model,
+        canSummarize: all.length > 0,
         indexing: { ...indexing, running: indexing.running && all.length > 0 },
         uncachedRemote: all.length && uncached,
         fetching: { ...fetching, running: fetching.running && all.length > 0 },
@@ -610,55 +692,21 @@ export function memoryFixture(options: {
         ),
       };
     },
-    search: async (channel, query, filter) => {
-      const words = wordsOf(query);
-      const near =
-        filter.moment === null ? undefined : moments(channel, { ...filter, anchor: null });
-      const hits = filtered(channel, filter.period).flatMap((broadcast): MemoryHit[] =>
-        linesOf(broadcast).flatMap((line, lineIdx): MemoryHit[] => {
-          const hay = fold(`${line.text}\n${line.textKo ?? ""}`);
-          const score = words.filter((word) => hay.includes(word)).length / words.length;
-          const marked =
-            near?.some(
-              ({ item, tS }) =>
-                item === broadcast.item && Math.abs((tS ?? 0) - (line.startS ?? 0)) <= 30,
-            ) ?? true;
-          if (!(score > 0) || !marked || !anchored(broadcast, line, filter.anchor)) return [];
-          return [
-            {
-              item: broadcast.item,
-              ...infoOf(broadcast),
-              songTitle: titleOf(line.afterSong, line.beforeSong),
-              chunkIdx: lineIdx,
-              startS: line.startS,
-              endS: line.endS,
-              text: line.text,
-              score,
-              lineIdx,
-              line,
-            },
-          ];
-        }),
-      );
-      hits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-      const items = [...new Set(hits.map(({ item }) => item))].slice(0, 15);
-      return {
-        hits,
-        streams: items.flatMap((item) => {
-          const broadcast = find(item);
-          if (!broadcast) return [];
-          const last = Math.max(...broadcast.spoken.map(([start]) => start));
-          const cells = Array.from({ length: Math.floor(last / CELL) + 1 }, (_, index) => ({
-            startS: index * CELL,
-            intensity: hits
-              .filter((hit) => hit.item === item && Math.floor((hit.startS ?? 0) / CELL) === index)
-              .reduce((most, hit) => Math.min(1, most + (hit.score ?? 0) * 0.6), 0),
-          }));
-          return [{ item, ...infoOf(broadcast), peak: 1, cells }];
-        }),
-        semantic: vectors(channel) > 0,
-      };
+    search: async (channel, query, filter) => search(channel, query, filter),
+    summarizeSearch: async (channel, query, filter) => {
+      endRag?.();
+      return new Promise((resolve) => {
+        const timer = setTimeout(
+          () => resolve(answerTo(query, search(channel, query, filter).hits)),
+          STEP * 2,
+        );
+        endRag = () => {
+          clearTimeout(timer);
+          resolve({ status: "cancelled" });
+        };
+      });
     },
+    cancelRag: async () => endRag?.(),
     moments: async (channel, filter) => moments(channel, filter),
     termAppearances: async (channel, term, filter) =>
       filtered(channel, filter.period)

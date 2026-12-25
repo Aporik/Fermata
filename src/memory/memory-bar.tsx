@@ -9,6 +9,25 @@ import type { Memory } from "./memory";
 import styles from "./memory-bar.module.css";
 import { browsesOf, scopesOf } from "./rows";
 
+/** Asks for the summary, or puts away the one that shows or is being written. */
+function pressSummary({ summary }: Memory) {
+  const { kind } = summary.state();
+  switch (kind) {
+    case "idle":
+    case "error":
+      return void summary.ask();
+    case "loading":
+      return summary.cancel();
+    case "done":
+    case "problem":
+      return summary.close();
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
+
 /** The search, how much of the channel it covers, and what narrows it. */
 export function MemoryBar(props: { memory: Memory; overview: ChannelMemoryOverview }) {
   return (
@@ -53,6 +72,19 @@ export function MemoryBar(props: { memory: Memory; overview: ChannelMemoryOvervi
             >
               분포
             </Button>
+            <Show when={props.memory.summary.offered()}>
+              <Button
+                size="sm"
+                variant={props.memory.summary.state().kind === "idle" ? "ghost" : "secondary"}
+                aria-pressed={props.memory.summary.state().kind === "idle" ? "false" : "true"}
+                disabled={
+                  props.memory.summary.state().kind === "idle" && !props.memory.summary.canAsk()
+                }
+                onClick={() => pressSummary(props.memory)}
+              >
+                근거 정리
+              </Button>
+            </Show>
           </div>
         </Show>
         <div class={styles.group}>

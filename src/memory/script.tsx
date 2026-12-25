@@ -68,21 +68,35 @@ export function Script(props: {
       ? lineAt(script()?.lines ?? [], props.memory.player.seconds())
       : undefined,
   );
-  /** The scene to scroll to, once it is read. Reading it again leaves the scrolling alone. */
+  /**
+   * The scene to scroll to, once it is read. Reading it again leaves the scrolling alone, and
+   * opening its passage again returns to it.
+   */
   const target = createMemo(() => {
     const found = script();
     if (props.still || !found?.target || found.at !== props.scene.at) return undefined;
     return `${props.scene.broadcast.item} ${found.at}`;
   });
   createEffect(
-    () => target(),
-    (target) => {
+    () => ({ target: target(), reveal: props.memory.summary.reveal() }),
+    ({ target, reveal }, last) => {
+      const reader = list?.closest("[data-reader]");
+      if (!reader) return;
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // A low window can cut the reader off below.
+      if (last && last.reveal !== reveal)
+        reader.scrollIntoView({ block: "nearest", behavior: still ? "instant" : "smooth" });
       if (target === undefined) return;
       const line = list?.querySelector<HTMLElement>("[data-target]");
-      const reader = line?.closest("[data-reader]");
-      if (!line || !reader) return;
-      const { top } = line.getBoundingClientRect();
-      reader.scrollTop += top - reader.getBoundingClientRect().top - reader.clientHeight / 3;
+      if (!line) return;
+      const { top, height } = line.getBoundingClientRect();
+      const above = top - reader.getBoundingClientRect().top;
+      const again = last?.target === target;
+      // Within the script that is open, the way there shows. Another one opens in place.
+      reader.scrollBy({
+        top: above - (reader.clientHeight - height) / 2,
+        behavior: again && !still ? "smooth" : "instant",
+      });
     },
   );
   function note() {

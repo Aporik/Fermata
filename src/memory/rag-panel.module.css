@@ -1,0 +1,74 @@
+/* Scrolls on its own, so that the script it leads to stays in view below it. */
+.panel {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  overflow: auto;
+  max-height: 50%;
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-control);
+  line-height: 1.6;
+  background: var(--raised);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.title {
+  font-size: var(--text-control);
+  font-weight: 600;
+}
+
+.meta {
+  font-size: var(--text-meta);
+  color: var(--fg-3);
+}
+
+.action {
+  margin-inline-start: auto;
+}
+
+.failure {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
+  color: var(--fg-2);
+}
+
+.note {
+  color: var(--fg-2);
+}
+
+.claims {
+  display: grid;
+  gap: var(--space-6);
+  padding-inline-start: var(--space-16);
+  list-style: disc;
+}
+
+.cite {
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+
+  &:hover {
+    color: var(--fg);
+    background: var(--hover);
+  }
+
+  &[aria-pressed="true"] {
+    color: var(--fg);
+    background: var(--active);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}

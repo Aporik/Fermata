@@ -57,6 +57,8 @@ pub struct ChannelMemoryOverview {
     /// an account, those known to be for members are left out.
     pub uncached_remote: u32,
     pub fetching: MemoryFetchProgress,
+    /// A model that suits can sum up what a search finds.
+    pub can_summarize: bool,
 }
 
 /// What an overview tells of the work around it.
@@ -65,6 +67,7 @@ pub(super) struct Work {
     pub indexing: MemoryIndexProgress,
     pub fetching: MemoryFetchProgress,
     pub signed_in: bool,
+    pub can_summarize: bool,
 }
 
 impl Work {
@@ -74,6 +77,7 @@ impl Work {
             indexing: indexer.progress(channel),
             fetching: indexer.fetching(channel),
             signed_in: (tools.remotes.signed_in)(),
+            can_summarize: tools.rag.tier().is_some(),
         }
     }
 }
@@ -372,6 +376,7 @@ pub(super) fn overview(
         indexing,
         uncached_remote,
         fetching: work.fetching,
+        can_summarize: work.can_summarize,
     })
 }
 
@@ -497,6 +502,7 @@ pub(super) fn context(
     })
 }
 
+/// `turn` ends the wait for the model, after which words alone search.
 pub(super) fn search(
     library: &Library,
     embedder: &Embedder,
@@ -504,11 +510,11 @@ pub(super) fn search(
     query: &str,
     filter: &SearchFilter,
     today: Today,
+    turn: &Cancel,
 ) -> Result<MemorySearchResults, String> {
-    let turn = embedder.next_search();
     let query = query.trim();
     let mut meant = (!query.is_empty())
-        .then(|| meaning(library, embedder, channel, query, &turn))
+        .then(|| meaning(library, embedder, channel, query, turn))
         .flatten();
     let workspace = lock(&library.workspace);
     let lexical = || workspace.search_memory_lexical(channel, query, filter, today, HITS);

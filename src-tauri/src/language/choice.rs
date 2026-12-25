@@ -3,10 +3,11 @@
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use fermata_core::diagnostics::DetectionFailure as Failure;
+use fermata_core::diagnostics::{DetectionFailure as Failure, Event, LanguageApi, RuntimeOutcome};
 use fermata_core::import::Cancel;
-use fermata_core::language::Error;
+use fermata_core::language::{Error, Gemma, Model};
 
 use super::Runtime;
 use super::api::{Api, ApiProblem, Session, View};
@@ -30,16 +31,22 @@ pub(crate) enum Engine {
     Api(Session),
 }
 
-/// The summary models that tell what was said about a song well enough, each with the GPU memory
-/// of its own that makes it fast enough, in bytes.
-const SONG_TALK: [(&str, u64); 2] = [
+/// Summary models that are good enough for a feature, each with the GPU memory of its own that makes
+/// it fast enough, in bytes.
+type Suited = [(&'static str, u64)];
+
+/// For telling what was said about a song.
+const SONG_TALK: &Suited = &[
     ("gemma-4-E4B-it-qat-q4_0", 8_000_000_000),
     ("gemma-4-12B-it-qat-q4_0", 12_000_000_000),
 ];
 
-/// What reads the talk after songs.
+/// For answering questions about a channel.
+const RAG: &Suited = &[("gemma-4-12B-it-qat-q4_0", 12_000_000_000)];
+
+/// The summary model that a feature runs on.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum SongTalkTier {
+pub(crate) enum SummaryTier {
     Api {
         model: String,
     },
@@ -51,12 +58,40 @@ pub(crate) enum SongTalkTier {
 }
 
 /// `None` where the model that is here does not suit. `gpu` can take as long as the device list.
-fn local_tier(installed: &Entry, gpu: impl FnOnce() -> Gpu) -> Option<SongTalkTier> {
-    let (_, needs) = SONG_TALK.iter().find(|(id, _)| *id == installed.id)?;
-    matches!(gpu(), Gpu::Vulkan { own } if own >= *needs).then_some(SongTalkTier::Local {
+fn local_tier(
+    suited: &Suited,
+    installed: &Entry,
+    gpu: impl FnOnce() -> Gpu,
+) -> Option<SummaryTier> {
+    let (_, needs) = suited.iter().find(|(id, _)| *id == installed.id)?;
+    matches!(gpu(), Gpu::Vulkan { own } if own >= *needs).then_some(SummaryTier::Local {
         id: installed.id,
         memory: installed.memory,
     })
+}
+
+/// Why [`ModelChoice::run`] came to nothing.
+#[derive(Debug)]
+pub(crate) enum Halt {
+    Cancelled,
+    /// The person chose another model since the tier was read.
+    Switched,
+    LowVram,
+    Api(ApiProblem),
+    Failed(String),
+}
+
+impl Halt {
+    pub(crate) fn of(tier: &SummaryTier, error: Error) -> Self {
+        match (tier, error) {
+            (_, Error::Cancelled) => Self::Cancelled,
+            (SummaryTier::Api { .. }, error) => Self::Api(error.into()),
+            (SummaryTier::Local { .. }, Error::Unavailable) => Self::LowVram,
+            (SummaryTier::Local { .. }, error) => {
+                Self::Failed(format!("the summary model failed: {error:?}"))
+            }
+        }
+    }
 }
 
 /// Why a run ended without a summary.
@@ -138,12 +173,70 @@ impl ModelChoice {
     }
 
     /// What can read the talk after songs now, if anything can. Never asks for a download.
-    pub(crate) fn song_talk(&self) -> Option<SongTalkTier> {
+    pub(crate) fn song_talk(&self) -> Option<SummaryTier> {
+        self.tier(SONG_TALK)
+    }
+
+    /// What can answer questions about a channel now, if anything can. Never asks for a download.
+    pub(crate) fn rag(&self) -> Option<SummaryTier> {
+        self.tier(RAG)
+    }
+
+    fn tier(&self, suited: &Suited) -> Option<SummaryTier> {
         if self.through_api() {
             let (_, model, _) = self.connection()?;
-            return Some(SongTalkTier::Api { model });
+            return Some(SummaryTier::Api { model });
         }
-        local_tier(self.local.installed()?, || self.local.overview().pc.gpu)
+        local_tier(suited, self.local.installed()?, || self.local.pc().gpu)
+    }
+
+    /// Loads the model of `tier` once for all of `job`, which adds the time it gave way. A local
+    /// one never runs on the CPU.
+    pub(crate) fn run<T>(
+        &self,
+        tier: &SummaryTier,
+        context: u32,
+        cancel: &Cancel,
+        mut job: impl FnMut(&mut dyn Model, &mut Duration) -> std::result::Result<T, Error>,
+    ) -> std::result::Result<T, Halt> {
+        let engine = self.open(cancel).map_err(|stopped| match stopped {
+            _ if cancel.is_cancelled() => Halt::Cancelled,
+            Stopped {
+                problem: Some(problem),
+                ..
+            } => Halt::Api(problem),
+            Stopped { failure, .. } => {
+                Halt::Failed(format!("the summary model failed: {failure:?}"))
+            }
+        })?;
+        let result = match (engine, tier) {
+            (Engine::Local { opened, runtime }, SummaryTier::Local { id, memory })
+                if opened.id == *id =>
+            {
+                (runtime.on_gpu(*memory))
+                    .run(&opened.gguf, context, cancel, |session, paused| {
+                        job(&mut Gemma(session), paused)
+                    })
+                    .map(|done| done.value)
+            }
+            (Engine::Api(mut session), SummaryTier::Api { model }) if session.model() == model => {
+                let start = Instant::now();
+                let mut paused = Duration::ZERO;
+                let result = job(&mut session, &mut paused);
+                crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
+                    check: false,
+                    requests: session.requests(),
+                    duration_ms: start.elapsed().saturating_sub(paused).as_millis() as u64,
+                    outcome: RuntimeOutcome::of(&result),
+                }));
+                result
+            }
+            _ => return Err(Halt::Switched),
+        };
+        result.map_err(|error| match cancel.is_cancelled() {
+            true => Halt::Cancelled,
+            false => Halt::of(tier, error),
+        })
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -228,18 +321,104 @@ impl ModelChoice {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::catalog::SUMMARY;
+pub(crate) mod tests {
+    use super::super::api::tests::{Server, said};
+    use super::super::catalog::{Recommend, SUMMARY};
+    use super::super::pc::Pc;
     use super::*;
+    use crate::asset::hub::{Hub, Pin};
+
+    /// What a check of summaries accepts.
+    const PROVEN: &str = r#"{"sentences":[],"keywords":[]}"#;
+
+    /// Summaries with the model `id` installed on a PC with `gpu`, or on one that must not be asked
+    /// for its GPU.
+    pub(crate) fn installed(id: &str, gpu: Option<Gpu>) -> (tempfile::TempDir, ModelChoice) {
+        let real = SUMMARY.find(id).unwrap();
+        let entry = Entry {
+            id: real.id,
+            version: 1,
+            name: real.name,
+            pin: Pin {
+                repository: "maker/repository",
+                revision: "0123",
+                file: "model.gguf",
+                size: 5,
+                sha256: "",
+            },
+            memory: real.memory,
+            translator: None,
+            gpu_only: None,
+            recommend: Recommend::Always,
+        };
+        let purpose: &'static Purpose = Box::leak(Box::new(Purpose {
+            folder: SUMMARY.folder,
+            asset: SUMMARY.asset,
+            resumes: false,
+            probe: SUMMARY.probe,
+            models: vec![entry].leak(),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(purpose.folder).join(format!("{id}-1"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("model.gguf"), b"model").unwrap();
+        let hub = Hub::local("http://127.0.0.1:9".into());
+        let probe = move || Pc {
+            gpu: gpu.expect("the GPU does not matter"),
+            ram: 0,
+        };
+        let local = Models::with(dir.path(), purpose, hub, |_, _| Ok(()), probe);
+        let api = Arc::new(Api::load(dir.path().join("api")));
+        (dir, ModelChoice::with(purpose, local, api))
+    }
+
+    /// Summaries through a service whose model `m` passes the check, then answers with `answer`.
+    pub(crate) fn through_api(answer: &'static str) -> (tempfile::TempDir, ModelChoice) {
+        let (dir, choice) = installed("gemma-4-E2B-it-qat-q4_0", None);
+        let server = Server::chat(&["m"], move |body| {
+            let checks = body.to_string().contains("Reply with exactly");
+            said(if checks { PROVEN } else { answer })
+        });
+        let (_, problem) = choice.connect(&server.root, None, "m").unwrap();
+        assert_eq!(problem, None);
+        (dir, choice)
+    }
+
+    #[test]
+    fn only_an_api_or_the_largest_model_on_a_roomy_gpu_answers_questions() {
+        const GB: u64 = 1_000_000_000;
+        let vulkan = |own| Some(Gpu::Vulkan { own });
+        let tier = |id, gpu| installed(id, gpu).1.rag();
+        // The GPU of a PC with another model is never asked for.
+        assert_eq!(tier("gemma-4-E2B-it-qat-q4_0", None), None);
+        assert_eq!(tier("gemma-4-E4B-it-qat-q4_0", None), None);
+        assert_eq!(tier("gemma-4-E2B-it-qat-q4_0", vulkan(96 * GB)), None);
+        assert_eq!(tier("gemma-4-E4B-it-qat-q4_0", vulkan(96 * GB)), None);
+        let large = "gemma-4-12B-it-qat-q4_0";
+        let memory = 9 * GB;
+        for own in [12 * GB, 96 * GB] {
+            let suits = tier(large, vulkan(own));
+            assert_eq!(suits, Some(SummaryTier::Local { id: large, memory }));
+        }
+        for gpu in [vulkan(12 * GB - 1), Some(Gpu::None), Some(Gpu::Unknown)] {
+            assert_eq!(tier(large, gpu), None);
+        }
+
+        let (_dir, choice) = through_api("{}");
+        let model = "m".to_owned();
+        assert_eq!(choice.rag(), Some(SummaryTier::Api { model }));
+        choice.choose_local("gemma-4-E2B-it-qat-q4_0").unwrap();
+        assert_eq!(choice.rag(), None);
+    }
 
     #[test]
     fn only_a_capable_model_on_a_roomy_gpu_reads_the_talk_after_songs() {
         const GB: u64 = 1_000_000_000;
         let suits = |id: &str, gpu| {
             let entry = SUMMARY.find(id).unwrap();
-            let tier = local_tier(entry, || gpu);
+            let tier = local_tier(SONG_TALK, entry, || gpu);
             match tier {
-                Some(SongTalkTier::Local { id, memory }) => {
+                Some(SummaryTier::Local { id, memory }) => {
                     assert_eq!((id, memory), (entry.id, entry.memory));
                     true
                 }
