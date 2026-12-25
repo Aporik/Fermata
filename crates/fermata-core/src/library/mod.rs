@@ -424,7 +424,7 @@ fn interleave<'a>(
 }
 
 /// The first [`MAX_WORDS`] distinct words of a folded query.
-fn query_words(folded: &str) -> Vec<&str> {
+pub(crate) fn query_words(folded: &str) -> Vec<&str> {
     let mut words: Vec<&str> = Vec::new();
     for word in folded.split_whitespace() {
         if words.len() == MAX_WORDS {

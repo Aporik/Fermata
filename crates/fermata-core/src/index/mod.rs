@@ -2,8 +2,9 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
-//! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached transcript segments and caption
-//! cues survive while their stamps do. Saved translations stay until newer ones replace them.
+//! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached
+//! transcript segments and caption cues, and the channel memory built from them, survive while
+//! their stamps do. Saved translations stay until newer ones replace them.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
@@ -12,10 +13,15 @@ mod infos;
 pub use detection::{AudioInput, AudioResult, AudioResults};
 mod jobs;
 mod marks;
+mod memory;
 mod monitor;
 mod music;
 mod playback;
 pub(crate) use marks::Seen;
+pub use memory::{
+    ChannelMemory, ChannelTerm, ItemMemory, MemoryItem, MemorySearch, StreamMemory, StreamMoment,
+    TermAppearance,
+};
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
 mod promotions;
@@ -62,7 +68,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 34;
+const SCHEMA_VERSION: i64 = 35;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -166,6 +172,8 @@ pub enum Error {
     InvalidRecord(#[from] RecordError),
     #[error("the Workspace contains an unreadable time: {0}")]
     InvalidTime(#[from] jiff::Error),
+    #[error("could not read the vectors of a channel's memory: {0}")]
+    Vectors(#[source] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -272,6 +280,9 @@ impl Workspace {
         }
         if version < 34 {
             tx.execute_batch(scanned_folders::SCHEMA)?;
+        }
+        if version < 35 {
+            tx.execute_batch(memory::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -458,6 +469,7 @@ impl Workspace {
         // An item may have moved out of a channel that is gone, so its new owner is stored first.
         prune(&tx, "items", "id", catalog.items.keys())?;
         prune(&tx, "channels", "id", catalog.channels.keys())?;
+        memory::rebuild(&tx, catalog)?;
         infos::rebuild(&tx)?;
         marks::rebuild(&tx)?;
         source_names::rebuild(&tx)?;
