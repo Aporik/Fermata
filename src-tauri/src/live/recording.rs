@@ -108,7 +108,8 @@ impl Pages {
         )
     }
 
-    /// Keeps the start that a page gave the item's broadcast, and has the window date the item by it.
+    /// Keeps the start that a page gave the item's broadcast, and has the window date the item by
+    /// it.
     pub(super) fn note(
         &self,
         library: &Library,

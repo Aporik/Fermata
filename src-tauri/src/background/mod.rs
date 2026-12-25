@@ -1,7 +1,8 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
 //! One thread steps the [`Monitor`], which polls channels and lets their rules queue new items while
-//! automation is on, and reads the watch pages of promotions always. Another runs queued jobs one at a time whether automation is on or not, two more
+//! automation is on, and reads the watch pages of promotions and of streams without a known start
+//! always. Another runs queued jobs one at a time whether automation is on or not, two more
 //! run chat replays beside it, one for each request context, a fourth runs setlist checks, and a
 //! fifth looks up unmatched setlist songs on MusicBrainz while automation is on. All share the anonymous InnerTube context's backoff with the
 //! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
