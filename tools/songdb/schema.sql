@@ -24,3 +24,5 @@ CREATE TABLE title_key(key TEXT, recording_id INTEGER, basis INTEGER,
 CREATE TABLE artist_key(key TEXT, artist_id INTEGER, PRIMARY KEY(key, artist_id)) STRICT, WITHOUT ROWID;
 CREATE TABLE redirect(kind TEXT, old_mbid BLOB, new_mbid BLOB NOT NULL,
                       PRIMARY KEY(kind, old_mbid)) STRICT, WITHOUT ROWID;
+
+THIS IS NOT SQL;
