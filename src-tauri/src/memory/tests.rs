@@ -469,7 +469,7 @@ fn settled(indexer: &MemoryIndexer, channel: ChannelId) -> indexer::MemoryIndexP
 #[test]
 fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     let f = fixture();
-    let (embedder, _kept) = embedder::tests::working();
+    let (_kept, embedder) = embedder::tests::working();
     let tools = Tools {
         library: f.library.clone(),
         embedder: Arc::new(embedder),
@@ -493,7 +493,7 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     assert!(found.semantic && !found.hits.is_empty());
 
     // Words answer while the model is at documents.
-    let (busy, _kept) = embedder::tests::busy();
+    let (_busy_kept, busy) = embedder::tests::busy();
     let start = Instant::now();
     let found = f.search(&busy, "告知", &all);
     assert!(!found.semantic && !found.hits.is_empty());
@@ -561,7 +561,7 @@ fn vectors_that_finished_before_an_error_are_kept() {
         )
         .unwrap();
     assert_eq!(harmed, 1);
-    let (embedder, _kept) = embedder::tests::working();
+    let (_kept, embedder) = embedder::tests::working();
     let tools = Tools {
         library: f.library.clone(),
         embedder: Arc::new(embedder),

@@ -46,7 +46,7 @@ fn on(
     server: &Server,
     installed: Option<&[u8]>,
     own: fn(&str) -> u64,
-) -> (Embedder, tempfile::TempDir) {
+) -> (tempfile::TempDir, Embedder) {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("embedding/tiny-1");
     if let Some(bytes) = installed {
@@ -56,42 +56,55 @@ fn on(
     let hub = Hub::local("http://127.0.0.1:9".into());
     let probe = || unreachable!("the model is the same on every PC");
     let models = Models::with(dir.path(), purpose(), hub, |_, _| Ok(()), probe);
-    (Embedder::with(models, Ok(server.runtime.clone()), own), dir)
+    (dir, Embedder::with(models, Ok(server.runtime.clone()), own))
 }
 
 /// A ready embedder whose vectors tell texts apart by their length, and what it needs to stay.
-pub(crate) fn working() -> (Embedder, impl Drop) {
+pub(crate) fn working() -> (impl Drop, Embedder) {
     struct Kept(#[expect(dead_code, reason = "holds the files")] (Server, tempfile::TempDir));
     impl Drop for Kept {
         fn drop(&mut self) {}
     }
     let server = Server::new("embed");
-    let (embedder, dir) = on(&server, Some(MODEL), |_| 0);
-    (embedder, Kept((server, dir)))
+    let (dir, embedder) = on(&server, Some(MODEL), |_| 0);
+    (Kept((server, dir)), embedder)
 }
 
 /// An embedder with the model of [`working`] that never gets through the documents it is at.
-pub(crate) fn busy() -> (Arc<Embedder>, impl Drop) {
-    struct Kept(
-        Arc<Embedder>,
-        #[expect(dead_code)] (Server, tempfile::TempDir),
-    );
+pub(crate) fn busy() -> (impl Drop, Arc<Embedder>) {
+    struct Kept {
+        embedder: Arc<Embedder>,
+        documents: Option<thread::JoinHandle<()>>,
+        _files: (Server, tempfile::TempDir),
+    }
     impl Drop for Kept {
         fn drop(&mut self) {
-            self.0.stop();
+            self.embedder.stop();
+            if let Some(documents) = self.documents.take() {
+                let _ = documents.join();
+            }
         }
     }
     let server = Server::new("embed-hang");
-    let (embedder, dir) = on(&server, Some(MODEL), |_| 0);
+    let (dir, embedder) = on(&server, Some(MODEL), |_| 0);
     let embedder = Arc::new(embedder);
     let documents = embedder.clone();
-    thread::spawn(move || documents.embed_documents(&["a"], &Cancel::default()));
+    let handle = thread::spawn(move || {
+        let _ = documents.embed_documents(&["a"], &Cancel::default());
+    });
     let start = Instant::now();
     while !server.events().contains("embed none") {
         assert!(start.elapsed() < Duration::from_secs(60));
         thread::park_timeout(Duration::from_millis(10));
     }
-    (embedder.clone(), Kept(embedder, (server, dir)))
+    (
+        Kept {
+            embedder: embedder.clone(),
+            documents: Some(handle),
+            _files: (server, dir),
+        },
+        embedder,
+    )
 }
 
 /// The starts by their device and the requests that the fake runtime saw.
@@ -117,7 +130,7 @@ fn only_a_gpu_of_12_gb_with_free_memory_runs_it() {
 #[test]
 fn a_query_and_batches_of_documents_run_on_the_cpu_beside_a_small_gpu() {
     let server = Server::new("embed");
-    let (embedder, _dir) = on(&server, Some(MODEL), |_| 8_000_000_000);
+    let (_dir, embedder) = on(&server, Some(MODEL), |_| 8_000_000_000);
     assert_eq!(embedder.status(), EmbeddingModelState::Ready);
     let cancel = Cancel::default();
     let query = "task: search result | query: 水族館";
@@ -153,7 +166,7 @@ fn a_roomy_gpu_runs_it_and_a_failure_there_continues_on_the_cpu() {
         ("embed-crash", &["Vulkan0", "none"]),
     ] {
         let server = Server::new(scenario);
-        let (embedder, _dir) = on(&server, Some(MODEL), |_| 16_000_000_000);
+        let (_dir, embedder) = on(&server, Some(MODEL), |_| 16_000_000_000);
         let vectors = embedder.embed_documents(&["a"], &Cancel::default());
         assert_eq!(vectors.unwrap(), [[21.0, 1.5]], "{scenario}");
         let starts: Vec<_> = (seen(&server).into_iter())
@@ -168,7 +181,7 @@ fn a_roomy_gpu_runs_it_and_a_failure_there_continues_on_the_cpu() {
 fn a_broken_runtime_stays_failed_until_a_retry() {
     for scenario in ["embed-dead", "embed-short"] {
         let server = Server::new(scenario);
-        let (embedder, _dir) = on(&server, Some(MODEL), |_| 0);
+        let (_dir, embedder) = on(&server, Some(MODEL), |_| 0);
         assert!(embedder.embed_query("a", &Cancel::default()).is_err());
         assert_eq!(embedder.status(), EmbeddingModelState::Failed, "{scenario}");
         assert!(!embedder.is_ready());
@@ -180,7 +193,7 @@ fn a_broken_runtime_stays_failed_until_a_retry() {
 #[test]
 fn an_unused_model_unloads_and_loads_again() {
     let server = Server::new("embed");
-    let (mut embedder, _dir) = on(&server, Some(MODEL), |_| 0);
+    let (_dir, mut embedder) = on(&server, Some(MODEL), |_| 0);
     Arc::get_mut(&mut embedder.0).unwrap().idle = Duration::ZERO;
     let start = Instant::now();
     // The thread unloads between two requests, whichever comes first.
@@ -194,7 +207,7 @@ fn an_unused_model_unloads_and_loads_again() {
 #[test]
 fn a_cancelled_caller_and_a_stop_return_at_once() {
     let server = Server::new("embed-hang");
-    let (embedder, _dir) = on(&server, Some(MODEL), |_| 0);
+    let (_dir, embedder) = on(&server, Some(MODEL), |_| 0);
     let cancel = Cancel::default();
     thread::scope(|scope| {
         let caller = scope.spawn(|| embedder.embed_query("a", &cancel));
@@ -213,7 +226,7 @@ fn a_cancelled_caller_and_a_stop_return_at_once() {
 
 #[test]
 fn a_search_gives_up_soon_behind_documents_and_at_once_for_the_next_search() {
-    let (embedder, _kept) = busy();
+    let (_kept, embedder) = busy();
     let start = Instant::now();
     let result = embedder.embed_query("a", &embedder.next_search());
     assert_eq!(result, Err(Error::Timeout));
@@ -231,7 +244,7 @@ fn nothing_downloads_until_asked_and_a_damaged_file_downloads_again() {
     let size = MODEL.len() as u64;
     let coming = |embedder: &Embedder| matches!(embedder.status(), EmbeddingModelState::Downloading { size: found, .. } if found == size);
     let server = Server::new("embed");
-    let (embedder, dir) = on(&server, None, |_| 0);
+    let (dir, embedder) = on(&server, None, |_| 0);
     assert_eq!(
         embedder.status(),
         EmbeddingModelState::NotInstalled { size }
@@ -240,8 +253,10 @@ fn nothing_downloads_until_asked_and_a_damaged_file_downloads_again() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     embedder.request();
     assert!(coming(&embedder));
+    drop(embedder);
+    drop(dir);
 
-    let (embedder, _dir) = on(&server, Some(b"a tiny modem"), |_| 0);
+    let (_dir, embedder) = on(&server, Some(b"a tiny modem"), |_| 0);
     assert_eq!(embedder.status(), EmbeddingModelState::Ready);
     assert!(embedder.embed_query("a", &Cancel::default()).is_err());
     assert!(coming(&embedder));
