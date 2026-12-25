@@ -59,6 +59,8 @@ export interface Playlist extends Context {
   failed: number[];
   /** Names the play under way. Each switch, even to the same item, takes a new one. */
   turn: number;
+  /** Names the context from where it began, as the turn of its first play. */
+  run: number;
   /** The play under way starts its item over, as repeat does. */
   restart: boolean;
   /** The person chose the play under way, rather than playback reaching it. */
@@ -78,6 +80,7 @@ export function begin(context: Context, index: number, turn: number): Playlist |
     shuffled: false,
     failed: [],
     turn,
+    run: turn,
     restart: false,
     picked: true,
   };
