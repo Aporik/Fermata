@@ -655,7 +655,8 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
     assert_eq!(fixture.progress().failures.post_live, 5);
     assert_eq!(fixture.see(Watch::PostLive, false, fixture.after(30)), []);
     assert_eq!(fixture.origins(), [Origin::Recording]);
-    assert_eq!(fixture.awaits(), Some(Awaiting::ReplayFailed));
+    let error = Some("fake".into());
+    assert_eq!(fixture.awaits(), Some(Awaiting::ReplayFailed { error }));
 
     // A save by hand tries the replay again.
     {
@@ -665,6 +666,7 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
         let _ = join(&archive, &mut workspace, fixture.item, Quality::Best, now).unwrap();
     }
     assert_eq!(fixture.awaits(), Some(Awaiting::Replay));
+    assert_eq!(fixture.progress().replay_error, None);
     assert_eq!(
         fixture.see(Watch::PostLive, false, fixture.after(32)),
         [Purpose::Promote]

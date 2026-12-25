@@ -50,11 +50,7 @@ export function stepOf(states: SaveStates): Step | undefined {
     case "recording":
       return recordingStep(speaker.state);
     case "promotion":
-      return {
-        from: "promotion",
-        status: promotionStatus(speaker.state),
-        label: describePromotion(speaker.state),
-      };
+      return promotionStep(speaker.state);
     case "save":
       return saveStep(speaker.state);
     default: {
@@ -81,9 +77,11 @@ export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
 export const isPromoting = ({ state }: OpenPromotion) =>
   state !== "waiting" && state !== "replayFailed";
 
-function promotionStatus(promotion: OpenPromotion): Status {
-  if (isPromoting(promotion)) return "downloading";
-  return promotion.state === "waiting" ? "queued" : "failed";
+function promotionStep(promotion: OpenPromotion): Step {
+  const label = describePromotion(promotion);
+  if (promotion.state === "replayFailed")
+    return { from: "promotion", status: "failed", label, detail: promotion.error ?? undefined };
+  return { from: "promotion", status: isPromoting(promotion) ? "downloading" : "queued", label };
 }
 
 function isWorking({ state }: DownloadStatusDto) {

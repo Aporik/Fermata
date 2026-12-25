@@ -35,31 +35,32 @@ fn gets_media_with(
 }
 
 /// The first version that an item waits for its promotion to get.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Awaiting {
     /// The post-live replay, or the VOD if that comes first.
     Replay,
-    /// Only the VOD, because the replay failed [`MAX_SAVE_FAILURES`] times.
-    ReplayFailed,
+    /// Only the VOD, because the replay failed [`MAX_SAVE_FAILURES`] times, last with `error`.
+    ReplayFailed { error: Option<String> },
 }
 
 /// What `record` waits for its promotion to get, while it has no version that YouTube serves after
 /// the broadcast.
 pub fn awaits(workspace: &Workspace, record: &Item) -> index::Result<Option<Awaiting>> {
     let progress = workspace.promotion(record.id())?;
-    let progress = progress.as_ref();
     let later = |version: &Version| Stage::of(version.origin).is_some();
-    if progress.is_some_and(|progress| !progress.checks.is_empty())
+    if (progress.as_ref()).is_some_and(|progress| !progress.checks.is_empty())
         || record.versions().iter().any(later)
-        || !gets_media_with(workspace, record.id(), progress)?
+        || !gets_media_with(workspace, record.id(), progress.as_ref())?
     {
         return Ok(None);
     }
-    let failed = progress.is_some_and(|p| p.failures.post_live >= MAX_SAVE_FAILURES);
-    Ok(Some(if failed {
-        Awaiting::ReplayFailed
-    } else {
-        Awaiting::Replay
+    Ok(Some(match progress {
+        Some(progress) if progress.failures.post_live >= MAX_SAVE_FAILURES => {
+            Awaiting::ReplayFailed {
+                error: progress.replay_error,
+            }
+        }
+        _ => Awaiting::Replay,
     }))
 }
 
@@ -113,6 +114,7 @@ pub(crate) fn join(
         let version = progress.has_work()
             || record.is_some_and(|entry| uncompared(&entry.record, &progress).is_some());
         progress.failures = Failures::default();
+        progress.replay_error = None;
         work |= version;
         if !version {
             progress.probe = Some(now);

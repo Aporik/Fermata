@@ -248,7 +248,7 @@ impl Downloads {
             .map(|entry| promotion::awaits(&lock(&library.workspace), &entry.record));
         match awaited.transpose().map(Option::flatten) {
             Ok(Some(Awaiting::Replay)) => PromotionStateDto::Waiting,
-            Ok(Some(Awaiting::ReplayFailed)) => PromotionStateDto::ReplayFailed,
+            Ok(Some(Awaiting::ReplayFailed { error })) => PromotionStateDto::ReplayFailed { error },
             Ok(None) => PromotionStateDto::Idle,
             Err(error) => {
                 eprintln!("promotion: {error}");

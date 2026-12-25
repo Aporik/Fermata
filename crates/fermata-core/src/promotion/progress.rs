@@ -230,6 +230,8 @@ pub struct Progress {
     /// The stage that the next promotion job saves.
     pub save: Option<Stage>,
     pub failures: Failures,
+    /// What the last replay save that counts in `failures` failed with.
+    pub replay_error: Option<String>,
     pub checks: Vec<Check>,
     pub pending: Option<Pending>,
     /// Why the next promotion job settles the item.
@@ -260,6 +262,7 @@ impl Progress {
             seen: None,
             save: None,
             failures: Failures::default(),
+            replay_error: None,
             checks: Vec::new(),
             pending: None,
             settle: None,

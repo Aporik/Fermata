@@ -601,6 +601,9 @@ impl Promoter<'_> {
                     FailureReason::NotReady => Some(queue::Outcome::Done),
                     _ => {
                         *progress.failures.of(stage) += 1;
+                        if stage == Stage::PostLive {
+                            progress.replay_error = Some(error.detail);
+                        }
                         Some(queue::Outcome::Done)
                     }
                 }
@@ -608,9 +611,11 @@ impl Promoter<'_> {
         };
         let retry = matches!(stop, Some(queue::Outcome::Failed { .. }));
         let failures = progress.failures;
+        let replay_error = progress.replay_error.clone();
         let now = Timestamp::now();
         self.update(progress, |latest| {
             latest.failures = failures;
+            latest.replay_error = replay_error;
             if retry {
                 return;
             }
