@@ -452,6 +452,10 @@ export function Gallery() {
             max={240}
             format={(value) => `${value}초`}
             onChange={setSeek}
+            holes={[
+              { start: 0, end: 40 },
+              { start: 150, end: 175 },
+            ]}
           />
           <Slider
             kind="volume"

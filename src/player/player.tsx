@@ -250,6 +250,10 @@ export function Player(props: {
     const bar = { start: origin(), end: origin() + duration() };
     return media.kind === "local" ? gapsOf(media.pieces, bar) : [];
   });
+  /** The gaps on the seek track, from its start. */
+  const holes = createMemo(() =>
+    gaps().map((gap) => ({ start: gap.start - origin(), end: gap.end - origin() })),
+  );
   const [stalled, setStalled] = createSignal(false);
   const [buffering, setBuffering] = createSignal(false);
   createEffect(stalled, (still) => {
@@ -785,19 +789,9 @@ export function Player(props: {
                 max={duration()}
                 format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
                 onChange={slide}
+                holes={holes()}
                 marks={
                   <div class={styles.gaps} aria-hidden="true">
-                    <For each={gaps()}>
-                      {(gap) => (
-                        <span
-                          class={styles.gap}
-                          style={{
-                            left: `${((gap.start - origin()) / duration()) * 100}%`,
-                            width: `${((gap.end - gap.start) / duration()) * 100}%`,
-                          }}
-                        />
-                      )}
-                    </For>
                     <Show when={bump()} keyed>
                       {(shown) => (
                         <span
