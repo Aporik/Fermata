@@ -234,3 +234,5 @@ export function errorText(error: unknown): ErrorText {
   const detail = error instanceof Error ? error.message : String(error);
   return { text: knownCause(detail) ?? unknown, detail };
 }
+
+export const planted: number = "text";
