@@ -3,6 +3,8 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type {
   ChannelId,
   ChannelMemoryOverview,
+  MemoryRagAnswer,
+  MemoryRagCitation,
   MemoryTermAppearance,
   MomentKind,
   PeriodFilter,
@@ -10,6 +12,7 @@ import type {
   SongAnchor,
 } from "../desktop/bindings";
 import { toastError } from "../ui/components/error-text";
+import { errorText } from "../ui/error-text";
 import { createKept } from "../ui/layout/kept-scroll";
 import { createLatest, same } from "./latest";
 import { createPreviewPlayer } from "./player";
@@ -24,6 +27,7 @@ import {
   rowsOf,
   type Said,
   type Scope,
+  sceneAround,
   sceneOf,
   scopesOf,
 } from "./rows";
@@ -40,6 +44,21 @@ const listed = {
 const FOLLOW = 1200;
 /** Milliseconds a person stops typing before the search runs. */
 const TYPING = 180;
+/** What a summary that was cancelled, or that a newer one ended, fails with. */
+const CANCELLED = "answer summary was cancelled";
+
+/** The summary of what a search found. */
+export type RagState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "done"; answer: MemoryRagAnswer }
+  | { kind: "error"; error: unknown };
+
+interface RagSearch {
+  channel: ChannelId;
+  query: string;
+  filter: SearchFilter;
+}
 
 type Asked =
   | { kind: "streams"; period: PeriodFilter }
@@ -170,7 +189,81 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
   const current = createMemo(() => rows()?.find(({ key }) => key === chosen()) ?? rows()?.[0], {
     equals: same,
   });
+
+  /** A new object for each search, so a summary shows only for the one that it was asked for. */
+  const ragSearch = createMemo(
+    (): RagSearch | undefined => {
+      const ask = asks();
+      return ask?.kind === "search"
+        ? { channel: channel(), query: ask.query, filter: ask.filter }
+        : undefined;
+    },
+    { equals: same },
+  );
+  const [summary, setSummary] = createSignal<{ search: RagSearch; state: RagState } | undefined>(
+    undefined,
+  );
+  const rag = createMemo((): RagState => {
+    const last = summary();
+    return last && last.search === ragSearch() ? last.state : { kind: "idle" };
+  });
+  const summarizable = createMemo(() => {
+    const value = found.value();
+    return (
+      searching() &&
+      (overview.value()?.ragTier ?? null) !== null &&
+      value?.kind === "search" &&
+      value.results.hits.length > 0
+    );
+  });
+  const [chosenCite, setChosenCite] = createSignal<number | undefined>(undefined);
+  /** The passage that the person opened from the summary that shows. */
+  const citation = createMemo(() => {
+    const [state, n] = [rag(), chosenCite()];
+    return state.kind === "done" ? state.answer.citations.find((one) => one.n === n) : undefined;
+  });
+  /** Counts summaries, so one that something newer overtook does nothing. */
+  let ragTurn = 0;
+  let summarizing: { from: MemorySource; channel: ChannelId } | undefined;
+  function stopRag() {
+    ragTurn++;
+    // It has nothing left to stop when this fails.
+    summarizing?.from.cancelRag(summarizing.channel).catch(() => {});
+    summarizing = undefined;
+  }
+  createEffect(
+    () => ragSearch(),
+    () => stopRag,
+  );
+  function closeRag() {
+    setSummary(undefined);
+    setChosenCite(undefined);
+  }
+  async function summarizeSearch() {
+    const search = ragSearch();
+    if (!search || !summarizable()) return;
+    const from = source();
+    const turn = ++ragTurn;
+    summarizing = { from, channel: search.channel };
+    setChosenCite(undefined);
+    setSummary({ search, state: { kind: "loading" } });
+    let state: RagState;
+    try {
+      const answer = await from.summarizeSearch(search.channel, search.query, search.filter);
+      state = { kind: "done", answer };
+    } catch (error) {
+      const cancelled = errorText(error).detail.includes(CANCELLED);
+      state = cancelled ? { kind: "idle" } : { kind: "error", error };
+    }
+    if (turn !== ragTurn) return;
+    summarizing = undefined;
+    setSummary({ search, state });
+  }
+
   const scene = createMemo(() => {
+    const cite = citation();
+    if (cite)
+      return sceneAround(cite, { startS: cite.startS, text: cite.quote, textKo: cite.quoteKo });
     const row = current();
     return row && sceneOf(row, cell());
   });
@@ -254,6 +347,7 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
   function choose(key: string | undefined, at?: number) {
     setChosen(key);
     setCell(at);
+    setChosenCite(undefined);
   }
 
   return {
@@ -295,6 +389,22 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     current,
     scene,
     choose,
+    /** Whether the search has something to sum up, and a model that can. */
+    summarizable,
+    rag,
+    summarizeSearch,
+    cancelRag: () => {
+      stopRag();
+      closeRag();
+    },
+    closeRag,
+    /** The number of the passage that is open. */
+    cited: () => citation()?.n,
+    openCitation(cite: MemoryRagCitation) {
+      setChosenCite(cite.n);
+      // Opening it again goes back to its start.
+      player.cue({ broadcast: cite, at: cite.startS ?? 0 });
+    },
     step(delta: number) {
       const next = rowBeside(rows() ?? [], current()?.key, delta);
       if (next) choose(next.key);

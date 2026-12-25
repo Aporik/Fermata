@@ -275,6 +275,9 @@ const memory: MemorySource = {
   context: commands.itemMemoryContext,
   search: (channel, query, filter) =>
     commands.searchChannelMemory(channel, query, filter, offset()),
+  summarizeSearch: (channel, query, filter) =>
+    commands.summarizeMemorySearch(channel, query, filter, offset()),
+  cancelRag: commands.cancelMemoryRag,
   moments: (channel, filter) => commands.channelMemoryMoments(channel, filter, offset()),
   termAppearances: (channel, term, filter) =>
     commands.channelMemoryTermAppearances(channel, term, filter, offset()),

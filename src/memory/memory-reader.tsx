@@ -4,6 +4,7 @@ import { Icon } from "../ui/components/icon";
 import { formatClock } from "../ui/format";
 import type { Memory } from "./memory";
 import styles from "./memory-reader.module.css";
+import { RagPanel } from "./rag-panel";
 import { dayOf, type Scene, watchHref } from "./rows";
 import { Script } from "./script";
 import { StreamReader } from "./stream-reader";
@@ -13,7 +14,7 @@ import { TermReader } from "./term-reader";
 export function MemoryReader(props: { memory: Memory }) {
   let scroller: HTMLDivElement | undefined;
   createEffect(
-    () => props.memory.current()?.key,
+    () => [props.memory.current()?.key, props.memory.cited()],
     () => {
       if (scroller) scroller.scrollTop = 0;
     },
@@ -27,16 +28,23 @@ export function MemoryReader(props: { memory: Memory }) {
     return row?.kind === "term" ? row.term : undefined;
   };
   return (
-    <div class={styles.reader} data-reader="" ref={(element) => (scroller = element)}>
-      <Switch>
-        <Match when={stream()}>
-          {(stream) => <StreamReader memory={props.memory} stream={stream()} />}
-        </Match>
-        <Match when={term()}>{(term) => <TermReader memory={props.memory} term={term()} />}</Match>
-        <Match when={props.memory.scene()}>
-          {(scene) => <SceneReader memory={props.memory} scene={scene()} />}
-        </Match>
-      </Switch>
+    <div class={styles.pane}>
+      <Show when={props.memory.rag().kind !== "idle"}>
+        <RagPanel memory={props.memory} />
+      </Show>
+      <div class={styles.reader} data-reader="" ref={(element) => (scroller = element)}>
+        <Switch>
+          <Match when={stream()}>
+            {(stream) => <StreamReader memory={props.memory} stream={stream()} />}
+          </Match>
+          <Match when={term()}>
+            {(term) => <TermReader memory={props.memory} term={term()} />}
+          </Match>
+          <Match when={props.memory.scene()}>
+            {(scene) => <SceneReader memory={props.memory} scene={scene()} />}
+          </Match>
+        </Switch>
+      </div>
     </div>
   );
 }

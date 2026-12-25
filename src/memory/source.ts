@@ -6,6 +6,7 @@ import type {
   ItemId,
   ItemMemoryDetail,
   MemoryContext,
+  MemoryRagAnswer,
   MemorySearchResults,
   MemoryStream,
   MemoryTermAppearance,
@@ -25,6 +26,16 @@ export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"
   /** The lines and songs that reach within `reach` seconds of `center`. */
   context(item: ItemId, center: number, reach: number): Promise<MemoryContext>;
   search(channel: ChannelId, query: string, filter: SearchFilter): Promise<MemorySearchResults>;
+  /**
+   * Answers `query` from the best hits of the same search, where the overview has a `ragTier`.
+   * Rejects once it is cancelled or another call for the channel starts.
+   */
+  summarizeSearch(
+    channel: ChannelId,
+    query: string,
+    filter: SearchFilter,
+  ): Promise<MemoryRagAnswer>;
+  cancelRag(channel: ChannelId): Promise<void>;
   moments(channel: ChannelId, filter: SearchFilter): Promise<ChannelMoment[]>;
   /** Every line of talk with the word, oldest first. */
   termAppearances(
