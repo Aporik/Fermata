@@ -7,12 +7,12 @@ use std::sync::Arc;
 use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId, Provider};
 use fermata_core::diagnostics::{
-    Event, Mode as LogMode, PartStop, Poll, PollOutcome, Promotion, Recording, RecordingEnd,
-    RecordingEvent, Source,
+    Event, PartStop, Poll, PollOutcome, Promotion, Recording, RecordingEnd, RecordingEvent, Source,
 };
 use fermata_core::live::jobs as live_jobs;
-use fermata_core::live::{self, Capture, Control, Pace, Probe, Probed, Prober, Status, Unknown};
-use fermata_core::monitor::Mode;
+use fermata_core::live::{
+    self, BroadcastTime, Capture, Control, Pace, Probe, Probed, Prober, Status, Unknown,
+};
 use fermata_core::queue::{self, Job, SaveEnd};
 use fermata_core::youtube::account::{Account as SaveAccount, Innertube};
 use fermata_core::youtube::chat::live::{Collector, Store, Target as ChatTarget};
@@ -26,6 +26,7 @@ use super::supervisor::RETRY;
 use super::{Recorder, RecordingStateDto};
 use crate::account::{Account, Signing};
 use crate::background::Background;
+use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::media::{Library, lock};
 use crate::tools::YtDlp;
@@ -43,6 +44,8 @@ pub(super) struct Context {
 /// Asks streams' watch pages, also outside the supervisor, so it holds no handle to `Downloads`.
 pub(super) struct Pages {
     pub(super) background: Arc<Background>,
+    /// Tells the window of a start that a page gave.
+    pub(super) runtime: Arc<ChannelRuntime>,
     pub(super) owner: Arc<dyn Innertube>,
     pub(super) prober: Arc<dyn Probe>,
 }
@@ -62,6 +65,7 @@ impl Context {
         Self {
             pages: Arc::new(Pages {
                 background: background.clone(),
+                runtime: app.state::<Arc<ChannelRuntime>>().inner().clone(),
                 owner: app.state::<Arc<Account>>().inner().clone(),
                 prober: Arc::new(Prober::new(pacer, anonymous, account.clone())),
             }),
@@ -97,8 +101,31 @@ impl Pages {
             signed_in,
             self.is_signed_in(),
             stopped,
-            |probed, due| self.log(probed, item, &stream, due),
+            |probed, due| {
+                self.log(probed, item, &stream, due);
+                self.note(library, item, &stream, probed.status.broadcast_time());
+            },
         )
+    }
+
+    /// Keeps the start that a page gave the item's broadcast, and has the window date the item by it.
+    pub(super) fn note(
+        &self,
+        library: &Library,
+        item: ItemId,
+        stream: &Stream,
+        time: Option<BroadcastTime>,
+    ) {
+        let Some(time) = time else {
+            return;
+        };
+        match live::note_broadcast(&library.archive, &library.workspace, item, time) {
+            Ok(true) => self.runtime.emit(ScanEventDto::Discovered {
+                channel_id: stream.channel,
+            }),
+            Ok(false) => {}
+            Err(error) => eprintln!("live: {error}"),
+        }
     }
 
     /// Logs a probe that sent a request as a `live_probe` poll, which counts in the InnerTube
@@ -118,7 +145,7 @@ impl Pages {
             channel: stream.channel,
             youtube: stream.youtube.clone(),
             source: Source::LiveProbe,
-            mode: log_mode(self.background.mode()),
+            mode: diagnostics::log_mode(self.background.mode()),
             due,
             start: probed.start,
             duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
@@ -157,7 +184,7 @@ pub(super) fn probe_station_with(
 }
 
 /// The YouTube names of a job's stream.
-pub(super) struct Stream {
+pub(crate) struct Stream {
     pub video: String,
     pub channel: ChannelId,
     /// The YouTube channel ID, empty when the channel has none.
@@ -166,7 +193,7 @@ pub(super) struct Stream {
 
 impl Stream {
     /// `None` when the item is gone or has no YouTube video.
-    pub(super) fn of(library: &Library, item: ItemId) -> Option<Self> {
+    pub(crate) fn of(library: &Library, item: ItemId) -> Option<Self> {
         let archive = lock(&library.archive);
         let catalog = archive.catalog();
         let entry = catalog.items.get(&item)?;
@@ -225,10 +252,13 @@ impl Recorder {
         };
         if !control.is_ended() {
             target.airing.start = live::broadcast_start(&target.folder, &target.airing);
+            let started = target.airing.start.map(BroadcastTime::Started);
+            (context.pages).note(library, item, stream, started);
         }
         let chat = start_chat(library, context, stream, &target);
         let ended = {
-            let mut observe = |event: live::Event<'_>| self.observed(context, item, stream, &event);
+            let mut observe =
+                |event: live::Event<'_>| self.observed(library, context, item, stream, &event);
             live::record(
                 &target,
                 &capture as &dyn Capture,
@@ -272,7 +302,14 @@ impl Recorder {
     }
 
     /// Reports what a running recording did.
-    fn observed(&self, context: &Context, item: ItemId, stream: &Stream, event: &live::Event<'_>) {
+    fn observed(
+        &self,
+        library: &Library,
+        context: &Context,
+        item: ItemId,
+        stream: &Stream,
+        event: &live::Event<'_>,
+    ) {
         match event {
             live::Event::Started { part, index } => {
                 record(
@@ -338,6 +375,8 @@ impl Recorder {
             }
             live::Event::Probed(probed) => {
                 context.pages.log(probed, item, stream, probed.start);
+                let time = probed.status.broadcast_time();
+                context.pages.note(library, item, stream, time);
             }
         }
     }
@@ -542,7 +581,11 @@ fn start_chat(
     };
     let store: Arc<dyn Store> = library.clone();
     let started = Collector::start(chat, store, context.account.clone(), move |polled| {
-        diagnostics::emit(polled.event(channel, youtube.clone(), log_mode(background.mode())));
+        diagnostics::emit(polled.event(
+            channel,
+            youtube.clone(),
+            diagnostics::log_mode(background.mode()),
+        ));
     });
     match started {
         Ok(collector) => Some(collector),
@@ -550,13 +593,6 @@ fn start_chat(
             eprintln!("live: chat of {}: {error}", target.item);
             None
         }
-    }
-}
-
-fn log_mode(mode: Mode) -> LogMode {
-    match mode {
-        Mode::Foreground => LogMode::Foreground,
-        Mode::Tray => LogMode::Tray,
     }
 }
 

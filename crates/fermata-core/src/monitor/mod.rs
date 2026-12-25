@@ -6,7 +6,8 @@
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
 //! queue the items that the last steps found new, and record waiting saves that a Live tab lists. [`Ran::found`] batches new items for one
 //! notification per poll or sweep. The same pacer reads ended streams' watch pages for
-//! [`promotion`], which decides what each read calls for.
+//! [`promotion`], which decides what each read calls for, and once the watch page of each stream on
+//! air that no recording asks for its start.
 
 mod schedule;
 
@@ -21,13 +22,14 @@ use jiff::Timestamp;
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::index::posts::PostsSchedule;
+use crate::live::{self, BroadcastTime, Status, probe};
 use crate::lock;
 use crate::promotion::{self, Probe};
 use crate::queue::Job;
 use crate::rules;
 use crate::youtube::catalog::members::{Listed, SignedBrowse, SignedIn};
 use crate::youtube::catalog::{
-    Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
+    Broadcast, Error, Feed, Page, Request, Scan, ScanMode, Transport, TransportError,
 };
 use crate::youtube::posts::collect::{CollectError, PageOutcome, PageScan};
 use crate::youtube::posts::http::ImageError;
@@ -46,8 +48,38 @@ pub struct Stepped {
     pub error: Option<Error>,
     /// The jobs that rules and promotion queued in this step.
     pub queued: Vec<Job>,
-    /// The watch page this step read.
+    /// The ended stream's watch page this step read.
     pub probed: Option<Probed>,
+    /// The watch page this step read for a stream's start.
+    pub asked: Option<Asked>,
+    /// The channel of an item whose date a watch page changed.
+    pub dated: Option<ChannelId>,
+}
+
+impl Stepped {
+    /// A step that sent nothing.
+    fn waited(wake: Option<Timestamp>, queued: Vec<Job>) -> Self {
+        Self {
+            wake,
+            ran: None,
+            error: None,
+            queued,
+            probed: None,
+            asked: None,
+            dated: None,
+        }
+    }
+}
+
+/// One read of the watch page of a stream on air, for its start.
+#[derive(Debug)]
+pub struct Asked {
+    pub item: ItemId,
+    pub due: Timestamp,
+    pub took: Duration,
+    /// What the page said. `None` when it could not be read.
+    pub status: Option<Status>,
+    pub backoff_until: Option<Timestamp>,
 }
 
 /// One read of an ended stream's watch page.
@@ -88,7 +120,7 @@ impl Ran {
     pub fn source(&self) -> &SourceId {
         self.task
             .source()
-            .expect("only a probe reads no channel, and a probe is no run")
+            .expect("only a watch page has no channel source, and reading one is no run")
     }
 }
 
@@ -143,8 +175,9 @@ impl Monitor {
         self.pacer.set_mode(mode);
     }
 
-    /// Whether to poll sources and apply rules. While not, it only reads the watch pages of
-    /// promotions, which finish what a recording started.
+    /// Whether to poll sources and apply rules. While not, it only reads watch pages: those of
+    /// promotions, which finish what a recording started, and those of streams on air for their
+    /// start.
     pub fn set_automatic(&mut self, automatic: bool) {
         self.automatic = automatic;
     }
@@ -175,32 +208,23 @@ impl Monitor {
             self.sync(&archive_guard, &workspace_guard, signed.is_signed_in(), now)
                 .and_then(|()| Ok(rules::apply(&archive_guard, &mut workspace_guard, now)?))
         } else {
-            self.sync_probes(&workspace_guard).map(|()| Vec::new())
+            (self.sync_pages(&archive_guard, &workspace_guard, now)).map(|()| Vec::new())
         };
         drop(workspace_guard);
         drop(archive_guard);
         let queued = match synced {
             Ok(queued) => queued,
             Err(error) => {
+                let wake = now + self.schedule.mode().spacing();
                 return Stepped {
-                    wake: Some(now + self.schedule.mode().spacing()),
-                    ran: None,
                     error: Some(error),
-                    queued: Vec::new(),
-                    probed: None,
+                    ..Stepped::waited(Some(wake), Vec::new())
                 };
             }
         };
-        let waited = |wake, queued| Stepped {
-            wake,
-            ran: None,
-            error: None,
-            queued,
-            probed: None,
-        };
         // A recording's first probe goes before the next poll.
         if !queued.is_empty() {
-            return waited(Some(now), queued);
+            return Stepped::waited(Some(now), queued);
         }
         let blocked = Blocked {
             rss: self.rss.until(now),
@@ -213,7 +237,7 @@ impl Monitor {
             let next = if self.automatic {
                 self.schedule.next(now, blocked)
             } else {
-                self.schedule.next_probe(now, blocked.innertube)
+                self.schedule.next_page(now, blocked.innertube)
             };
             // A probe that asks meanwhile waits for the slot this task takes.
             if let Next::Run(task) = &next
@@ -224,18 +248,27 @@ impl Monitor {
             next
         };
         let task = match next {
-            Next::Idle => return waited(signed.until(now), queued),
+            Next::Idle => return Stepped::waited(signed.until(now), queued),
             Next::At(at) => {
                 let wake = match signed.until(now) {
                     Some(until) => at.min(until),
                     None => at,
                 };
-                return waited(Some(wake), queued);
+                return Stepped::waited(Some(wake), queued);
             }
             Next::Run(task) => task,
         };
-        let Some(source) = task.source() else {
-            return self.probe(task, now, transport, archive, workspace, backoff, queued);
+        let source = match (&task, task.source()) {
+            (Task::Start { item, video }, _) => {
+                let (item, video) = (*item, video.clone());
+                return self.ask_start(
+                    &task, item, video, now, transport, archive, workspace, backoff,
+                );
+            }
+            (_, None) => {
+                return self.probe(task, now, transport, archive, workspace, backoff, queued);
+            }
+            (_, Some(source)) => source,
         };
         let channel = self
             .schedule
@@ -243,7 +276,7 @@ impl Monitor {
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
             self.finished(&task, Outcome::Busy, now);
-            return waited(Some(now), queued);
+            return Stepped::waited(Some(now), queued);
         };
         let due = self.schedule.due(&task, now);
         let started = Instant::now();
@@ -321,7 +354,7 @@ impl Monitor {
             .map(|page| page.new.as_slice())
             .unwrap_or_default();
         let found = match task {
-            Task::Poll { .. } | Task::Probe { .. } => new.to_vec(),
+            Task::Poll { .. } | Task::Probe { .. } | Task::Start { .. } => new.to_vec(),
             Task::Sweep { .. } | Task::Members { .. } => {
                 self.found.extend_from_slice(new);
                 // A limited sweep resumes after the backoff, like one with more pages. A limited
@@ -335,9 +368,7 @@ impl Monitor {
             }
         };
         Stepped {
-            queued,
-            probed: None,
-            wake: Some(now),
+            error,
             ran: Some(Ran {
                 channel,
                 task,
@@ -348,7 +379,7 @@ impl Monitor {
                 page,
                 found,
             }),
-            error,
+            ..Stepped::waited(Some(now), queued)
         }
     }
 
@@ -369,28 +400,13 @@ impl Monitor {
         };
         let item = *item;
         let due = self.schedule.due(&task, now);
-        let started = Instant::now();
-        let request = Request::Watch {
-            video: video.clone(),
-        };
-        let read = match transport.send(&request) {
-            Ok(html) => {
-                promotion::watch::read(&html).map_err(|reason| Error::Response { request, reason })
-            }
-            Err(source) => Err(Error::Transport { request, source }),
-        };
-        let took = started.elapsed();
-        let backoff_until = {
-            let mut backoff = lock(backoff);
-            match &read {
-                Err(error) if error.is_throttled() => {
-                    backoff.throttled(now);
-                }
-                Err(_) => {}
-                Ok(_) => backoff.succeeded(now),
-            }
-            backoff.until(now)
-        };
+        let (read, took, backoff_until) = read_page(
+            video.clone(),
+            now,
+            transport,
+            backoff,
+            promotion::watch::read,
+        );
         let outcome = match &read {
             Ok(_) => Outcome::Done,
             Err(error) if error.is_throttled() => Outcome::Throttled,
@@ -399,6 +415,16 @@ impl Monitor {
         self.finished(&task, outcome, now);
         let probe = read.as_ref().ok().copied();
         let mut error = read.err();
+        let time = probe
+            .and_then(|probe| probe.started)
+            .map(BroadcastTime::Started);
+        let dated = match note(archive, workspace, item, time) {
+            Ok(dated) => dated,
+            Err(failed) => {
+                error.get_or_insert(failed);
+                None
+            }
+        };
         let observed = {
             let archive = lock(archive);
             promotion::observe(&archive, &mut lock(workspace), item, probe, now)
@@ -419,10 +445,8 @@ impl Monitor {
             }
         };
         Stepped {
-            wake: Some(now),
-            ran: None,
             error,
-            queued,
+            dated,
             probed: Some(Probed {
                 item,
                 due,
@@ -431,6 +455,57 @@ impl Monitor {
                 next,
                 backoff_until,
             }),
+            ..Stepped::waited(Some(now), queued)
+        }
+    }
+
+    /// Reads the watch page of a stream on air for its start.
+    #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
+    fn ask_start(
+        &mut self,
+        task: &Task,
+        item: ItemId,
+        video: String,
+        now: Timestamp,
+        transport: &mut impl Transport,
+        archive: &Mutex<Archive>,
+        workspace: &Mutex<Workspace>,
+        backoff: &Mutex<Backoff>,
+    ) -> Stepped {
+        let due = self.schedule.due(task, now);
+        let (read, took, backoff_until) = read_page(video, now, transport, backoff, |html| {
+            Ok(probe::status(html))
+        });
+        let kept: Result<_, Error> = (|| {
+            let status = read?;
+            let time = status.broadcast_time();
+            let dated = note(archive, workspace, item, time)?;
+            // A Station stays on air, so its listing stays right.
+            let over = status.is_final() && status != Status::Station;
+            if over {
+                lock(workspace).broadcast_ended(item)?;
+            }
+            let answered = matches!(time, Some(BroadcastTime::Started(_))) || status.is_final();
+            Ok((status, dated, answered))
+        })();
+        let (status, dated, outcome, error) = match kept {
+            Ok((status, dated, true)) => (Some(status), dated, Outcome::Done, None),
+            Ok((status, dated, false)) => (Some(status), dated, Outcome::Failed, None),
+            Err(error) if error.is_throttled() => (None, None, Outcome::Throttled, Some(error)),
+            Err(error) => (None, None, Outcome::Failed, Some(error)),
+        };
+        self.finished(task, outcome, now);
+        Stepped {
+            error,
+            dated,
+            asked: Some(Asked {
+                item,
+                due,
+                took,
+                status,
+                backoff_until,
+            }),
+            ..Stepped::waited(Some(now), Vec::new())
         }
     }
 
@@ -507,11 +582,29 @@ impl Monitor {
             self.schedule.clear_signed_posts_sweeps();
         }
         self.prune_sweeps();
-        self.sync_probes(workspace)
+        self.sync_pages(archive, workspace, now)
     }
 
-    fn sync_probes(&mut self, workspace: &Workspace) -> Result<(), Error> {
+    fn sync_pages(
+        &mut self,
+        archive: &Archive,
+        workspace: &Workspace,
+        now: Timestamp,
+    ) -> Result<(), Error> {
         self.schedule.set_probes(workspace.probes()?);
+        let recordings: HashSet<ItemId> = (live::jobs::open(workspace)?.iter())
+            .map(|job| job.item)
+            .collect();
+        let starts = (workspace.airing_discoveries()?.into_iter())
+            .filter(|found| found.broadcast == Some(Broadcast::Live))
+            // The recorder asks the same page.
+            .filter(|found| !recordings.contains(&found.item))
+            .filter_map(|found| {
+                let record = &archive.catalog().items.get(&found.item)?.record;
+                let video = record.youtube_source()?.id.clone();
+                record.started().is_none().then_some((found.item, video))
+            });
+        self.schedule.set_starts(starts, now);
         Ok(())
     }
 
@@ -612,7 +705,9 @@ impl Monitor {
                     }
                 }
             },
-            Task::Probe { .. } => unreachable!("a probe reads no channel"),
+            Task::Probe { .. } | Task::Start { .. } => {
+                unreachable!("a watch page has no channel source")
+            }
             Task::Sweep { source, sweep } => match sweep {
                 Sweep::Posts => {
                     let mut scan = match self.posts_sweep.take() {
@@ -712,6 +807,49 @@ impl Monitor {
             },
         }
     }
+}
+
+/// Reads a watch page with `parse` and tells `backoff` how YouTube answered. Returns also how long it
+/// took and the end of the backoff it left.
+fn read_page<T>(
+    video: String,
+    now: Timestamp,
+    transport: &mut impl Transport,
+    backoff: &Mutex<Backoff>,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> (Result<T, Error>, Duration, Option<Timestamp>) {
+    let started = Instant::now();
+    let request = Request::Watch { video };
+    let read = match transport.send(&request) {
+        Ok(html) => parse(&html).map_err(|reason| Error::Response { request, reason }),
+        Err(source) => Err(Error::Transport { request, source }),
+    };
+    let took = started.elapsed();
+    let mut backoff = lock(backoff);
+    match &read {
+        Err(error) if error.is_throttled() => {
+            backoff.throttled(now);
+        }
+        Err(_) => {}
+        Ok(_) => backoff.succeeded(now),
+    }
+    (read, took, backoff.until(now))
+}
+
+/// Keeps the start that a watch page gave `item`. Returns its channel when its date changed.
+fn note(
+    archive: &Mutex<Archive>,
+    workspace: &Mutex<Workspace>,
+    item: ItemId,
+    time: Option<BroadcastTime>,
+) -> Result<Option<ChannelId>, Error> {
+    let Some(time) = time else {
+        return Ok(None);
+    };
+    if !live::note_broadcast(archive, workspace, item, time)? {
+        return Ok(None);
+    }
+    Ok((lock(archive).catalog().items.get(&item)).map(|entry| entry.owner))
 }
 
 /// Fetches and saves one page of `scan` without holding a lock during the request. Returns the

@@ -141,6 +141,13 @@ impl Fixture {
     }
 }
 
+fn ended(replay: Replay) -> Status {
+    Status::Ended {
+        replay,
+        started: None,
+    }
+}
+
 fn config() -> Config {
     Config {
         first_output: Duration::from_secs(8),
@@ -195,7 +202,7 @@ impl Probe for Page {
                 Mode::Live | Mode::Frozen | Mode::Outage | Mode::Hang => {
                     Status::Live(self.airing())
                 }
-                Mode::Ended => Status::Ended(Replay::PostLive),
+                Mode::Ended => ended(Replay::PostLive),
                 Mode::Private => Status::Gone { private: true },
             });
         lock(&self.probes).push(status.clone());
@@ -592,9 +599,9 @@ fn ask_while_running(fixture: &Fixture, item: ItemId, page: &Arc<Page>) -> Runni
 
 #[test]
 fn a_part_that_receives_nothing_ends_once_its_page_settles_the_end() {
-    let settled = Status::Ended(Replay::PostLive);
-    let processed = Status::Ended(Replay::Processed);
-    let unsettled = Status::Ended(Replay::None);
+    let settled = ended(Replay::PostLive);
+    let processed = ended(Replay::Processed);
+    let unsettled = ended(Replay::None);
     let unknown = Status::Unknown(Unknown::Network);
     let cases = [
         ("replay", vec![settled], Replay::PostLive),
@@ -638,8 +645,8 @@ fn each<T: Send>(cases: impl IntoIterator<Item = T>, check: impl Fn(T) + Sync) {
 #[test]
 fn a_short_stall_goes_on_in_the_same_part_whatever_its_page_said() {
     let cases = [
-        ("unsettled", Status::Ended(Replay::None), false),
-        ("settled", Status::Ended(Replay::PostLive), true),
+        ("unsettled", ended(Replay::None), false),
+        ("settled", ended(Replay::PostLive), true),
     ];
     each(cases, |(name, page_said, resumes)| {
         let fixture = Fixture::new();

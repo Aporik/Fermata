@@ -36,7 +36,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::account::{Account, Signing};
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
-use crate::live::Recorder;
+use crate::live::{Recorder, Stream};
 use crate::media::{Library, lock, run_blocking};
 use crate::tools::YtDlp;
 use crate::youtube::download::{Attempt, Downloads};
@@ -420,6 +420,14 @@ impl Background {
             if let Some(probed) = &stepped.probed {
                 diagnostics::probed(probed, stepped.error.as_ref(), now);
             }
+            if let Some(asked) = &stepped.asked
+                && let Some(stream) = Stream::of(&library, asked.item)
+            {
+                diagnostics::asked(asked, &stream, stepped.error.as_ref(), mode, now);
+            }
+            if let Some(channel_id) = stepped.dated {
+                runtime.emit(ScanEventDto::Discovered { channel_id });
+            }
             if let Some(ran) = stepped.ran {
                 if let Some(url) = ran.page.as_ref().and_then(|page| page.avatar.as_deref()) {
                     runtime.save_avatar(&library, ran.channel, ran.source(), url);
@@ -729,6 +737,8 @@ mod tests {
             error: None,
             queued: Vec::new(),
             probed: None,
+            asked: None,
+            dated: None,
         }
     }
 

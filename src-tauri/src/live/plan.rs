@@ -609,7 +609,10 @@ mod tests {
             after(&Status::Live(airing.clone()), None),
             After::Record(airing)
         );
-        let ended = Status::Ended(Replay::None);
+        let ended = Status::Ended {
+            replay: Replay::None,
+            started: None,
+        };
         assert_eq!(after(&ended, None), After::Again);
         for before in [LiveVerdict::Ended, LiveVerdict::PostLive] {
             assert_eq!(
@@ -619,7 +622,10 @@ mod tests {
         }
         // A replay settles it, and so does a page that went away.
         for replay in [Replay::PostLive, Replay::Processed] {
-            let ended = Status::Ended(replay);
+            let ended = Status::Ended {
+                replay,
+                started: None,
+            };
             assert_eq!(after(&ended, None), After::End(Ended::Stream(replay)));
         }
         assert_eq!(

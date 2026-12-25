@@ -425,6 +425,7 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
         let mut workspace = lock(&library.workspace);
         let probe = Probe {
             watch: Watch::Processed,
+            started: None,
             chat_replay: false,
             height: None,
         };

@@ -22,15 +22,15 @@ pub(super) const AIRING: &str = "CREATE INDEX IF NOT EXISTS airing_discoveries
     ON discoveries (item) WHERE broadcast IS NOT NULL;";
 
 impl Workspace {
-    /// Keeps the latest scheduled start of `item`'s broadcast.
-    pub fn note_schedule(&mut self, item: ItemId, at: Timestamp) -> Result<()> {
-        self.db.execute(
+    /// Keeps the latest scheduled start of `item`'s broadcast. Returns whether it changed.
+    pub fn note_schedule(&mut self, item: ItemId, at: Timestamp) -> Result<bool> {
+        let changed = self.db.execute(
             "INSERT INTO broadcast_times (item, scheduled) VALUES (?1, ?2)
              ON CONFLICT (item) DO UPDATE SET scheduled = excluded.scheduled
              WHERE scheduled IS NOT excluded.scheduled",
             [item.to_string(), at.to_string()],
         )?;
-        Ok(())
+        Ok(changed > 0)
     }
 
     /// Each broadcast's scheduled start, under the actual start its record keeps and over its

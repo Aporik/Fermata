@@ -6,13 +6,14 @@ use fermata_core::archive::{ChannelId, Published, SourceId};
 use fermata_core::diagnostics::{
     Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Promotion, Run, Source,
 };
-use fermata_core::monitor::{self, Probed, Ran, Sweep, Task};
+use fermata_core::monitor::{self, Asked, Probed, Ran, Sweep, Task};
 use fermata_core::queue;
 use fermata_core::youtube::catalog::members::Listed;
 use fermata_core::youtube::catalog::{Broadcast, Error, Feed};
 use jiff::Timestamp;
 
 use super::emit;
+use crate::live::Stream;
 
 /// Logs one monitor request that started at `start`, and every item it listed first or changed.
 pub fn polled(ran: &Ran, error: Option<&Error>, mode: monitor::Mode, start: Timestamp) {
@@ -124,7 +125,9 @@ pub(super) fn poll_events(
             sweep: Sweep::Full, ..
         } => Source::FullScan,
         Task::Members { .. } => Source::MembersScan,
-        Task::Probe { .. } => unreachable!("a probe logs through `probed`"),
+        Task::Probe { .. } | Task::Start { .. } => {
+            unreachable!("a watch page logs through `probed` or `asked`")
+        }
     };
     let (outcome, status) = match (error, &ran.page) {
         (Some(error), _) => (
@@ -156,10 +159,7 @@ pub(super) fn poll_events(
         channel: ran.channel,
         youtube: ran.source().id.clone(),
         source,
-        mode: match mode {
-            monitor::Mode::Foreground => Mode::Foreground,
-            monitor::Mode::Tray => Mode::Tray,
-        },
+        mode: log_mode(mode),
         due: ran.due,
         start,
         duration_ms: u64::try_from(ran.took.as_millis()).unwrap_or(u64::MAX),
@@ -209,14 +209,7 @@ pub(super) fn poll_events(
 
 /// Logs one read of an ended stream's watch page that started at `start`.
 pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
-    let (outcome, status) = match (error, probed.probe) {
-        (_, Some(_)) => (PollOutcome::Ok, Some(200)),
-        (Some(error), None) if error.is_throttled() => (PollOutcome::Throttled, error.status()),
-        (Some(Error::Response { .. }), None) => (PollOutcome::Parse, Some(200)),
-        (Some(error), None) if error.status().is_some() => (PollOutcome::Network, error.status()),
-        (Some(Error::Transport { .. }), None) => (PollOutcome::Network, None),
-        _ => (PollOutcome::Storage, None),
-    };
+    let (outcome, status) = page_outcome(probed.probe.is_some(), error);
     emit(Event::Promotion(Promotion::Probe {
         item: probed.item,
         due: probed.due,
@@ -230,6 +223,52 @@ pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
         next: probed.next,
         backoff_until: probed.backoff_until,
     }));
+}
+
+/// Logs one read of the watch page of a stream on air that started at `start`.
+pub fn asked(
+    asked: &Asked,
+    stream: &Stream,
+    error: Option<&Error>,
+    mode: monitor::Mode,
+    start: Timestamp,
+) {
+    let (outcome, status) = page_outcome(asked.status.is_some(), error);
+    emit(Event::Poll(Poll {
+        channel: stream.channel,
+        youtube: stream.youtube.clone(),
+        source: Source::LiveProbe,
+        mode: log_mode(mode),
+        due: asked.due,
+        start,
+        duration_ms: u64::try_from(asked.took.as_millis()).unwrap_or(u64::MAX),
+        requests: 1,
+        status,
+        outcome,
+        listed: usize::from(outcome == PollOutcome::Ok),
+        new: Vec::new(),
+        backoff_until: asked.backoff_until,
+        item: Some(asked.item),
+    }));
+}
+
+/// How the read of a watch page went, and its HTTP status.
+fn page_outcome(read: bool, error: Option<&Error>) -> (PollOutcome, Option<u16>) {
+    match error {
+        _ if read => (PollOutcome::Ok, Some(200)),
+        Some(error) if error.is_throttled() => (PollOutcome::Throttled, error.status()),
+        Some(Error::Response { .. }) => (PollOutcome::Parse, Some(200)),
+        Some(error) if error.status().is_some() => (PollOutcome::Network, error.status()),
+        Some(Error::Transport { .. }) => (PollOutcome::Network, None),
+        _ => (PollOutcome::Storage, None),
+    }
+}
+
+pub fn log_mode(mode: monitor::Mode) -> Mode {
+    match mode {
+        monitor::Mode::Foreground => Mode::Foreground,
+        monitor::Mode::Tray => Mode::Tray,
+    }
 }
 
 /// Logs a job that was queued, or queued again.

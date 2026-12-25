@@ -33,7 +33,7 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 
 pub use dto::{RecordingDto, RecordingStateDto};
-pub(crate) use recording::StationCheck;
+pub(crate) use recording::{StationCheck, Stream};
 
 use crate::background::Background;
 use crate::diagnostics;

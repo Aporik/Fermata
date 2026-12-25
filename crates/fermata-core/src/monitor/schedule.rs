@@ -3,7 +3,8 @@
 //! [`Schedule`] is a pure state machine over the time it is given, so tests drive it with a
 //! fake clock. One request runs per [`Task`]. Each [`Context`] backs off on its own. Feed polls
 //! have their own pacer, and the InnerTube pacer spaces every other task by the mode's spacing,
-//! including reads of ended streams' watch pages for promotion.
+//! including reads of the watch pages of ended streams for promotion, and of streams on air for
+//! their start.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -24,9 +25,11 @@ const POSTS_FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// A sweep that failed, or could not start because a manual scan held the channel, tries again
 /// after this.
 const SWEEP_RETRY: SignedDuration = SignedDuration::from_hours(1);
-/// A waiting sweep and a due watch page probe each take at least one pacer slot in this many, even
-/// while polls are due.
+/// A waiting sweep and a due watch page each take at least one pacer slot in this many, even while
+/// polls are due.
 const SWEEP_SHARE: i32 = 10;
+/// A stream's start that a watch page did not give is asked for again after this.
+const START_RETRY: SignedDuration = SignedDuration::from_mins(15);
 /// A recent sweep that came due while Fermata was closed waits this long after launch, so the
 /// catch-up polls go first.
 const OVERDUE_RECENT: SignedDuration = SignedDuration::from_mins(10);
@@ -106,6 +109,12 @@ pub enum Task {
         /// The YouTube video ID.
         video: String,
     },
+    /// The watch page of a stream on air whose start is unknown.
+    Start {
+        item: ItemId,
+        /// The YouTube video ID.
+        video: String,
+    },
 }
 
 /// Requests of one context back off together, and never hold back another context's.
@@ -126,7 +135,7 @@ impl Task {
             Self::Poll { source, .. } | Self::Sweep { source, .. } | Self::Members { source } => {
                 Some(source)
             }
-            Self::Probe { .. } => None,
+            Self::Probe { .. } | Self::Start { .. } => None,
         }
     }
 
@@ -144,7 +153,8 @@ impl Task {
                 sweep: Sweep::Recent | Sweep::Full | Sweep::Posts,
                 ..
             }
-            | Self::Probe { .. } => Context::Innertube,
+            | Self::Probe { .. }
+            | Self::Start { .. } => Context::Innertube,
             Self::Members { .. }
             | Self::Poll {
                 poll: Poll::PostsMembers,
@@ -292,14 +302,17 @@ pub struct Schedule {
     signed_sweeps: VecDeque<SourceId>,
     /// Since when the sweep or listing at the front has waited for polls.
     sweep_waits: Option<Timestamp>,
-    /// Since when a due watch page probe has waited for polls.
-    probe_waits: Option<Timestamp>,
+    /// Since when a due watch page has waited for polls.
+    page_waits: Option<Timestamp>,
     /// The InnerTube pacer. No InnerTube or signed-in task runs before this time.
     ready: Option<Timestamp>,
     /// The feed pacer.
     feed_ready: Option<Timestamp>,
     /// Watch pages to read, by item: the video and when.
     probes: BTreeMap<ItemId, (String, Timestamp)>,
+    /// Streams on air whose start is unknown, by item: the video and when to ask. `None` once a page
+    /// said that there is none.
+    starts: BTreeMap<ItemId, (String, Option<Timestamp>)>,
 }
 
 impl Schedule {
@@ -311,10 +324,11 @@ impl Schedule {
             listings: VecDeque::new(),
             signed_sweeps: VecDeque::new(),
             sweep_waits: None,
-            probe_waits: None,
+            page_waits: None,
             ready: None,
             feed_ready: None,
             probes: BTreeMap::new(),
+            starts: BTreeMap::new(),
         }
     }
 
@@ -435,6 +449,20 @@ impl Schedule {
             .collect();
     }
 
+    /// Asks for the start of exactly these streams, a new one from `now`.
+    pub fn set_starts(
+        &mut self,
+        streams: impl IntoIterator<Item = (ItemId, String)>,
+        now: Timestamp,
+    ) {
+        self.starts = (streams.into_iter())
+            .map(|(item, video)| {
+                let at = self.starts.get(&item).map_or(Some(now), |(_, at)| *at);
+                (item, (video, at))
+            })
+            .collect();
+    }
+
     pub fn channel(&self, source: &SourceId) -> Option<ChannelId> {
         self.watches.get(source).map(|watch| watch.channel)
     }
@@ -468,7 +496,8 @@ impl Schedule {
 
     /// The task to run now, or when to ask again.
     pub fn next(&mut self, now: Timestamp, blocked: Blocked) -> Next {
-        if self.watches.is_empty() && self.probes.is_empty() {
+        let pages_at = self.pages_at();
+        if self.watches.is_empty() && pages_at.is_none() {
             return Next::Idle;
         }
         if blocked.signed_in {
@@ -486,9 +515,9 @@ impl Schedule {
         }
         let anonymous = blocked.innertube.is_none_or(|until| until <= now);
         if self.ready.is_none_or(|ready| ready <= now) {
-            let probe = self.due_probe(now);
-            self.probe_waits = (probe.is_some()).then(|| self.probe_waits.unwrap_or(now));
-            let overdue = (self.probe_waits)
+            let page = self.due_page(now);
+            self.page_waits = (page.is_some()).then(|| self.page_waits.unwrap_or(now));
+            let overdue = (self.page_waits)
                 .is_some_and(|since| since + self.mode.spacing() * SWEEP_SHARE <= now);
             let poll = || {
                 self.due_live(now).map(|source| Task::Poll {
@@ -497,9 +526,9 @@ impl Schedule {
                 })
             };
             let live = if overdue {
-                probe.or_else(poll)
+                page.or_else(poll)
             } else {
-                poll().or(probe)
+                poll().or(page)
             }
             .filter(|_| anonymous);
             let sweep = self
@@ -576,7 +605,7 @@ impl Schedule {
                 ]
             })
             .flatten()
-            .chain(self.probes.values().map(|(_, at)| *at))
+            .chain(pages_at)
             .chain((!self.sweeps.is_empty()).then_some(now))
             .min()
             .map(|at| not_before(at, self.ready.max(blocked.innertube)));
@@ -597,30 +626,47 @@ impl Schedule {
                 .into_iter()
                 .flatten()
                 .min()
-                .expect("a watch or a probe has times"),
+                .expect("a watch or a page has times"),
         )
     }
 
     /// As [`Self::next`], reading only watch pages.
-    pub fn next_probe(&self, now: Timestamp, innertube: Option<Timestamp>) -> Next {
-        let Some(first) = self.probes.values().map(|(_, at)| *at).min() else {
+    pub fn next_page(&self, now: Timestamp, innertube: Option<Timestamp>) -> Next {
+        let Some(first) = self.pages_at() else {
             return Next::Idle;
         };
         match not_before(first, self.ready.max(innertube)) {
             at if at > now => Next::At(at),
-            _ => Next::Run(self.due_probe(now).expect("the first one is due")),
+            _ => Next::Run(self.due_page(now).expect("the first one is due")),
         }
     }
 
-    /// The watch page that came due first.
-    fn due_probe(&self, now: Timestamp) -> Option<Task> {
-        (self.probes.iter())
+    /// When the first watch page comes due.
+    fn pages_at(&self) -> Option<Timestamp> {
+        let probes = self.probes.values().map(|(_, at)| *at);
+        let starts = self.starts.values().filter_map(|(_, at)| *at);
+        probes.chain(starts).min()
+    }
+
+    /// The watch page that came due first, one that promotion waits on before one for a start.
+    fn due_page(&self, now: Timestamp) -> Option<Task> {
+        let probe = (self.probes.iter())
             .filter(|(_, (_, at))| *at <= now)
             .min_by_key(|(_, (_, at))| *at)
             .map(|(item, (video, _))| Task::Probe {
                 item: *item,
                 video: video.clone(),
-            })
+            });
+        let start = || {
+            (self.starts.iter())
+                .filter_map(|(item, (video, at))| Some((at.filter(|at| *at <= now)?, item, video)))
+                .min_by_key(|(at, ..)| *at)
+                .map(|(_, item, video)| Task::Start {
+                    item: *item,
+                    video: video.clone(),
+                })
+        };
+        probe.or_else(start)
     }
 
     /// The Live tab poll that came due first. Every Live tab shares one interval, so it is also
@@ -732,6 +778,9 @@ impl Schedule {
             }
             Task::Sweep { .. } | Task::Members { .. } => self.sweep_waits.unwrap_or(now),
             Task::Probe { item, .. } => self.probes.get(item).map_or(now, |(_, at)| *at),
+            Task::Start { item, .. } => (self.starts.get(item))
+                .and_then(|(_, at)| *at)
+                .unwrap_or(now),
         }
     }
 
@@ -845,8 +894,14 @@ impl Schedule {
             }
             // Promotion decides when to read it again.
             Task::Probe { item, .. } => {
-                self.probe_waits = None;
+                self.page_waits = None;
                 self.probes.remove(item);
+            }
+            Task::Start { item, .. } => {
+                self.page_waits = None;
+                if let Some((_, at)) = self.starts.get_mut(item) {
+                    *at = (outcome != Outcome::Done).then(|| now + START_RETRY);
+                }
             }
             Task::Members { source } => {
                 self.sweep_waits = None;

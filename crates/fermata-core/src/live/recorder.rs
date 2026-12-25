@@ -261,7 +261,7 @@ impl Asked<'_> {
         if let Some(ended) = probed.status.ended(ended_before) {
             return Decision::End(ended);
         }
-        self.ended = matches!(probed.status, Status::Ended(_));
+        self.ended = matches!(probed.status, Status::Ended { .. });
         match probed.status {
             Status::Live(airing) => Decision::Reconnect(Some(airing)),
             _ => Decision::Reconnect(None),

@@ -28,7 +28,11 @@ pub enum Status {
     /// An official YouTube Station, which Fermata neither records nor saves. An ordinary stream that
     /// runs around the clock is [`Self::Live`].
     Station,
-    Ended(Replay),
+    Ended {
+        replay: Replay,
+        /// When the stream went live.
+        started: Option<Timestamp>,
+    },
     /// The video turned private or was deleted, which ends its stream.
     Gone {
         private: bool,
@@ -62,7 +66,12 @@ impl Status {
     pub fn is_final(&self) -> bool {
         matches!(
             self,
-            Self::Gone { .. } | Self::Station | Self::Ended(Replay::PostLive | Replay::Processed)
+            Self::Gone { .. }
+                | Self::Station
+                | Self::Ended {
+                    replay: Replay::PostLive | Replay::Processed,
+                    ..
+                }
         )
     }
 
@@ -72,17 +81,23 @@ impl Status {
         match self {
             Self::Gone { private } => Some(Ended::Gone { private: *private }),
             Self::Station => Some(Ended::Station),
-            Self::Ended(replay) if self.is_final() || ended_before => Some(Ended::Stream(*replay)),
+            Self::Ended { replay, .. } if self.is_final() || ended_before => {
+                Some(Ended::Stream(*replay))
+            }
             _ => None,
         }
     }
 
-    /// The start that the watch page gave: the actual one while live, the scheduled one before.
+    /// The start that the watch page gave: the scheduled one before the stream airs, then the actual
+    /// one.
     pub fn broadcast_time(&self) -> Option<BroadcastTime> {
         match self {
             Self::Live(Airing {
                 start: Some(at), ..
-            }) => Some(BroadcastTime::Started(*at)),
+            })
+            | Self::Ended {
+                started: Some(at), ..
+            } => Some(BroadcastTime::Started(*at)),
             Self::Upcoming {
                 scheduled: Some(at),
             } => Some(BroadcastTime::Scheduled(*at)),
@@ -297,14 +312,9 @@ pub fn status(html: &str) -> Status {
         "OK" | "LIVE_STREAM_OFFLINE" | "UNPLAYABLE" | "ERROR" => {}
         _ => return Status::Unknown(Unknown::Unreadable),
     }
-    let broadcast = player.pointer("/microformat/playerMicroformatRenderer/liveBroadcastDetails");
-    let time = |pointer: &str| {
-        broadcast
-            .and_then(|details| details.get(pointer))
-            .and_then(Value::as_str)
-            .and_then(|text| text.parse::<Timestamp>().ok())
-    };
-    if flag("isLive") == Some(true) && code == "OK" {
+    let on_air = flag("isLive") == Some(true)
+        || broadcast(&player, "isLiveNow").and_then(Value::as_bool) == Some(true);
+    if on_air && code == "OK" {
         if is_station(html) {
             return Status::Station;
         }
@@ -321,7 +331,7 @@ pub fn status(html: &str) -> Status {
             .filter(|url| !url.is_empty())
             .map(str::to_owned);
         return Status::Live(Airing {
-            start: time("startTimestamp"),
+            start: start_timestamp(&player),
             dvr: flag("isLiveDvrEnabled"),
             segment,
             hls_manifest,
@@ -338,19 +348,34 @@ pub fn status(html: &str) -> Status {
             .and_then(Value::as_str)
             .and_then(|seconds| seconds.parse::<i64>().ok())
             .and_then(|seconds| Timestamp::from_second(seconds).ok())
-            .or_else(|| time("startTimestamp"));
+            .or_else(|| start_timestamp(&player));
         return Status::Upcoming { scheduled };
     }
     if code != "OK" {
         return Status::Unknown(Unknown::Unreadable);
     }
-    Status::Ended(if flag("isPostLiveDvr") == Some(true) {
+    let replay = if flag("isPostLiveDvr") == Some(true) {
         Replay::PostLive
     } else if processed(&player) {
         Replay::Processed
     } else {
         Replay::None
-    })
+    };
+    Status::Ended {
+        replay,
+        started: start_timestamp(&player),
+    }
+}
+
+fn broadcast<'a>(player: &'a Value, name: &str) -> Option<&'a Value> {
+    player
+        .pointer("/microformat/playerMicroformatRenderer/liveBroadcastDetails")?
+        .get(name)
+}
+
+/// `startTimestamp`: the scheduled start until the stream airs, then the actual one.
+pub(crate) fn start_timestamp(player: &Value) -> Option<Timestamp> {
+    broadcast(player, "startTimestamp")?.as_str()?.parse().ok()
 }
 
 /// Whether the page of a live stream calls it a Station. Watch pages are asked for in English.
@@ -401,6 +426,13 @@ pub(crate) mod tests {
     /// A watch page whose player response is `player`.
     pub(crate) fn page(player: &Value) -> String {
         format!("<script>var ytInitialPlayerResponse = {player};</script>")
+    }
+
+    fn ended(replay: Replay) -> Status {
+        Status::Ended {
+            replay,
+            started: None,
+        }
     }
 
     pub(crate) fn live(start: &str, dvr: bool, segment: f64) -> Value {
@@ -461,10 +493,10 @@ pub(crate) mod tests {
         player["videoDetails"]["isPostLiveDvr"] = json!(true);
         player["microformat"]["playerMicroformatRenderer"]["liveBroadcastDetails"]["isLiveNow"] =
             json!(false);
-        let ended = status(&page(&player));
-        assert_eq!(ended.ended(false), Some(Ended::Stream(Replay::PostLive)));
+        let page = status(&page(&player));
+        assert_eq!(page.ended(false), Some(Ended::Stream(Replay::PostLive)));
         assert_eq!(
-            ended.broadcast_time(),
+            page.broadcast_time(),
             Some(BroadcastTime::Started(
                 "2026-12-17T10:00:00Z".parse().unwrap()
             ))
@@ -521,18 +553,18 @@ pub(crate) mod tests {
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLiveContent": true, "isPostLiveDvr": true },
         });
-        assert_eq!(status(&page(&post_live)), Status::Ended(Replay::PostLive));
+        assert_eq!(status(&page(&post_live)), ended(Replay::PostLive));
         assert_eq!(status(&page(&post_live)).broadcast_time(), None);
-        let mut ended = json!({
+        let mut over = json!({
             "playabilityStatus": { "status": "OK" },
             "videoDetails": { "isLiveContent": true, "lengthSeconds": "0" },
             "streamingData": { "adaptiveFormats": [{ "itag": 251, "approxDurationMs": "0" }] },
         });
-        assert_eq!(status(&page(&ended)), Status::Ended(Replay::None));
-        assert!(!status(&page(&ended)).is_final());
-        ended["videoDetails"]["lengthSeconds"] = json!("612");
-        assert_eq!(status(&page(&ended)), Status::Ended(Replay::Processed));
-        assert!(status(&page(&ended)).is_final());
+        assert_eq!(status(&page(&over)), ended(Replay::None));
+        assert!(!status(&page(&over)).is_final());
+        over["videoDetails"]["lengthSeconds"] = json!("612");
+        assert_eq!(status(&page(&over)), ended(Replay::Processed));
+        assert!(status(&page(&over)).is_final());
     }
 
     #[test]

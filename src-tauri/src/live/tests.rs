@@ -14,6 +14,7 @@ use super::plan::{Miss, Outcome, Plan, Watch, plan};
 use super::recording::Stream;
 use super::supervisor::{Look, RETRY};
 use super::*;
+use crate::channels::ChannelRuntime;
 use crate::channels::tests::{on_workspace, open, registered};
 
 /// How the Workspace keeps that a Live tab lists a stream as live.
@@ -23,6 +24,7 @@ const LIVE: &str = r#"{"state":"live"}"#;
 struct Fixture {
     library: Arc<Library>,
     recorder: Arc<Recorder>,
+    runtime: Arc<ChannelRuntime>,
     item: ItemId,
     dir: tempfile::TempDir,
 }
@@ -36,6 +38,7 @@ impl Fixture {
         let fixture = Self {
             library,
             recorder,
+            runtime: Arc::default(),
             item,
             dir,
         };
@@ -83,6 +86,7 @@ impl Fixture {
         };
         let pages = Pages {
             background: Arc::default(),
+            runtime: self.runtime.clone(),
             owner: Arc::new(Launching),
             prober: script.clone(),
         };
@@ -286,6 +290,39 @@ fn a_members_stream_is_probed_signed_in_at_once_while_the_session_still_loads() 
             (true, Pace::First),
             (true, Pace::Paced)
         ]
+    );
+}
+
+#[test]
+fn the_window_dates_a_stream_by_the_start_that_its_first_probe_gives() {
+    let fixture = Fixture::new();
+    fixture.list(fixture.item, LIVE);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let events = told.clone();
+    fixture.runtime.subscribe(Events::new(move |body| {
+        lock(&events).push(body.deserialize::<serde_json::Value>()?);
+        Ok(())
+    }));
+    let start: Timestamp = "2026-12-25T16:00:00Z".parse().unwrap();
+    let live = |start| {
+        Some(Status::Live(live::Airing {
+            start: Some(start),
+            ..live::Airing::default()
+        }))
+    };
+    let later = start + SignedDuration::from_mins(1);
+    let script = Script::new([live(start), live(later)]);
+    let now = Timestamp::now();
+    fixture.probe(&script, now);
+    fixture.probe(&script, now + SignedDuration::from_mins(3));
+    assert_eq!(script.asked().len(), 2);
+    let archive = lock(&fixture.library.archive);
+    let entry = &archive.catalog().items[&fixture.item];
+    assert_eq!(entry.record.started(), Some(start));
+    // Only the first one changed the date.
+    assert_eq!(
+        *lock(&told),
+        [serde_json::json!({"state": "discovered", "channelId": entry.owner})]
     );
 }
 

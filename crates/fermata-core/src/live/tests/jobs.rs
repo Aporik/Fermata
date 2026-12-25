@@ -456,6 +456,7 @@ impl Fixture {
     fn see(&self, item: ItemId, watch: Watch, at: Timestamp) -> Vec<Purpose> {
         let probe = Probe {
             watch,
+            started: None,
             chat_replay: false,
             height: None,
         };
