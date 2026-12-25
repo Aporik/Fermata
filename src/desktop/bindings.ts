@@ -3229,3 +3229,5 @@ export type YtDlpStatus = {
 	lastCheck: YtDlpCheck | null,
 };
 
+
+export type Planted = string;
