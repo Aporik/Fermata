@@ -19,6 +19,7 @@ pub use catalog::{
     Basis, Cached, Catalog, Entity, Hit, Installed, Layers, OpenError, Recording, UserSongs,
     WorkLink, resolve,
 };
+pub(crate) use matching::interpretations;
 pub use matching::{Layout, Match, SUGGESTIONS, Side, match_body, suggest};
 pub use online::{Answers, Cache, LookupError, MusicBrainz, Paced, Query, Transport};
 pub use parse::{Entry, Talk, parse};

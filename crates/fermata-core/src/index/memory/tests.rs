@@ -1,3 +1,6 @@
+mod remote;
+mod song_talk;
+
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
@@ -85,6 +88,7 @@ impl Fixture {
             songs,
             talk: &talk,
             digest: &digest,
+            read_aloud: &[],
         };
         assert!(self.w.put_memory_item(&new).unwrap());
         talk
@@ -174,7 +178,8 @@ fn a_schema_34_workspace_gains_channel_memory_and_keeps_its_settings() {
     let old = Connection::open(&path).unwrap();
     old.execute_batch(
         "DROP TABLE memory_lines_fts; DROP TABLE memory_lines; DROP TABLE memory_chunks;
-         DROP TABLE memory_moments; DROP TABLE memory_terms; DROP TABLE memory_items;
+         DROP TABLE memory_moments; DROP TABLE memory_terms; DROP TABLE memory_read_aloud;
+         DROP TABLE memory_items; DROP TABLE memory_remote_cache;
          PRAGMA user_version = 34;",
     )
     .unwrap();
@@ -235,6 +240,7 @@ fn putting_an_item_again_replaces_it_and_keeps_its_vectors_only_for_the_same_sta
         songs: &songs,
         talk: &talk,
         digest: &digest,
+        read_aloud: &[],
     };
     assert!(!f.w.put_memory_item(&unknown).unwrap());
     assert_eq!(f.rows("memory_items"), 0);

@@ -6,11 +6,11 @@ use rusqlite::{Row, params};
 use serde::Serialize;
 
 use super::super::{Result, Workspace};
-use super::{LINE, MOMENT, id, kind, line, moment};
+use super::{LINE, MOMENT, READ_ALOUD, id, kind, line, moment, read_aloud};
 use crate::archive::{ChannelId, ItemId, Published, order};
 use crate::memory::{
-    MemoryLine, MemoryMoment, MemorySourceKind, MomentKind, PeriodFilter, SearchFilter,
-    SongRelation, TermCount, Today,
+    MemoryLine, MemoryMoment, MemorySourceKind, MomentKind, PeriodFilter, ReadAloudMatch,
+    SearchFilter, SongRelation, TermCount, Today,
 };
 use crate::music::stats;
 
@@ -25,8 +25,23 @@ pub struct ChannelMemory {
     pub indexed: u32,
     /// How many of them have vectors.
     pub embedded: u32,
+    pub sources: SourceCounts,
+    /// Chat questions that were read aloud.
+    pub qa_count: u32,
+    pub song_talk_count: u32,
     /// Words of the most broadcasts first.
     pub terms: Vec<ChannelTerm>,
+}
+
+/// How many items were built from each kind of source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SourceCounts {
+    pub transcript: u32,
+    /// The publisher's captions or automatic ones, from the Archive.
+    pub caption: u32,
+    pub remote_caption: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -57,6 +72,8 @@ pub struct ItemMemory {
     pub moments: Vec<MemoryMoment>,
     /// The most frequent first.
     pub terms: Vec<TermCount>,
+    /// In the order of the lines.
+    pub read_aloud: Vec<ReadAloudMatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -71,13 +88,31 @@ impl Workspace {
     pub fn channel_memory_overview(&self, channel: ChannelId) -> Result<ChannelMemory> {
         let items = self.shown_memory(channel, None)?;
         let asked = serde_json::to_string(&items)?;
-        let embedded = self
+        let (embedded, sources) = self
             .db
             .prepare_cached(
-                "SELECT count(embedded_model) FROM memory_items
-                 WHERE item IN (SELECT value FROM json_each(?1))",
+                "SELECT count(embedded_model),
+                    count(*) FILTER (WHERE source_kind = 'transcript'),
+                    count(*) FILTER (WHERE source_kind IN ('publisher_caption', 'auto_caption')),
+                    count(*) FILTER (WHERE source_kind = 'remote_caption')
+                 FROM memory_items WHERE item IN (SELECT value FROM json_each(?1))",
             )?
-            .query_row([&asked], |row| row.get(0))?;
+            .query_row([&asked], |row| {
+                let sources = SourceCounts {
+                    transcript: row.get(1)?,
+                    caption: row.get(2)?,
+                    remote_caption: row.get(3)?,
+                };
+                Ok((row.get(0)?, sources))
+            })?;
+        let mut moments = self.db.prepare_cached(
+            "SELECT count(*) FROM memory_moments
+             WHERE kind = ?2 AND item IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut moments =
+            |kind: MomentKind| moments.query_row([&asked, kind.key()], |row| row.get(0));
+        let (qa_count, song_talk_count) =
+            (moments(MomentKind::Qa)?, moments(MomentKind::SongTalk)?);
         // A word of one broadcast recurs in the channel only when there is no other broadcast.
         let terms = self
             .db
@@ -101,6 +136,9 @@ impl Workspace {
         Ok(ChannelMemory {
             indexed: u32::try_from(items.len()).unwrap_or(u32::MAX),
             embedded,
+            sources,
+            qa_count,
+            song_talk_count,
             terms,
         })
     }
@@ -156,6 +194,7 @@ impl Workspace {
             embedded_model: row.get(1)?,
             moments,
             terms,
+            read_aloud: self.read_aloud_of(item)?,
         }))
     }
 
@@ -176,6 +215,40 @@ impl Workspace {
                 |row| line(row, 0),
             )?
             .collect()
+    }
+
+    /// The item's read chat, in the order of the lines.
+    pub(super) fn read_aloud_of(&self, item: ItemId) -> Result<Vec<ReadAloudMatch>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {READ_ALOUD} FROM memory_read_aloud r WHERE r.item = ?1 ORDER BY r.idx"
+            ))?
+            .query_map([item.to_string()], read_aloud)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The chat that the lines of [`Self::item_memory_context`] read.
+    pub fn item_memory_context_read_aloud(
+        &self,
+        item: ItemId,
+        center_s: f64,
+        window_s: f64,
+    ) -> Result<Vec<ReadAloudMatch>> {
+        Ok(self
+            .db
+            .prepare_cached(&format!(
+                "SELECT {READ_ALOUD} FROM memory_read_aloud r WHERE r.item = ?1 AND EXISTS (
+                     SELECT 1 FROM memory_lines l
+                     WHERE l.item = r.item AND l.idx BETWEEN r.line_idx AND r.end_line_idx
+                        AND l.end_s >= ?2 AND l.start_s <= ?3
+                 ) ORDER BY r.idx"
+            ))?
+            .query_map(
+                params![item.to_string(), center_s - window_s, center_s + window_s],
+                read_aloud,
+            )?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// The channel's moments that `filter` allows, of the newest broadcast first and then in time

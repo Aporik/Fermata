@@ -184,6 +184,7 @@ fn refresh(
         songs: &songs,
         talk: &talk,
         digest: &digest,
+        read_aloud: &[],
     };
     lock(&library.workspace)
         .put_memory_item(&new)
