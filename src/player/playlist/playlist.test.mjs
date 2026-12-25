@@ -432,7 +432,6 @@ test("without autoplay a channel's list stays put, and goes on once it is back",
   assert.equal(playlist.skip(turn), false);
   flush();
   assert.equal(playing(playlist.playlist()), "a");
-  // What else its item has, such as another version, can still play.
   assert.equal(stuck(playlist.playlist()), false);
   // A playlist goes on either way.
   playlist.finish(open("playlist"));

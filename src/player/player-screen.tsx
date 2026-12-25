@@ -602,8 +602,8 @@ function Watch(props: Props & { onUnread: () => void }) {
     },
   );
   /**
-   * Moves on in a list. A failed read gets here while the page before still shows, when this page's
-   * memos cannot be read. That would throw what Solid takes for a read under way, for good.
+   * Moves on in a list. Reads no memo, since one read while Solid holds this page off screen throws
+   * `NotReadyError`, and the item would then count as loading for good.
    */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
     setProblem({ title: message });

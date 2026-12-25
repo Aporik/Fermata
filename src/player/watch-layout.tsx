@@ -236,9 +236,8 @@ function WatchLoading() {
 }
 
 /**
- * Holds the page of one item on screen until the next one's is ready, so a move along the list
- * never shows the skeleton. Only the first item of a visit does. Fullscreen, the last picture and
- * its glow outlast the page too.
+ * One visit to the watch page. Holds each item's page on screen until the next one's is ready, so
+ * only the first shows the skeleton.
  */
 export function WatchBoundary(props: { children: JSX.Element }) {
   let screen: HTMLElement | undefined;

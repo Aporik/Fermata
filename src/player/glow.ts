@@ -34,8 +34,8 @@ function fit(picture: HTMLVideoElement, width: number, height: number) {
 /**
  * Light that spills from the edges of the playing picture, around the player and into the black
  * bars beside the picture. The stylesheet hides what the theme, a system setting or a minimized
- * window rules out, and then nothing is drawn. It outlasts a player, so its two pictures go into the
- * page in an effect. A page that is still being made would take them from the one on screen.
+ * window rules out, and then nothing is drawn. Place its canvases in an effect, or a page that Solid
+ * still holds off screen takes them from the one on screen.
  */
 export class Glow {
   /** Goes behind the page, over the player's place. */

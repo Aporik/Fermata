@@ -337,7 +337,6 @@ export class Deck implements Engine {
     this.#events.onTime(seconds);
   }
 
-  /** Takes the cover off once the picture has a frame. */
   #awaitPicture() {
     const picture = this.#picture;
     if (!this.#cover || !picture) return;
