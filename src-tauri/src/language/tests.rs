@@ -25,6 +25,7 @@ impl Fixture {
             program: process::bundled(&crate::tools::bundled_folder(), "deno").unwrap(),
             fake: Some(script),
             flags: &[],
+            gpu_only: None,
             // Generous for Deno's start under a parallel test load.
             limits: Limits {
                 detect: Duration::from_secs(60),
@@ -184,6 +185,20 @@ fn only_backend_failures_retry_and_only_once() {
             usize::from(scenario == "crash")
         );
         f.stopped();
+    }
+}
+
+#[test]
+fn a_run_for_the_gpu_alone_never_reaches_the_cpu() {
+    for (scenario, free, error) in [
+        ("cpu", 1, Error::Unavailable),
+        ("spare", 8001 << 20, Error::Unavailable),
+        ("merge", 1, Error::Backend),
+    ] {
+        let mut f = Fixture::new(scenario);
+        f.runtime = f.runtime.on_gpu(free);
+        assert_eq!(f.run(&Cancel::default()), Err(error), "{scenario}");
+        assert!(!f.events().contains("none "), "{scenario}");
     }
 }
 

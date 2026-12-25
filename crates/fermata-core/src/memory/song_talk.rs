@@ -119,15 +119,15 @@ struct Answer {
 
 /// The moment of a window that is about its song, labelled with what was said, or `None`.
 pub fn classify(
-    model: &mut impl Model,
+    model: &mut (impl Model + ?Sized),
     window: &SongTalkWindow,
 ) -> Result<Option<MemoryMoment>, Error> {
     let answer = model.generate(&Request {
         prompt: &prompt(window),
         json_schema: &schema(),
         temperature: Some(0.0),
-        top_k: None,
-        top_p: None,
+        top_k: Some(1),
+        top_p: Some(1.0),
         seed: Some(1),
         output_tokens: OUTPUT_TOKENS,
     })?;
@@ -263,6 +263,8 @@ mod tests {
             assert!(request.prompt.contains(LONG));
             assert_eq!(request.json_schema["additionalProperties"], false);
             assert_eq!((request.temperature, request.seed), (Some(0.0), Some(1)));
+            // The bundled runtime refuses unset fields.
+            assert_eq!((request.top_k, request.top_p), (Some(1), Some(1.0)));
             self.0.clone()
         }
     }

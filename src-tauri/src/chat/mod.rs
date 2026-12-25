@@ -15,9 +15,11 @@ use std::sync::{Arc, Mutex};
 use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, ChatMode, ChatView, ItemId, VersionId,
 };
-use fermata_core::memory::ChatCount;
+use fermata_core::memory::{ChatCount, ChatEntry};
 use fermata_core::youtube::chat::online::OnlineChat;
-use fermata_core::youtube::chat::playback::{ChatIndex, ChatMessage, next_index};
+use fermata_core::youtube::chat::playback::{
+    ChatIndex, ChatKind, ChatMessage, ChatRun, next_index,
+};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -348,29 +350,58 @@ fn open(root: &Path, path: &Path) -> Result<ChatIndex, String> {
     Ok(index)
 }
 
-/// How many messages each second of the item's saved chat has, on the item's clock. Empty when no
-/// chat can be read. The index is not kept, so a run over many items leaves the kept ones alone.
-pub(crate) fn counts(library: &Library, item: ItemId) -> Vec<ChatCount> {
+/// How many messages each second of the item's saved chat has, and what those with words say, on
+/// the item's clock. Empty when no chat can be read. The index is not kept, so a run over many
+/// items leaves the kept ones alone.
+pub(crate) fn memory_chat(library: &Library, item: ItemId) -> (Vec<ChatCount>, Vec<ChatEntry>) {
     let (root, files) = {
         let archive = lock(&library.archive);
         let Ok(files) = chat_files(&archive, item) else {
-            return Vec::new();
+            return Default::default();
         };
         (archive.root().to_owned(), files)
     };
     let Some(index) = files.iter().find_map(|path| open(&root, path).ok()) else {
-        return Vec::new();
+        return Default::default();
     };
     let mut seconds: BTreeMap<i32, u32> = BTreeMap::new();
     for ms in (0..index.len()).filter_map(|line| index.time(line)) {
         *seconds.entry(ms.div_euclid(1_000)).or_default() += 1;
     }
-    (seconds.into_iter())
+    let counts = (seconds.into_iter())
         .map(|(second, messages)| ChatCount {
             t_s: second.into(),
             messages,
         })
-        .collect()
+        .collect();
+    let slice = MOST_LINES as usize;
+    let entries = (0..index.len())
+        .step_by(slice)
+        .map_while(|from| index.read(from..from + slice).ok())
+        .flatten()
+        .filter_map(entry)
+        .collect();
+    (counts, entries)
+}
+
+/// `None` for a message that a person did not write words in.
+fn entry(message: ChatMessage) -> Option<ChatEntry> {
+    let paid = match message.kind {
+        ChatKind::Text => false,
+        ChatKind::Paid { .. } => true,
+        ChatKind::Membership { .. } | ChatKind::GiftReceived { .. } => return None,
+    };
+    let text: String = (message.runs.into_iter())
+        .filter_map(|run| match run {
+            ChatRun::Text { text } => Some(text),
+            ChatRun::Emoji { .. } => None,
+        })
+        .collect();
+    (!text.trim().is_empty()).then(|| ChatEntry {
+        t_s: f64::from(message.at) / 1_000.0,
+        text,
+        paid,
+    })
 }
 
 /// The item's folder and the chat its record lists.

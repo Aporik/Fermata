@@ -1,3 +1,6 @@
+mod remote;
+mod song_talk;
+
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -43,6 +46,13 @@ const CAPTIONS: &str = "WEBVTT
 
 /// A download of March 2, 2026 with an automatic caption file, chat and a setlist comment.
 fn fixture() -> Fixture {
+    let chat: Vec<String> = (0..8)
+        .map(|n| say(&format!("m{n}"), 12_000 + n * 100))
+        .collect();
+    fixture_with(&chat, "1:00 Sora / Kumo\n6:30 Ame / Kumo")
+}
+
+fn fixture_with(chat: &[String], comment: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let mut archive = Archive::create(dir.path().join("archive")).unwrap();
     let mut workspace = fermata_core::index::Workspace::open(dir.path().join("index.db")).unwrap();
@@ -57,9 +67,6 @@ fn fixture() -> Fixture {
         .stage_media(MediaKind::Video, Origin::Download)
         .unwrap();
     fs::write(media.path(), b"payload").unwrap();
-    let chat: Vec<String> = (0..8)
-        .map(|n| say(&format!("m{n}"), 12_000 + n * 100))
-        .collect();
     let staged = [
         (
             AttachmentKind::AutomaticCaptions("ja".into()),
@@ -90,7 +97,7 @@ fn fixture() -> Fixture {
         snapshot: Snapshot {
             kind: SourceKind::Comment,
             id: "c1".into(),
-            text: "1:00 Sora / Kumo\n6:30 Ame / Kumo".into(),
+            text: comment.into(),
             stamps: Vec::new(),
             author_handle: None,
             author_channel_id: None,
@@ -197,6 +204,17 @@ impl Fixture {
     }
 }
 
+/// Tools whose models and fetches are not to be used.
+fn tools(library: &Arc<Library>, embedder: Embedder) -> Tools {
+    Tools {
+        library: library.clone(),
+        embedder: Arc::new(embedder),
+        korean: Arc::new(no_korean),
+        talker: Arc::new(song_talk::Nobody),
+        remotes: remote::nothing(),
+    }
+}
+
 fn utc() -> Today {
     today(0).unwrap()
 }
@@ -207,16 +225,14 @@ fn a_channel_is_read_and_searched_without_a_model() {
     f.sync(&no_korean);
     let (library, channel) = (&f.library, f.channel);
     let models = tempfile::tempdir().unwrap();
-    let embedder = Embedder::new(models.path());
+    let tools = tools(library, Embedder::new(models.path()));
+    let embedder = &*tools.embedder;
 
-    let overview = view::overview(
-        library,
-        channel,
-        utc(),
-        embedder.status(),
-        Default::default(),
-    )
-    .unwrap();
+    let work = Work::of(&MemoryIndexer::default(), &tools, channel);
+    let overview = view::overview(library, channel, utc(), work).unwrap();
+    assert_eq!(overview.uncached_remote, 0);
+    assert_eq!(overview.fetching, Default::default());
+    assert!(!overview.song_talk_available);
     assert_eq!((overview.total_items, overview.memory.indexed), (1, 1));
     let sora = overview
         .available_songs
@@ -305,14 +321,14 @@ fn a_channel_is_read_and_searched_without_a_model() {
     assert_eq!(sung(340.0, 20.0), [""; 0]);
     assert_eq!(sung(50.0, 9.0), [""; 0]);
 
-    let found = f.search(&embedder, "告知", &SearchFilter::default());
+    let found = f.search(embedder, "告知", &SearchFilter::default());
     assert!(!found.semantic);
     assert_eq!(found.hits[0].hit.line.start_s, 302.0);
     assert_eq!(found.hits[0].song_title.as_deref(), Some("Sora"));
     assert_eq!(found.hits[0].info.title, "Night");
     assert_eq!(found.streams[0].stream.cells.len(), 3);
     assert!(
-        f.search(&embedder, "ラララ", &SearchFilter::default())
+        f.search(embedder, "ラララ", &SearchFilter::default())
             .hits
             .is_empty()
     );
@@ -324,13 +340,13 @@ fn a_channel_is_read_and_searched_without_a_model() {
         }),
         moment: None,
     };
-    assert_eq!(f.search(&embedder, "告知", &after).hits.len(), 1);
-    assert!(f.search(&embedder, "水族館", &after).hits.is_empty());
+    assert_eq!(f.search(embedder, "告知", &after).hits.len(), 1);
+    assert!(f.search(embedder, "水族館", &after).hits.is_empty());
     let only = |kind| SearchFilter {
         moment: Some(kind),
         ..SearchFilter::default()
     };
-    let at = |kind| f.search(&embedder, "水族館", &only(kind));
+    let at = |kind| f.search(embedder, "水族館", &only(kind));
     assert_eq!(at(MomentKind::ReactionPeak).hits.len(), 1);
     assert!(at(MomentKind::Announcement).hits.is_empty());
 
@@ -470,11 +486,7 @@ fn settled(indexer: &MemoryIndexer, channel: ChannelId) -> indexer::MemoryIndexP
 fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
     let f = fixture();
     let (_kept, embedder) = embedder::tests::working();
-    let tools = Tools {
-        library: f.library.clone(),
-        embedder: Arc::new(embedder),
-        korean: Arc::new(no_korean),
-    };
+    let tools = tools(&f.library, embedder);
     let indexer = Arc::new(MemoryIndexer::default());
     // An overview alone never starts the model.
     indexer.refresh(&tools, f.channel).unwrap();
@@ -526,9 +538,8 @@ fn asking_for_an_index_reads_saved_korean_without_the_embedding_model() {
         .unwrap();
     let models = tempfile::tempdir().unwrap();
     let tools = Tools {
-        library: f.library.clone(),
-        embedder: Arc::new(Embedder::new(models.path())),
         korean: Arc::new(|_, _| Some(vec![(10.0, 14.0, "수족관에 갔어요".to_owned())])),
+        ..tools(&f.library, Embedder::new(models.path()))
     };
     let indexer = Arc::new(MemoryIndexer::default());
     indexer.start(&tools, f.channel, true);
@@ -562,11 +573,7 @@ fn vectors_that_finished_before_an_error_are_kept() {
         .unwrap();
     assert_eq!(harmed, 1);
     let (_kept, embedder) = embedder::tests::working();
-    let tools = Tools {
-        library: f.library.clone(),
-        embedder: Arc::new(embedder),
-        korean: Arc::new(no_korean),
-    };
+    let tools = tools(&f.library, embedder);
     let indexer = Arc::new(MemoryIndexer::default());
     indexer.start(&tools, f.channel, true);
     let progress = settled(&indexer, f.channel);

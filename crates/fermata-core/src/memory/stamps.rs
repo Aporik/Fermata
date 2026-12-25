@@ -3,7 +3,7 @@
 use super::{MemoryLine, MemoryMoment, MomentKind, SongSpan};
 use crate::archive::music::{SourceKind, Stamp};
 use crate::library::fold;
-use crate::music::{Entry, interpretations, parse};
+use crate::music::{Entry, interpretations, parse, text_key};
 
 /// A stamp this close to a song's start names the song.
 const AT_SONG: f64 = 15.0;
@@ -44,7 +44,7 @@ const BOILERPLATE: [&str; 23] = [
     "엔딩",
 ];
 
-/// Chapters or one comment. Its times count on the clock of the lines and songs beside it.
+/// Chapters or one comment, with times on the clock of the online video.
 #[derive(Clone, Copy, Debug)]
 pub struct StampSource<'a> {
     pub text: &'a str,
@@ -66,14 +66,17 @@ pub struct RemoteSong {
 }
 
 /// The topics of the best source, in time order. Songs, and labels such as the start of the
-/// broadcast, are none.
+/// broadcast, are none. `place` puts a source's seconds on the clock of `lines` and `songs`, or
+/// drops those that have no place there.
 pub fn extract_fan_stamps(
     sources: &[StampSource<'_>],
     lines: &[MemoryLine],
     songs: &[SongSpan],
+    place: impl Fn(f64) -> Option<f64>,
 ) -> Vec<MemoryMoment> {
     let topics = best(sources, |source| {
         let mut topics: Vec<(f64, String)> = (timed(source))
+            .filter_map(|(start_s, entry, marked)| Some((place(start_s)?, entry, marked)))
             .filter(|(start_s, _, _)| {
                 !(songs.iter()).any(|song| (song.start_s - start_s).abs() <= AT_SONG)
             })
@@ -104,17 +107,20 @@ pub fn extract_fan_stamps(
         .collect()
 }
 
-/// The songs of the best source, in time order. Every chapter that is no talk counts as one, and a
-/// comment's line only when it is written like one.
+/// The songs of the best source, in time order. A comment's line counts when it is written like a
+/// song. Once one chapter is, every chapter that is no talk counts.
 pub fn extract_remote_songs(
     sources: &[StampSource<'_>],
     duration_s: Option<f64>,
 ) -> Vec<RemoteSong> {
     let mut songs = best(sources, |source| {
-        (timed(source))
-            .filter(|(_, entry, marked)| {
-                entry.talk.is_none() && (*marked || source.kind == SourceKind::Chapters)
-            })
+        let untold: Vec<_> = (timed(source))
+            .filter(|(_, entry, _)| entry.talk.is_none())
+            .collect();
+        let sings =
+            source.kind == SourceKind::Chapters && untold.iter().any(|(_, _, marked)| *marked);
+        (untold.into_iter())
+            .filter(|(_, _, marked)| *marked || sings)
             .filter_map(|(start_s, entry, _)| song(start_s, &entry.body))
             .collect()
     });
@@ -179,9 +185,8 @@ fn song(start_s: f64, body: &str) -> Option<RemoteSong> {
     let reading = interpretations(body.trim_matches(['♪', ' ']))
         .into_iter()
         .next()?;
-    let artist = reading.artist.as_deref().unwrap_or_default();
     Some(RemoteSong {
-        key: format!("text:{}\u{1f}{}", fold(&reading.title), fold(artist)),
+        key: text_key(&reading.title, reading.artist.as_deref()),
         title: reading.title,
         artist: reading.artist,
         start_s,
@@ -231,7 +236,7 @@ mod tests {
     }
 
     fn labels(sources: &[StampSource], songs: &[SongSpan]) -> Vec<(f64, String)> {
-        (extract_fan_stamps(sources, &[], songs).into_iter())
+        (extract_fan_stamps(sources, &[], songs, Some).into_iter())
             .map(|one| (one.t_s, one.label))
             .collect()
     }
@@ -314,7 +319,7 @@ mod tests {
             line(331.0, "遠い", None),
         ];
         let text = "1:00 猫を飼った話\n5:00 旅行の思い出";
-        let found = extract_fan_stamps(&[comment(text)], &lines, &[]);
+        let found = extract_fan_stamps(&[comment(text)], &lines, &[], Some);
         assert_eq!(
             found,
             [
@@ -336,6 +341,16 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn stamps_are_placed_before_they_meet_lines_and_songs() {
+        let text = "0:30 切れた話\n1:00 💬 猫を飼った話\n2:00 💬 曲の話\n5:00 💬 旅行の思い出";
+        let place = |at: f64| (at >= 60.0).then_some(at + 100.0);
+        let lines = [line(165.0, "猫がね", None)];
+        let found = extract_fan_stamps(&[comment(text)], &lines, &[sung(220.0)], place);
+        let found: Vec<_> = (found.iter()).map(|one| (one.t_s, &*one.quote)).collect();
+        assert_eq!(found, [(160.0, "猫がね"), (400.0, "💬 旅行の思い出")]);
     }
 
     fn songs(source: StampSource, duration_s: Option<f64>) -> Vec<(String, String, f64, f64)> {
@@ -368,13 +383,17 @@ mod tests {
         assert_eq!(songs(comment(text), None)[3].3, 2640.0);
         let found = extract_remote_songs(&[comment(text)], None);
         assert_eq!(found[1].key, "text:morning\u{1f}singer");
-        assert_eq!(found[3].key, "text:朝の歌\u{1f}");
+        // The key of a setlist's song.
+        assert_eq!(found[3].key, text_key("朝の歌", None));
     }
 
     #[test]
-    fn plain_titles_are_songs_in_chapters_alone() {
-        let text = "0:00 オープニング\n1:00 夜空\n6:00 朝の歌\n12:00 エンディング";
+    fn plain_titles_are_songs_only_in_chapters_with_a_song() {
+        let text = "0:00 オープニング\n1:00 夜空 / 歌い手\n6:00 朝の歌\n12:00 エンディング";
         assert_eq!(songs(chapters(text), None).len(), 2);
+        // Chapters of talk name topics.
+        let talk = "0:00 オープニング\n1:00 猫を飼った話\n6:00 旅行の思い出";
+        assert!(songs(chapters(talk), None).is_empty());
         assert!(songs(comment(text), None).is_empty());
         // One song is no setlist.
         assert!(songs(comment("1:00 夜空 / 歌い手\n6:00 猫の話"), None).is_empty());

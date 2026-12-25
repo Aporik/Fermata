@@ -1,5 +1,6 @@
 //! One thread that brings channels up to date in the background, one channel at a time, and gives
-//! their talk vectors when the person asked for that and the model is here.
+//! their talk vectors when the person asked for that and the model is here. Such a run ends with the
+//! talk after songs. Another thread fetches captions, which `backfill` holds.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -12,12 +13,18 @@ use fermata_core::memory::MemoryStamp;
 use fermata_core::memory::vectors::{ItemVectors, RowVector, VectorStore};
 use serde::Serialize;
 use specta::Type;
+use tauri::{AppHandle, Manager};
 
+use super::backfill::{Backfill, MemoryFetchProgress, Remotes, SPACING, YtDlpFetcher};
+use super::song_talk::{self, SummaryTalker, Talker};
 use super::sync::{Depth, ReadKorean, sync};
 use crate::asset::runtime;
+use crate::background::Background;
+use crate::language::choice::ModelChoice;
 use crate::language::embedder::Embedder;
 use crate::language::translator::Translator;
 use crate::media::{Library, error, lock};
+use crate::youtube::download::Downloads;
 
 /// How long an overview waits for new items before the background takes over.
 const PATIENCE: Duration = Duration::from_millis(1_500);
@@ -40,32 +47,56 @@ pub struct MemoryIndexProgress {
     pub error: Option<String>,
 }
 
-/// What indexing works with.
+/// What indexing and fetching work with.
 #[derive(Clone)]
 pub(crate) struct Tools {
     pub library: Arc<Library>,
     pub embedder: Arc<Embedder>,
     pub korean: Arc<ReadKorean<'static>>,
+    pub(super) talker: Arc<dyn Talker>,
+    pub(super) remotes: Arc<Remotes>,
 }
 
 impl Tools {
-    pub(super) fn new(
-        library: &Arc<Library>,
-        embedder: &Arc<Embedder>,
-        translator: &Arc<Translator>,
-    ) -> Self {
-        let (reader, translator) = (library.clone(), translator.clone());
+    pub(super) fn new(app: &AppHandle, library: &Arc<Library>) -> Self {
+        fn of<T: Send + Sync + 'static>(app: &AppHandle) -> Arc<T> {
+            app.state::<Arc<T>>().inner().clone()
+        }
+        let (reader, translator) = (library.clone(), of::<Translator>(app));
+        let downloads = of::<Downloads>(app);
+        let (pacer, backoff) = of::<Background>(app).innertube();
+        let fetcher = YtDlpFetcher {
+            yt_dlp: of(app),
+            account: of(app),
+            signed_in: of(app),
+            pacer,
+            backoff,
+        };
+        let talker = SummaryTalker {
+            summary: of::<ModelChoice>(app),
+            downloads: downloads.clone(),
+            translator: translator.clone(),
+        };
         Self {
             library: library.clone(),
-            embedder: embedder.clone(),
+            embedder: of(app),
             korean: Arc::new(move |item, on| translator.saved_captions(&reader, item, on)),
+            talker: Arc::new(talker),
+            remotes: Arc::new(Remotes {
+                fetcher: Box::new(fetcher),
+                writing: Box::new(move || downloads.writing()),
+                spacing: SPACING,
+            }),
         }
     }
 }
 
 /// The runs under way and those that wait.
 #[derive(Default)]
-pub(crate) struct MemoryIndexer(Mutex<Desk>);
+pub(crate) struct MemoryIndexer {
+    desk: Mutex<Desk>,
+    backfill: Arc<Backfill>,
+}
 
 #[derive(Default)]
 struct Desk {
@@ -89,7 +120,7 @@ struct Run {
 impl MemoryIndexer {
     /// Queues a run unless one that does as much is there already.
     pub(super) fn start(self: &Arc<Self>, tools: &Tools, channel: ChannelId, embeds: bool) {
-        let mut desk = lock(&self.0);
+        let mut desk = lock(&self.desk);
         let covers = |run: &Run| run.channel == channel && !run.cancel.is_cancelled();
         if let Some(run) = desk.waiting.iter_mut().find(|run| covers(run)) {
             run.embeds |= embeds;
@@ -126,7 +157,7 @@ impl MemoryIndexer {
 
     /// Ends the channel's runs. What got vectors keeps them.
     pub(super) fn cancel(&self, channel: ChannelId) {
-        let mut desk = lock(&self.0);
+        let mut desk = lock(&self.desk);
         desk.waiting.retain(|run| run.channel != channel);
         match &desk.active {
             // It reports its own end.
@@ -139,8 +170,34 @@ impl MemoryIndexer {
         }
     }
 
+    /// Ends every run, as quitting does. What they finished stays.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub(crate) fn stop(&self) {
+        self.backfill.stop();
+        let mut desk = lock(&self.desk);
+        for run in std::mem::take(&mut desk.waiting) {
+            desk.progress.remove(&run.channel);
+        }
+        if let Some(run) = &desk.active {
+            run.cancel.cancel();
+        }
+    }
+
+    /// Fetches captions for the channel's items without a transcript.
+    pub(super) fn fetch(&self, tools: &Tools, channel: ChannelId) {
+        self.backfill.start(tools, channel);
+    }
+
+    pub(super) fn cancel_fetch(&self, channel: ChannelId) {
+        self.backfill.cancel(channel);
+    }
+
+    pub(super) fn fetching(&self, channel: ChannelId) -> MemoryFetchProgress {
+        self.backfill.progress(channel)
+    }
+
     pub(super) fn progress(&self, channel: ChannelId) -> MemoryIndexProgress {
-        let desk = lock(&self.0);
+        let desk = lock(&self.desk);
         desk.progress.get(&channel).cloned().unwrap_or_default()
     }
 
@@ -152,7 +209,7 @@ impl MemoryIndexer {
         channel: ChannelId,
     ) -> Result<(), String> {
         {
-            let desk = lock(&self.0);
+            let desk = lock(&self.desk);
             let fresh = (desk.synced.get(&channel)).is_some_and(|at| at.elapsed() < FRESH);
             let runs = (desk.progress.get(&channel)).is_some_and(|progress| progress.running);
             if fresh || runs {
@@ -184,7 +241,7 @@ impl MemoryIndexer {
                     .forget_memory_vectors(channel)
                     .map_err(error)?;
             }
-            lock(&self.0).synced.insert(channel, Instant::now());
+            lock(&self.desk).synced.insert(channel, Instant::now());
         }
         Ok(done)
     }
@@ -193,7 +250,7 @@ impl MemoryIndexer {
     fn run(&self, tools: &Tools, stop: &Cancel) {
         loop {
             let run = {
-                let mut desk = lock(&self.0);
+                let mut desk = lock(&self.desk);
                 let next = desk.waiting.pop_front();
                 let Some(mut run) = next.filter(|_| !stop.is_cancelled()) else {
                     desk.working = false;
@@ -204,7 +261,7 @@ impl MemoryIndexer {
                 run
             };
             let result = self.index(tools, &run);
-            let mut desk = lock(&self.0);
+            let mut desk = lock(&self.desk);
             desk.active = None;
             let waits = desk.waiting.iter().any(|next| next.channel == run.channel);
             let progress = desk.progress.entry(run.channel).or_default();
@@ -220,10 +277,21 @@ impl MemoryIndexer {
             Depth::Changed
         };
         let synced = self.sync(tools, run.channel, depth, || !run.cancel.is_cancelled())?;
-        if synced && run.embeds && tools.embedder.is_ready() {
-            self.embed(tools, run)?;
+        if !synced || !run.embeds {
+            return Ok(());
         }
-        Ok(())
+        let embedded = if tools.embedder.is_ready() {
+            self.embed(tools, run)
+        } else {
+            Ok(())
+        };
+        // Neither model needs the other.
+        embedded.and(song_talk::run(
+            &tools.library,
+            &*tools.talker,
+            run.channel,
+            &run.cancel,
+        ))
     }
 
     /// Gives vectors to every item without those of the current model.
@@ -253,7 +321,7 @@ impl MemoryIndexer {
         unsaved.saved = (done.iter())
             .map(|state| (state.line_count + state.chunk_count) as usize)
             .sum();
-        if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
+        if let Some(progress) = lock(&self.desk).progress.get_mut(&channel) {
             progress.total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
         }
         let mut result = Ok(());
@@ -270,7 +338,7 @@ impl MemoryIndexer {
                     break;
                 }
             }
-            if let Some(progress) = lock(&self.0).progress.get_mut(&channel) {
+            if let Some(progress) = lock(&self.desk).progress.get_mut(&channel) {
                 progress.done += 1;
             }
         }

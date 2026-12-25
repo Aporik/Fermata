@@ -114,6 +114,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             memory::channel_memory_term_appearances,
             memory::index_channel_memory,
             memory::cancel_memory_indexing,
+            memory::fetch_channel_memory_captions,
+            memory::cancel_memory_caption_fetch,
             memory::prepare_embedding_model,
             memory::retry_embedding_model,
             clips::pick_export_folder,

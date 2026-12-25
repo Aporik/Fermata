@@ -372,6 +372,8 @@ export const commands = {
 	songs: MemorySong[],
 	/**  The most frequent first. */
 	terms: TermCount[],
+	/**  Chat that was read aloud, in the order of the lines. */
+	readAloud: ReadAloudMatch[],
 }) & (MemoryItemInfo) | null>("item_memory_detail", { item, offset }),
 	/**  The item's lines, lyrics included, and songs that reach within `window_s` seconds of `center_s`. */
 	itemMemoryContext: (item: ItemId, centerS: number | null, windowS: number | null) => __TAURI_INVOKE<MemoryContext>("item_memory_context", { item, centerS, windowS }),
@@ -389,11 +391,19 @@ export const commands = {
 	channelMemoryTermAppearances: (channel: ChannelId, term: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryTermAppearance[]>("channel_memory_term_appearances", { channel, term, filter, offset }),
 	/**
 	 *  Brings the channel up to date in the background with all saved Korean, and gives it vectors
-	 *  when the embedding model is here. The overview's `indexing` follows it.
+	 *  when the embedding model is here. A summary model that suits then reads the talk after songs. The
+	 *  overview's `indexing` follows it.
 	 */
 	indexChannelMemory: (channel: ChannelId) => __TAURI_INVOKE<null>("index_channel_memory", { channel }),
 	/**  What got vectors keeps them. */
 	cancelMemoryIndexing: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_indexing", { channel }),
+	/**
+	 *  Fetches captions and top comments of the channel's YouTube items without a transcript, newest
+	 *  first, in the background. The overview's `fetching` follows it.
+	 */
+	fetchChannelMemoryCaptions: (channel: ChannelId) => __TAURI_INVOKE<null>("fetch_channel_memory_captions", { channel }),
+	/**  What was fetched stays. */
+	cancelMemoryCaptionFetch: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_caption_fetch", { channel }),
 	/**  Downloads the embedding model if it is missing. Nothing else does. */
 	prepareEmbeddingModel: () => __TAURI_INVOKE<EmbeddingModelState>("prepare_embedding_model"),
 	/**  Tries a failed download or start again now. */
@@ -882,6 +892,10 @@ export type ChannelMemory = {
 	indexed: number,
 	/**  How many of them have vectors. */
 	embedded: number,
+	sources: SourceCounts,
+	/**  Chat questions that were read aloud. */
+	qaCount: number,
+	songTalkCount: number,
 	/**  Words of the most broadcasts first. */
 	terms: ChannelTerm[],
 };
@@ -895,6 +909,11 @@ export type ChannelMemoryOverview = {
 	availableMonths: MemoryMonthOption[],
 	embeddingModel: EmbeddingModelState,
 	indexing: MemoryIndexProgress,
+	/**  Shown YouTube items without a transcript or captions that nothing was fetched for yet. */
+	uncachedRemote: number,
+	fetching: MemoryFetchProgress,
+	/**  A model that can read the talk after songs is here. */
+	songTalkAvailable: boolean,
 } & ChannelMemory;
 
 export type ChannelMoment = {
@@ -1505,6 +1524,8 @@ export type ItemMemoryDetail = {
 	songs: MemorySong[],
 	/**  The most frequent first. */
 	terms: TermCount[],
+	/**  Chat that was read aloud, in the order of the lines. */
+	readAloud: ReadAloudMatch[],
 } & MemoryItemInfo;
 
 export type ItemRecordsDto = ItemRecordsDto_Serialize | ItemRecordsDto_Deserialize;
@@ -1764,6 +1785,8 @@ export type MemoryContext = {
 	lines: MemoryLine[],
 	/**  In time order. One that is sung as the lines begin starts before them. */
 	songs: MemorySong[],
+	/**  Chat that the lines read aloud. */
+	readAloud: ReadAloudMatch[],
 };
 
 export type MemoryDetailMoment = {
@@ -1771,6 +1794,19 @@ export type MemoryDetailMoment = {
 } & MemoryMoment;
 
 export type MemoryDistribution = DistributionStream & MemoryItemInfo;
+
+export type MemoryFetchProgress = {
+	running: boolean,
+	/**  It waits for a save or a recording. */
+	paused: boolean,
+	total: number,
+	/**  Items that were tried. */
+	done: number,
+	/**  Items that got captions. */
+	fetched: number,
+	/**  Why the run ended early, or why the last item that failed did. */
+	error: string | null,
+};
 
 export type MemoryHit = {
 	/**  The song that the line follows, else the one it leads to. */
@@ -1815,7 +1851,10 @@ export type MemoryLine = {
 export type MemoryMoment = {
 	kind: MomentKind,
 	tS: number | null,
-	/**  The announcement's keyword, a peak's number of chat messages, or the topic. */
+	/**
+	 *  The announcement's keyword, a peak's number of chat messages, the topic, the question, or in
+	 *  Korean what was said about the song.
+	 */
 	label: string,
 	quote: string,
 	quoteKo: string | null,
@@ -1868,7 +1907,9 @@ export type MemorySongOption = {
 };
 
 /**  Where an item's lines came from, the preferred source first. */
-export type MemorySourceKind = "transcript" | "publisher_caption" | "auto_caption";
+export type MemorySourceKind = "transcript" | "publisher_caption" | "auto_caption" | 
+/**  Captions fetched for the Workspace alone, of an item without any in the Archive. */
+"remote_caption";
 
 export type MemoryStream = {
 	/**  Keys of its songs, once each, as the overview's songs have them. */
@@ -1900,7 +1941,13 @@ export type ModelDownload = {
 /**  What models are for. Each purpose has its own choice on this PC. */
 export type ModelPurpose = "summary" | "translation";
 
-export type MomentKind = "announcement" | "reaction_peak" | "summary_topic";
+export type MomentKind = 
+/**  A topic that a chapter or a comment gives a time. */
+"fan_stamp" | "announcement" | "reaction_peak" | 
+/**  Something said about a song after singing it. */
+"song_talk" | 
+/**  A chat question that was read aloud, with the answer. */
+"qa" | "summary_topic";
 
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
@@ -2176,6 +2223,19 @@ export type QualityDto = { kind: "best" } |
 export type Range = {
 	start: number | null,
 	end: number | null,
+};
+
+/**  A chat message that was read aloud. */
+export type ReadAloudMatch = {
+	/**  Indexes of the first and last line that read it. */
+	lineIdx: number,
+	endLineIdx: number,
+	chatTS: number | null,
+	spokenTS: number | null,
+	chatText: string,
+	chatTextKo: string | null,
+	paid: boolean,
+	isQuestion: boolean,
 };
 
 /**  One item's recording, as the window shows it. */
@@ -2571,6 +2631,14 @@ export type SoundDto = {
 	version: VersionId,
 	/**  Seconds into the version's file at the piece's `start`. */
 	at: number | null,
+};
+
+/**  How many items were built from each kind of source. */
+export type SourceCounts = {
+	transcript: number,
+	/**  The publisher's captions or automatic ones, from the Archive. */
+	caption: number,
+	remoteCaption: number,
 };
 
 /**  Where a stretch of the bar comes from. */

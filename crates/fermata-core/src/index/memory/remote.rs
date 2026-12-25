@@ -7,8 +7,10 @@ use rusqlite::{OptionalExtension, params};
 
 use super::super::{Result, Transaction, Workspace};
 use super::{id, kind};
-use crate::archive::{ChannelId, ItemId};
-use crate::memory::{MemorySourceKind, MemoryStamp, RemoteCacheStatus, RemoteCaptionCache};
+use crate::archive::{ChannelId, ItemId, Provider};
+use crate::memory::{
+    MemorySourceKind, MemoryStamp, RemoteCacheStatus, RemoteCaptionCache, RemoteComment,
+};
 
 /// The transcript stamp that each item with fetched captions is built with.
 pub(super) fn transcripts(tx: &Transaction) -> Result<BTreeMap<ItemId, String>> {
@@ -67,6 +69,53 @@ impl Workspace {
             })
             .optional()?
             .transpose()
+    }
+
+    /// The YouTube IDs of the channel's shown items that nothing was fetched for and that
+    /// `has_transcript` does not hold for, newest first.
+    pub fn unfetched_videos(
+        &self,
+        channel: ChannelId,
+        has_transcript: impl Fn(ItemId) -> bool,
+    ) -> Result<Vec<(ItemId, String)>> {
+        let fetched = self.channel_remote_cache_stamps(channel)?;
+        let mut videos: BTreeMap<ItemId, String> = (self.items_of(channel)?.into_iter())
+            .filter(|(item, _)| !fetched.contains_key(item) && !has_transcript(*item))
+            .filter_map(|(item, entry)| {
+                let source = entry.record.source()?;
+                (source.provider == Provider::Youtube).then(|| (item, source.id.clone()))
+            })
+            .collect();
+        let items: Vec<ItemId> = videos.keys().copied().collect();
+        let hidden = self.hidden_of(&items)?;
+        let shown = items.into_iter().filter(|item| !hidden.contains(item));
+        Ok((self.newest_first(shown.collect(), |_| true)?.into_iter())
+            .filter_map(|item| Some((item, videos.remove(&item)?)))
+            .collect())
+    }
+
+    /// The fetched comments of those of `items` whose memory was built from fetched captions.
+    pub fn remote_comments(
+        &self,
+        items: &[ItemId],
+    ) -> Result<BTreeMap<ItemId, Vec<RemoteComment>>> {
+        self.db
+            .prepare_cached(
+                "SELECT r.item, coalesce(r.comments_json, '[]') FROM memory_remote_cache r
+                 JOIN memory_items m USING (item)
+                 WHERE m.source_kind = ?2 AND r.item IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_and_then(
+                params![
+                    serde_json::to_string(items)?,
+                    MemorySourceKind::RemoteCaption.key()
+                ],
+                |row| {
+                    let comments = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                    Ok((id(row, 0)?, comments))
+                },
+            )?
+            .collect()
     }
 
     /// How fetching went for each of the channel's items that it was tried for, with the stamp of

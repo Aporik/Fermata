@@ -1,10 +1,13 @@
 //! `채널 > 기억`: what a channel said across its broadcasts. It works from what is saved, without
-//! a model or the internet. Only a search by meaning needs the embedding model, which the person
-//! asks for. All of it lives in the Workspace and can be built again.
+//! a model or the internet. Only what the person asks for uses either: a search by meaning, the
+//! talk after songs, and captions of items without a transcript. All of it lives in the Workspace
+//! and can be built again.
 //!
 //! `offset` is the screen's minutes east of UTC, which sets where a day begins.
 
+mod backfill;
 pub(crate) mod indexer;
+mod song_talk;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -15,15 +18,14 @@ use std::sync::Arc;
 use fermata_core::archive::{ChannelId, ItemId};
 use fermata_core::memory::{PeriodFilter, SearchFilter, Today};
 use jiff::{Timestamp, tz::Offset};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::language::embedder::{Embedder, EmbeddingModelState};
-use crate::language::translator::Translator;
 use crate::media::{Opened, blocking, error, run_blocking};
 use indexer::{MemoryIndexer, Tools};
 use view::{
     ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemoryContext, MemorySearchResults,
-    MemoryStream, MemoryTermAppearance,
+    MemoryStream, MemoryTermAppearance, Work,
 };
 
 fn today(offset: i32) -> Result<Today, String> {
@@ -38,23 +40,16 @@ fn today(offset: i32) -> Result<Today, String> {
 pub async fn channel_memory_overview(
     channel: ChannelId,
     offset: i32,
+    app: AppHandle,
     opened: State<'_, Opened>,
-    embedder: State<'_, Arc<Embedder>>,
-    translator: State<'_, Arc<Translator>>,
     indexer: State<'_, Arc<MemoryIndexer>>,
 ) -> Result<ChannelMemoryOverview, String> {
-    let (embedder, translator) = (embedder.inner().clone(), translator.inner().clone());
     let indexer = indexer.inner().clone();
     blocking(opened, move |library| {
-        indexer.refresh(&Tools::new(&library, &embedder, &translator), channel)?;
-        let progress = indexer.progress(channel);
-        view::overview(
-            &library,
-            channel,
-            today(offset)?,
-            embedder.status(),
-            progress,
-        )
+        let tools = Tools::new(&app, &library);
+        indexer.refresh(&tools, channel)?;
+        let work = Work::of(&indexer, &tools, channel);
+        view::overview(&library, channel, today(offset)?, work)
     })
     .await
 }
@@ -156,20 +151,19 @@ pub async fn channel_memory_term_appearances(
 }
 
 /// Brings the channel up to date in the background with all saved Korean, and gives it vectors
-/// when the embedding model is here. The overview's `indexing` follows it.
+/// when the embedding model is here. A summary model that suits then reads the talk after songs. The
+/// overview's `indexing` follows it.
 #[tauri::command]
 #[specta::specta]
 pub async fn index_channel_memory(
     channel: ChannelId,
+    app: AppHandle,
     opened: State<'_, Opened>,
-    embedder: State<'_, Arc<Embedder>>,
-    translator: State<'_, Arc<Translator>>,
     indexer: State<'_, Arc<MemoryIndexer>>,
 ) -> Result<(), String> {
-    let (embedder, translator) = (embedder.inner().clone(), translator.inner().clone());
     let indexer = indexer.inner().clone();
     blocking(opened, move |library| {
-        indexer.start(&Tools::new(&library, &embedder, &translator), channel, true);
+        indexer.start(&Tools::new(&app, &library), channel, true);
         Ok(())
     })
     .await
@@ -180,6 +174,31 @@ pub async fn index_channel_memory(
 #[specta::specta]
 pub fn cancel_memory_indexing(channel: ChannelId, indexer: State<'_, Arc<MemoryIndexer>>) {
     indexer.cancel(channel);
+}
+
+/// Fetches captions and top comments of the channel's YouTube items without a transcript, newest
+/// first, in the background. The overview's `fetching` follows it.
+#[tauri::command]
+#[specta::specta]
+pub async fn fetch_channel_memory_captions(
+    channel: ChannelId,
+    app: AppHandle,
+    opened: State<'_, Opened>,
+    indexer: State<'_, Arc<MemoryIndexer>>,
+) -> Result<(), String> {
+    let indexer = indexer.inner().clone();
+    blocking(opened, move |library| {
+        indexer.fetch(&Tools::new(&app, &library), channel);
+        Ok(())
+    })
+    .await
+}
+
+/// What was fetched stays.
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_memory_caption_fetch(channel: ChannelId, indexer: State<'_, Arc<MemoryIndexer>>) {
+    indexer.cancel_fetch(channel);
 }
 
 /// Downloads the embedding model if it is missing. Nothing else does.

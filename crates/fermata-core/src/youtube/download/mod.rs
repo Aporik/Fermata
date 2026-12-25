@@ -17,6 +17,7 @@
 
 mod clock;
 mod info;
+mod remote;
 mod spool;
 #[cfg(test)]
 mod tests;
@@ -47,6 +48,7 @@ use crate::promotion::Stage;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::chat;
 
+pub use remote::{Remote, RemoteCaptions};
 use spool::Spool;
 use ytdlp::{Event, Fetch, Line, Programs, STEM};
 pub use ytdlp::{Part, version as yt_dlp_version};

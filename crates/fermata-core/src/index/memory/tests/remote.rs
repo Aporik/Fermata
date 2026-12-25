@@ -1,4 +1,5 @@
 use super::*;
+use crate::archive::SourceId;
 use crate::memory::{RemoteCacheStatus, RemoteCaptionCache, RemoteComment};
 use crate::transcripts::captions::Cue;
 
@@ -141,4 +142,40 @@ fn a_rebuild_keeps_memory_of_fetched_captions_until_the_archive_has_a_transcript
         (sources.transcript, sources.caption, sources.remote_caption),
         (1, 0, 1)
     );
+    let comments = f.w.remote_comments(&all).unwrap();
+    assert_eq!(
+        comments,
+        BTreeMap::from([(kept, fetched(kept, "").comments)])
+    );
+}
+
+#[test]
+fn videos_to_fetch_are_shown_ones_with_neither_captions_nor_an_answer() {
+    let mut f = Fixture::new();
+    let mut video = |id: &str, day: i8, source: Option<SourceId>| {
+        let mut item = Item::new(id, source);
+        item.published = Some(Published::Day {
+            on: date(2026, 3, day),
+        });
+        let _ = (f.archive)
+            .create_item(f.channel, &item, None, &[], &mut f.w)
+            .unwrap();
+        item.id()
+    };
+    let mut on_youtube = |id: &str, day| video(id, day, Some(SourceId::youtube(id)));
+    let old = on_youtube("old", 1);
+    let new = on_youtube("new", 5);
+    let transcribed = on_youtube("transcribed", 4);
+    let answered = on_youtube("answered", 3);
+    let hidden = on_youtube("hidden", 2);
+    video("local", 6, None);
+    f.w.put_remote_caption_cache(&missing(answered, RemoteCacheStatus::NoCaptions))
+        .unwrap();
+    let _ = (f.archive)
+        .edit_user_work(hidden, START, &mut f.w, |work| work.hidden = true)
+        .unwrap();
+    let left =
+        f.w.unfetched_videos(f.channel, |item| item == transcribed)
+            .unwrap();
+    assert_eq!(left, [(new, "new".to_owned()), (old, "old".to_owned())]);
 }

@@ -57,6 +57,9 @@ const POST_LIVE: [&str; 6] = [
     "8",
 ];
 
+/// At most 25 comments in YouTube's own order, without replies.
+const TOP_COMMENTS: &str = "comment_sort=top;max_comments=25,20,0,0";
+
 /// What one run of yt-dlp saves.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fetch<'a> {
@@ -73,6 +76,8 @@ pub(super) enum Fetch<'a> {
     /// The automatic captions track with this yt-dlp key, from the info.json in `work`.
     Automatic(&'a str),
     Analysis,
+    /// Publisher captions, the top comments, and an info.json with them.
+    Captions,
 }
 
 /// What a signed-in run passes to yt-dlp.
@@ -157,18 +162,26 @@ impl Programs {
             command = crate::process::command(&self.deno);
             command.args(["run", "--allow-all", "--quiet"]).arg(fake);
         }
+        // A second `--extractor-args` for YouTube would replace the first.
+        let mut youtube = Vec::new();
         match account {
             Some(account) => {
                 command.arg("--cookies").arg(account.cookies);
                 if let Some(id) = account.data_sync_id {
-                    command
-                        .arg("--extractor-args")
-                        .arg(format!("youtube:data_sync_id={id}"));
+                    youtube.push(format!("data_sync_id={id}"));
                 }
             }
             None => {
                 command.arg("--no-cookies");
             }
+        }
+        if matches!(fetch, Fetch::Captions) {
+            youtube.push(TOP_COMMENTS.into());
+        }
+        if !youtube.is_empty() {
+            command
+                .arg("--extractor-args")
+                .arg(format!("youtube:{}", youtube.join(";")));
         }
         command
             .args([
@@ -235,6 +248,9 @@ impl Programs {
             Fetch::Attachments => {
                 command.args(["--skip-download", "--write-info-json"]);
             }
+            Fetch::Captions => {
+                command.args(["--skip-download", "--write-info-json", "--write-comments"]);
+            }
             Fetch::Automatic(track) => {
                 command
                     .args(["--skip-download", "--write-auto-subs", "--sub-langs", track])
@@ -251,11 +267,12 @@ impl Programs {
             .arg(work)
             .args(["--output", &format!("{stem}.%(ext)s")]);
         if matches!(fetch, Fetch::Media { .. } | Fetch::Attachments) {
-            command
-                .arg("--write-thumbnail")
-                // Publisher captions only. `live_chat` is Top chat, so Fermata fetches the full
-                // replay itself.
-                .args(["--write-subs", "--sub-langs", "all,-live_chat"]);
+            command.arg("--write-thumbnail");
+        }
+        if !matches!(fetch, Fetch::Automatic(_) | Fetch::Analysis) {
+            // Publisher captions only. `live_chat` is Top chat, so Fermata fetches the full
+            // replay itself.
+            command.args(["--write-subs", "--sub-langs", "all,-live_chat"]);
         }
         if !matches!(fetch, Fetch::Analysis) {
             command.args(["--sub-format", "srv3/best", "--sleep-subtitles", "3"]);
