@@ -287,6 +287,8 @@ struct Harness {
     sent: Vec<(Timestamp, &'static str)>,
     /// Each batch of new items, and whether a recent scan of its source ended in that step.
     found: Vec<(Vec<ItemId>, bool)>,
+    /// The channel of each item whose date or broadcast state a watch page changed.
+    dated: Vec<ChannelId>,
     /// Each failed request or Workspace write.
     errors: Vec<String>,
     /// Each step of a members listing: its requests, and the backoff it left.
@@ -322,6 +324,7 @@ impl Harness {
             now: start(),
             sent: Vec::new(),
             found: Vec::new(),
+            dated: Vec::new(),
             errors: Vec::new(),
             listed: Vec::new(),
         }
@@ -359,6 +362,7 @@ impl Harness {
                     },
                 ));
             }
+            self.dated.extend(next.dated);
             if let Some(error) = next.error {
                 self.errors.push(error.to_string());
             }
@@ -1399,6 +1403,56 @@ fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes_also_without_a
     );
     let sent: Vec<_> = harness.sent[before..].iter().map(|sent| sent.1).collect();
     assert_eq!(sent, ["watch"]);
+}
+
+#[test]
+fn a_page_that_ends_a_stream_or_never_gives_its_start_is_read_once() {
+    use crate::live::probe::tests::{live, page};
+
+    let post_live = json!({
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"isPostLiveDvr": true},
+    });
+    let refused = |status: &str| json!({"playabilityStatus": {"status": status}});
+    let station = json!({"playerOverlays": {"playerOverlayRenderer": {
+        "liveIndicatorText": {"simpleText": "Station"},
+    }}});
+    let station = format!(
+        "{}<script>var ytInitialData = {station};</script>",
+        page(&live(AIRED, true, 2.0))
+    );
+    for (name, watch, ends) in [
+        ("ended", page(&post_live), true),
+        ("gone", page(&refused("ERROR")), true),
+        ("station", station, false),
+        ("sign-in", page(&refused("LOGIN_REQUIRED")), false),
+    ] {
+        let mut harness = Harness::new(subscribed_channel());
+        (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
+        harness.run(start() + hours(1));
+        let item = harness.item("stream");
+        let broadcast = |harness: &Harness| {
+            let discovery = lock(&harness.workspace).discovery(item).unwrap();
+            discovery.unwrap().broadcast
+        };
+        assert_eq!(broadcast(&harness), Some(Broadcast::Live), "{name}");
+        assert_eq!(harness.dated, [], "{name}");
+
+        // No Live tab lists the stream again.
+        harness.monitor.set_automatic(false);
+        (harness.youtube.watch).insert("stream".into(), watch);
+        let before = harness.watch_reads().len();
+        harness.run(start() + hours(3));
+        assert_eq!(harness.watch_reads().len() - before, 1, "{name}");
+        assert_eq!(broadcast(&harness).is_none(), ends, "{name}");
+        let channel = lock(&harness.archive).catalog().items[&item].owner;
+        assert_eq!(
+            harness.dated,
+            Vec::from_iter(ends.then_some(channel)),
+            "{name}"
+        );
+        assert_eq!(harness.started(item), None, "{name}");
+    }
 }
 
 #[test]

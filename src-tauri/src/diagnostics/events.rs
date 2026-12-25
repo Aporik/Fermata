@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
-use fermata_core::archive::{ChannelId, Published, SourceId};
+use fermata_core::archive::{ChannelId, ItemId, Published, SourceId};
 use fermata_core::diagnostics::{
     Event, Item, Job, JobEvent, Live, Mode, Poll, PollOutcome, Promotion, Run, Source,
 };
+use fermata_core::live::{Status, Unknown};
 use fermata_core::monitor::{self, Asked, Probed, Ran, Sweep, Task};
 use fermata_core::queue;
 use fermata_core::youtube::catalog::members::Listed;
@@ -233,23 +234,71 @@ pub fn asked(
     mode: monitor::Mode,
     start: Timestamp,
 ) {
-    let (outcome, status) = page_outcome(asked.status.is_some(), error);
-    emit(Event::Poll(Poll {
-        channel: stream.channel,
-        youtube: stream.youtube.clone(),
-        source: Source::LiveProbe,
-        mode: log_mode(mode),
-        due: asked.due,
-        start,
-        duration_ms: u64::try_from(asked.took.as_millis()).unwrap_or(u64::MAX),
-        requests: 1,
-        status,
-        outcome,
-        listed: usize::from(outcome == PollOutcome::Ok),
-        new: Vec::new(),
-        backoff_until: asked.backoff_until,
-        item: Some(asked.item),
-    }));
+    let (read, http) = page_outcome(asked.status.is_some(), error);
+    emit(
+        LiveProbe {
+            item: asked.item,
+            stream,
+            mode,
+            due: asked.due,
+            start,
+            took: asked.took,
+            http,
+            outcome: asked.status.as_ref().map_or(read, status_outcome),
+            backoff_until: asked.backoff_until,
+        }
+        .event(),
+    );
+}
+
+/// One request for the watch page of a stream, by the monitor or the recorder.
+pub struct LiveProbe<'a> {
+    pub item: ItemId,
+    pub stream: &'a Stream,
+    pub mode: monitor::Mode,
+    pub due: Timestamp,
+    pub start: Timestamp,
+    pub took: Duration,
+    pub http: Option<u16>,
+    pub outcome: PollOutcome,
+    pub backoff_until: Option<Timestamp>,
+}
+
+impl LiveProbe<'_> {
+    /// A `live_probe` poll, which counts in the InnerTube budget.
+    pub fn event(self) -> Event {
+        Event::Poll(Poll {
+            channel: self.stream.channel,
+            youtube: self.stream.youtube.clone(),
+            source: Source::LiveProbe,
+            mode: log_mode(self.mode),
+            due: self.due,
+            start: self.start,
+            duration_ms: u64::try_from(self.took.as_millis()).unwrap_or(u64::MAX),
+            requests: 1,
+            status: self.http,
+            outcome: self.outcome,
+            listed: usize::from(self.outcome == PollOutcome::Ok),
+            new: Vec::new(),
+            backoff_until: self.backoff_until,
+            item: Some(self.item),
+        })
+    }
+}
+
+/// How a request went whose watch page said `status`.
+pub fn status_outcome(status: &Status) -> PollOutcome {
+    match status {
+        Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
+        Status::Unknown(Unknown::Network) => PollOutcome::Network,
+        Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
+        Status::Gone { .. } => PollOutcome::Absent,
+        Status::Unknown(Unknown::SignIn)
+        | Status::Live(_)
+        | Status::Upcoming { .. }
+        | Status::Station
+        | Status::Ended { .. } => PollOutcome::Ok,
+    }
 }
 
 /// How the read of a watch page went, and its HTTP status.

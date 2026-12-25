@@ -460,26 +460,36 @@ fn a_members_listing_from_a_scan_or_a_batch_logs_each_attempt_but_none_while_sig
 }
 
 #[test]
-fn a_read_for_the_start_of_a_stream_logs_as_a_probe_of_that_stream() {
+fn a_read_for_the_start_of_a_stream_logs_as_a_probe_of_that_stream_by_what_its_page_said() {
+    use fermata_core::live::{Airing, Status, Unknown};
+
     let item: ItemId = "00000000-0000-4000-8000-000000000002".parse().unwrap();
-    let asked = monitor::Asked {
-        item,
-        due: at("2026-12-01T00:00:00Z"),
-        took: Duration::from_millis(120),
-        status: Some(fermata_core::live::Status::Station),
-        backoff_until: None,
-    };
     let stream = crate::live::Stream {
         video: "synthetic01".into(),
-        channel: "00000000-0000-4000-8000-000000000001".parse().unwrap(),
+        channel: channel(),
         youtube: "UC0000000000000000000001".into(),
     };
     let start = at("2026-12-01T00:00:05Z");
-    let events = capture(|| super::asked(&asked, &stream, None, monitor::Mode::Tray, start));
-    let [Event::Poll(poll)] = &events[..] else {
-        panic!("{events:?}");
-    };
-    assert_eq!((poll.source, poll.item), (Source::LiveProbe, Some(item)));
-    assert_eq!((poll.mode, poll.requests), (Mode::Tray, 1));
-    assert_eq!(poll.outcome, PollOutcome::Ok);
+    for (status, outcome, listed) in [
+        (Status::Live(Airing::default()), PollOutcome::Ok, 1),
+        (Status::Station, PollOutcome::Ok, 1),
+        (Status::Gone { private: true }, PollOutcome::Absent, 0),
+        (Status::Unknown(Unknown::Unreadable), PollOutcome::Parse, 0),
+    ] {
+        let asked = monitor::Asked {
+            item,
+            due: at("2026-12-01T00:00:00Z"),
+            took: Duration::from_millis(120),
+            status: Some(status),
+            backoff_until: None,
+        };
+        let events = capture(|| super::asked(&asked, &stream, None, monitor::Mode::Tray, start));
+        let [Event::Poll(poll)] = &events[..] else {
+            panic!("{events:?}");
+        };
+        assert_eq!((poll.source, poll.item), (Source::LiveProbe, Some(item)));
+        assert_eq!((poll.mode, poll.requests), (Mode::Tray, 1));
+        assert_eq!(poll.status, Some(200));
+        assert_eq!((poll.outcome, poll.listed), (outcome, listed));
+    }
 }

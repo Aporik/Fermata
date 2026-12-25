@@ -7,7 +7,7 @@ use std::sync::Arc;
 use fermata_core::MediaKind;
 use fermata_core::archive::{ChannelId, ItemId, Provider};
 use fermata_core::diagnostics::{
-    Event, PartStop, Poll, PollOutcome, Promotion, Recording, RecordingEnd, RecordingEvent, Source,
+    Event, PartStop, Promotion, Recording, RecordingEnd, RecordingEvent,
 };
 use fermata_core::live::jobs as live_jobs;
 use fermata_core::live::{
@@ -129,35 +129,23 @@ impl Pages {
         }
     }
 
-    /// Logs a probe that sent a request as a `live_probe` poll, which counts in the InnerTube
-    /// budget.
+    /// Logs a probe that sent a request.
     pub(super) fn log(&self, probed: &Probed, item: ItemId, stream: &Stream, due: Timestamp) {
         if !probed.sent {
             return;
         }
-        let outcome = match &probed.status {
-            Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
-            Status::Unknown(Unknown::Network) => PollOutcome::Network,
-            Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
-            Status::Gone { .. } => PollOutcome::Absent,
-            _ => PollOutcome::Ok,
-        };
-        diagnostics::emit(Event::Poll(Poll {
-            channel: stream.channel,
-            youtube: stream.youtube.clone(),
-            source: Source::LiveProbe,
-            mode: diagnostics::log_mode(self.background.mode()),
+        let request = diagnostics::LiveProbe {
+            item,
+            stream,
+            mode: self.background.mode(),
             due,
             start: probed.start,
-            duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
-            requests: 1,
-            status: probed.http,
-            outcome,
-            listed: usize::from(outcome == PollOutcome::Ok),
-            new: Vec::new(),
+            took: probed.took,
+            http: probed.http,
+            outcome: diagnostics::status_outcome(&probed.status),
             backoff_until: probed.backoff_until,
-            item: Some(item),
-        }));
+        };
+        diagnostics::emit(request.event());
     }
 }
 

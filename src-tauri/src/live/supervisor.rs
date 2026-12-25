@@ -214,7 +214,7 @@ impl Recorder {
             }
             let parts = has_parts(library, item);
             let job = live_jobs::watched(&mut lock(&library.workspace), job, now)?;
-            let (broadcast, noted) = {
+            let (broadcast, scheduled) = {
                 let workspace = lock(&library.workspace);
                 let discovery = workspace.discovery(item)?;
                 (
@@ -222,10 +222,6 @@ impl Recorder {
                     workspace.dates_of(&[item])?.scheduled(item),
                 )
             };
-            let scheduled = noted.or(match broadcast {
-                Some(Broadcast::Upcoming { scheduled }) => scheduled,
-                _ => None,
-            });
             let watch = {
                 let mut state = lock(&self.state);
                 let watch = state.watches.entry(item).or_default();

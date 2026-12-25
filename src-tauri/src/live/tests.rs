@@ -64,6 +64,14 @@ impl Fixture {
                  VALUES ('{item}', '{channel}', 'new', '2026-01-01T00:00:00Z', '{broadcast}')"
             ),
         );
+        let mut workspace = lock(&self.library.workspace);
+        let listed = workspace.discovery(item).unwrap().unwrap().broadcast;
+        if let Some(Broadcast::Upcoming {
+            scheduled: Some(at),
+        }) = listed
+        {
+            workspace.note_schedule(item, at).unwrap();
+        }
     }
 
     /// Leaves a part of `item`'s recording, as an earlier run that quit does.

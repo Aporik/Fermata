@@ -88,13 +88,16 @@ fn main() {
             let signed_in = Arc::new(SignedIn::new(account.clone()));
             let background = Arc::new(background::Background::default());
             let (_, anonymous) = background.innertube();
-            app.manage(background);
+            app.manage(background.clone());
             let recorder = Arc::new(live::Recorder::default());
             app.manage(recorder.clone());
-            let woken = recorder.clone();
+            let supervisor = recorder.clone();
             app.manage(Arc::new(channels::ChannelRuntime::new(
                 signed_in.clone(),
-                Box::new(move || woken.wake()),
+                Box::new(move || {
+                    supervisor.wake();
+                    background.wake();
+                }),
             )));
             app.manage(signed_in.clone());
             app.manage(Arc::new(youtube::download::Downloads::new(

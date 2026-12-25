@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::index::posts::PostsSchedule;
-use crate::live::{self, BroadcastTime, Status, probe};
+use crate::live::{self, BroadcastTime, Status, Unknown, probe};
 use crate::lock;
 use crate::promotion::{self, Probe};
 use crate::queue::Job;
@@ -52,18 +52,18 @@ pub struct Stepped {
     pub probed: Option<Probed>,
     /// The watch page this step read for a stream's start.
     pub asked: Option<Asked>,
-    /// The channel of an item whose date a watch page changed.
+    /// The channel of an item whose date or broadcast state a watch page changed.
     pub dated: Option<ChannelId>,
 }
 
 impl Stepped {
     /// A step that sent nothing.
-    fn waited(wake: Option<Timestamp>, queued: Vec<Job>) -> Self {
+    fn waited(wake: Option<Timestamp>) -> Self {
         Self {
             wake,
             ran: None,
             error: None,
-            queued,
+            queued: Vec::new(),
             probed: None,
             asked: None,
             dated: None,
@@ -218,13 +218,16 @@ impl Monitor {
                 let wake = now + self.schedule.mode().spacing();
                 return Stepped {
                     error: Some(error),
-                    ..Stepped::waited(Some(wake), Vec::new())
+                    ..Stepped::waited(Some(wake))
                 };
             }
         };
         // A recording's first probe goes before the next poll.
         if !queued.is_empty() {
-            return Stepped::waited(Some(now), queued);
+            return Stepped {
+                queued,
+                ..Stepped::waited(Some(now))
+            };
         }
         let blocked = Blocked {
             rss: self.rss.until(now),
@@ -248,13 +251,13 @@ impl Monitor {
             next
         };
         let task = match next {
-            Next::Idle => return Stepped::waited(signed.until(now), queued),
+            Next::Idle => return Stepped::waited(signed.until(now)),
             Next::At(at) => {
                 let wake = match signed.until(now) {
                     Some(until) => at.min(until),
                     None => at,
                 };
-                return Stepped::waited(Some(wake), queued);
+                return Stepped::waited(Some(wake));
             }
             Next::Run(task) => task,
         };
@@ -266,7 +269,7 @@ impl Monitor {
                 );
             }
             (_, None) => {
-                return self.probe(task, now, transport, archive, workspace, backoff, queued);
+                return self.probe(task, now, transport, archive, workspace, backoff);
             }
             (_, Some(source)) => source,
         };
@@ -276,7 +279,7 @@ impl Monitor {
             .expect("the schedule runs only watched sources");
         let Some(_claim) = claim(channel) else {
             self.finished(&task, Outcome::Busy, now);
-            return Stepped::waited(Some(now), queued);
+            return Stepped::waited(Some(now));
         };
         let due = self.schedule.due(&task, now);
         let started = Instant::now();
@@ -379,12 +382,11 @@ impl Monitor {
                 page,
                 found,
             }),
-            ..Stepped::waited(Some(now), queued)
+            ..Stepped::waited(Some(now))
         }
     }
 
     /// Reads the watch page of `task`, a probe, and lets promotion decide what it calls for.
-    #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
     fn probe(
         &mut self,
         task: Task,
@@ -393,7 +395,6 @@ impl Monitor {
         archive: &Mutex<Archive>,
         workspace: &Mutex<Workspace>,
         backoff: &Mutex<Backoff>,
-        mut queued: Vec<Job>,
     ) -> Stepped {
         let Task::Probe { item, video } = &task else {
             unreachable!("only a probe has no source");
@@ -429,23 +430,21 @@ impl Monitor {
             let archive = lock(archive);
             promotion::observe(&archive, &mut lock(workspace), item, probe, now)
         };
-        let next = match observed {
-            Ok(Some(observed)) => {
-                queued.extend(observed.queued);
-                observed.progress.probe
-            }
-            Ok(None) => None,
+        let (queued, next) = match observed {
+            Ok(Some(observed)) => (observed.queued, observed.progress.probe),
+            Ok(None) => (Vec::new(), None),
             Err(failed) => {
                 error.get_or_insert(match failed {
                     promotion::Error::Archive(error) => Error::Archive(error),
                     promotion::Error::Index(error) => Error::Workspace(error),
                     promotion::Error::NotLive(_) => unreachable!("observe never checks this"),
                 });
-                None
+                (Vec::new(), None)
             }
         };
         Stepped {
             error,
+            queued,
             dated,
             probed: Some(Probed {
                 item,
@@ -455,7 +454,7 @@ impl Monitor {
                 next,
                 backoff_until,
             }),
-            ..Stepped::waited(Some(now), queued)
+            ..Stepped::waited(Some(now))
         }
     }
 
@@ -479,13 +478,17 @@ impl Monitor {
         let kept: Result<_, Error> = (|| {
             let status = read?;
             let time = status.broadcast_time();
-            let dated = note(archive, workspace, item, time)?;
+            let mut dated = note(archive, workspace, item, time)?;
             // A Station stays on air, so its listing stays right.
             let over = status.is_final() && status != Status::Station;
             if over {
                 lock(workspace).broadcast_ended(item)?;
+                dated = owner(archive, item);
             }
-            let answered = matches!(time, Some(BroadcastTime::Started(_))) || status.is_final();
+            let answered = matches!(time, Some(BroadcastTime::Started(_)))
+                || status.is_final()
+                // Asking signed out again gives the same answer.
+                || status == Status::Unknown(Unknown::SignIn);
             Ok((status, dated, answered))
         })();
         let (status, dated, outcome, error) = match kept {
@@ -505,7 +508,7 @@ impl Monitor {
                 status,
                 backoff_until,
             }),
-            ..Stepped::waited(Some(now), Vec::new())
+            ..Stepped::waited(Some(now))
         }
     }
 
@@ -849,7 +852,11 @@ fn note(
     if !live::note_broadcast(archive, workspace, item, time)? {
         return Ok(None);
     }
-    Ok((lock(archive).catalog().items.get(&item)).map(|entry| entry.owner))
+    Ok(owner(archive, item))
+}
+
+fn owner(archive: &Mutex<Archive>, item: ItemId) -> Option<ChannelId> {
+    (lock(archive).catalog().items.get(&item)).map(|entry| entry.owner)
 }
 
 /// Fetches and saves one page of `scan` without holding a lock during the request. Returns the
