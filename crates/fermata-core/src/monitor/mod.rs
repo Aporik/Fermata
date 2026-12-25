@@ -198,6 +198,10 @@ impl Monitor {
             queued,
             probed: None,
         };
+        // A recording's first probe goes before the next poll.
+        if !queued.is_empty() {
+            return waited(Some(now), queued);
+        }
         let blocked = Blocked {
             rss: self.rss.until(now),
             innertube: lock(backoff).until(now),

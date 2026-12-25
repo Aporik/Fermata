@@ -24,8 +24,8 @@ const POSTS_FULL_EVERY: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// A sweep that failed, or could not start because a manual scan held the channel, tries again
 /// after this.
 const SWEEP_RETRY: SignedDuration = SignedDuration::from_hours(1);
-/// A waiting sweep, or a watch page probe due this many slots ago, takes at least one pacer slot
-/// in this many, even while polls are due.
+/// A waiting sweep and a due watch page probe each take at least one pacer slot in this many, even
+/// while polls are due.
 const SWEEP_SHARE: i32 = 10;
 /// A recent sweep that came due while Fermata was closed waits this long after launch, so the
 /// catch-up polls go first.
@@ -292,6 +292,8 @@ pub struct Schedule {
     signed_sweeps: VecDeque<SourceId>,
     /// Since when the sweep or listing at the front has waited for polls.
     sweep_waits: Option<Timestamp>,
+    /// Since when a due watch page probe has waited for polls.
+    probe_waits: Option<Timestamp>,
     /// The InnerTube pacer. No InnerTube or signed-in task runs before this time.
     ready: Option<Timestamp>,
     /// The feed pacer.
@@ -309,6 +311,7 @@ impl Schedule {
             listings: VecDeque::new(),
             signed_sweeps: VecDeque::new(),
             sweep_waits: None,
+            probe_waits: None,
             ready: None,
             feed_ready: None,
             probes: BTreeMap::new(),
@@ -483,8 +486,10 @@ impl Schedule {
         }
         let anonymous = blocked.innertube.is_none_or(|until| until <= now);
         if self.ready.is_none_or(|ready| ready <= now) {
-            let overdue = (self.probes.values())
-                .any(|(_, at)| *at + self.mode.spacing() * SWEEP_SHARE <= now);
+            let probe = self.due_probe(now);
+            self.probe_waits = (probe.is_some()).then(|| self.probe_waits.unwrap_or(now));
+            let overdue = (self.probe_waits)
+                .is_some_and(|since| since + self.mode.spacing() * SWEEP_SHARE <= now);
             let poll = || {
                 self.due_live(now).map(|source| Task::Poll {
                     source,
@@ -492,9 +497,9 @@ impl Schedule {
                 })
             };
             let live = if overdue {
-                self.due_probe(now).or_else(poll)
+                probe.or_else(poll)
             } else {
-                poll().or_else(|| self.due_probe(now))
+                poll().or(probe)
             }
             .filter(|_| anonymous);
             let sweep = self
@@ -840,6 +845,7 @@ impl Schedule {
             }
             // Promotion decides when to read it again.
             Task::Probe { item, .. } => {
+                self.probe_waits = None;
                 self.probes.remove(item);
             }
             Task::Members { source } => {
