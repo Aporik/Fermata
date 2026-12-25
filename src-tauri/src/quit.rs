@@ -1,7 +1,9 @@
 //! Quitting from the tray. It asks first while it would stop a recording, a save, or an import.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use fermata_core::archive::ItemId;
 use serde::Serialize;
@@ -111,8 +113,21 @@ pub fn quit_app(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Runs `finish` on a thread of its own and waits at most `limit` for its end. Returns whether it
+/// ended by then, and leaves it running when not.
+pub fn within(limit: Duration, finish: impl FnOnce() + Send + 'static) -> bool {
+    let (ends, ended) = mpsc::channel();
+    thread::spawn(move || {
+        finish();
+        let _ = ends.send(());
+    });
+    ended.recv_timeout(limit).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use fermata_core::archive::Item;
 
     use super::*;
@@ -128,5 +143,21 @@ mod tests {
         assert_eq!(running(1, 5).counts().unwrap(), "녹화 중 1 · 다운로드 중 5");
         assert_eq!(running(0, 2).counts().unwrap(), "다운로드 중 2");
         assert_eq!(running(0, 0).counts(), None);
+    }
+
+    #[test]
+    fn quitting_waits_for_what_ends_in_time_and_no_longer_for_the_rest() {
+        let (hold, held) = mpsc::channel::<()>();
+        let limit = Duration::from_millis(100);
+        let began = Instant::now();
+        assert!(!within(limit, move || {
+            let _ = held.recv();
+        }));
+        assert!((limit..limit * 20).contains(&began.elapsed()));
+        drop(hold);
+
+        let began = Instant::now();
+        assert!(within(Duration::from_secs(60), || {}));
+        assert!(began.elapsed() < Duration::from_secs(30));
     }
 }

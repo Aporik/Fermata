@@ -305,13 +305,29 @@ impl Recorder {
     ) {
         let (library, context, job) = (library.clone(), context.clone(), job.clone());
         let item = job.item;
+        self.occupy(item, Arc::default(), move |recorder| {
+            recorder.conclude(&library, &context, &job, &outcome);
+        });
+    }
+
+    /// Has `work` hold the item on a thread of its own, unless the app quits. Then the next launch
+    /// takes up the job.
+    pub(super) fn occupy(
+        self: &Arc<Self>,
+        item: ItemId,
+        control: Arc<Control>,
+        work: impl FnOnce(&Self) + Send + 'static,
+    ) {
+        // Held until the thread is known, so quitting either sees it or keeps it from starting.
         let mut state = lock(&self.state);
         if self.is_stopping() {
             return;
         }
-        let active = self.spawn(Arc::default(), move |recorder| {
-            recorder.conclude(&library, &context, &job, &outcome);
-        });
+        // The person cancelled while the probe ran.
+        if state.finish.contains_key(&item) {
+            control.finish();
+        }
+        let active = self.spawn(control, work);
         state.active.insert(item, active);
     }
 
@@ -449,25 +465,10 @@ impl Recorder {
             airing,
         };
         let control = Arc::new(Control::default());
-        let active = {
-            let (library, context, job) = (library.clone(), context.clone(), job.clone());
-            self.spawn(control.clone(), move |recorder| {
-                recorder.run(&library, &context, &job, &stream, target, &control);
-            })
-        };
-        let mut state = lock(&self.state);
-        // A recording that starts as the app quits stops at once, and the next launch resumes it.
-        if self.is_stopping() {
-            drop(state);
-            active.control.stop();
-            let _ = active.thread.join();
-            return;
-        }
-        // The person cancelled while the probe ran.
-        if state.finish.contains_key(&item) {
-            active.control.finish();
-        }
-        state.active.insert(item, active);
+        let (library, context, job) = (library.clone(), context.clone(), job.clone());
+        self.occupy(item, control.clone(), move |recorder| {
+            recorder.run(&library, &context, &job, &stream, target, &control);
+        });
     }
 }
 

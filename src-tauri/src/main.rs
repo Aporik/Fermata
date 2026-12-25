@@ -30,6 +30,10 @@ mod window;
 mod workspace;
 mod youtube;
 
+/// How long quitting waits for the work it stopped.
+#[cfg(not(test))]
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[cfg(not(test))]
 fn main() {
     use std::sync::Arc;
@@ -112,20 +116,36 @@ fn main() {
                 return;
             }
             app.state::<workspace::Launcher>().quit();
-            // Waiting lets each save and import remove its own staged files.
+            // A launch from now on starts a run of its own, which waits for this one to let go of
+            // the Archive, instead of showing a window that closes.
+            #[cfg(not(debug_assertions))]
+            tauri_plugin_single_instance::destroy(app);
             if let Some(Ok(library)) = app.try_state::<media::Opened>().as_deref() {
-                // A save that quitting cancels stays queued for the next launch.
-                let background = app.state::<Arc<background::Background>>();
+                let library = library.clone();
+                let background = app.state::<Arc<background::Background>>().inner().clone();
+                let recorder = app.state::<Arc<live::Recorder>>().inner().clone();
+                let embedder = app.state::<Arc<language::embedder::Embedder>>();
+                let embedder = embedder.inner().clone();
                 // Each recording keeps its parts and its job for the next launch.
-                app.state::<Arc<live::Recorder>>().stop();
+                recorder.stop();
+                // A save that quitting cancels stays queued for the next launch.
                 background.stop();
                 // Fetched captions stay. The next run continues after them.
                 app.state::<Arc<memory::indexer::MemoryIndexer>>().stop();
                 app.state::<Arc<memory::rag::RagRuns>>().stop();
-                // An indexing run that waits for it ends at once.
-                app.state::<Arc<language::embedder::Embedder>>().stop();
                 library.jobs.stop();
-                background.join();
+                // Waiting lets each save and import remove its own staged files. The next launch
+                // recovers from what takes longer as from a crash.
+                let ended = quit::within(EXIT_WAIT, move || {
+                    recorder.join();
+                    // An indexing run that waits for it ends at once.
+                    embedder.stop();
+                    library.jobs.join();
+                    background.join();
+                });
+                if !ended {
+                    eprintln!("quit: some work did not stop within {EXIT_WAIT:?}");
+                }
             }
             diagnostics::emit(Event::App(App::Quit));
             diagnostics::flush();

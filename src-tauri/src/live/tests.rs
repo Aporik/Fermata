@@ -385,6 +385,23 @@ fn a_job_that_waits_again_is_looked_at_as_soon_as_its_thread_ends() {
     assert_eq!(looked.recv_timeout(LONGEST_WAIT / 3), Ok(false));
 }
 
+#[test]
+fn nothing_starts_for_an_item_once_quitting_stopped_what_ran() {
+    let fixture = Fixture::new();
+    let (recorder, item) = (&fixture.recorder, fixture.item);
+    let running = Arc::new(Control::default());
+    recorder.occupy(item, running.clone(), |_| {});
+    recorder.stop();
+    assert!(running.is_ended());
+
+    let other = fixture.another("fakevideo02");
+    let (starts, started) = mpsc::channel::<()>();
+    recorder.occupy(other, Arc::default(), move |_| starts.send(()).unwrap());
+    // Dropped unsent with the work that never ran.
+    assert_eq!(started.recv(), Err(mpsc::RecvError));
+    assert!(!lock(&recorder.state).active.contains_key(&other));
+}
+
 /// A recording's state, as the window shows it.
 fn capturing() -> RecordingStateDto {
     RecordingStateDto::Recording {
