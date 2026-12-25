@@ -383,6 +383,13 @@ export const commands = {
 	 */
 	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, offset }),
 	/**
+	 *  Answers `query` from the best hits of the same search, where the overview has a `ragTier`. A
+	 *  newer call for the channel ends this one, which then fails.
+	 */
+	summarizeMemorySearch: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryRagAnswer>("summarize_memory_search", { channel, query, filter, offset }),
+	/**  Ends the channel's running [`summarize_memory_search`], which then fails. */
+	cancelMemoryRag: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_rag", { channel }),
+	/**
 	 *  The channel's moments that `filter` allows, of the newest broadcast first and then in time
 	 *  order.
 	 */
@@ -914,6 +921,8 @@ export type ChannelMemoryOverview = {
 	 */
 	uncachedRemote: number,
 	fetching: MemoryFetchProgress,
+	/**  What can answer questions about the channel now. Null where nothing suits. */
+	ragTier: MemoryRagTier | null,
 } & ChannelMemory;
 
 export type ChannelMoment = {
@@ -1885,6 +1894,34 @@ export type MemoryMonthOption = {
 	count: number,
 };
 
+export type MemoryRagAnswer = {
+	hasEvidence: boolean,
+	/**  Empty without evidence. */
+	bullets: RagBullet[],
+	note: string,
+	/**  Every passage found, in the order of `n`, cited or not. */
+	citations: MemoryRagCitation[],
+	/**  The model on this PC wrote it, which errs more than a service. */
+	estimated: boolean,
+};
+
+/**  Where one passage comes from. */
+export type MemoryRagCitation = {
+	/**  What [`RagBullet::cites`] calls it. */
+	n: number,
+	item: ItemId,
+	/**  The line that the search found, on the item's clock. */
+	startS: number | null,
+	endS: number | null,
+	quote: string,
+	quoteKo: string | null,
+	/**  The song that the line follows, else the one it leads to. */
+	songTitle: string | null,
+} & MemoryItemInfo;
+
+/**  What answers questions about a channel. */
+export type MemoryRagTier = "api" | "local12b";
+
 export type MemorySearchResults = {
 	/**  The best first. */
 	hits: MemoryHit[],
@@ -2236,6 +2273,12 @@ export type Published =
 export type QualityDto = { kind: "best" } | 
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
+
+export type RagBullet = {
+	claim: string,
+	/**  The [`RagPassage::n`] of each passage that supports the claim. Never empty. */
+	cites: number[],
+};
 
 export type Range = {
 	start: number | null,

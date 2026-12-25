@@ -18,6 +18,7 @@ use specta::Type;
 
 use super::backfill::{MemoryFetchProgress, uncached};
 use super::indexer::{MemoryIndexProgress, MemoryIndexer};
+use super::rag::MemoryRagTier;
 use super::songs::{self, MemorySong};
 use super::sync::{singing, song_spans};
 use super::tools::Tools;
@@ -57,6 +58,8 @@ pub struct ChannelMemoryOverview {
     /// an account, those known to be for members are left out.
     pub uncached_remote: u32,
     pub fetching: MemoryFetchProgress,
+    /// What can answer questions about the channel now. Null where nothing suits.
+    pub rag_tier: Option<MemoryRagTier>,
 }
 
 /// What an overview tells of the work around it.
@@ -65,6 +68,7 @@ pub(super) struct Work {
     pub indexing: MemoryIndexProgress,
     pub fetching: MemoryFetchProgress,
     pub signed_in: bool,
+    pub rag_tier: Option<MemoryRagTier>,
 }
 
 impl Work {
@@ -74,6 +78,7 @@ impl Work {
             indexing: indexer.progress(channel),
             fetching: indexer.fetching(channel),
             signed_in: (tools.remotes.signed_in)(),
+            rag_tier: tools.rag.tier().as_ref().map(Into::into),
         }
     }
 }
@@ -372,6 +377,7 @@ pub(super) fn overview(
         indexing,
         uncached_remote,
         fetching: work.fetching,
+        rag_tier: work.rag_tier,
     })
 }
 

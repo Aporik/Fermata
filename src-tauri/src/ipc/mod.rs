@@ -110,6 +110,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             memory::item_memory_detail,
             memory::item_memory_context,
             memory::search_channel_memory,
+            memory::summarize_memory_search,
+            memory::cancel_memory_rag,
             memory::channel_memory_moments,
             memory::channel_memory_term_appearances,
             memory::index_channel_memory,

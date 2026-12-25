@@ -245,6 +245,11 @@ impl Models {
         }
     }
 
+    /// Can take as long as the device list on the first call.
+    pub(crate) fn pc(&self) -> Pc {
+        *self.shared.pc()
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.installed().is_some()
     }

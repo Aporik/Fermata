@@ -71,6 +71,7 @@ fn main() {
             ));
             app.manage(Arc::new(language::embedder::Embedder::new(&models)));
             app.manage(Arc::new(memory::indexer::MemoryIndexer::default()));
+            app.manage(Arc::new(memory::rag::RagRuns::default()));
             app.manage(summary);
             app.manage(translator);
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
@@ -120,6 +121,7 @@ fn main() {
                 background.stop();
                 // Fetched captions stay. The next run continues after them.
                 app.state::<Arc<memory::indexer::MemoryIndexer>>().stop();
+                app.state::<Arc<memory::rag::RagRuns>>().stop();
                 // An indexing run that waits for it ends at once.
                 app.state::<Arc<language::embedder::Embedder>>().stop();
                 library.jobs.stop();

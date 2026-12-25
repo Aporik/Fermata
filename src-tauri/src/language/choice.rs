@@ -59,6 +59,33 @@ fn local_tier(installed: &Entry, gpu: impl FnOnce() -> Gpu) -> Option<SongTalkTi
     })
 }
 
+/// The only summary model on this PC that answers questions well enough.
+pub(crate) const RAG_LOCAL_MODEL: &str = "gemma-4-12B-it-qat-q4_0";
+/// The GPU memory of its own that makes it fast enough, in bytes.
+const RAG_VRAM: u64 = 12_000_000_000;
+
+/// What answers questions about a channel.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum RagTier {
+    Api {
+        model: String,
+    },
+    Local12b {
+        /// Video memory in use while it runs, in bytes.
+        memory: u64,
+    },
+}
+
+/// `None` where the model that is here does not suit. `gpu` can take as long as the device list.
+fn local_rag(installed: &Entry, gpu: impl FnOnce() -> Gpu) -> Option<RagTier> {
+    if installed.id != RAG_LOCAL_MODEL {
+        return None;
+    }
+    matches!(gpu(), Gpu::Vulkan { own } if own >= RAG_VRAM).then_some(RagTier::Local12b {
+        memory: installed.memory,
+    })
+}
+
 /// Why a run ended without a summary.
 #[derive(Debug)]
 pub(crate) struct Stopped {
@@ -143,7 +170,16 @@ impl ModelChoice {
             let (_, model, _) = self.connection()?;
             return Some(SongTalkTier::Api { model });
         }
-        local_tier(self.local.installed()?, || self.local.overview().pc.gpu)
+        local_tier(self.local.installed()?, || self.local.pc().gpu)
+    }
+
+    /// What can answer questions about a channel now, if anything can. Never asks for a download.
+    pub(crate) fn rag(&self) -> Option<RagTier> {
+        if self.through_api() {
+            let (_, model, _) = self.connection()?;
+            return Some(RagTier::Api { model });
+        }
+        local_rag(self.local.installed()?, || self.local.pc().gpu)
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -228,9 +264,94 @@ impl ModelChoice {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::catalog::SUMMARY;
+pub(crate) mod tests {
+    use super::super::api::tests::{Server, said};
+    use super::super::catalog::{Recommend, SUMMARY};
+    use super::super::pc::Pc;
     use super::*;
+    use crate::asset::hub::{Hub, Pin};
+
+    /// What a check of summaries accepts.
+    const PROVEN: &str = r#"{"sentences":[],"keywords":[]}"#;
+
+    /// Summaries with the model `id` installed on a PC with `gpu`, or on one that must not be asked
+    /// for its GPU.
+    pub(crate) fn installed(id: &str, gpu: Option<Gpu>) -> (tempfile::TempDir, ModelChoice) {
+        let real = SUMMARY.find(id).unwrap();
+        let entry = Entry {
+            id: real.id,
+            version: 1,
+            name: real.name,
+            pin: Pin {
+                repository: "maker/repository",
+                revision: "0123",
+                file: "model.gguf",
+                size: 5,
+                sha256: "",
+            },
+            memory: real.memory,
+            translator: None,
+            gpu_only: None,
+            recommend: Recommend::Always,
+        };
+        let purpose: &'static Purpose = Box::leak(Box::new(Purpose {
+            folder: SUMMARY.folder,
+            asset: SUMMARY.asset,
+            resumes: false,
+            probe: SUMMARY.probe,
+            models: vec![entry].leak(),
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(purpose.folder).join(format!("{id}-1"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("model.gguf"), b"model").unwrap();
+        let hub = Hub::local("http://127.0.0.1:9".into());
+        let probe = move || Pc {
+            gpu: gpu.expect("the GPU does not matter"),
+            ram: 0,
+        };
+        let local = Models::with(dir.path(), purpose, hub, |_, _| Ok(()), probe);
+        let api = Arc::new(Api::load(dir.path().join("api")));
+        (dir, ModelChoice::with(purpose, local, api))
+    }
+
+    /// Summaries through a service whose model `m` passes the check, then answers with `answer`.
+    pub(crate) fn through_api(answer: &'static str) -> (tempfile::TempDir, ModelChoice) {
+        let (dir, choice) = installed("gemma-4-E2B-it-qat-q4_0", None);
+        let server = Server::chat(&["m"], move |body| {
+            let checks = body.to_string().contains("Reply with exactly");
+            said(if checks { PROVEN } else { answer })
+        });
+        let (_, problem) = choice.connect(&server.root, None, "m").unwrap();
+        assert_eq!(problem, None);
+        (dir, choice)
+    }
+
+    #[test]
+    fn only_an_api_or_the_largest_model_on_a_roomy_gpu_answers_questions() {
+        const GB: u64 = 1_000_000_000;
+        let vulkan = |own| Some(Gpu::Vulkan { own });
+        let tier = |id, gpu| installed(id, gpu).1.rag();
+        // The GPU of a PC with another model is never asked for.
+        assert_eq!(tier("gemma-4-E2B-it-qat-q4_0", None), None);
+        assert_eq!(tier("gemma-4-E4B-it-qat-q4_0", None), None);
+        assert_eq!(tier("gemma-4-E2B-it-qat-q4_0", vulkan(96 * GB)), None);
+        assert_eq!(tier("gemma-4-E4B-it-qat-q4_0", vulkan(96 * GB)), None);
+        let memory = 9 * GB;
+        for own in [12 * GB, 96 * GB] {
+            let suits = tier(RAG_LOCAL_MODEL, vulkan(own));
+            assert_eq!(suits, Some(RagTier::Local12b { memory }));
+        }
+        for gpu in [vulkan(12 * GB - 1), Some(Gpu::None), Some(Gpu::Unknown)] {
+            assert_eq!(tier(RAG_LOCAL_MODEL, gpu), None);
+        }
+
+        let (_dir, choice) = through_api("{}");
+        let model = "m".to_owned();
+        assert_eq!(choice.rag(), Some(RagTier::Api { model }));
+        choice.choose_local("gemma-4-E2B-it-qat-q4_0").unwrap();
+        assert_eq!(choice.rag(), None);
+    }
 
     #[test]
     fn only_a_capable_model_on_a_roomy_gpu_reads_the_talk_after_songs() {

@@ -1,4 +1,5 @@
 mod queue;
+mod rag;
 mod remote;
 mod song_talk;
 
@@ -225,6 +226,7 @@ fn tools(library: &Arc<Library>, embedder: Embedder) -> Tools {
         embedder: Arc::new(embedder),
         korean: Arc::new(no_korean),
         talker: Arc::new(song_talk::Nobody),
+        rag: Arc::new(rag::Nobody),
         remotes: remote::nothing(),
     }
 }

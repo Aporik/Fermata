@@ -10,7 +10,7 @@ pub const MAX_PASSAGES: usize = 8;
 pub const MAX_BULLETS: usize = 4;
 pub const MAX_PASSAGE_CHARS: usize = 650;
 /// The context that a runtime needs for the prompt and the answer.
-pub const CONTEXT_TOKENS: u32 = 4096;
+pub const CONTEXT_TOKENS: u32 = 8192;
 const OUTPUT_TOKENS: u32 = 512;
 pub const NO_EVIDENCE_NOTE: &str = "분석된 방송에서 관련 근거를 찾지 못했어요.";
 
@@ -211,8 +211,8 @@ pub fn parse_and_verify(raw: Value, passage_count: usize) -> Result<RagAnswer, E
     })
 }
 
-/// Answers from the first [`MAX_PASSAGES`] passages. Asks the model only when there is a question
-/// and something to answer it from.
+/// Answers from the first [`MAX_PASSAGES`] passages, or as many of them as fit the context. Asks the
+/// model only when there is a question and something to answer it from.
 pub fn answer(
     model: &mut (impl Model + ?Sized),
     query: &str,
@@ -221,17 +221,26 @@ pub fn answer(
     if query.trim().is_empty() || passages.is_empty() {
         return Ok(RagAnswer::abstain(NO_EVIDENCE_NOTE));
     }
-    let passages = &passages[..passages.len().min(MAX_PASSAGES)];
+    let budget = (CONTEXT_TOKENS - OUTPUT_TOKENS) as usize;
+    let mut shown = passages.len().min(MAX_PASSAGES);
+    let mut text = prompt(query, &passages[..shown]);
+    while model.tokens(&text)? > budget {
+        shown -= 1;
+        if shown == 0 {
+            return Err(Error::InvalidInput);
+        }
+        text = prompt(query, &passages[..shown]);
+    }
     let raw = model.generate(&Request {
-        prompt: &prompt(query, passages),
-        json_schema: &schema(passages.len()),
+        prompt: &text,
+        json_schema: &schema(shown),
         temperature: Some(0.0),
         top_k: Some(1),
         top_p: Some(1.0),
         seed: Some(1),
         output_tokens: OUTPUT_TOKENS,
     })?;
-    parse_and_verify(raw, passages.len())
+    parse_and_verify(raw, shown)
 }
 
 #[cfg(test)]
@@ -434,6 +443,10 @@ mod tests {
     struct Fake {
         reply: Result<Value, Error>,
         prompts: Vec<String>,
+        /// The last citation that each request allowed.
+        maximums: Vec<Value>,
+        /// What each passage of a prompt adds to its tokens.
+        passage_tokens: usize,
     }
 
     impl Fake {
@@ -441,13 +454,15 @@ mod tests {
             Self {
                 reply,
                 prompts: vec![],
+                maximums: vec![],
+                passage_tokens: 1,
             }
         }
     }
 
     impl Model for Fake {
-        fn tokens(&mut self, _: &str) -> Result<usize, Error> {
-            Ok(1)
+        fn tokens(&mut self, prompt: &str) -> Result<usize, Error> {
+            Ok(prompt.matches("発話").count() * self.passage_tokens)
         }
 
         fn generate(&mut self, request: &Request<'_>) -> Result<Value, Error> {
@@ -455,6 +470,9 @@ mod tests {
             // The bundled runtime refuses unset fields.
             assert_eq!((request.top_k, request.top_p), (Some(1), Some(1.0)));
             self.prompts.push(request.prompt.to_owned());
+            let bullet = &request.json_schema["properties"]["bullets"]["items"];
+            let cites = &bullet["properties"]["cites"]["items"];
+            self.maximums.push(cites["maximum"].clone());
             self.reply.clone()
         }
     }
@@ -489,6 +507,29 @@ mod tests {
         let answered = answer(&mut model, "질문", &passages).unwrap();
         assert_eq!(answered.bullets, [bullet("주장", &[8])]);
         assert!(model.prompts[0].ends_with("発話8"));
+    }
+
+    #[test]
+    fn passages_that_do_not_fit_the_context_are_left_out_from_the_end() {
+        let passages: Vec<_> = (1..=8).map(passage).collect();
+        let ask = |passage_tokens| {
+            let mut model = Fake::new(Ok(cites(&[1, 5, 6, 8])));
+            model.passage_tokens = passage_tokens;
+            (answer(&mut model, "질문", &passages), model)
+        };
+        // Five passages fill the 7,680 tokens beside the answer.
+        let (answered, model) = ask(1536);
+        assert_eq!(answered.unwrap().bullets, [bullet("주장", &[1, 5])]);
+        assert!(model.prompts[0].ends_with("発話5") && model.prompts[0].contains("1부터 5까지"));
+        assert_eq!(model.maximums, [5]);
+
+        let (answered, model) = ask(1537);
+        assert_eq!(answered.unwrap().bullets, [bullet("주장", &[1])]);
+        assert!(model.prompts[0].ends_with("発話4"));
+
+        let (answered, model) = ask(7681);
+        assert_eq!(answered, Err(Error::InvalidInput));
+        assert!(model.prompts.is_empty());
     }
 
     #[test]
