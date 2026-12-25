@@ -10,6 +10,8 @@
   justify-items: center;
   gap: var(--space-8);
   border-radius: var(--radius-panel);
+  /* Keeps the whole focus mark clear of the sticky pane head when a key scrolls to it. */
+  scroll-margin: var(--space-12);
 
   /* Outside the outline of the chosen one. */
   &:focus-visible {
