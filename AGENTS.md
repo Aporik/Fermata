@@ -28,7 +28,7 @@ Product decisions live in `docs/roadmap.md`. Read it before changing product beh
 
 - Start each task on its own branch from `origin/main` and deliver it as one PR.
 - Never add `Co-authored-by` or other attribution trailers or lines to commits or PRs. GitHub copies a branch commit's trailer into the squash commit.
-- Locally, run only the checks for what you changed. CI runs the full suite. When only `.agents/`, `docs/`, or root Markdown files change, it runs only `check:ui` and `check:ci`.
+- Locally, run only the checks for what you changed. CI runs the rest. On a PR it skips the Rust checks that `tools/dev/scope.mjs` shows do not read the changed files. On `main` it skips them only for docs.
 - Run `mise run check:archive` after changing `crates/fermata-core/src/archive/`. CI does not run it.
 - Run `mise run bindings` and commit `src/desktop/bindings.ts` after changing `src-tauri/src/ipc/mod.rs`. `check:desktop` checks for drift.
 - Run `mise run clean` from the main checkout after your PR merges and before you start a task. It deletes merged branches and clean worktrees, and says why it keeps each other worktree. T3 Code runs `mise run clean:builds` in a worktree when its thread settles, so a thread that continues builds again. Development tasks record their checkout as the owner of its build folder. Both commands delete the build folders, development data included, of owners that no longer exist, and folders a removed worktree left with only `node_modules`. Keep scratch work in your session's scratchpad, not in the build folder. Prefer `mise` tasks and host PR or watcher tools over POSIX-only pstack scripts.

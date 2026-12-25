@@ -12,7 +12,7 @@ Use isolated profiles, disposable Archives, and authorized media. Keep UX judgme
 
 Follow [README.md](../README.md) for initial Windows setup (`mise trust`, `mise install`, `mise run setup`). Use `mise run doctor` to see active versions and checkout paths. To keep build folders on another drive, set `FERMATA_DEV_HOME` to a folder there. Discover [tasks](../mise.toml) with `mise tasks ls --json`.
 
-Run `mise run dev:ui` for the [app on fixtures](../src/preview/main.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop`, `check:ci`, and, when their inputs change, `check:notices`. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
+Run `mise run dev:ui` for the [app on fixtures](../src/preview/main.tsx) or `mise run dev` for the desktop window. Use `mise run check` during development. [Windows CI](../.github/workflows/check.yml) also runs `check:desktop`, `check:ci`, and `check:notices`, and [skips](../tools/dev/scope.mjs) the checks that do not read a change. The [checkout tests](../tools/dev/checkout.test.mjs) and [workflow tests](../tools/dev/workflow.test.mjs) enforce isolation and failure handling.
 
 The installer ships the [license notices](../THIRD_PARTY_NOTICES.md) under `licenses/`. After changing Rust or npm dependencies, run `mise run notices` and commit the result. After changing a sidecar pin in [sidecars.mjs](../tools/dev/sidecars.mjs), check the [FFmpeg library list](../tools/dev/ffmpeg-sources.mjs) and run `mise run notices:sidecars`. `check:notices` fails when either is stale.
 
