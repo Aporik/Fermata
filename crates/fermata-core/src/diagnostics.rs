@@ -692,8 +692,6 @@ pub enum Promotion {
         stage: Stage,
         outcome: StepOutcome,
         reason: Option<FailureReason>,
-        /// What yt-dlp, Windows or Fermata said about a failed save.
-        detail: Option<String>,
         duration_ms: u64,
     },
     /// A post-live replay's save stopped after `duration_ms` because the watch page showed

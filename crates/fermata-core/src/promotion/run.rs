@@ -575,7 +575,6 @@ impl Promoter<'_> {
                 stage,
                 outcome,
                 reason: error.map(|error| error.reason),
-                detail: error.map(|error| error.detail.clone()),
                 duration_ms: millis(start),
             });
         };

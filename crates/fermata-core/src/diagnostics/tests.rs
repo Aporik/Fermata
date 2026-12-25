@@ -89,7 +89,6 @@ const FIELDS: &[&str] = &[
     "versions",
     "unfinalized",
     // promotion
-    "detail",
     "ended",
     "watch",
     "chat_replay",
@@ -157,9 +156,6 @@ const FORBIDDEN: &[&str] = &[
     "cookie_", "token", "page_id", "sync", "sapisid", "sid", "password", "email", "account_",
     "handle", "jar", "header", "url", "path", "detail", "message",
 ];
-
-/// The one field that holds free error text, with the shape that may have it.
-const ERROR_TEXT: (&str, &str) = ("promotion.save", "detail");
 
 fn at(text: &str) -> Timestamp {
     format!("2026-12-{text}Z").parse().unwrap()
@@ -360,9 +356,8 @@ fn samples() -> Vec<Event> {
         Event::Promotion(Promotion::Save {
             item: id(2),
             stage: Stage::PostLive,
-            outcome: StepOutcome::Failed,
-            reason: Some(FailureReason::Transient),
-            detail: Some("ERROR: [youtube] HTTP Error 503".into()),
+            outcome: StepOutcome::Done,
+            reason: None,
             duration_ms: 60_000,
         }),
         Event::Promotion(Promotion::Switch {
@@ -633,24 +628,18 @@ fn no_event_has_a_field_that_could_hold_a_secret_or_name_the_account() {
     assert_eq!(shapes.len(), samples.len(), "one sample per shape");
     let mut found = BTreeSet::new();
     for event in samples {
-        let shape = shape(&event);
         let line = Line {
             at: at("01T00:00:00"),
             event,
         };
-        let mut own = BTreeSet::new();
-        keys(&serde_json::to_value(&line).unwrap(), &mut own);
-        for key in &own {
-            assert!(FIELDS.contains(&key.as_str()), "unreviewed field {key}");
-            if (shape, key.as_str()) == ERROR_TEXT {
-                continue;
-            }
-            let lower = key.to_lowercase();
-            for part in FORBIDDEN {
-                assert!(!lower.contains(part), "{key} looks like it holds {part}");
-            }
+        keys(&serde_json::to_value(&line).unwrap(), &mut found);
+    }
+    for key in &found {
+        assert!(FIELDS.contains(&key.as_str()), "unreviewed field {key}");
+        let lower = key.to_lowercase();
+        for part in FORBIDDEN {
+            assert!(!lower.contains(part), "{key} looks like it holds {part}");
         }
-        found.extend(own);
     }
     // Every reviewed field is still written, so the list stays the whole schema.
     for field in FIELDS {

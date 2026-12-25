@@ -672,24 +672,6 @@ fn failed_saves_stop_after_a_limit_and_a_rate_limit_backs_off() {
 }
 
 #[test]
-fn a_failed_save_logs_what_went_wrong() {
-    let mut fixture = Fixture::brief();
-    fixture.fail = Some(FailureReason::Transient);
-    let _ = fixture.see(Watch::PostLive, false, fixture.after(5));
-    assert_eq!(fixture.run(), queue::Outcome::Done);
-    let events = lock(&fixture.events);
-    let saves: Vec<_> = (events.iter())
-        .filter_map(|event| match event {
-            diagnostics::Promotion::Save { reason, detail, .. } => {
-                Some((*reason, detail.as_deref()))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(saves, [(Some(FailureReason::Transient), Some("fake"))]);
-}
-
-#[test]
 fn an_interrupted_discard_finishes_its_plan() {
     let whole = [Take(0.0, 320.0)];
     let mut fixture = Fixture::new(&whole);
