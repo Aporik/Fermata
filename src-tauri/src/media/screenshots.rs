@@ -6,6 +6,7 @@ use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -30,6 +31,8 @@ const SMALL: u32 = 600;
 /// Starts the key of a small picture in the cache, before the screenshot's ID.
 const SMALL_KEY: &str = "screenshot-";
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// How long after the page asks a drag of screenshots may start.
+const LATE: Duration = Duration::from_millis(500);
 
 /// Where screenshots go.
 pub(crate) fn folder(app: &AppHandle) -> Result<PathBuf, String> {
@@ -128,6 +131,7 @@ pub async fn reveal_screenshot(
 
 /// Lets the pointer carry copies of the PNGs of the screenshots `ids` to other programs while the
 /// button that began the drag on the page stays down. Those no longer in the folder stay behind.
+/// A drag that comes after [`LATE`] is dropped, since the button may be down for another press.
 #[tauri::command]
 #[specta::specta]
 pub async fn drag_screenshots(
@@ -136,6 +140,7 @@ pub async fn drag_screenshots(
     window: Window,
     app: AppHandle,
 ) -> Result<(), String> {
+    let asked = Instant::now();
     let folder = folder(&app)?;
     let files = blocking(opened, move |library| {
         let there = ids.iter().filter_map(|id| file(&library, &folder, id));
@@ -147,6 +152,9 @@ pub async fn drag_screenshots(
     }
     let handle = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
     let drag = move || {
+        if asked.elapsed() > LATE {
+            return;
+        }
         if let Err(error) = shell::drag_files(HWND(handle as *mut _), &files) {
             eprintln!("screenshots: {error}");
         }

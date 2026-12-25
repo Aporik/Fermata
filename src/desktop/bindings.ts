@@ -46,6 +46,7 @@ export const commands = {
 	/**
 	 *  Lets the pointer carry copies of the PNGs of the screenshots `ids` to other programs while the
 	 *  button that began the drag on the page stays down. Those no longer in the folder stay behind.
+	 *  A drag that comes after [`LATE`] is dropped, since the button may be down for another press.
 	 */
 	dragScreenshots: (ids: string[]) => __TAURI_INVOKE<null>("drag_screenshots", { ids }),
 	/**

@@ -157,8 +157,16 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     frame = requestAnimationFrame(scroll);
   }
 
-  /** A card carried out of the app is no hold, and the release after it is no click. */
-  function carry() {
+  /**
+   * A drag that covers cards goes on over a card that could be carried out of the app. Otherwise the
+   * card goes, which is no hold, and the release after it is no click.
+   */
+  function carry(event: DragEvent) {
+    if (drag) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     stop();
     eatClick = true;
   }
@@ -172,7 +180,8 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
 
   /** The release that ends a hold or a drag is no click on the card below it. */
   function click(event: MouseEvent) {
-    if (!eatClick) return;
+    // A key's click is no release. Windows takes the release of a card carried out of the app.
+    if (!eatClick || event.detail === 0) return;
     eatClick = false;
     event.preventDefault();
     event.stopPropagation();
@@ -182,7 +191,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
   list.addEventListener("pointermove", move);
   list.addEventListener("pointerup", lift);
   list.addEventListener("pointercancel", stop);
-  list.addEventListener("dragstart", carry);
+  list.addEventListener("dragstart", carry, { capture: true });
   list.addEventListener("pointerleave", release);
   list.addEventListener("click", click, { capture: true });
   return () => {
@@ -191,7 +200,7 @@ export function dragSelect(list: HTMLElement, scroller: HTMLElement, selecting: 
     list.removeEventListener("pointermove", move);
     list.removeEventListener("pointerup", lift);
     list.removeEventListener("pointercancel", stop);
-    list.removeEventListener("dragstart", carry);
+    list.removeEventListener("dragstart", carry, { capture: true });
     list.removeEventListener("pointerleave", release);
     list.removeEventListener("click", click, { capture: true });
   };
