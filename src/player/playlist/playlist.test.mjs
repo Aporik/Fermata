@@ -344,6 +344,28 @@ test("a new context never repeats a turn of one before", () => {
   flush();
 });
 
+test("moving on through a list keeps its run, and opening the list again starts another", () => {
+  const shared = context([entry("a"), entry("b")]);
+  playlist.follow(() => shared, 0);
+  playlist.arrive(watch("a"));
+  flush();
+  const { run } = playlist.playlist();
+  playlist.switchTo(1);
+  flush();
+  assert.equal(playlist.playlist().run, run);
+  playlist.finish(playlist.playlist().turn);
+  flush();
+  assert.equal(playlist.playlist().run, run);
+  // The same list clicked again from its page is another run, though nothing played between.
+  playlist.arrive(undefined);
+  playlist.follow(() => shared, 0);
+  playlist.arrive(watch("a"));
+  flush();
+  assert.notEqual(playlist.playlist().run, run);
+  playlist.arrive(undefined);
+  flush();
+});
+
 test("song mode keeps its own queue while Watch plays a list", () => {
   listen.startQueue([
     {

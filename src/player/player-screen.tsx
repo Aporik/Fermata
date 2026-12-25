@@ -103,8 +103,8 @@ const UNSETTLED = "unsettled";
 /** Parts of the seek bar that chat is counted in. */
 const ACTIVITY_PARTS = 160;
 
-/** The panel tab last chosen, kept from one item to the next while the item has it. */
-const [chosenTab, setChosenTab] = createSignal<PanelTab>();
+/** The `run` of the list whose `재생목록` tab was open when Watch last moved on through it. */
+let playlistOpen: number | undefined;
 
 interface Props {
   item: ItemId;
@@ -482,8 +482,6 @@ function Watch(props: Props & { onUnread: () => void }) {
     if (!saved || disposed || !captured()) return;
     const { seconds } = saved;
     chat.take(saved.chat, saved.version, start && { ...start, korean });
-    // The tab last chosen elsewhere does not take over from the chat.
-    if (tab() === "chat") setAsked("chat");
     setPosition(seconds);
     setBack({ at: seconds, paused: true });
     setProblem(undefined);
@@ -676,6 +674,10 @@ function Watch(props: Props & { onUnread: () => void }) {
     if (props.notes) return "notes";
     return props.overview || props.transcript !== undefined ? "timeline" : undefined;
   });
+  /** The tab the person picked on this page. Moving on through a list keeps `재생목록` open. */
+  const [chosenTab, setChosenTab] = createSignal<PanelTab | undefined>(
+    untrack(queue)?.run === playlistOpen && playlistOpen !== undefined ? "playlist" : undefined,
+  );
   const tab = createMemo(
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
@@ -687,6 +689,13 @@ function Watch(props: Props & { onUnread: () => void }) {
     setAsked(undefined);
     setChosenTab(value);
   }
+  // Once the list moves on, the next page reads what this one left.
+  createEffect(
+    () => ({ list: queue(), open: tab() === "playlist" }),
+    ({ list, open }) => {
+      if (list) playlistOpen = open ? list.run : undefined;
+    },
+  );
 
   function openLink(url: string) {
     props.source.openLink(url).catch(fail);
