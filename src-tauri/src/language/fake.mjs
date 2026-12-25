@@ -64,6 +64,18 @@ Deno.serve(
     }
     const data = await request.json();
     if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
+    if (path === "/v1/embeddings") {
+      if (!args.includes("--embedding") || value("--pooling") !== "mean")
+        return new Response("", { status: 501 });
+      record("embed " + device + " " + data.input.length + " " + data.input[0]);
+      if (scenario === "embed-dead" || (scenario === "embed-crash" && device === "Vulkan0"))
+        Deno.exit(1);
+      if (scenario === "embed-hang") await hang();
+      // The order of the answers says nothing, so they come backwards.
+      const vectors = data.input.map((text, index) => ({ index, embedding: [text.length, 1.5] }));
+      if (scenario === "embed-short") vectors.pop();
+      return Response.json({ data: vectors.reverse() });
+    }
     // A line to translate, or a name to read.
     if (path === "/completion" && !data.json_schema) {
       const text = data.prompt.split("\n\n").pop().replace(/<[^<]*>$/, "");

@@ -203,6 +203,26 @@ impl Translator {
         glossary
     }
 
+    /// [`Self::glossary`] for work behind the page. It leaves the kept lexicons as they are.
+    pub(super) fn glossary_aside(
+        &self,
+        library: &Library,
+        engine: &Engine,
+        item: ItemId,
+        shown: &CaptionTrack,
+    ) -> Glossary {
+        let kept = (lock(&self.lexicons).iter())
+            .find(|kept| kept.item == item && kept.model == engine.model)
+            .map(|kept| (kept.read.elapsed() < FRESH, kept.glossary.clone()));
+        match kept {
+            Some((true, glossary)) => glossary,
+            stale => Lexicon::read(library, item, &engine.model, Some(shown), None)
+                .map(|lexicon| lexicon.glossary)
+                .or(stale.map(|(_, glossary)| glossary))
+                .unwrap_or_default(),
+        }
+    }
+
     /// Whether the host's name in `item` is still to be asked for.
     pub(super) fn searches(&self, item: ItemId) -> bool {
         let kept = lock(&self.lexicons);

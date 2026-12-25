@@ -35,7 +35,7 @@ pub(in crate::language) fn tone(path: &std::path::Path, seconds: u32) {
     );
 }
 
-pub(in crate::language) struct Fixture {
+pub(crate) struct Fixture {
     pub library: Library,
     pub item: ItemId,
     sound: [Audio; 1],
@@ -172,7 +172,7 @@ impl Fixture {
             .unwrap()
     }
 
-    fn publish(&self) {
+    pub fn publish(&self) {
         let frozen = self.snapshot();
         let p = &frozen.passages[0];
         let (start, end) = p.bounds().unwrap();

@@ -37,7 +37,7 @@ impl Pc {
 /// llama.cpp also counts shared memory for an integrated GPU, so ask Windows about the adapter
 /// of the same name. Without one, 0.
 #[cfg(windows)]
-fn dedicated(name: &str) -> u64 {
+pub(super) fn dedicated(name: &str) -> u64 {
     adapter(name).map_or(0, |found| found.DedicatedVideoMemory as u64)
 }
 
@@ -103,7 +103,7 @@ fn ram() -> u64 {
 }
 
 #[cfg(not(windows))]
-fn dedicated(_: &str) -> u64 {
+pub(super) fn dedicated(_: &str) -> u64 {
     0
 }
 

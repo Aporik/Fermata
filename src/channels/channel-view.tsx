@@ -16,6 +16,8 @@ import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
 import { SettingsContext, toControl } from "../settings/target";
+import { ChannelMemoryTab, MemorySkeleton } from "../memory/channel-memory-tab";
+import type { MemorySource } from "../memory/source";
 import { confirm } from "../ui/components/dialog";
 import { ChannelPlaylists } from "./channel-playlists";
 import { PostsSkeleton } from "../posts/post-card";
@@ -41,6 +43,7 @@ export function ChannelView(props: {
   library: LibrarySource;
   downloads: Downloads;
   plans: PlansSource;
+  memory: MemorySource;
   /** Changes whenever a save ends. */
   revision: number;
   live: Live;
@@ -238,6 +241,11 @@ export function ChannelView(props: {
             />
           </Show>
         </TabsPanel>
+        <TabsPanel value="memory" class={styles.panel}>
+          <Show when={tab() === "memory"}>
+            <ChannelMemoryTab channel={props.channel.id} source={props.memory} />
+          </Show>
+        </TabsPanel>
         <TabsPanel value="statistics" class={styles.panel}>
           <Show when={tab() === "statistics"}>
             <ChannelStatsTab channel={props.channel.id} library={props.library} />
@@ -342,6 +350,9 @@ export function ChannelSkeleton(props: {
                 </Match>
                 <Match when={tab() === "posts"}>
                   <PostsSkeleton label="채널 불러오는 중" />
+                </Match>
+                <Match when={tab() === "memory"}>
+                  <MemorySkeleton />
                 </Match>
                 <Match when={tab() === "statistics"}>
                   <StatsSkeleton />

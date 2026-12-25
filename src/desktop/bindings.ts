@@ -351,6 +351,53 @@ export const commands = {
 	trending: SongRank[],
 	artists: ArtistRank[],
 } | null>("channel_song_stats", { channel, offset }),
+	/**
+	 *  Brings the channel's memory up to date first. A first look at a long channel goes on in the
+	 *  background, which `indexing` tells.
+	 */
+	channelMemoryOverview: (channel: ChannelId, offset: number) => __TAURI_INVOKE<ChannelMemoryOverview>("channel_memory_overview", { channel, offset }),
+	/**  The channel's broadcasts with memory, newest first. */
+	channelMemoryStreams: (channel: ChannelId, period: PeriodFilter, offset: number) => __TAURI_INVOKE<MemoryStream[]>("channel_memory_streams", { channel, period, offset }),
+	/**  One broadcast to catch up on, or `null` when the item is gone. */
+	itemMemoryDetail: (item: ItemId, offset: number) => __TAURI_INVOKE<({
+	item: ItemId,
+	/**  Null for an item without memory. */
+	sourceKind: MemorySourceKind | null,
+	/**  The saved summary, empty without one or while the Archive is away. */
+	overview: string[],
+	topics: MemoryTopic[],
+	/**  In time order. */
+	segments: MemorySegment[],
+	moments: MemoryDetailMoment[],
+	songs: MemorySong[],
+	/**  The most frequent first. */
+	terms: TermCount[],
+}) & (MemoryItemInfo) | null>("item_memory_detail", { item, offset }),
+	/**  The item's lines, lyrics included, and songs that reach within `window_s` seconds of `center_s`. */
+	itemMemoryContext: (item: ItemId, centerS: number | null, windowS: number | null) => __TAURI_INVOKE<MemoryContext>("item_memory_context", { item, centerS, windowS }),
+	/**
+	 *  Searches by meaning and words where the channel has vectors, else by words alone. A
+	 *  newer search ends the wait of this one for the model.
+	 */
+	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, offset }),
+	/**
+	 *  The channel's moments that `filter` allows, of the newest broadcast first and then in time
+	 *  order.
+	 */
+	channelMemoryMoments: (channel: ChannelId, filter: SearchFilter, offset: number) => __TAURI_INVOKE<ChannelMoment[]>("channel_memory_moments", { channel, filter, offset }),
+	/**  Every line of talk that holds `term`, the oldest first. */
+	channelMemoryTermAppearances: (channel: ChannelId, term: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryTermAppearance[]>("channel_memory_term_appearances", { channel, term, filter, offset }),
+	/**
+	 *  Brings the channel up to date in the background with all saved Korean, and gives it vectors
+	 *  when the embedding model is here. The overview's `indexing` follows it.
+	 */
+	indexChannelMemory: (channel: ChannelId) => __TAURI_INVOKE<null>("index_channel_memory", { channel }),
+	/**  What got vectors keeps them. */
+	cancelMemoryIndexing: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_indexing", { channel }),
+	/**  Downloads the embedding model if it is missing. Nothing else does. */
+	prepareEmbeddingModel: () => __TAURI_INVOKE<EmbeddingModelState>("prepare_embedding_model"),
+	/**  Tries a failed download or start again now. */
+	retryEmbeddingModel: () => __TAURI_INVOKE<EmbeddingModelState>("retry_embedding_model"),
 	/**  Asks for a folder to export into. `None` when the person closes the dialog. */
 	pickExportFolder: (from: string | null) => __TAURI_INVOKE<string | null>("pick_export_folder", { from }),
 	/**
@@ -831,6 +878,29 @@ export type ChannelLookupDto = {
 	owner: OwnerDto | null,
 };
 
+export type ChannelMemory = {
+	indexed: number,
+	/**  How many of them have vectors. */
+	embedded: number,
+	/**  Words of the most broadcasts first. */
+	terms: ChannelTerm[],
+};
+
+export type ChannelMemoryOverview = {
+	/**  The channel's shown items, with or without memory. */
+	totalItems: number,
+	/**  Songs of the shown items with memory, those of the most items first. */
+	availableSongs: MemorySongOption[],
+	/**  Months of the same items, the newest first. */
+	availableMonths: MemoryMonthOption[],
+	embeddingModel: EmbeddingModelState,
+	indexing: MemoryIndexProgress,
+} & ChannelMemory;
+
+export type ChannelMoment = {
+	item: ItemId,
+} & MemoryItemInfo & MemoryDetailMoment;
+
 export type ChannelName = {
 	id: ChannelId,
 	name: string,
@@ -888,6 +958,12 @@ export type ChannelSummary = {
 	subscribed: boolean,
 	/**  Names the profile image that the channel has, and changes with it. */
 	avatar: string | null,
+};
+
+export type ChannelTerm = {
+	term: string,
+	streams: number,
+	count: number,
 };
 
 /**
@@ -1154,6 +1230,21 @@ export type DeletionDto = {
 /**  Why an analysis failed. */
 export type DetectionFailure = "package" | "missing_media" | "io" | "tool" | "download" | "decode" | "model" | "storage";
 
+export type DistributionCell = {
+	startS: number | null,
+	/**  From 0 to 1, where 1 is the best chunk of the whole search. */
+	intensity: number | null,
+};
+
+/**  How strongly one broadcast matches a search along its length. */
+export type DistributionStream = {
+	item: ItemId,
+	/**  The best score of any of its chunks. */
+	peak: number | null,
+	/**  Every five minutes from its start to its last talk that the filters keep. */
+	cells: DistributionCell[],
+};
+
 export type DownloadEventDto = {
 	item: ItemId,
 	/**  The state is of the item's chat replay job, not of its save. */
@@ -1221,6 +1312,18 @@ export type Edit_Serialize = ({ kind: "choose"; choice: Choice }) & { change?: n
 ({ kind: "done" }) & { change?: never; choice?: never; from?: never; on?: never; row?: never } | 
 /**  Sets the `singing` tag, keeping an explicit off too. */
 ({ kind: "singing"; on: boolean }) & { change?: never; choice?: never; from?: never; row?: never };
+
+export type EmbeddingModelState = { state: "notInstalled"; 
+/**  The size of the download in bytes. */
+size: number } | { state: "downloading"; 
+/**  Null before the transfer and while the file is checked. */
+percent: number | null; 
+/**  The last attempt failed. It goes on by itself later. */
+retrying: boolean; size: number } | 
+/**  The model loads. */
+{ state: "preparing" } | { state: "ready" } | 
+/**  The runtime failed. Nothing starts it until a retry. */
+{ state: "failed" };
 
 /**  Names an entry within one plan. Moving the entry keeps it. */
 export type EntryId = number;
@@ -1384,6 +1487,25 @@ export type ImportStatus = { state: "probing" } |
 { state: "copying"; positionMs: number; durationMs: number | null } | { state: "publishing" } | { state: "done"; item: ItemId } | { state: "cancelled" } | { state: "failed"; reason: ImportFailure; detail: string };
 
 export type ItemId = string;
+
+/**
+ *  Times are on the item's clock, which is the broadcast's for a live recording. A page that
+ *  plays a version finds its seconds through the version's map.
+ */
+export type ItemMemoryDetail = {
+	item: ItemId,
+	/**  Null for an item without memory. */
+	sourceKind: MemorySourceKind | null,
+	/**  The saved summary, empty without one or while the Archive is away. */
+	overview: string[],
+	topics: MemoryTopic[],
+	/**  In time order. */
+	segments: MemorySegment[],
+	moments: MemoryDetailMoment[],
+	songs: MemorySong[],
+	/**  The most frequent first. */
+	terms: TermCount[],
+} & MemoryItemInfo;
 
 export type ItemRecordsDto = ItemRecordsDto_Serialize | ItemRecordsDto_Deserialize;
 
@@ -1637,6 +1759,132 @@ export type MediaState = "metadataOnly" |
 /**  The representative version was not in the item folder at the last scan. */
 "fileMissing";
 
+/**  What was said and sung around a time. */
+export type MemoryContext = {
+	lines: MemoryLine[],
+	/**  In time order. One that is sung as the lines begin starts before them. */
+	songs: MemorySong[],
+};
+
+export type MemoryDetailMoment = {
+	songTitle: string | null,
+} & MemoryMoment;
+
+export type MemoryDistribution = DistributionStream & MemoryItemInfo;
+
+export type MemoryHit = {
+	/**  The song that the line follows, else the one it leads to. */
+	songTitle: string | null,
+} & SearchHit & MemoryItemInfo;
+
+export type MemoryIndexProgress = {
+	running: boolean,
+	/**  Items that this run gives vectors, 0 until it knows. */
+	total: number,
+	done: number,
+	/**  Items of the channel that have vectors. */
+	embedded: number,
+	/**  Why the last run ended early. */
+	error: string | null,
+};
+
+/**  What a list shows of an item. */
+export type MemoryItemInfo = {
+	title: string,
+	/**  The local day as `YYYY-MM-DD`. */
+	date: string | null,
+	durationSeconds: number | null,
+	/**  The representative's file is here to play. */
+	hasMedia: boolean,
+	representativeVersion: VersionId | null,
+};
+
+export type MemoryLine = {
+	startS: number | null,
+	endS: number | null,
+	/**  The line overlaps a song. Such a line is in no chunk and near no song. */
+	isLyric: boolean,
+	/**  The song that ended last, up to 90 seconds before the line. */
+	afterSong: string | null,
+	/**  The song that starts next, up to 60 seconds after the line starts. */
+	beforeSong: string | null,
+	text: string,
+	textKo: string | null,
+};
+
+export type MemoryMoment = {
+	kind: MomentKind,
+	tS: number | null,
+	/**  The announcement's keyword, a peak's number of chat messages, or the topic. */
+	label: string,
+	quote: string,
+	quoteKo: string | null,
+	/**  The song that the quoted line follows. */
+	songKey: string | null,
+};
+
+export type MemoryMonthOption = {
+	year: number,
+	month: number,
+	count: number,
+};
+
+export type MemorySearchResults = {
+	/**  The best first. */
+	hits: MemoryHit[],
+	/**  The broadcasts that match most. */
+	streams: MemoryDistribution[],
+	/**  The search went by meaning too, not by words alone. */
+	semantic: boolean,
+};
+
+export type MemorySegment = {
+	id: number,
+	startS: number | null,
+	endS: number | null,
+	heading: string,
+	sentences: MemorySentence[],
+};
+
+export type MemorySentence = {
+	text: string,
+	/**  Where the talk it sums up starts. */
+	startS: number | null,
+};
+
+export type MemorySong = {
+	key: string,
+	title: string,
+	artist: string | null,
+	startS: number | null,
+};
+
+export type MemorySongOption = {
+	key: string,
+	title: string,
+	artist: string | null,
+	/**  Items with the song. */
+	count: number,
+};
+
+/**  Where an item's lines came from, the preferred source first. */
+export type MemorySourceKind = "transcript" | "publisher_caption" | "auto_caption";
+
+export type MemoryStream = {
+	/**  Keys of its songs, once each, as the overview's songs have them. */
+	songs: string[],
+} & StreamMemory & MemoryItemInfo;
+
+export type MemoryTermAppearance = {
+	songTitle: string | null,
+} & TermAppearance & MemoryItemInfo;
+
+export type MemoryTopic = {
+	label: string,
+	/**  IDs of [`MemorySegment`]s. */
+	segments: number[],
+};
+
 /**  Why a stream was never recorded. */
 export type Miss = 
 /**  Its wait ran out before it aired. */
@@ -1651,6 +1899,8 @@ export type ModelDownload = {
 
 /**  What models are for. Each purpose has its own choice on this PC. */
 export type ModelPurpose = "summary" | "translation";
+
+export type MomentKind = "announcement" | "reaction_peak" | "summary_topic";
 
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
@@ -1717,6 +1967,13 @@ export type Performance = {
 	/**  Where it can play, if anywhere. */
 	play: Play | null,
 };
+
+export type PeriodFilter = "all" | 
+/**  Today and the days before it, this many in all. */
+({ last_days: number }) & { month?: never } | ({ month: {
+	year: number,
+	month: number,
+} }) & { last_days?: never };
 
 /**  What the player plays over one stretch of the bar. */
 export type PieceDto = {
@@ -2118,6 +2375,25 @@ export type ScreenshotDto = {
 	playable: boolean,
 };
 
+export type SearchFilter = {
+	period: PeriodFilter,
+	anchor: SongAnchor | null,
+	/**  Keeps only moments of this kind and what was said at one. */
+	moment: MomentKind | null,
+};
+
+/**  A chunk that a search found, with its line that matches best. */
+export type SearchHit = {
+	item: ItemId,
+	chunkIdx: number,
+	startS: number | null,
+	endS: number | null,
+	text: string,
+	score: number | null,
+	lineIdx: number,
+	line: MemoryLine,
+};
+
 export type SearchScope = {
 	/**  Words that must each appear, ignoring case, width, and kana script. */
 	text: string,
@@ -2203,6 +2479,12 @@ export type Song = {
 	key: string,
 };
 
+/**  Narrows a search to what was said around a song. */
+export type SongAnchor = {
+	songKey: string,
+	relation: SongRelation,
+};
+
 export type SongHit = {
 	item: LibraryItem,
 } & SungLine;
@@ -2266,6 +2548,10 @@ export type SongRank = {
 	last: string | null,
 };
 
+export type SongRelation = 
+/**  Anywhere in a broadcast with the song. Talk next to the song ranks higher. */
+"same_stream" | "after_song" | "before_song";
+
 export type SongResults = {
 	/**  By broadcast, newest first unless sorted by the oldest, then by start. */
 	lines: SongHit[],
@@ -2312,6 +2598,12 @@ export type Start =
 { kind: "original" } | 
 /**  Seconds on the player's clock. */
 { kind: "at"; seconds: number | null };
+
+export type StreamMemory = {
+	item: ItemId,
+	/**  Words said often here and in few other broadcasts of the channel. */
+	terms: TermCount[],
+};
 
 export type SummaryJob = {
 	item: ItemId,
@@ -2370,6 +2662,18 @@ export type TalkSegment = {
 export type Target = { kind: "existing"; channel: ChannelId } | 
 /**  Creating it starts no subscription, even with a YouTube source. */
 { kind: "new"; name: string; source: SourceId | null } | { kind: "unassigned" };
+
+export type TermAppearance = {
+	item: ItemId,
+	lineIdx: number,
+	line: MemoryLine,
+};
+
+export type TermCount = {
+	term: string,
+	count: number,
+	firstS: number | null,
+};
 
 export type TextPart = {
 	text: string,

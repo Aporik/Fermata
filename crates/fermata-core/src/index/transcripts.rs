@@ -369,7 +369,7 @@ fn put_transcript(tx: &Transaction, item: ItemId, read: Option<&Cached>) -> Resu
 
 /// Letters and digits of `text` in overlapping pairs, then its last one alone, as
 /// `transcript_grams` holds them.
-fn grams(text: &str) -> String {
+pub(super) fn grams(text: &str) -> String {
     let kept: Vec<char> = text.chars().filter(|c| c.is_alphanumeric()).collect();
     let mut grams = pairs(&kept);
     if let Some(last) = kept.last() {
@@ -393,7 +393,7 @@ fn pairs(kept: &[char]) -> String {
 /// A `transcript_grams` query for rows whose grams may hold every word: a phrase of each word's
 /// pairs, or a prefix for a word of one letter or digit. `None` when no word has one, so the
 /// index narrows nothing.
-fn grams_query(words: &[&str]) -> Option<String> {
+pub(super) fn grams_query(words: &[&str]) -> Option<String> {
     let phrases: Vec<String> = (words.iter())
         .filter_map(|word| {
             let kept: Vec<char> = word.chars().filter(|c| c.is_alphanumeric()).collect();

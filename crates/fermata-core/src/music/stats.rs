@@ -233,7 +233,7 @@ fn channel_name(channel: &ChannelEntry) -> ChannelName {
 }
 
 /// The local day of a broadcast. A calendar day stays itself.
-fn day(published: Option<&Published>, offset: Offset) -> Option<Date> {
+pub fn day(published: Option<&Published>, offset: Offset) -> Option<Date> {
     match published? {
         Published::Day { on } => Some(*on),
         date => Some(offset.to_datetime(order::earliest(date)?).date()),

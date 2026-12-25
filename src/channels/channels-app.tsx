@@ -36,6 +36,7 @@ import { createLive } from "../live/live";
 import type { LiveSource } from "../live/source";
 import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
+import type { MemorySource } from "../memory/source";
 import { createProblems, problemBadge, problemWords } from "../settings/problems";
 import { SETTINGS_ENTRY, SettingsWindow } from "../settings/settings-window";
 import type { YtDlpSource } from "../settings/source";
@@ -89,6 +90,7 @@ export function ChannelsApp(props: {
   library: LibrarySource;
   downloads: DownloadsSource;
   plans: PlansSource;
+  memory: MemorySource;
   ytDlpSource: YtDlpSource;
   live: LiveSource;
   account: AccountSource;
@@ -601,6 +603,7 @@ export function ChannelsApp(props: {
                             library={props.library}
                             downloads={downloads}
                             plans={props.plans}
+                            memory={props.memory}
                             revision={saves()}
                             live={live}
                             channel={channel()}

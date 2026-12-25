@@ -939,6 +939,7 @@ pub enum MusicAsset {
     Speech,
     Summary,
     Translation,
+    Embedding,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -14,6 +14,7 @@ pub mod language;
 pub mod library;
 pub mod live;
 pub mod loudness;
+pub mod memory;
 pub mod monitor;
 pub mod music;
 mod pcm;

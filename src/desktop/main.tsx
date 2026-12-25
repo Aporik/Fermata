@@ -7,6 +7,7 @@ import type { DownloadsSource } from "../downloads/source";
 import type { ImportSource } from "../import/import-source";
 import type { LibrarySource } from "../library/source";
 import type { LiveSource } from "../live/source";
+import { appendNote, type MemorySource } from "../memory/source";
 import { FirstRun } from "../onboarding/first-run";
 import type { ArchiveSource } from "../onboarding/source";
 import type { OrganizeSource } from "../organize/source";
@@ -267,6 +268,25 @@ const organize: OrganizeSource = {
   deleteCollection: done(commands.deleteCollection),
 };
 
+const memory: MemorySource = {
+  overview: (channel) => commands.channelMemoryOverview(channel, offset()),
+  streams: (channel, period) => commands.channelMemoryStreams(channel, period, offset()),
+  detail: (item) => commands.itemMemoryDetail(item, offset()),
+  context: commands.itemMemoryContext,
+  search: (channel, query, filter) =>
+    commands.searchChannelMemory(channel, query, filter, offset()),
+  moments: (channel, filter) => commands.channelMemoryMoments(channel, filter, offset()),
+  termAppearances: (channel, term, filter) =>
+    commands.channelMemoryTermAppearances(channel, term, filter, offset()),
+  index: done(commands.indexChannelMemory),
+  cancelIndexing: commands.cancelMemoryIndexing,
+  prepareModel: commands.prepareEmbeddingModel,
+  retryModel: commands.retryEmbeddingModel,
+  appendNote: (item, line) => appendNote(organize, item, line),
+  playable: (item) => channels.player.playable(item),
+  mediaUrl: (item, version) => channels.player.mediaUrl(item, version),
+};
+
 const archive: ArchiveSource = {
   status: commands.archiveStatus,
   pick: commands.pickArchiveFolder,
@@ -403,6 +423,7 @@ mount(() => (
         library={library}
         downloads={downloads}
         plans={plans}
+        memory={memory}
         ytDlpSource={ytDlpSource}
         live={live}
         openLogs={done(commands.openLogFolder)}
