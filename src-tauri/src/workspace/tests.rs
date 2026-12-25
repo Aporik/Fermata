@@ -291,8 +291,10 @@ fn an_archive_read_when_quitting_began_does_not_open() {
 }
 
 /// Launches while something else holds the Archive, runs `then` once the launch waits for it, and
-/// returns the root that opened.
-fn launch_while_in_use(then: impl FnOnce(&Launcher, Library)) -> Option<PathBuf> {
+/// returns the root that opened. What `then` returns stays held until the launch ends.
+fn launch_while_in_use(
+    then: impl FnOnce(&Launcher, Library) -> Option<Library>,
+) -> Option<PathBuf> {
     let dir = tempfile::tempdir().unwrap();
     let launcher = launcher(dir.path(), &dir.path().join("archive"));
     let held = launcher.home.reopen().unwrap().unwrap();
@@ -306,24 +308,25 @@ fn launch_while_in_use(then: impl FnOnce(&Launcher, Library)) -> Option<PathBuf>
         });
         let early = ended.recv_timeout(Duration::from_millis(400));
         assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
-        then(launcher, held);
-        ended
+        let kept = then(launcher, held);
+        let opened = ended
             .recv_timeout(Duration::from_secs(5))
-            .expect("the launch ends soon after")
+            .expect("the launch ends soon after");
+        drop(kept);
+        opened
     })
 }
 
 #[test]
 fn a_launch_opens_the_archive_once_the_run_before_it_has_let_go() {
-    assert!(launch_while_in_use(|_, held| drop(held)).is_some());
+    assert!(launch_while_in_use(|_, _held| None).is_some());
 }
 
 #[test]
 fn quitting_ends_a_launch_that_waits_for_the_run_before_it() {
-    let mut held = None;
-    let opened = launch_while_in_use(|launcher, library| {
-        held = Some(library);
+    let opened = launch_while_in_use(|launcher, held| {
         launcher.quit();
+        Some(held)
     });
     assert_eq!(opened, None);
 }
