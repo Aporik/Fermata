@@ -1,0 +1,130 @@
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-16);
+  padding-block: var(--space-4) var(--space-8);
+}
+
+.tile {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-8);
+  border-radius: var(--radius-panel);
+  /* Keeps the whole focus mark clear of the sticky pane head when a key scrolls to it. */
+  scroll-margin: var(--space-12);
+
+  /* Outside the outline of the chosen one. */
+  &:focus-visible {
+    outline-offset: 7px;
+  }
+}
+
+.shot {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px var(--border);
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  transition: outline-color var(--dur-fast) var(--ease-out);
+
+  .tile:hover > & {
+    outline-color: var(--border);
+  }
+
+  .tile[data-checked] > & {
+    outline-color: var(--fg);
+  }
+}
+
+.label {
+  font-size: var(--text-control);
+  font-weight: 500;
+  color: var(--fg-2);
+
+  .tile[data-checked] > & {
+    color: var(--fg);
+  }
+}
+
+.slice {
+  position: absolute;
+  /* Past the edges, where the light window would show through as a line. */
+  inset: 0 -1px -1px 0;
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}
+
+.window {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: 13% 1fr / 24% 1fr;
+  background: var(--backdrop);
+}
+
+.topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  padding-inline: 5%;
+
+  > * {
+    width: 12%;
+    height: 28%;
+    border-radius: var(--radius-full);
+    background: var(--fg);
+    opacity: 0.8;
+  }
+
+  > :last-child {
+    width: 30%;
+    height: 50%;
+    margin-inline-start: 16%;
+    background: var(--control-bg);
+    opacity: 1;
+  }
+}
+
+.sidebar {
+  display: grid;
+  align-content: start;
+  gap: 9%;
+  padding: 12% 14%;
+
+  > * {
+    height: 5px;
+    border-radius: var(--radius-full);
+    background: var(--fg-3);
+    opacity: 0.45;
+  }
+
+  > :first-child {
+    background: var(--fg);
+    opacity: 0.75;
+  }
+}
+
+.panel {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-content: start;
+  gap: 8% 6%;
+  margin: 0 4% 4% 0;
+  padding: 6%;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+
+  > * {
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-xs);
+    background: var(--active);
+  }
+
+  > :is(:nth-child(2), :nth-child(4)) {
+    background: var(--press);
+  }
+}

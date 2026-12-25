@@ -3,6 +3,7 @@ import type { VersionId } from "../../desktop/bindings";
 import { Button, IconButton } from "../../ui/components/button";
 import { Menu, MenuGroup, MenuRadio } from "../../ui/components/menu";
 import { SidePanel } from "../../ui/layout/side-panel";
+import { shownTheme } from "../../ui/theme";
 import { ChatTab } from "../chat/chat-panel";
 import { createChatPictures, PictureUrlsContext } from "../chat/pictures";
 import type { PlayerSource } from "../source";
@@ -139,7 +140,7 @@ function LiveChat(props: { video: string }) {
     `https://www.youtube.com/live_chat?${new URLSearchParams({
       v: props.video,
       embed_domain: location.hostname,
-      dark_theme: matchMedia("(prefers-color-scheme: dark)").matches ? "1" : "0",
+      dark_theme: shownTheme() === "dark" ? "1" : "0",
     })}`;
   return (
     <iframe
