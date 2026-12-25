@@ -917,7 +917,6 @@ export function Player(props: {
                     label={`${panel().label} ${panel().open ? "숨기기" : "보기"}`}
                     keys="T"
                     shape="player"
-                    aria-pressed={panel().open ? "true" : "false"}
                     onClick={() => panel().toggle()}
                   />
                 )}
