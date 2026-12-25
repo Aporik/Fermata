@@ -13,14 +13,18 @@ pub const FRAME: &str = "(() => { \
     canvas.getContext('2d').drawImage(video, 0, 0); \
     return canvas.toDataURL('image/png'); })()";
 
-/// Answers `{ fermata: "frame", id }` from the page around the embed with `FRAME` as `png`.
+/// Where the app's own page loads, which no window of the `youtube` profile can open.
+const APP_ORIGIN: &str = "http://tauri.localhost";
+
+/// Answers `{ fermata: "frame", id }` from the app's page around the embed with `FRAME` as `png`.
 fn script() -> String {
     format!(
         "(() => {{ \
-         if (location.origin !== 'https://www.youtube-nocookie.com' || window.parent === window) \
-             return; \
+         if (location.origin !== 'https://www.youtube-nocookie.com' || window.parent === window \
+             || window.parent !== window.top) return; \
          window.addEventListener('message', (event) => {{ \
-             if (event.source !== window.parent || event.data?.fermata !== 'frame') return; \
+             if (event.source !== window.parent || event.origin !== '{APP_ORIGIN}' \
+                 || event.data?.fermata !== 'frame') return; \
              const reply = {{ fermata: 'frame', id: event.data.id, png: {FRAME} }}; \
              event.source.postMessage(reply, event.origin); \
          }}); }})();"
@@ -57,21 +61,24 @@ mod tests {
                     toDataURL(type) {{ return `${{type}} ${{this.width}}x${{this.height}}`; }},
                 }}),
             }};
-            const load = (origin, parent) => {{
+            const load = (origin, parent, top) => {{
                 listeners.length = 0;
                 globalThis.location = {{ origin }};
                 globalThis.window = {{ addEventListener: (_, listen) => listeners.push(listen) }};
                 window.parent = parent ?? window;
+                window.top = top ?? window.parent;
                 {script}
             }};
             load('https://www.youtube.com', page);
             load('https://www.youtube-nocookie.com');
+            load('https://www.youtube-nocookie.com', page, {{}});
             assert.equal(listeners.length, 0);
 
             load('https://www.youtube-nocookie.com', page);
             const origin = 'http://tauri.localhost';
-            const ask = (source, data) => listeners[0]({{ source, origin, data }});
+            const ask = (source, data, from = origin) => listeners[0]({{ source, origin: from, data }});
             ask({{}}, {{ fermata: 'frame', id: 1 }});
+            ask(page, {{ fermata: 'frame', id: 1 }}, 'https://www.youtube.com');
             ask(page, '{{"event":"listening"}}');
             assert.deepEqual(heard, []);
             ask(page, {{ fermata: 'frame', id: 2 }});
