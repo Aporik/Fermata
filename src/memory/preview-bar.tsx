@@ -5,8 +5,9 @@ import {
   SliderThumb,
   SliderTrack,
 } from "@ui-sdk/solid/slider";
-import { createMemo, Show } from "solid-js";
+import { Show } from "solid-js";
 import { Button, IconButton } from "../ui/components/button";
+import { Tooltip } from "../ui/components/tooltip";
 import { formatClock } from "../ui/format";
 import { createLatest } from "./latest";
 import type { Memory } from "./memory";
@@ -27,19 +28,18 @@ export function PreviewBar(props: { memory: Memory }) {
 
 function Preview(props: { memory: Memory; broadcast: Broadcast }) {
   const player = () => props.memory.player;
-  const stretch = createMemo(
-    () => ({ item: props.broadcast.item, part: Math.floor(player().seconds() / STRETCH) }),
-    { equals: (a, b) => a.item === b.item && a.part === b.part },
-  );
-  const read = createLatest(stretch, async ({ item, part }) => ({
-    item,
+  const read = createLatest(
+    () => ({
+      item: props.broadcast.item,
+      part: Math.floor(player().seconds() / STRETCH),
+      revision: props.memory.revision(),
+    }),
     // Reaches back over the edge, where the line that is said may have begun before it.
-    lines: await props.memory.source().context(item, (part + 0.5) * STRETCH, STRETCH),
-  }));
+    ({ item, part }) => props.memory.source().context(item, (part + 0.5) * STRETCH, STRETCH),
+    (answered, asked) => answered.item === asked.item,
+  );
   const said = () => {
-    const found = read.value();
-    if (found?.item !== props.broadcast.item) return undefined;
-    const line = lineAt(found.lines, player().seconds());
+    const line = lineAt(read.value()?.lines ?? [], player().seconds());
     return line && (line.textKo ?? line.text);
   };
   return (
@@ -87,9 +87,18 @@ function Preview(props: { memory: Memory; broadcast: Broadcast }) {
         >
           원문
         </Button>
-        <a class={styles.watch} href={watchHref(props.broadcast, player().seconds())}>
-          시청 화면
-        </a>
+        <Tooltip
+          label="시청 화면에서 열기"
+          render={(trigger) => (
+            <a
+              {...trigger}
+              class={styles.watch}
+              href={watchHref(props.broadcast, player().seconds())}
+            >
+              시청 화면
+            </a>
+          )}
+        />
       </div>
     </div>
   );

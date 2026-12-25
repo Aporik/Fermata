@@ -1,10 +1,43 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { createRoot, createSignal, flush } from "solid-js";
+
+globalThis.window ??= globalThis;
+globalThis.window.navigation ??= { currentEntry: { key: "test" } };
+/** The one sound of a player under test. */
+let audio;
+globalThis.Audio = class extends EventTarget {
+  src = null;
+  paused = true;
+  constructor() {
+    super();
+    audio = this;
+  }
+  getAttribute() {
+    return this.src;
+  }
+  removeAttribute() {
+    this.src = null;
+  }
+  load() {}
+  pause() {
+    this.paused = true;
+  }
+  async play() {
+    this.paused = false;
+  }
+};
 
 // The app's modules name their imports without extensions, as the bundler resolves them.
 registerHooks({
   resolve(specifier, context, next) {
+    // Errors go to toasts, which need a page.
+    if (specifier.endsWith("components/error-text"))
+      return { url: "data:text/javascript,export const toastError = () => {}", shortCircuit: true };
+    // Its styles need the bundler.
+    if (specifier.endsWith("/page-change"))
+      return { url: "data:text/javascript,export const onArrived = () => {}", shortCircuit: true };
     try {
       return next(specifier, context);
     } catch (error) {
@@ -17,6 +50,17 @@ registerHooks({
 const { soundAt, spansOf } = await import("./clock.ts");
 const rows = await import("./rows.ts");
 const { appendNote } = await import("./source.ts");
+const { createLatest } = await import("./latest.ts");
+const { createPreviewPlayer } = await import("./player.ts");
+const { createMemory } = await import("./memory.ts");
+
+const settle = async () => {
+  for (let turn = 0; turn < 4; turn++) {
+    flush();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  flush();
+};
 
 const broadcast = { item: "5", title: "Radio", date: "2026-03-02", hasMedia: true };
 const line = (startS, text, extra = {}) => ({
@@ -97,13 +141,14 @@ test("a hit opens a minute on both sides of its line, and a strip its best five 
   assert.equal(rows.sceneOf(row, 300).at, 300);
 });
 
-test("the script shows the songs that start inside it between the lines", () => {
+test("the script shows its songs between the lines", () => {
   const lines = [line(100, "before"), line(160, "after")];
-  const songs = [20, 130, 400].map((startS) => ({ key: `s${startS}`, title: "Rain", startS }));
-  const script = rows.scriptOf(lines, songs, 60, 180);
+  const songs = [20, 130].map((startS) => ({ key: `s${startS}`, title: "Rain", startS }));
+  const script = rows.scriptOf({ lines, songs });
   assert.deepEqual(
     script.map(({ kind, start }) => [kind, start]),
     [
+      ["song", 20],
       ["line", 100],
       ["song", 130],
       ["line", 160],
@@ -120,15 +165,11 @@ test("a highlight says what was said, once, and never a bare count", () => {
     moment("announcement", 10, "発表", "A concert in May"),
     moment("reaction_peak", 20, "58", "A concert in May"),
     moment("reaction_peak", 30, "41", ""),
-    moment("fan_stamp", 40, "The encore", ""),
     moment("summary_topic", 50, "Concerts", ""),
   ]);
   assert.deepEqual(
     found.map(({ at, said }) => [at, said.text]),
-    [
-      [10, "A concert in May"],
-      [40, "The encore"],
-    ],
+    [[10, "A concert in May"]],
   );
 });
 
@@ -168,4 +209,217 @@ test("a note goes on a line of its own, below what the person wrote", async () =
   notes = "Mine\n";
   await appendNote(organize, "5", "0:09 bye");
   assert.equal(notes, "Mine\n0:09 bye");
+});
+
+/** A read whose answers the test gives, in the order they were asked. */
+async function latest(t, first, alike) {
+  const reads = [];
+  const made = createRoot((dispose) => {
+    const [asked, ask] = createSignal(first);
+    const read = () => new Promise((resolve, reject) => reads.push({ resolve, reject }));
+    return { dispose, ask, latest: createLatest(asked, read, alike) };
+  });
+  t.after(made.dispose);
+  await settle();
+  return {
+    reads,
+    seen: () => [made.latest.value(), made.latest.error()],
+    ask: async (question) => {
+      made.ask(question);
+      await settle();
+    },
+    reload: async () => {
+      made.latest.reload();
+      await settle();
+    },
+    answer: async (at, value) => {
+      reads[at].resolve(value);
+      await settle();
+    },
+    refuse: async (at) => {
+      reads[at].reject("no");
+      await settle();
+    },
+  };
+}
+
+test("nothing shows of an answer or a failure once nothing or something else is asked", async (t) => {
+  const r = await latest(t, "a");
+  await r.answer(0, "A");
+  assert.deepEqual(r.seen(), ["A", undefined]);
+  await r.ask("b");
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+  await r.refuse(1);
+  assert.deepEqual(r.seen(), [undefined, "no"]);
+  await r.ask(undefined);
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+  await r.ask("b");
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+  await r.refuse(2);
+  await r.ask("c");
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+  await r.ask(undefined);
+  await r.answer(3, "C");
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+});
+
+test("an answer stays for a question alike, and beside a failure to read it again", async (t) => {
+  const alike = (a, b) => a.list === b.list;
+  const r = await latest(t, { list: "x", days: 7 }, alike);
+  await r.answer(0, "week");
+  // An equal question is not a new one.
+  await r.ask({ list: "x", days: 7 });
+  assert.equal(r.reads.length, 1);
+  await r.reload();
+  await r.refuse(1);
+  assert.deepEqual(r.seen(), ["week", "no"]);
+  await r.ask(undefined);
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+  // Coming back shows what was read, not that it failed.
+  await r.ask({ list: "x", days: 7 });
+  assert.deepEqual(r.seen(), ["week", undefined]);
+  await r.ask({ list: "x", days: 30 });
+  assert.deepEqual(r.seen(), ["week", undefined]);
+  await r.refuse(3);
+  assert.deepEqual(r.seen(), [undefined, "no"]);
+  await r.ask({ list: "y", days: 30 });
+  assert.deepEqual(r.seen(), [undefined, undefined]);
+});
+
+test("the preview stops and lets go of its broadcast once there is no place to start", async (t) => {
+  const { player, setStart, dispose } = createRoot((dispose) => {
+    const [start, setStart] = createSignal({ broadcast, at: 90 });
+    const source = () => ({
+      playable: async () => ({ version: "v", program: null }),
+      mediaUrl: (item) => `media/${item}`,
+    });
+    return { dispose, setStart, player: createPreviewPlayer({ source, start }) };
+  });
+  t.after(dispose);
+  await settle();
+  player.toggle();
+  await settle();
+  assert.deepEqual([audio.src, audio.paused, player.playing()], ["media/5", false, true]);
+  setStart(undefined);
+  await settle();
+  assert.deepEqual([audio.src, audio.paused, player.playing()], [null, true, false]);
+  assert.equal(player.broadcast(), undefined);
+  assert.equal(player.seconds(), 0);
+  // Nothing is left to play.
+  player.toggle();
+  await settle();
+  assert.deepEqual([audio.src, player.playing()], [null, false]);
+  setStart({ broadcast: { ...broadcast, item: "6" }, at: 10 });
+  await settle();
+  assert.deepEqual([player.broadcast().item, player.seconds(), player.playing()], ["6", 10, false]);
+});
+
+/** The memory of a channel whose source answers as `answers` says. */
+async function memoryOf(t, answers) {
+  const overview = {
+    indexed: 1,
+    embedded: 0,
+    terms: [{ term: "snow", streams: 1, count: 2 }],
+    embeddingModel: { state: "notInstalled", size: 1 },
+    indexing: { running: false },
+  };
+  const source = {
+    overview: async () => overview,
+    streams: async () => [{ ...broadcast, songs: [], terms: [] }],
+    moments: async () => [],
+    search: async () => ({ hits: [], streams: [], semantic: false }),
+    termAppearances: async () => [],
+    playable: async () => ({ version: "v", program: null }),
+    mediaUrl: (item) => `media/${item}`,
+    index: async () => {},
+    ...answers(overview),
+  };
+  const made = createRoot((dispose) => ({
+    dispose,
+    memory: createMemory({ channel: () => "studio", source: () => source }),
+  }));
+  t.after(made.dispose);
+  await settle();
+  return made.memory;
+}
+
+test("a search that finds nothing ends the preview", async (t) => {
+  const memory = await memoryOf(t, () => ({}));
+  memory.player.toggle();
+  await settle();
+  assert.equal(audio.paused, false);
+  memory.search("nowhere");
+  await settle();
+  assert.deepEqual(memory.rows(), []);
+  assert.deepEqual([audio.paused, memory.player.broadcast()], [true, undefined]);
+  memory.search("");
+});
+
+test("a word starts the preview where it was said first, and nowhere when it was not", async (t) => {
+  const said = [
+    { ...broadcast, item: "7", lineIdx: 3, line: line(40, "snow") },
+    { ...broadcast, item: "8", lineIdx: 1, line: line(5, "snow") },
+  ];
+  const memory = await memoryOf(t, () => ({
+    termAppearances: async (_, __, { period }) => (period === "all" ? said : []),
+  }));
+  memory.setBrowse("terms");
+  await settle();
+  assert.deepEqual([memory.player.broadcast()?.item, memory.player.seconds()], ["7", 40]);
+  memory.player.toggle();
+  await settle();
+  assert.equal(audio.paused, false);
+  memory.setPeriod({ last_days: 7 });
+  await settle();
+  assert.deepEqual([audio.paused, memory.player.broadcast()], [true, undefined]);
+  memory.setPeriod("all");
+  memory.setBrowse("streams");
+});
+
+test("a failed list says nothing about another list", async (t) => {
+  const memory = await memoryOf(t, () => ({
+    streams: async () => {
+      throw new Error("lost");
+    },
+  }));
+  assert.equal(memory.found.error()?.message, "lost");
+  memory.setBrowse("terms");
+  await settle();
+  assert.equal(memory.found.error(), undefined);
+  assert.deepEqual(
+    memory.rows().map(({ key }) => key),
+    ["snow"],
+  );
+  memory.setBrowse("streams");
+});
+
+test("a look that fails during a run does not end the looks", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let looks = 0;
+  const memory = await memoryOf(t, (overview) => ({
+    overview: async () => {
+      looks++;
+      if (looks === 2 || looks === 3) throw new Error("busy");
+      return { ...overview, indexing: { running: looks < 4 } };
+    },
+  }));
+  for (const expected of [2, 3, 4, 4]) {
+    t.mock.timers.tick(1200);
+    await settle();
+    assert.equal(looks, expected);
+  }
+  assert.equal(memory.overview.value().indexing.running, false);
+  assert.equal(memory.overview.error(), undefined);
+});
+
+test("a run that ends before anyone looks still reads the lists again", async (t) => {
+  let title = "눈";
+  const memory = await memoryOf(t, () => ({
+    streams: async () => [{ ...broadcast, title, songs: [], terms: [] }],
+  }));
+  assert.equal(memory.current().stream.title, "눈");
+  title = "첫눈";
+  memory.index();
+  await settle();
+  assert.equal(memory.current().stream.title, "첫눈");
 });

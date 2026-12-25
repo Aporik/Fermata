@@ -118,16 +118,7 @@ const broadcasts: Broadcast[] = [
       ["ピアノ", 18],
       ["左手", 7],
     ],
-    moments: [
-      {
-        kind: "reaction_peak",
-        tS: 1204,
-        label: "31",
-        quote: "ピアノだけでも歌えます。",
-        quoteKo: "피아노만으로도 부를 수 있어요.",
-      },
-      { kind: "fan_stamp", tS: 905, label: "등불 노래 피아노 버전", quote: "", quoteKo: null },
-    ],
+    moments: [],
   },
   {
     item: "5",
@@ -293,11 +284,10 @@ const sungOf = ({ sung }: Broadcast): MemorySong[] =>
 /** The song that ended up to 90 seconds before a line, and the one within 60 seconds after it. */
 function linesOf(broadcast: Broadcast): MemoryLine[] {
   const sung = sungOf(broadcast);
-  return broadcast.spoken.map(([startS, text, textKo], chunkIdx) => ({
+  return broadcast.spoken.map(([startS, text, textKo]) => ({
     startS,
     endS: startS + 8,
     isLyric: false,
-    chunkIdx,
     afterSong:
       sung.findLast(
         (song) => startS >= (song.startS ?? 0) + 200 && startS < (song.startS ?? 0) + 330,
@@ -384,14 +374,15 @@ export function memoryFixture(options: {
     of(channel).filter((broadcast) => within(broadcast, period));
   const vectors = (channel: ChannelId) => (of(channel).length ? indexing.embedded : 0);
 
-  function moments(channel: ChannelId, kind: string | null, filter: SearchFilter) {
+  function moments(channel: ChannelId, filter: SearchFilter) {
     return filtered(channel, filter.period).flatMap((broadcast): ChannelMoment[] => {
       const lines = linesOf(broadcast);
       return momentsOf(broadcast)
         .filter((moment) => {
           const line = lines.find(({ startS }) => startS === moment.tS);
           return (
-            (kind === null || moment.kind === kind) && anchored(broadcast, line, filter.anchor)
+            (filter.moment === null || moment.kind === filter.moment) &&
+            anchored(broadcast, line, filter.anchor)
           );
         })
         .map((moment) => ({ item: broadcast.item, ...infoOf(broadcast), ...moment }));
@@ -433,7 +424,6 @@ export function memoryFixture(options: {
       return {
         indexed: all.length,
         embedded: vectors(channel),
-        moments: {},
         terms: [...terms]
           .map(([term, counts]) => ({ term, ...counts }))
           .sort((a, b) => b.streams - a.streams || b.count - a.count),
@@ -451,11 +441,6 @@ export function memoryFixture(options: {
         item: broadcast.item,
         ...infoOf(broadcast),
         songs: [...new Set(sungOf(broadcast).map(({ key }) => key))],
-        sourceKind: "transcript",
-        embeddedModel: null,
-        lineCount: broadcast.spoken.length,
-        chunkCount: broadcast.spoken.length,
-        moments: {},
         terms: broadcast.terms.map(([term, count]) => ({ term, count, firstS: null })),
       })),
     detail: async (item) => {
@@ -478,14 +463,21 @@ export function memoryFixture(options: {
     },
     context: async (item, center, reach) => {
       const broadcast = find(item);
-      if (!broadcast) return [];
-      return linesOf(broadcast).filter(
-        ({ startS, endS }) => (endS ?? 0) >= center - reach && (startS ?? 0) <= center + reach,
-      );
+      if (!broadcast) return { lines: [], songs: [] };
+      const [from, to] = [center - reach, center + reach];
+      return {
+        lines: linesOf(broadcast).filter(
+          ({ startS, endS }) => (endS ?? 0) >= from && (startS ?? 0) <= to,
+        ),
+        songs: sungOf(broadcast).filter(
+          ({ startS }) => (startS ?? 0) >= from && (startS ?? 0) <= to,
+        ),
+      };
     },
-    search: async (channel, query, filter, kind) => {
+    search: async (channel, query, filter) => {
       const words = wordsOf(query);
-      const near = kind === null ? undefined : moments(channel, kind, { ...filter, anchor: null });
+      const near =
+        filter.moment === null ? undefined : moments(channel, { ...filter, anchor: null });
       const hits = filtered(channel, filter.period).flatMap((broadcast): MemoryHit[] =>
         linesOf(broadcast).flatMap((line, lineIdx): MemoryHit[] => {
           const hay = fold(`${line.text}\n${line.textKo ?? ""}`);
@@ -531,7 +523,7 @@ export function memoryFixture(options: {
         semantic: vectors(channel) > 0,
       };
     },
-    moments: async (channel, kind, filter) => moments(channel, kind, filter),
+    moments: async (channel, filter) => moments(channel, filter),
     termAppearances: async (channel, term, filter) =>
       filtered(channel, filter.period)
         .toReversed()

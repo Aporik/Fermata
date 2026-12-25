@@ -5,11 +5,10 @@ import type {
   EmbeddingModelState,
   ItemId,
   ItemMemoryDetail,
-  MemoryLine,
+  MemoryContext,
   MemorySearchResults,
   MemoryStream,
   MemoryTermAppearance,
-  MomentKind,
   PeriodFilter,
   SearchFilter,
 } from "../desktop/bindings";
@@ -20,26 +19,13 @@ import type { PlayerSource } from "../player/source";
 export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"> {
   overview(channel: ChannelId): Promise<ChannelMemoryOverview>;
   /** Newest first. */
-  streams(
-    channel: ChannelId,
-    period: PeriodFilter,
-    kind: MomentKind | null,
-  ): Promise<MemoryStream[]>;
+  streams(channel: ChannelId, period: PeriodFilter): Promise<MemoryStream[]>;
   /** `null` once the item is gone. */
   detail(item: ItemId): Promise<ItemMemoryDetail | null>;
-  /** The lines that reach within `reach` seconds of `center`. */
-  context(item: ItemId, center: number, reach: number): Promise<MemoryLine[]>;
-  search(
-    channel: ChannelId,
-    query: string,
-    filter: SearchFilter,
-    kind: MomentKind | null,
-  ): Promise<MemorySearchResults>;
-  moments(
-    channel: ChannelId,
-    kind: MomentKind | null,
-    filter: SearchFilter,
-  ): Promise<ChannelMoment[]>;
+  /** The lines and songs that reach within `reach` seconds of `center`. */
+  context(item: ItemId, center: number, reach: number): Promise<MemoryContext>;
+  search(channel: ChannelId, query: string, filter: SearchFilter): Promise<MemorySearchResults>;
+  moments(channel: ChannelId, filter: SearchFilter): Promise<ChannelMoment[]>;
   /** Every line of talk with the word, oldest first. */
   termAppearances(
     channel: ChannelId,

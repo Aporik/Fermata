@@ -14,17 +14,15 @@ interface Place {
 
 /**
  * Plays the sound of one broadcast at a time, on the item's clock. Nothing loads until it plays.
- * `start` puts it at a new place, and another broadcast stops the sound.
+ * `start` puts it at a new place. Another broadcast stops the sound, and so does no place at all.
  */
 export function createPreviewPlayer(options: {
   source: () => Pick<MemorySource, "playable" | "mediaUrl">;
   start: () => Place | undefined;
 }) {
   const { source, start } = options;
-  const [broadcast, setBroadcast] = createSignal<Broadcast | undefined>(
-    (before) => start()?.broadcast ?? before,
-  );
-  const [seconds, setSeconds] = createSignal<number>((before) => start()?.at ?? before ?? 0);
+  const [broadcast, setBroadcast] = createSignal<Broadcast | undefined>(() => start()?.broadcast);
+  const [seconds, setSeconds] = createSignal<number>(() => start()?.at ?? 0);
   const [playing, setPlaying] = createSignal(false);
   const audio = new Audio();
   /** What the handlers go by, since a signal lags the write before it. */
@@ -146,7 +144,12 @@ export function createPreviewPlayer(options: {
   createEffect(
     () => start(),
     (place) => {
-      if (place) load(place);
+      if (place) {
+        load(place);
+        return;
+      }
+      unload();
+      now = undefined;
     },
   );
 
@@ -161,7 +164,7 @@ export function createPreviewPlayer(options: {
     seconds,
     playing,
     seek,
-    /** Puts the preview at a place that `start` does not know. */
+    /** Puts the preview at another place until `start` changes. */
     cue(place: Place) {
       setBroadcast(place.broadcast);
       setSeconds(place.at);

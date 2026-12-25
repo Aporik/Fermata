@@ -128,11 +128,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-16);
+}
 
-  > .link {
-    justify-self: start;
-    margin-inline-start: var(--space-10);
-  }
+.unsummarized {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  padding-inline: var(--space-10);
 }
 
 .overview {

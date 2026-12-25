@@ -16,44 +16,44 @@ export function Script(props: {
   still?: boolean;
 }) {
   let list: HTMLOListElement | undefined;
-  const asked = createMemo(
+  const read = createLatest(
     () => ({
       item: props.scene.broadcast.item,
       at: props.scene.at,
       center: props.scene.center,
       reach: props.scene.reach,
       marked: props.scene.said !== undefined,
+      revision: props.memory.revision(),
     }),
-    { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
+    async ({ item, at, center, reach, marked }) => {
+      const context = await props.memory.source().context(item, center, reach);
+      return {
+        at,
+        lines: context.lines,
+        rows: scriptOf(context),
+        target: marked ? lineAt(context.lines, at) : undefined,
+      };
+    },
+    (answered, asked) => answered.item === asked.item,
   );
-  const read = createLatest(asked, async (scene) => {
-    const source = props.memory.source();
-    const [lines, detail] = await Promise.all([
-      source.context(scene.item, scene.center, scene.reach),
-      source.detail(scene.item),
-    ]);
-    const { center, reach } = scene;
-    return {
-      scene,
-      lines,
-      rows: scriptOf(lines, detail?.songs ?? [], center - reach, center + reach),
-      target: scene.marked ? lineAt(lines, scene.at) : undefined,
-    };
-  });
-  const script = () => {
-    const found = read.value();
-    return found?.scene.item === asked().item ? found : undefined;
-  };
+  const script = read.value;
   /** The preview is on this script's broadcast. */
   const active = createMemo(() =>
-    props.memory.player.broadcast()?.item === asked().item
+    props.memory.player.broadcast()?.item === props.scene.broadcast.item
       ? lineAt(script()?.lines ?? [], props.memory.player.seconds())
       : undefined,
   );
+  /** The scene to scroll to, once it is read. Reading it again leaves the scrolling alone. */
+  const target = createMemo(() => {
+    const found = script();
+    if (props.still || !found?.target || found.at !== props.scene.at) return undefined;
+    return `${props.scene.broadcast.item} ${found.at}`;
+  });
   createEffect(
-    () => (props.still ? undefined : script()?.target),
+    () => target(),
     (target) => {
-      const line = target && list?.querySelector<HTMLElement>("[data-target]");
+      if (target === undefined) return;
+      const line = list?.querySelector<HTMLElement>("[data-target]");
       const reader = line?.closest("[data-reader]");
       if (!line || !reader) return;
       const { top } = line.getBoundingClientRect();

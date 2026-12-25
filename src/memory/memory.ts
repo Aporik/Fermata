@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type {
   ChannelId,
   ChannelMemoryOverview,
+  MemoryTermAppearance,
   MomentKind,
   PeriodFilter,
   SearchFilter,
@@ -10,7 +11,7 @@ import type {
 } from "../desktop/bindings";
 import { toastError } from "../ui/components/error-text";
 import { createKept } from "../ui/layout/kept-scroll";
-import { createLatest } from "./latest";
+import { createLatest, same } from "./latest";
 import { createPreviewPlayer } from "./player";
 import {
   type Broadcast,
@@ -36,9 +37,7 @@ const TYPING = 180;
 type Asked =
   | { kind: "streams"; period: PeriodFilter }
   | { kind: "moments"; filter: SearchFilter }
-  | { kind: "search"; query: string; filter: SearchFilter; moments: MomentKind | null };
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  | { kind: "search"; query: string; filter: SearchFilter };
 
 function moves(overview: ChannelMemoryOverview) {
   const { state } = overview.embeddingModel;
@@ -62,57 +61,65 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
   const [original, setOriginal] = createKept("memory original", true);
   const [typed, setTyped] = createSignal(untrack(query));
 
-  const overview = createLatest(channel, (id) => source().overview(id));
+  /** Runs asked for from here. A run that ends before the overview is read still counts. */
+  let runs = 0;
+  const overview = createLatest(channel, async (id) => {
+    const run = runs;
+    return { ...(await source().overview(id)), run };
+  });
   createEffect(
-    () => overview.value(),
-    (value) => {
+    // A look that failed counts too, so the next one still comes.
+    () => ({ value: overview.value(), error: overview.error() }),
+    ({ value }) => {
       if (!value || !moves(value)) return;
       const timer = setTimeout(overview.reload, FOLLOW);
       return () => clearTimeout(timer);
     },
   );
 
-  /** Changes when a search or a list may find more. */
+  /** Changes when what is read from the channel may say more. */
   const revision = createMemo(() => {
     const now = overview.value();
-    return now && `${now.indexed} ${now.indexing.running ? "" : now.embedded}`;
+    return now && `${now.indexed} ${now.indexing.running ? "" : `${now.embedded} ${now.run}`}`;
   });
   const searching = () => query() !== "";
-  const filter = (): SearchFilter => ({ period: period(), anchor: song() });
-  const asked = createMemo(
-    (): { ask: Asked; revision: string } | undefined => {
-      const read = revision();
-      if (read === undefined) return undefined;
-      const of = (ask: Asked) => ({ ask, revision: read });
-      if (searching())
-        return of({
-          kind: "search",
-          query: query(),
-          filter: filter(),
-          moments: scope() === "announcement" ? "announcement" : null,
-        });
-      if (browse() === "streams") return of({ kind: "streams", period: period() });
-      if (browse() === "announcements") return of({ kind: "moments", filter: filter() });
-      return undefined;
-    },
-    { equals: same },
-  );
-  const found = createLatest(asked, async ({ ask }): Promise<Found> => {
-    switch (ask.kind) {
-      case "streams":
-        return { kind: "streams", streams: await source().streams(channel(), ask.period, null) };
-      case "moments":
-        return {
-          kind: "moments",
-          moments: await source().moments(channel(), "announcement", ask.filter),
-        };
-      case "search":
-        return {
-          kind: "search",
-          results: await source().search(channel(), ask.query, ask.filter, ask.moments),
-        };
-    }
+  const filter = (moment: MomentKind | null = null): SearchFilter => ({
+    period: period(),
+    anchor: song(),
+    moment,
   });
+  const asks = (): Asked | undefined => {
+    if (searching())
+      return {
+        kind: "search",
+        query: query(),
+        filter: filter(scope() === "announcement" ? "announcement" : null),
+      };
+    if (browse() === "streams") return { kind: "streams", period: period() };
+    if (browse() === "announcements") return { kind: "moments", filter: filter("announcement") };
+    return undefined;
+  };
+  const found = createLatest(
+    () => {
+      const [ask, read] = [asks(), revision()];
+      return ask && read !== undefined ? { ask, channel: channel(), revision: read } : undefined;
+    },
+    async ({ ask, channel }): Promise<Found> => {
+      switch (ask.kind) {
+        case "streams":
+          return { kind: "streams", streams: await source().streams(channel, ask.period) };
+        case "moments":
+          return { kind: "moments", moments: await source().moments(channel, ask.filter) };
+        case "search":
+          return {
+            kind: "search",
+            results: await source().search(channel, ask.query, ask.filter),
+          };
+      }
+    },
+    // A list narrows in place. Another list starts empty.
+    (answered, asked) => answered.channel === asked.channel && answered.ask.kind === asked.ask.kind,
+  );
 
   /** `undefined` until the first read lands. */
   const rows = createMemo((): Row[] | undefined => {
@@ -129,11 +136,32 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     return row && sceneOf(row, cell());
   });
 
+  /** Where the channel said the chosen word. */
+  const appearances = createLatest(
+    () => {
+      const row = current();
+      if (row?.kind !== "term") return undefined;
+      return {
+        channel: channel(),
+        term: row.term.term,
+        filter: filter(),
+        revision: revision(),
+      };
+    },
+    ({ channel, term, filter }): Promise<MemoryTermAppearance[]> =>
+      source().termAppearances(channel, term, filter),
+    (answered, asked) => answered.channel === asked.channel && answered.term === asked.term,
+  );
+
   /** A list that is read again leaves the preview where it is. */
   const start = createMemo(
     () => {
       const row = current();
       if (row?.kind === "stream") return { broadcast: row.stream, at: 0 };
+      if (row?.kind === "term") {
+        const first = appearances.value()?.[0];
+        return first && { broadcast: first, at: first.line.startS ?? 0 };
+      }
       const place = scene();
       return place && { broadcast: place.broadcast, at: place.at };
     },
@@ -144,12 +172,16 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
         a?.broadcast.hasMedia === b?.broadcast.hasMedia,
     },
   );
-  // A word's reader puts it at the first place that says the word.
   const player = createPreviewPlayer({ source, start });
 
   const fail = (error: unknown) => toastError("요청을 처리하지 못했어요.", error);
   /** The person asked for the model from here, so what they want it for starts once it is ready. */
   let wanted = false;
+  const index = (from: MemorySource, id: ChannelId) =>
+    run(async () => {
+      await from.index(id);
+      runs++;
+    });
   async function run(task: () => Promise<unknown>) {
     try {
       await task();
@@ -167,7 +199,7 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     ({ ready, id, from }) => {
       if (!ready || !wanted) return;
       wanted = false;
-      void run(() => from.index(id));
+      void index(from, id);
     },
   );
 
@@ -190,6 +222,7 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     channel,
     player,
     overview,
+    revision,
     browse,
     setBrowse(next: Browse) {
       setBrowse(next);
@@ -215,10 +248,10 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     setSong,
     period,
     setPeriod,
-    filter,
     original,
     setOriginal,
     found,
+    appearances,
     rows,
     current,
     scene,
@@ -227,7 +260,7 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
       const next = rowBeside(rows() ?? [], current()?.key, delta);
       if (next) choose(next.key);
     },
-    index: () => void run(() => source().index(channel())),
+    index: () => void index(source(), channel()),
     cancelIndexing: () => void run(() => source().cancelIndexing(channel())),
     prepareModel() {
       wanted = true;

@@ -28,7 +28,7 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
     >
       <div class={styles.coverage}>
         <div class={styles.facts}>
-          <span>인덱싱</span>
+          <span>정리</span>
           <span>
             {formatWhole(props.overview.indexed)}/{formatWhole(props.overview.totalItems)}
           </span>
@@ -44,6 +44,9 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
           >
             <Running memory={props.memory} overview={props.overview} />
           </Show>
+          <Button size="sm" disabled={props.overview.indexing.running} onClick={props.memory.index}>
+            다시 정리
+          </Button>
         </div>
       </div>
     </Popover>
@@ -55,7 +58,7 @@ function Running(props: { memory: Memory; overview: ChannelMemoryOverview }) {
   return (
     <>
       <Progress
-        label={run().total ? `${run().done} / ${run().total}` : "방송 읽는 중"}
+        label={run().total ? `${run().done} / ${run().total}` : "정리 중"}
         value={run().total ? (run().done / run().total) * 100 : null}
         labelled
       />
@@ -77,7 +80,7 @@ function Model(props: { memory: Memory; overview: ChannelMemoryOverview }) {
       <Show when={props.overview.indexing.error}>
         {(error) => (
           <p>
-            <ErrorText error={error()} text="인덱싱을 끝내지 못했어요. 다시 시도하세요." />
+            <ErrorText error={error()} text="정리를 끝내지 못했어요. 다시 정리하세요." />
           </p>
         )}
       </Show>
@@ -107,11 +110,6 @@ function Model(props: { memory: Memory; overview: ChannelMemoryOverview }) {
         </Match>
         <Match when={when("preparing")}>
           <p>모델 준비 중</p>
-        </Match>
-        <Match when={when("ready")}>
-          <Button size="sm" onClick={props.memory.index}>
-            {props.overview.embedded ? "다시 인덱싱" : "인덱싱 시작"}
-          </Button>
         </Match>
         <Match when={when("failed")}>
           <p>의미 검색 모델을 실행하지 못했어요. 지금은 단어로만 찾아요.</p>

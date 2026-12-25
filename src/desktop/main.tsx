@@ -270,14 +270,12 @@ const organize: OrganizeSource = {
 
 const memory: MemorySource = {
   overview: (channel) => commands.channelMemoryOverview(channel, offset()),
-  streams: (channel, period, kind) =>
-    commands.channelMemoryStreams(channel, period, kind, offset()),
+  streams: (channel, period) => commands.channelMemoryStreams(channel, period, offset()),
   detail: (item) => commands.itemMemoryDetail(item, offset()),
   context: commands.itemMemoryContext,
-  search: (channel, query, filter, kind) =>
-    commands.searchChannelMemory(channel, query, filter, kind, offset()),
-  moments: (channel, kind, filter) =>
-    commands.channelMemoryMoments(channel, kind, filter, offset()),
+  search: (channel, query, filter) =>
+    commands.searchChannelMemory(channel, query, filter, offset()),
+  moments: (channel, filter) => commands.channelMemoryMoments(channel, filter, offset()),
   termAppearances: (channel, term, filter) =>
     commands.channelMemoryTermAppearances(channel, term, filter, offset()),
   index: done(commands.indexChannelMemory),

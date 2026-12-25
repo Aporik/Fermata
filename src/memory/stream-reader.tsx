@@ -29,13 +29,10 @@ const panes: { value: Pane; label: string }[] = [
 export function StreamReader(props: { memory: Memory; stream: MemoryStream }) {
   const [pane, setPane] = createKept<Pane>("memory pane", "gist");
   const read = createLatest(
-    () => props.stream.item,
-    async (item) => ({ item, detail: await props.memory.source().detail(item) }),
+    () => ({ item: props.stream.item, revision: props.memory.revision() }),
+    ({ item }) => props.memory.source().detail(item),
+    (answered, asked) => answered.item === asked.item,
   );
-  const detail = () => {
-    const found = read.value();
-    return found?.item === props.stream.item ? (found.detail ?? undefined) : undefined;
-  };
   const facts = () => {
     const { date, durationSeconds } = props.stream;
     return [dayOf(date), ...(durationSeconds === null ? [] : [formatClock(durationSeconds)])];
@@ -48,7 +45,7 @@ export function StreamReader(props: { memory: Memory; stream: MemoryStream }) {
         action={<WatchLink href={watchHref(props.stream)} />}
       />
       <Show
-        when={detail()}
+        when={read.value()}
         fallback={
           <Show when={read.error()} fallback={<Waiting />}>
             {(error) => (
@@ -179,11 +176,16 @@ function Gist(props: { memory: Memory; detail: ItemMemoryDetail }) {
             </div>
           </section>
         </Show>
-        <Show when={props.detail.hasMedia}>
-          <a class={styles.link} href={`#play/${props.detail.item}/overview`}>
-            요약 보기
-          </a>
-        </Show>
+        <div class={styles.unsummarized}>
+          <Show when={!highlights().length}>
+            <p class={styles.meta}>정리된 핵심 장면이 없어요.</p>
+          </Show>
+          <Show when={props.detail.hasMedia}>
+            <a class={styles.link} href={`#play/${props.detail.item}/overview`}>
+              요약 보기
+            </a>
+          </Show>
+        </div>
       </Show>
     </div>
   );

@@ -1,10 +1,9 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { ChannelTerm, MemoryTermAppearance } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { Failed } from "../ui/components/failed";
 import { formatClock, formatWhole } from "../ui/format";
-import { createLatest } from "./latest";
 import type { Memory } from "./memory";
 import { ReaderHead, WatchLink } from "./memory-reader";
 import styles from "./memory-reader.module.css";
@@ -17,21 +16,7 @@ const keyOf = ({ item, lineIdx }: MemoryTermAppearance) => `${item} ${lineIdx}`;
 /** Every time the channel said a word, oldest first. A click opens the script around one. */
 export function TermReader(props: { memory: Memory; term: ChannelTerm }) {
   const [opened, setOpened] = createSignal<string>();
-  const asked = createMemo(() => ({ term: props.term.term, filter: props.memory.filter() }), {
-    equals: (a, b) => JSON.stringify(a) === JSON.stringify(b),
-  });
-  const read = createLatest(asked, async ({ term, filter }) => ({
-    term,
-    rows: await props.memory.source().termAppearances(props.memory.channel(), term, filter),
-  }));
-  const found = () => {
-    const value = read.value();
-    return value?.term === props.term.term ? value.rows : undefined;
-  };
-  createEffect(
-    () => ({ player: props.memory.player, first: found()?.[0] }),
-    ({ player, first }) => first && player.cue({ broadcast: first, at: first.line.startS ?? 0 }),
-  );
+  const found = () => props.memory.appearances.value();
   const facts = () => {
     const rows = found();
     // The counts of the list are of the whole channel.
@@ -56,9 +41,13 @@ export function TermReader(props: { memory: Memory; term: ChannelTerm }) {
           </Button>
         }
       />
-      <Show when={read.error()}>
+      <Show when={props.memory.appearances.error()}>
         {(error) => (
-          <Failed title="나온 곳을 불러오지 못했어요" error={error()} onRetry={read.reload} />
+          <Failed
+            title="나온 곳을 불러오지 못했어요"
+            error={error()}
+            onRetry={props.memory.appearances.reload}
+          />
         )}
       </Show>
       <Show when={found()?.length === 0}>

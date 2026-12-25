@@ -4,6 +4,7 @@ import type {
   ChannelMoment,
   ChannelTerm,
   ItemId,
+  MemoryContext,
   MemoryDetailMoment,
   MemoryDistribution,
   MemoryHit,
@@ -123,8 +124,13 @@ export function sceneOf(row: Row, cell?: number): Scene | undefined {
       const at = cell ?? peakOf(row.stream);
       return { broadcast: row.stream, at, center: at + CELL / 2, reach: CELL / 2 };
     }
-    default:
+    case "stream":
+    case "term":
       return undefined;
+    default: {
+      const _exhaustive: never = row;
+      return _exhaustive;
+    }
   }
 }
 
@@ -133,21 +139,14 @@ export type ScriptRow =
   | { kind: "line"; start: number; line: MemoryLine }
   | { kind: "song"; start: number; song: MemorySong };
 
-/** The lines with the songs that start from `from` to `to`, in time order. */
-export function scriptOf(
-  lines: MemoryLine[],
-  songs: MemorySong[],
-  from: number,
-  to: number,
-): ScriptRow[] {
+/** The lines with the songs between them, in time order. */
+export function scriptOf({ lines, songs }: MemoryContext): ScriptRow[] {
   const rows: ScriptRow[] = [
     ...songs.map((song): ScriptRow => ({ kind: "song", start: song.startS ?? 0, song })),
     ...lines.map((line): ScriptRow => ({ kind: "line", start: line.startS ?? 0, line })),
   ];
   // The sort is stable, so a song stands before the line that starts with it.
-  return rows
-    .filter(({ kind, start }) => kind === "line" || (start >= from && start <= to))
-    .toSorted((a, b) => a.start - b.start);
+  return rows.toSorted((a, b) => a.start - b.start);
 }
 
 /** The line said at `seconds`, or the last one before. */
@@ -159,10 +158,7 @@ export function lineAt(lines: MemoryLine[], seconds: number): MemoryLine | undef
 const momentKinds: Record<MomentKind, string> = {
   announcement: "공지",
   reaction_peak: "채팅 반응",
-  fan_stamp: "타임스탬프",
   summary_topic: "주제",
-  song_talk: "노래 이야기",
-  qa: "질문과 답",
 };
 
 export interface Highlight {
@@ -175,14 +171,11 @@ export interface Highlight {
 /** The moments worth a row: what was said, each once. Topics show with the summary instead. */
 export function highlightsOf(moments: MemoryDetailMoment[]): Highlight[] {
   const seen = new Set<string>();
-  return moments.flatMap(({ kind, tS, label, quote, quoteKo }) => {
-    // Viewers wrote a stamp's text. Elsewhere the label is a keyword or a count.
-    const said =
-      kind === "fan_stamp" ? { text: label, textKo: null } : { text: quote, textKo: quoteKo };
-    const text = said.text.trim();
+  return moments.flatMap(({ kind, tS, quote, quoteKo }) => {
+    const text = quote.trim();
     if (kind === "summary_topic" || !text || seen.has(text)) return [];
     seen.add(text);
-    return [{ at: tS ?? 0, label: momentKinds[kind], said }];
+    return [{ at: tS ?? 0, label: momentKinds[kind], said: { text: quote, textKo: quoteKo } }];
   });
 }
 
