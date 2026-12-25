@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use super::progress::{Failures, Stage};
+use super::progress::{Failures, MAX_SAVE_FAILURES, Progress, Stage};
 use super::run::{Error, begin, observe};
 use super::versions::uncompared;
 use super::watch::{Probe, Watch};
@@ -17,7 +17,15 @@ use crate::youtube::download::Quality;
 /// capture was handed off, and it has not settled. Not while its last read of the watch page asked
 /// for a sign-in, which only a save can give.
 pub fn gets_media(workspace: &Workspace, item: ItemId) -> index::Result<bool> {
-    Ok(match workspace.promotion(item)? {
+    gets_media_with(workspace, item, workspace.promotion(item)?.as_ref())
+}
+
+fn gets_media_with(
+    workspace: &Workspace,
+    item: ItemId,
+    progress: Option<&Progress>,
+) -> index::Result<bool> {
+    Ok(match progress {
         Some(progress) => {
             let hidden = (progress.seen).is_some_and(|seen| seen.watch == Watch::SignInRequired);
             progress.settled.is_none() && (progress.has_work() || !hidden)
@@ -26,12 +34,34 @@ pub fn gets_media(workspace: &Workspace, item: ItemId) -> index::Result<bool> {
     })
 }
 
-/// Whether `record` waits for its promotion to get the first version that YouTube serves after
+/// The first version that an item waits for its promotion to get.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Awaiting {
+    /// The post-live replay, or the VOD if that comes first.
+    Replay,
+    /// Only the VOD, because the replay failed [`MAX_SAVE_FAILURES`] times, last with `error`.
+    ReplayFailed { error: Option<String> },
+}
+
+/// What `record` waits for its promotion to get, while it has no version that YouTube serves after
 /// the broadcast.
-pub fn awaits(workspace: &Workspace, record: &Item) -> index::Result<bool> {
+pub fn awaits(workspace: &Workspace, record: &Item) -> index::Result<Option<Awaiting>> {
+    let progress = workspace.promotion(record.id())?;
     let later = |version: &Version| Stage::of(version.origin).is_some();
-    let checked = (workspace.promotion(record.id())?).is_some_and(|p| !p.checks.is_empty());
-    Ok(!checked && !record.versions().iter().any(later) && gets_media(workspace, record.id())?)
+    if (progress.as_ref()).is_some_and(|progress| !progress.checks.is_empty())
+        || record.versions().iter().any(later)
+        || !gets_media_with(workspace, record.id(), progress.as_ref())?
+    {
+        return Ok(None);
+    }
+    Ok(Some(match progress {
+        Some(progress) if progress.failures.post_live >= MAX_SAVE_FAILURES => {
+            Awaiting::ReplayFailed {
+                error: progress.replay_error,
+            }
+        }
+        _ => Awaiting::Replay,
+    }))
 }
 
 /// Begins the promotion of `item`, whose capture ended, so its page is read without waiting for
@@ -84,6 +114,7 @@ pub(crate) fn join(
         let version = progress.has_work()
             || record.is_some_and(|entry| uncompared(&entry.record, &progress).is_some());
         progress.failures = Failures::default();
+        progress.replay_error = None;
         work |= version;
         if !version {
             progress.probe = Some(now);

@@ -317,6 +317,12 @@ function recordingStep(
 }
 
 function promotionStep(promotion: OpenPromotion): WorkStep {
+  if (promotion.state === "replayFailed")
+    return failedStep("save", {
+      reason: "다시보기를 다운로드하지 못했어요",
+      error: promotion.error ?? undefined,
+      again: { kind: "save", quality: { kind: "best" } },
+    });
   const facts = { kind: "save", label: promotionLabel(promotion) } as const;
   if (promotion.state === "waiting")
     return {

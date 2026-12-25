@@ -569,15 +569,17 @@ impl Promoter<'_> {
             });
             return Ok(None);
         }
-        let log = |outcome, reason| {
+        let log = |outcome, error: Option<&SaveError>| {
             (self.log)(diagnostics::Promotion::Save {
                 item: progress.item,
                 stage,
                 outcome,
-                reason,
+                reason: error.map(|error| error.reason),
                 duration_ms: millis(start),
             });
         };
+        // The detail of a failure that counts toward the stage's limit.
+        let mut counted = None;
         let stop = match saved {
             Ok(true) => {
                 log(StepOutcome::Done, None);
@@ -588,7 +590,7 @@ impl Promoter<'_> {
                 return self.cancelled(progress.item).map(Some);
             }
             Err(error) => {
-                log(StepOutcome::Failed, Some(error.reason));
+                log(StepOutcome::Failed, Some(&error));
                 match error.reason {
                     // The queue backs off and runs the job again.
                     FailureReason::Limited | FailureReason::BotCheck => {
@@ -600,17 +602,22 @@ impl Promoter<'_> {
                     // The page moved on between the probe and the save, so the next probe says.
                     FailureReason::NotReady => Some(queue::Outcome::Done),
                     _ => {
-                        *progress.failures.of(stage) += 1;
+                        counted = Some(error.detail);
                         Some(queue::Outcome::Done)
                     }
                 }
             }
         };
         let retry = matches!(stop, Some(queue::Outcome::Failed { .. }));
-        let failures = progress.failures;
         let now = Timestamp::now();
+        // Counted on the latest record, which a save by hand may have reset while this one ran.
         self.update(progress, |latest| {
-            latest.failures = failures;
+            if let Some(detail) = counted {
+                *latest.failures.of(stage) += 1;
+                if stage == Stage::PostLive {
+                    latest.replay_error = Some(detail);
+                }
+            }
             if retry {
                 return;
             }

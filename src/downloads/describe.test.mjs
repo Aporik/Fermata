@@ -55,6 +55,11 @@ test("one step follows a save from the press through its recording to the replay
   assert.deepEqual([captured.from, captured.status], ["recording", "recording"]);
   const waits = stepOf({ recording: undefined, promotion: { state: "waiting" } });
   assert.deepEqual([waits.status, waits.label], ["queued", "다시보기 대기 중"]);
+  const gaveUp = stepOf({ promotion: { state: "replayFailed", error: "HTTP Error 503" } });
+  assert.deepEqual(
+    [gaveUp.status, gaveUp.label, gaveUp.detail],
+    ["failed", "다시보기 다운로드 실패", "HTTP Error 503"],
+  );
   const replay = stepOf({ promotion: saving });
   assert.deepEqual(
     [replay.status, replay.label],
@@ -70,7 +75,8 @@ test("a promotion hides the saves and recordings that it goes on from", () => {
   assert.equal(stepOf({ recording: broken, promotion: saving }).from, "promotion");
   assert.equal(stepOf({ recording: broken }).status, "failed");
   // A save that ran before the promotion began still shows its transfer.
-  assert.equal(stepOf({ promotion: { state: "waiting" }, save: downloading }).from, "save");
+  for (const state of ["waiting", "replayFailed"])
+    assert.equal(stepOf({ promotion: { state }, save: downloading }).from, "save");
 });
 
 test("a save that waits says so in its status and its label", () => {

@@ -191,3 +191,22 @@ test("a retry after a failed read asks for no videos once no work is left", asyn
   assert.deepEqual(asked, [["a"], ["a"]]);
   assert.deepEqual(work.lost(), []);
 });
+
+test("clearing a replay that failed too often takes it off the list", async (t) => {
+  const { work, dispose } = createRoot((dispose) => {
+    const promotion = { state: "replayFailed", error: "ERROR: HTTP Error 503" };
+    const work = follow({
+      downloads: { items: () => ["a"], promotion: () => promotion, forgetEnd: () => {} },
+      items: async () => [{ id: "a", title: "A" }],
+    });
+    return { work, dispose };
+  });
+  t.after(dispose);
+  flush();
+  await settle();
+  const [entry] = work.entries();
+  assert.equal(entry.lead.phase, "problem");
+  work.dismiss([{ item: "a", step: entry.lead }]);
+  flush();
+  assert.deepEqual(work.entries(), []);
+});

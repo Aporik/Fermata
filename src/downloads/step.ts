@@ -31,12 +31,12 @@ export type Speaker =
 
 /**
  * One save can go through a recording, the promotion after it and a download of its own, and two
- * of their states can overlap. An open recording comes first, and a promotion that only waits
+ * of their states can overlap. An open recording comes first, and a promotion that runs nothing
  * gives way to a save that runs.
  */
 export function speakerOf({ recording, promotion, save }: SaveStates): Speaker | undefined {
   if (recording && isOpen(recording)) return { from: "recording", state: recording };
-  if (promotion && !(promotion.state === "waiting" && save && isWorking(save)))
+  if (promotion && (isPromoting(promotion) || !save || !isWorking(save)))
     return { from: "promotion", state: promotion };
   if (save) return { from: "save", state: save };
   return recording && { from: "recording", state: recording };
@@ -50,11 +50,7 @@ export function stepOf(states: SaveStates): Step | undefined {
     case "recording":
       return recordingStep(speaker.state);
     case "promotion":
-      return {
-        from: "promotion",
-        status: speaker.state.state === "waiting" ? "queued" : "downloading",
-        label: describePromotion(speaker.state),
-      };
+      return promotionStep(speaker.state);
     case "save":
       return saveStep(speaker.state);
     default: {
@@ -75,6 +71,17 @@ export function saveStates(downloads: Downloads, live: Live, item: ItemId): Save
 
 export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
   return stepOf(saveStates(downloads, live, item));
+}
+
+/** Whether a promotion saves or compares a version now. */
+export const isPromoting = ({ state }: OpenPromotion) =>
+  state !== "waiting" && state !== "replayFailed";
+
+function promotionStep(promotion: OpenPromotion): Step {
+  const label = describePromotion(promotion);
+  if (promotion.state === "replayFailed")
+    return { from: "promotion", status: "failed", label, detail: promotion.error ?? undefined };
+  return { from: "promotion", status: isPromoting(promotion) ? "downloading" : "queued", label };
 }
 
 function isWorking({ state }: DownloadStatusDto) {

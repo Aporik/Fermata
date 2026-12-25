@@ -12,7 +12,7 @@ use fermata_core::MediaKind;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{ChatReplay, ChatReplayEvent, Event, RunOutcome};
 use fermata_core::import::Cancel;
-use fermata_core::promotion::{self, Activity, Promoter, SaveError, Saver, Stage};
+use fermata_core::promotion::{self, Activity, Awaiting, Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::rules::{self, Saving};
 use fermata_core::youtube::Backoff;
@@ -244,11 +244,12 @@ impl Downloads {
             return state.clone();
         }
         let archive = lock(&library.archive);
-        let waits = (archive.catalog().items.get(&item))
+        let awaited = (archive.catalog().items.get(&item))
             .map(|entry| promotion::awaits(&lock(&library.workspace), &entry.record));
-        match waits.transpose() {
-            Ok(Some(true)) => PromotionStateDto::Waiting,
-            Ok(_) => PromotionStateDto::Idle,
+        match awaited.transpose().map(Option::flatten) {
+            Ok(Some(Awaiting::Replay)) => PromotionStateDto::Waiting,
+            Ok(Some(Awaiting::ReplayFailed { error })) => PromotionStateDto::ReplayFailed { error },
+            Ok(None) => PromotionStateDto::Idle,
             Err(error) => {
                 eprintln!("promotion: {error}");
                 PromotionStateDto::Idle

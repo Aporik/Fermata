@@ -2262,7 +2262,11 @@ export type PromotionDto = {
 
 export type PromotionStateDto = 
 /**  The recording ended, and nothing that YouTube serves after the broadcast joined it yet. */
-{ state: "waiting" } | { state: "saving"; version: Stage; status: DownloadStatusDto } | { state: "comparing"; version: Stage } | { state: "applying"; version: Stage } | 
+{ state: "waiting" } | 
+/**  The replay failed too often to be saved again, and the VOD has not arrived. */
+{ state: "replayFailed"; 
+/**  What its last save failed with. */
+error: string | null } | { state: "saving"; version: Stage; status: DownloadStatusDto } | { state: "comparing"; version: Stage } | { state: "applying"; version: Stage } | 
 /**  Nothing to show. */
 { state: "idle" };
 

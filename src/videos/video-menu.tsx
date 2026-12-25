@@ -135,7 +135,7 @@ function SaveItems(props: { video: Video; chatSaved: boolean | undefined }) {
           saved={props.video.media !== "metadataOnly"}
           chat={offersChat(props.video.broadcast, job())}
           chatSaved={props.chatSaved}
-          promoting={promoting() && step()?.status !== "queued"}
+          promoting={promoting() && step()?.status === "downloading"}
           onSave={(quality) => downloads.save(item(), quality)}
           onSaveChat={() => downloads.saveChat(item())}
           cancelLabel={download() ? "다운로드 취소" : "채팅 다운로드 취소"}
