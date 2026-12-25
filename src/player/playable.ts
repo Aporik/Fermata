@@ -1,8 +1,10 @@
-import { createSignal } from "solid-js";
+import { createEffect, createSignal } from "solid-js";
 import type { Playable } from "../desktop/bindings";
 
 interface Options {
   read: () => Promise<Playable>;
+  /** Changes whenever the item may have. */
+  changes: () => number;
   /** The first read failed. */
   onUnread: () => void;
 }
@@ -22,21 +24,25 @@ export function createPlayable(options: Options) {
     turn += 1;
     setReread(found);
   }
+  function readAgain() {
+    const mine = ++turn;
+    options.read().then(
+      (found) => {
+        if (mine === turn) put(found);
+      },
+      () => undefined,
+    );
+  }
+  createEffect(options.changes, (_, before) => {
+    if (before !== undefined) readAgain();
+  });
   return {
     playable,
     /** The later read. What plays stays until `play` takes it. */
     reread,
     /** The item as last read, for what shows beside the player. */
     latest: () => reread() ?? playable(),
-    readAgain: () => {
-      const mine = ++turn;
-      options.read().then(
-        (found) => {
-          if (mine === turn) put(found);
-        },
-        () => undefined,
-      );
-    },
+    readAgain,
     /** Takes a later read that the page made itself. */
     keep: (found: Playable) => {
       put(found);

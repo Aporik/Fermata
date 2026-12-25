@@ -113,7 +113,7 @@ export function ChannelsApp(props: {
   const [automationRead, setAutomation] = createSignal<boolean>();
   const automation = () => automationRead() ?? false;
   const [saves, setSaves] = createSignal(0);
-  /** Changes whenever something that Home lists may have. */
+  /** Changes whenever something that Home lists or Watch shows may have. */
   const [changes, setChanges] = createSignal(0);
   const { scans, receive: track, resume } = createScans();
   const current = createMemo(() => {
@@ -507,6 +507,7 @@ export function ChannelsApp(props: {
               capture={live.recording(shown.item)}
               step={itemStep(downloads, live, shown.item)}
               turn={shown.turn}
+              changes={changes()}
               start={asked()?.start}
               online={shown.online}
               version={asked()?.version}

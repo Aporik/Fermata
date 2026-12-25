@@ -134,6 +134,8 @@ interface Props {
   notes?: boolean;
   /** The turn of the Watch playlist this page plays, which only that turn's events move on. */
   turn: number;
+  /** Changes whenever the item's details may have. */
+  changes: number;
   source: PlayerSource;
   organizer: Organizer;
 }
@@ -160,6 +162,7 @@ export function PlayerScreen(props: Props) {
 function Watch(props: Props & { onUnread: () => void }) {
   const { playable, reread, latest, readAgain, keep, play } = createPlayable({
     read: () => props.source.playable(props.item),
+    changes: () => props.changes,
     onUnread: () => {
       props.onUnread();
       // An occurrence the Archive no longer plays moves on, as a failed start does.
@@ -956,7 +959,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                 <section class={styles.description} aria-label="설명">
                   <div class={styles.facts}>
                     <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
-                    <Show when={playable().published}>
+                    <Show when={latest().published}>
                       {(published) => <PublishedDate published={published()} />}
                     </Show>
                     <HiddenMark item={props.item} />
