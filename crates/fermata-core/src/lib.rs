@@ -83,3 +83,8 @@ mod tests {
         assert_eq!(MediaKind::Audio.extension(), "mka");
     }
 }
+
+#[test]
+fn planted() {
+    panic!("planted");
+}
