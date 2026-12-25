@@ -332,23 +332,17 @@ export class Deck implements Engine {
     const offset = seconds - piece.start;
     this.#cue(piece.picture, piece.at + offset);
     if (piece.sound) this.#cue(piece.sound.src, piece.sound.at + offset);
-    this.#awaitPicture();
+    this.#reveal();
     this.#run();
     this.#events.onTime(seconds);
   }
 
-  #awaitPicture() {
-    const picture = this.#picture;
-    if (!this.#cover || !picture) return;
-    if (picture.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return this.#uncover();
-    // Asked for a frame before its first seek ends, a file would be read through up to there.
-    picture.addEventListener(
-      "loadeddata",
-      () => {
-        if (this.#isPicture(picture)) this.#uncover();
-      },
-      { once: true },
-    );
+  /**
+   * Takes the cover off once the picture has a frame. Its events tell, since a frame asked for before
+   * the first seek ends would read the file through up to there.
+   */
+  #reveal() {
+    if ((this.#picture?.readyState ?? 0) >= HTMLMediaElement.HAVE_CURRENT_DATA) this.#uncover();
   }
 
   #uncover() {
@@ -462,7 +456,9 @@ export class Deck implements Engine {
     });
     for (const type of ["waiting", "seeking", "seeked", "canplay", "playing"])
       element.addEventListener(type, () => {
-        if (isPicture()) this.#tell();
+        if (!isPicture()) return;
+        this.#tell();
+        this.#reveal();
       });
     this.#elements.set(src, element);
     this.#host.insertBefore(element, this.#cover ?? null);
