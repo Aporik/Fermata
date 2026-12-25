@@ -299,6 +299,51 @@ fn a_station_fails_the_save_that_a_person_or_a_batch_asked_for() {
 }
 
 #[test]
+fn a_running_save_that_finishes_after_its_recording_found_a_station_ends_too() {
+    let batch = queue::Origin::Batch(BatchId(1));
+    let live = Outcome::Live {
+        detail: "is_live".into(),
+    };
+    for (origin, kept) in [(RULE, false), (queue::Origin::User, true), (batch, true)] {
+        let fixture = Fixture::new();
+        let item = fixture.item("station");
+        fixture.enqueue(item, Purpose::Media, origin);
+        fixture.enqueue(item, Purpose::Record, RULE);
+        let backoff = Mutex::default();
+        let ran = queue::run_next(
+            &fixture.shared.workspace,
+            &backoff,
+            &backoff,
+            &NoAccount,
+            &[],
+            now,
+            |_| {
+                let archive = lock(&fixture.shared.archive);
+                let workspace = &mut lock(&fixture.shared.workspace);
+                let ended = end(&archive, workspace, item, Ending::Station, now()).unwrap();
+                assert_eq!(ended.save, None);
+                Some((live.clone(), Context::Anonymous))
+            },
+        )
+        .unwrap();
+        let Next::Ran(job) = ran else {
+            panic!("expected Ran for {origin:?}, got {ran:?}");
+        };
+        let stored = lock(&fixture.shared.workspace)
+            .job(item, Purpose::Media)
+            .unwrap();
+        if kept {
+            assert_eq!(station_failure(&job), STATION);
+            assert_eq!(stored, Some(job));
+        } else {
+            assert!(job.state.is_open());
+            assert_eq!(stored, None);
+        }
+        assert_eq!(fixture.open_jobs(), []);
+    }
+}
+
+#[test]
 fn a_recording_saved_before_its_stream_was_called_a_station_is_still_promoted() {
     let fixture = Fixture::new();
     let item = fixture.item("captured");

@@ -38,8 +38,23 @@ pub(super) struct Context {
     yt_dlp: Arc<YtDlp>,
     account: Arc<dyn SaveAccount + Send>,
     owner: Arc<Account>,
-    pub(super) prober: Prober,
+    pub(super) prober: Arc<Prober>,
     tools: PathBuf,
+}
+
+/// Probes a stream's watch page outside the supervisor, without holding a handle to `Downloads`.
+pub(super) struct StationProbe {
+    background: Arc<Background>,
+    owner: Arc<Account>,
+    prober: Arc<Prober>,
+}
+
+/// Whether a watch page called a stream a YouTube Station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StationCheck {
+    Station,
+    Other,
+    Cancelled,
 }
 
 impl Context {
@@ -51,16 +66,70 @@ impl Context {
             background: background.clone(),
             downloads: app.state::<Arc<Downloads>>().inner().clone(),
             yt_dlp: app.state::<Arc<YtDlp>>().inner().clone(),
-            prober: Prober::new(pacer, anonymous, account.clone()),
+            prober: Arc::new(Prober::new(pacer, anonymous, account.clone())),
             account,
             owner,
             tools: crate::tools::bundled_folder(),
         }
     }
 
+    pub(super) fn station_probe(&self) -> StationProbe {
+        StationProbe {
+            background: self.background.clone(),
+            owner: self.owner.clone(),
+            prober: self.prober.clone(),
+        }
+    }
+
     /// Whether someone is signed in.
     pub(super) fn is_signed_in(&self) -> bool {
         queue::Account::signed_in(&*self.owner)
+    }
+}
+
+impl StationProbe {
+    pub(super) fn check(
+        &self,
+        library: &Library,
+        item: ItemId,
+        signed_in: bool,
+        stopped: &dyn Fn() -> bool,
+    ) -> StationCheck {
+        let Some(stream) = Stream::of(library, item) else {
+            return StationCheck::Other;
+        };
+        let has_account = queue::Account::signed_in(&*self.owner);
+        probe_station_with(
+            self.prober.as_ref(),
+            &stream.video,
+            signed_in,
+            has_account,
+            stopped,
+            |probed, due| log_probe_with(&self.background, probed, item, &stream, due),
+        )
+    }
+}
+
+pub(super) fn probe_station_with(
+    prober: &dyn Probe,
+    video: &str,
+    signed_in: bool,
+    has_account: bool,
+    stopped: &dyn Fn() -> bool,
+    mut on_probe: impl FnMut(&Probed, Timestamp),
+) -> StationCheck {
+    let mut signed_in = signed_in;
+    loop {
+        let due = Timestamp::now();
+        let Some(probed) = prober.probe(video, signed_in, stopped) else {
+            return StationCheck::Cancelled;
+        };
+        on_probe(&probed, due);
+        match probed.status {
+            Status::Station => return StationCheck::Station,
+            Status::Unknown(Unknown::SignIn) if !signed_in && has_account => signed_in = true,
+            _ => return StationCheck::Other,
+        }
     }
 }
 
@@ -140,7 +209,7 @@ impl Recorder {
             live::record(
                 &target,
                 &capture as &dyn Capture,
-                &context.prober as &dyn Probe,
+                context.prober.as_ref() as &dyn Probe,
                 control,
                 &live::Config::default(),
                 &mut observe,
@@ -479,6 +548,16 @@ pub(super) fn log_probe(
     stream: &Stream,
     due: Timestamp,
 ) {
+    log_probe_with(&context.background, probed, item, stream, due);
+}
+
+fn log_probe_with(
+    background: &Background,
+    probed: &Probed,
+    item: ItemId,
+    stream: &Stream,
+    due: Timestamp,
+) {
     if !probed.sent {
         return;
     }
@@ -493,7 +572,7 @@ pub(super) fn log_probe(
         channel: stream.channel,
         youtube: stream.youtube.clone(),
         source: Source::LiveProbe,
-        mode: log_mode(context.background.mode()),
+        mode: log_mode(background.mode()),
         due,
         start: probed.start,
         duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),

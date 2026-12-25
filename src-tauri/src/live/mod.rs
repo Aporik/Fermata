@@ -23,6 +23,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
+use fermata_core::import::Cancel;
 use fermata_core::index::Workspace;
 use fermata_core::live::Control;
 use fermata_core::live::jobs as live_jobs;
@@ -32,12 +33,13 @@ use tauri::ipc::Channel as Events;
 use tauri::{AppHandle, State};
 
 pub use dto::{RecordingDto, RecordingStateDto};
+pub(crate) use recording::StationCheck;
 
 use crate::background::Background;
 use crate::diagnostics;
 use crate::media::{Library, Opened, blocking, lock};
 use plan::Watch;
-use recording::Context;
+use recording::{Context, StationProbe};
 use supervisor::RETRY;
 
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
@@ -51,6 +53,7 @@ pub struct Recorder {
     stopping: AtomicBool,
     listeners: Mutex<Vec<Events<RecordingDto>>>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
+    station_probe: Mutex<Option<Arc<StationProbe>>>,
 }
 
 #[derive(Default)]
@@ -116,9 +119,27 @@ impl Recorder {
         library: Arc<Library>,
     ) {
         let context = Arc::new(Context::new(app, background));
+        *lock(&self.station_probe) = Some(Arc::new(context.station_probe()));
         self.change(|state| state.library = Some(library));
         let recorder = self.clone();
         *lock(&self.supervisor) = Some(thread::spawn(move || recorder.supervise(&context)));
+    }
+
+    /// Probes the watch page of `item` once through the supervisor's pacer to tell whether a live
+    /// stream that a batch save found is an official YouTube Station.
+    pub(crate) fn probe_station(
+        &self,
+        library: &Library,
+        item: ItemId,
+        signed_in: bool,
+        cancel: &Cancel,
+    ) -> StationCheck {
+        let Some(probe) = lock(&self.station_probe).clone() else {
+            return StationCheck::Other;
+        };
+        probe.check(library, item, signed_in, &|| {
+            self.is_stopping() || cancel.is_cancelled()
+        })
     }
 
     /// Stops every recording and the supervisor, and waits for them. The parts stay for the
@@ -127,6 +148,7 @@ impl Recorder {
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
+        *lock(&self.station_probe) = None;
         let active: Vec<(ItemId, Active)> = {
             let mut state = lock(&self.state);
             state.generation += 1;

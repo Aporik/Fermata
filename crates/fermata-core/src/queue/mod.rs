@@ -929,6 +929,25 @@ fn run(
         if job.purpose == Purpose::Media && job.state == State::Done {
             workspace.broadcast_ended(job.item)?;
         }
+        if job.purpose == Purpose::Media
+            && job.state.is_open()
+            && let Some(record) = workspace.job(job.item, Purpose::Record)?
+            && record.state == State::Ended
+            && record.reason == Some(FailureReason::Station)
+        {
+            if matches!(job.origin, Origin::Rule(_)) {
+                workspace.delete_job(job.id)?;
+            } else {
+                job.state = State::Ended;
+                job.at = None;
+                job.session = None;
+                job.failure = record.failure;
+                job.reason = record.reason;
+                job.detail = record.detail;
+                workspace.put_job(&mut job)?;
+            }
+            return Ok(Next::Ran(job));
+        }
         let record = if recordable && live {
             record_live(workspace, &job, now)?
         } else if recordable && job.state.is_open() {
