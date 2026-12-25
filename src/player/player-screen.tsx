@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import {
   createEffect,
@@ -160,6 +161,24 @@ export function PlayerScreen(props: Props) {
     setReads((count) => count + 1);
   });
   return <For each={[reads()]}>{() => <Watch {...props} onUnread={() => (unread = true)} />}</For>;
+}
+
+/**
+ * Holds the page of one item on screen until the next one's is ready, so a move along the list
+ * never shows the skeleton. Only the first item of a visit does.
+ */
+export function WatchBoundary(props: { children: JSX.Element }) {
+  return (
+    <Loading
+      fallback={
+        <Panel fixed>
+          <WatchLoading />
+        </Panel>
+      }
+    >
+      {props.children}
+    </Loading>
+  );
 }
 
 function Watch(props: Props & { onUnread: () => void }) {
@@ -730,313 +749,309 @@ function Watch(props: Props & { onUnread: () => void }) {
   return (
     <Panel fixed>
       <Errored fallback={(error) => <Failed title="영상을 불러오지 못했어요" error={error()} />}>
-        <Loading fallback={<WatchLoading />}>
-          <WatchLayout
-            frame={frame}
-            glow={glow()?.around}
-            side={
-              <PictureUrlsContext value={pictures}>
-                <SidePanel
-                  label="보조 패널"
-                  tabs={settled() ? shownTabs() : undefined}
-                  value={settled() ? openTab() : UNSETTLED}
-                  onChange={(value) => {
-                    const found = tabs().find((option) => option.value === value);
-                    if (found) chooseTab(found.value);
-                  }}
-                >
-                  <Show when={!settled()}>
-                    <SidePanelTab value={UNSETTLED}>
-                      <ChatSkeleton />
-                    </SidePanelTab>
-                  </Show>
-                  <ItemChatTab
-                    value="chat"
-                    chat={chat}
-                    map={chatClock()}
-                    position={position()}
-                    open={openTab() === "chat" && frame.open()}
+        <WatchLayout
+          frame={frame}
+          glow={glow()?.around}
+          side={
+            <PictureUrlsContext value={pictures}>
+              <SidePanel
+                label="보조 패널"
+                tabs={settled() ? shownTabs() : undefined}
+                value={settled() ? openTab() : UNSETTLED}
+                onChange={(value) => {
+                  const found = tabs().find((option) => option.value === value);
+                  if (found) chooseTab(found.value);
+                }}
+              >
+                <Show when={!settled()}>
+                  <SidePanelTab value={UNSETTLED}>
+                    <ChatSkeleton />
+                  </SidePanelTab>
+                </Show>
+                <ItemChatTab
+                  value="chat"
+                  chat={chat}
+                  map={chatClock()}
+                  position={position()}
+                  open={openTab() === "chat" && frame.open()}
+                />
+                <Show when={timelineShown() && !airing()}>
+                  <TimelineTab
+                    item={props.item}
+                    setlists={setlists}
+                    transcript={transcript}
+                    talk={talk}
+                    playback={{ position, duration, seek: seekItem }}
+                    // Getters keep what reads one field from running for the others.
+                    songs={{
+                      get tracks() {
+                        return tracks();
+                      },
+                      get playing() {
+                        return playing();
+                      },
+                      get onExtract(): BarSongs["onExtract"] {
+                        return local() ? (row, track) => setExtracting({ row, track }) : undefined;
+                      },
+                    }}
+                    analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
+                    itemClock={itemClock()}
+                    saved={local() !== null}
+                    reveal={
+                      props.transcript && {
+                        at: props.start,
+                        joined: props.transcript.joined,
+                      }
+                    }
+                    overview={props.overview ?? false}
+                    onScreen={frame.showsTabs()}
+                    keepMounted={frame.fullscreen() && tab() === "timeline"}
+                    onSearch={(text) =>
+                      (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
+                    }
+                    onCitation={playCitation}
                   />
-                  <Show when={timelineShown() && !airing()}>
-                    <TimelineTab
-                      item={props.item}
-                      setlists={setlists}
-                      transcript={transcript}
-                      talk={talk}
-                      playback={{ position, duration, seek: seekItem }}
-                      // Getters keep what reads one field from running for the others.
-                      songs={{
-                        get tracks() {
-                          return tracks();
-                        },
-                        get playing() {
-                          return playing();
-                        },
-                        get onExtract(): BarSongs["onExtract"] {
-                          return local()
-                            ? (row, track) => setExtracting({ row, track })
-                            : undefined;
-                        },
-                      }}
-                      analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
-                      itemClock={itemClock()}
-                      saved={local() !== null}
-                      reveal={
-                        props.transcript && {
-                          at: props.start,
-                          joined: props.transcript.joined,
-                        }
-                      }
-                      overview={props.overview ?? false}
+                </Show>
+                <Show when={shownList()}>
+                  {(state) => (
+                    <PlaylistTab
+                      state={state()}
+                      organizer={props.organizer}
                       onScreen={frame.showsTabs()}
-                      keepMounted={frame.fullscreen() && tab() === "timeline"}
-                      onSearch={(text) =>
-                        (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
-                      }
-                      onCitation={playCitation}
+                      onOpen={() => chooseTab("playlist")}
+                    />
+                  )}
+                </Show>
+                <SidePanelTab value="notes" keepMounted>
+                  <Show when={work.work()}>
+                    <Notes
+                      text={work.notes()}
+                      position={airing() ? undefined : position()}
+                      onChange={work.writeNotes}
+                      onDone={work.saveNotes}
+                      onSeek={seekItem}
+                      onReveal={() => {
+                        // Fullscreen shows only the chat, so the time goes in out of sight.
+                        if (frame.fullscreen()) return;
+                        chooseTab("notes");
+                        frame.reveal();
+                      }}
                     />
                   </Show>
-                  <Show when={shownList()}>
-                    {(state) => (
-                      <PlaylistTab
-                        state={state()}
-                        organizer={props.organizer}
-                        onScreen={frame.showsTabs()}
-                        onOpen={() => chooseTab("playlist")}
-                      />
-                    )}
-                  </Show>
-                  <SidePanelTab value="notes" keepMounted>
-                    <Show when={work.work()}>
-                      <Notes
-                        text={work.notes()}
-                        position={airing() ? undefined : position()}
-                        onChange={work.writeNotes}
-                        onDone={work.saveNotes}
-                        onSeek={seekItem}
-                        onReveal={() => {
-                          // Fullscreen shows only the chat, so the time goes in out of sight.
-                          if (frame.fullscreen()) return;
-                          chooseTab("notes");
-                          frame.reveal();
-                        }}
-                      />
-                    </Show>
-                  </SidePanelTab>
-                </SidePanel>
-              </PictureUrlsContext>
-            }
-          >
-            <Show when={problem()}>
-              {(found) => (
-                <Alert tone="danger" title={found().title}>
-                  <Show when={found().error}>{(error) => <ErrorText error={error()} />}</Show>
-                </Alert>
+                </SidePanelTab>
+              </SidePanel>
+            </PictureUrlsContext>
+          }
+        >
+          <Show when={problem()}>
+            {(found) => (
+              <Alert tone="danger" title={found().title}>
+                <Show when={found().error}>{(error) => <ErrorText error={error()} />}</Show>
+              </Alert>
+            )}
+          </Show>
+          <WatchStage picture={picture()}>
+            <Show when={airing() && unseen()}>
+              <UnseenBroadcast onBrowse={browse} />
+            </Show>
+            <Show
+              when={inApp() && !(airing() && unseen())}
+              fallback={
+                <Show when={!problem() && !airing()}>
+                  <PlaysOutside />
+                </Show>
+              }
+            >
+              <Player
+                media={media()}
+                captions={airing() ? { cues: [] } : transcript.captions()}
+                paused={!alone() && back()?.paused}
+                start={alone()?.start ?? back()?.at ?? opening().at}
+                gain={gain()}
+                tracks={tracks()}
+                activity={activity()}
+                glow={glow()}
+                notes
+                videos={videos()}
+                autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
+                light={{ on: glows(), toggle: () => setGlows(!glows()) }}
+                onEnded={() => {
+                  if (airing()) return;
+                  if (!playingAlone) finish(props.turn);
+                }}
+                onError={() => {
+                  if (airing()) return void setUnseen(true);
+                  const message = playsFile()
+                    ? "이 파일을 앱에서 재생할 수 없어요."
+                    : "이 영상을 재생할 수 없어요.";
+                  if (playingAlone) setProblem({ title: message });
+                  else skipFailed(message);
+                }}
+                onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
+                onPosition={moved}
+                onPicture={setPicture}
+                onFullscreen={frame.toggleFullscreen}
+                panel={
+                  frame.canToggle()
+                    ? {
+                        open: frame.open(),
+                        label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
+                        toggle: frame.toggle,
+                      }
+                    : undefined
+                }
+                onLength={setDuration}
+                onPlaying={setPlaying}
+                onControls={(found) => {
+                  controls = found;
+                }}
+              />
+            </Show>
+          </WatchStage>
+          <WatchDetails>
+            <Show when={alone()}>
+              <div>
+                <Button size="sm" icon="reset" onClick={() => setAlone(undefined)}>
+                  원래 영상으로
+                </Button>
+              </div>
+            </Show>
+            <Show when={!alone() && arrived()}>
+              {(saved) => (
+                <div>
+                  <Button size="sm" icon="play" onClick={() => playSaved(saved())}>
+                    저장한 영상으로 보기
+                  </Button>
+                </div>
               )}
             </Show>
-            <WatchStage picture={picture()}>
-              <Show when={airing() && unseen()}>
-                <UnseenBroadcast onBrowse={browse} />
-              </Show>
-              <Show
-                when={inApp() && !(airing() && unseen())}
-                fallback={
-                  <Show when={!problem() && !airing()}>
-                    <PlaysOutside />
-                  </Show>
-                }
-              >
-                <Player
-                  media={media()}
-                  captions={airing() ? { cues: [] } : transcript.captions()}
-                  paused={!alone() && back()?.paused}
-                  start={alone()?.start ?? back()?.at ?? opening().at}
-                  gain={gain()}
-                  tracks={tracks()}
-                  activity={activity()}
-                  glow={glow()}
-                  notes
-                  videos={videos()}
-                  autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
-                  light={{ on: glows(), toggle: () => setGlows(!glows()) }}
-                  onEnded={() => {
-                    if (airing()) return;
-                    if (!playingAlone) finish(props.turn);
-                  }}
-                  onError={() => {
-                    if (airing()) return void setUnseen(true);
-                    const message = playsFile()
-                      ? "이 파일을 앱에서 재생할 수 없어요."
-                      : "이 영상을 재생할 수 없어요.";
-                    if (playingAlone) setProblem({ title: message });
-                    else skipFailed(message);
-                  }}
-                  onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
-                  onPosition={moved}
-                  onPicture={setPicture}
-                  onFullscreen={frame.toggleFullscreen}
-                  panel={
-                    frame.canToggle()
-                      ? {
-                          open: frame.open(),
-                          label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
-                          toggle: frame.toggle,
-                        }
-                      : undefined
-                  }
-                  onLength={setDuration}
-                  onPlaying={setPlaying}
-                  onControls={(found) => {
-                    controls = found;
-                  }}
-                />
-              </Show>
-            </WatchStage>
-            <WatchDetails>
-              <Show when={alone()}>
-                <div>
-                  <Button size="sm" icon="reset" onClick={() => setAlone(undefined)}>
-                    원래 영상으로
-                  </Button>
-                </div>
-              </Show>
-              <Show when={!alone() && arrived()}>
-                {(saved) => (
-                  <div>
-                    <Button size="sm" icon="play" onClick={() => playSaved(saved())}>
-                      저장한 영상으로 보기
-                    </Button>
-                  </div>
-                )}
-              </Show>
-              <h1 class={styles.title}>{playable().title}</h1>
-              <div class={styles.row}>
-                <div class={styles.people}>
-                  <Show when={playable().channel}>
-                    {(channel) => (
-                      <a class={styles.channel} href={`#channel/${channel().id}`}>
-                        <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
-                        <span>{channel().name}</span>
-                      </a>
-                    )}
-                  </Show>
-                  <Collaborators
-                    source={props.source}
-                    item={props.item}
-                    version={playable().version}
-                  />
-                </div>
-                <Show when={seekable() && !airing() && tracks().length > 0}>
-                  <Button icon="music" onClick={listen}>
-                    노래 모드
-                  </Button>
+            <h1 class={styles.title}>{playable().title}</h1>
+            <div class={styles.row}>
+              <div class={styles.people}>
+                <Show when={playable().channel}>
+                  {(channel) => (
+                    <a class={styles.channel} href={`#channel/${channel().id}`}>
+                      <ChannelAvatar channel={channel().id} name={channel().name} size="md" />
+                      <span>{channel().name}</span>
+                    </a>
+                  )}
                 </Show>
-                <div class={styles.tools} role="toolbar" aria-label="영상 도구">
-                  <Show when={local() !== null}>
-                    <ClipButton work={work} version={versionAt(position())} />
-                  </Show>
-                  <Show when={playable().youtube}>
-                    {(video) => <CopyLinkButton video={video()} />}
-                  </Show>
-                  <SaveToCollection
-                    organizer={props.organizer}
-                    items={[props.item]}
+                <Collaborators
+                  source={props.source}
+                  item={props.item}
+                  version={playable().version}
+                />
+              </div>
+              <Show when={seekable() && !airing() && tracks().length > 0}>
+                <Button icon="music" onClick={listen}>
+                  노래 모드
+                </Button>
+              </Show>
+              <div class={styles.tools} role="toolbar" aria-label="영상 도구">
+                <Show when={local() !== null}>
+                  <ClipButton work={work} version={versionAt(position())} />
+                </Show>
+                <Show when={playable().youtube}>
+                  {(video) => <CopyLinkButton video={video()} />}
+                </Show>
+                <SaveToCollection
+                  organizer={props.organizer}
+                  items={[props.item]}
+                  trigger={(trigger) => (
+                    <IconButton
+                      {...trigger}
+                      icon="playlistAdd"
+                      label="재생목록에 저장"
+                      shape="tool"
+                    />
+                  )}
+                />
+                <Show when={!airing()}>
+                  <Menu
+                    align="end"
                     trigger={(trigger) => (
-                      <IconButton
-                        {...trigger}
-                        icon="playlistAdd"
-                        label="재생목록에 저장"
-                        shape="tool"
+                      <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
+                    )}
+                  >
+                    <VideoMenuItems
+                      video={playableVideo(props.item, latest())}
+                      withoutPlaylists
+                      version={alone()?.version ?? versionAt(position()) ?? null}
+                      own={
+                        <EarlierDetailsItem
+                          source={props.source}
+                          item={props.item}
+                          onOpen={setEarlier}
+                        />
+                      }
+                    />
+                  </Menu>
+                </Show>
+              </div>
+            </div>
+            <WatchMore>
+              <section class={styles.description} aria-label="설명">
+                <div class={styles.facts}>
+                  <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
+                  <Show when={latest().published}>
+                    {(published) => <PublishedDate published={published()} />}
+                  </Show>
+                  <HiddenMark item={props.item} />
+                  <Show when={picture()}>
+                    {(size) => (
+                      <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>
+                    )}
+                  </Show>
+                  <Show when={work.work()}>
+                    {(found) => (
+                      <TagsButton
+                        tags={found().tags}
+                        offered={found().offered}
+                        singing={singing()}
+                        known={() => props.organizer.source().tags()}
+                        onChange={work.setTag}
                       />
                     )}
-                  />
-                  <Show when={!airing()}>
-                    <Menu
-                      align="end"
-                      trigger={(trigger) => (
-                        <IconButton {...trigger} icon="more" label="영상 메뉴" shape="tool" />
-                      )}
-                    >
-                      <VideoMenuItems
-                        video={playableVideo(props.item, latest())}
-                        withoutPlaylists
-                        version={alone()?.version ?? versionAt(position()) ?? null}
-                        own={
-                          <EarlierDetailsItem
-                            source={props.source}
-                            item={props.item}
-                            onOpen={setEarlier}
-                          />
-                        }
-                      />
-                    </Menu>
                   </Show>
                 </div>
-              </div>
-              <WatchMore>
-                <section class={styles.description} aria-label="설명">
-                  <div class={styles.facts}>
-                    <Show when={props.step}>{(step) => <StatusChip status={step().status} />}</Show>
-                    <Show when={latest().published}>
-                      {(published) => <PublishedDate published={published()} />}
-                    </Show>
-                    <HiddenMark item={props.item} />
-                    <Show when={picture()}>
-                      {(size) => (
-                        <span class={styles.quality}>{Math.min(size().width, size().height)}p</span>
-                      )}
-                    </Show>
-                    <Show when={work.work()}>
-                      {(found) => (
-                        <TagsButton
-                          tags={found().tags}
-                          offered={found().offered}
-                          singing={singing()}
-                          known={() => props.organizer.source().tags()}
-                          onChange={work.setTag}
-                        />
-                      )}
-                    </Show>
-                  </div>
-                  <Show when={playable().description}>
-                    {(text) => (
-                      <p class={styles.text}>
-                        <LinkedText
-                          text={text()}
-                          length={alone() ? undefined : duration() || undefined}
-                          onOpen={openLink}
-                          onSeek={seekItem}
-                          still={airing() || !inApp()}
-                        />
-                      </p>
-                    )}
-                  </Show>
-                </section>
-              </WatchMore>
-            </WatchDetails>
-          </WatchLayout>
-          <EarlierDetailsDialog
-            found={earlier()}
-            onClose={() => setEarlier(undefined)}
-            onOpenLink={openLink}
-          />
-          <SongExportDialog
-            song={extracting()}
-            duration={duration() > 0 ? duration() : Infinity}
-            position={position}
-            video={playable().video}
-            onClose={() => setExtracting(undefined)}
-            onExport={(range, mode) =>
-              void exportTo({
-                source: props.source,
-                item: props.item,
-                target: { kind: "song", id: crypto.randomUUID(), ...range },
-                name: range.title,
-                mode,
-              })
-            }
-          />
-        </Loading>
+                <Show when={playable().description}>
+                  {(text) => (
+                    <p class={styles.text}>
+                      <LinkedText
+                        text={text()}
+                        length={alone() ? undefined : duration() || undefined}
+                        onOpen={openLink}
+                        onSeek={seekItem}
+                        still={airing() || !inApp()}
+                      />
+                    </p>
+                  )}
+                </Show>
+              </section>
+            </WatchMore>
+          </WatchDetails>
+        </WatchLayout>
+        <EarlierDetailsDialog
+          found={earlier()}
+          onClose={() => setEarlier(undefined)}
+          onOpenLink={openLink}
+        />
+        <SongExportDialog
+          song={extracting()}
+          duration={duration() > 0 ? duration() : Infinity}
+          position={position}
+          video={playable().video}
+          onClose={() => setExtracting(undefined)}
+          onExport={(range, mode) =>
+            void exportTo({
+              source: props.source,
+              item: props.item,
+              target: { kind: "song", id: crypto.randomUUID(), ...range },
+              name: range.title,
+              mode,
+            })
+          }
+        />
       </Errored>
       <RenameDialog
         label="클립 이름"
