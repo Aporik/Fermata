@@ -302,6 +302,9 @@ pub fn record(
     let mut quiet = 0;
     let mut news = Instant::now();
     loop {
+        if let Some(ended) = control.ended() {
+            return Ok(ended);
+        }
         let index = match &last {
             None => assume::FIRST_INDEX,
             Some(received) => {
