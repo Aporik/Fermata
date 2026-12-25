@@ -569,12 +569,13 @@ impl Promoter<'_> {
             });
             return Ok(None);
         }
-        let log = |outcome, reason| {
+        let log = |outcome, error: Option<&SaveError>| {
             (self.log)(diagnostics::Promotion::Save {
                 item: progress.item,
                 stage,
                 outcome,
-                reason,
+                reason: error.map(|error| error.reason),
+                detail: error.map(|error| error.detail.clone()),
                 duration_ms: millis(start),
             });
         };
@@ -588,7 +589,7 @@ impl Promoter<'_> {
                 return self.cancelled(progress.item).map(Some);
             }
             Err(error) => {
-                log(StepOutcome::Failed, Some(error.reason));
+                log(StepOutcome::Failed, Some(&error));
                 match error.reason {
                     // The queue backs off and runs the job again.
                     FailureReason::Limited | FailureReason::BotCheck => {
