@@ -34,7 +34,7 @@
   }
 
   /* On a light page the light would look like a stain. */
-  @media (prefers-color-scheme: light) {
+  :root[data-theme="light"] & {
     display: none;
   }
 }

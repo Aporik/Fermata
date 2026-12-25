@@ -324,6 +324,15 @@
   --z-sticky: 20;
 }
 
+/* Set by `theme.ts`. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 /* --tone colors icons and dots (3:1 or more), --tone-fg colors text (4.5:1 or more). */
 [data-tone="live"] {
   --tone: light-dark(oklch(0.575 0.18 27), oklch(0.585 0.18 27));
