@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const docs = /^(\.agents\/|docs\/|[^/]+\.md$)/;
-// `check:desktop` compares the bindings with the Rust commands, and Tauri's build script requires the
-// font license.
+// Tauri's build script requires the notices and the font license, and `check:desktop` compares the
+// bindings with the Rust commands.
+const docs = /^(\.agents\/|docs\/|(?!THIRD_PARTY_NOTICES\.md$)[^/]+\.md$)/;
 const ui = /^src\/(?!desktop\/bindings\.ts$|ui\/fonts\/OFL\.txt$)/;
 const desktopSource = /^src-tauri\/src\//;
 // Everything that `check:notices` reads, so list here what `notices.mjs` starts to read.
@@ -23,8 +23,6 @@ export function scope(files, { main = false } = {}) {
   return {
     core: core.length > 0,
     desktop: rust.length > 0,
-    // `check:desktop` builds the UI too.
-    build: code.length > 0 && rust.length === 0,
     notices: files.some((file) => noticeInputs.test(file)),
   };
 }

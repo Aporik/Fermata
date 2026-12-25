@@ -19,7 +19,6 @@ jobs:
     outputs:
       core: ${{ steps.scope.outputs.core }}
       desktop: ${{ steps.scope.outputs.desktop }}
-      build: ${{ steps.scope.outputs.build }}
       notices: ${{ steps.scope.outputs.notices }}
     steps:
       - uses: actions/checkout@v7
@@ -34,7 +33,6 @@ jobs:
     runs-on: windows-latest
     env:
       CORE: ${{ needs.scope.outputs.core }}
-      BUILD: ${{ needs.scope.outputs.build }}
       NOTICES: ${{ needs.scope.outputs.notices }}
     steps:
       - uses: actions/checkout@v7
@@ -52,13 +50,10 @@ jobs:
           workspaces: . -> ${{ steps.paths.outputs.core-target }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # check:ui also covers the skills under .agents/.
+      # check:ui also builds the UI for the desktop and covers the skills under .agents/.
       - run: mise run check:ui
       - if: env.CORE == 'true'
         run: mise run check:core:lint
-      # check:desktop builds the UI when it runs.
-      - if: env.BUILD == 'true'
-        run: pnpm exec vp build --mode desktop
       # mise resolves cargo-about's release through the GitHub API.
       - if: env.NOTICES == 'true'
         run: mise run check:notices
