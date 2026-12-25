@@ -161,3 +161,5 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(30));
     }
 }
+
+// Timing run.
