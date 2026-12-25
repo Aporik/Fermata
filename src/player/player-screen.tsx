@@ -1,4 +1,3 @@
-import type { JSX } from "@solidjs/web";
 import { ChannelAvatar } from "../channels/channel-avatar";
 import {
   createEffect,
@@ -6,7 +5,6 @@ import {
   createSignal,
   Errored,
   For,
-  Loading,
   onCleanup,
   onSettled,
   Show,
@@ -92,9 +90,9 @@ import {
   createWatchFrame,
   WatchDetails,
   WatchLayout,
-  WatchLoading,
   WatchMore,
   WatchStage,
+  WatchVisit,
 } from "./watch-layout";
 import styles from "./player-screen.module.css";
 
@@ -161,24 +159,6 @@ export function PlayerScreen(props: Props) {
     setReads((count) => count + 1);
   });
   return <For each={[reads()]}>{() => <Watch {...props} onUnread={() => (unread = true)} />}</For>;
-}
-
-/**
- * Holds the page of one item on screen until the next one's is ready, so a move along the list
- * never shows the skeleton. Only the first item of a visit does.
- */
-export function WatchBoundary(props: { children: JSX.Element }) {
-  return (
-    <Loading
-      fallback={
-        <Panel fixed>
-          <WatchLoading />
-        </Panel>
-      }
-    >
-      {props.children}
-    </Loading>
-  );
 }
 
 function Watch(props: Props & { onUnread: () => void }) {
@@ -447,6 +427,7 @@ function Watch(props: Props & { onUnread: () => void }) {
   const chat = createItemChat({
     item: () => props.item,
     source: () => props.source.chat,
+  const { stills } = useContext(WatchVisit);
     version: local,
     airing,
     remote: () => playback()?.on === "remote" && playable().broadcast && !airing() && !alone(),
@@ -887,6 +868,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                   if (playingAlone) setProblem({ title: message });
                   else skipFailed(message);
                 }}
+                stills={stills}
                 onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
                 onPosition={moved}
                 onPicture={setPicture}

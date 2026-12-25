@@ -58,7 +58,8 @@ import { createHidden } from "../videos/hidden";
 import { Videos, type VideoActions } from "../videos/video-actions";
 import { MultiviewScreen } from "../player/multiview/multiview-screen";
 import { multiview } from "../player/multiview/multiview";
-import { PlayerScreen, WatchBoundary } from "../player/player-screen";
+import { PlayerScreen } from "../player/player-screen";
+import { WatchBoundary } from "../player/watch-layout";
 import { arrive, playingEntry, playlist } from "../player/playlist/playlist";
 import type { TranslationSource } from "../player/translation/source";
 import {
