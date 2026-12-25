@@ -39,7 +39,7 @@ use crate::background::Background;
 use crate::diagnostics;
 use crate::media::{Library, Opened, blocking, lock};
 use plan::Watch;
-use recording::{Context, StationProbe};
+use recording::{Context, Pages};
 use supervisor::RETRY;
 
 /// The longest single wait, so time asleep, which a wait may not count, delays nothing long.
@@ -53,7 +53,7 @@ pub struct Recorder {
     stopping: AtomicBool,
     listeners: Mutex<Vec<Events<RecordingDto>>>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
-    station_probe: Mutex<Option<Arc<StationProbe>>>,
+    pages: Mutex<Option<Arc<Pages>>>,
 }
 
 #[derive(Default)]
@@ -119,7 +119,7 @@ impl Recorder {
         library: Arc<Library>,
     ) {
         let context = Arc::new(Context::new(app, background));
-        *lock(&self.station_probe) = Some(Arc::new(context.station_probe()));
+        *lock(&self.pages) = Some(context.pages.clone());
         self.change(|state| state.library = Some(library));
         let recorder = self.clone();
         *lock(&self.supervisor) = Some(thread::spawn(move || recorder.supervise(&context)));
@@ -134,10 +134,10 @@ impl Recorder {
         signed_in: bool,
         cancel: &Cancel,
     ) -> StationCheck {
-        let Some(probe) = lock(&self.station_probe).clone() else {
+        let Some(pages) = lock(&self.pages).clone() else {
             return StationCheck::Other;
         };
-        probe.check(library, item, signed_in, &|| {
+        pages.check(library, item, signed_in, &|| {
             self.is_stopping() || cancel.is_cancelled()
         })
     }
@@ -148,7 +148,7 @@ impl Recorder {
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
-        *lock(&self.station_probe) = None;
+        *lock(&self.pages) = None;
         let active: Vec<(ItemId, Active)> = {
             let mut state = lock(&self.state);
             state.generation += 1;

@@ -33,20 +33,18 @@ use crate::youtube::download::Downloads;
 
 /// What every recording uses.
 pub(super) struct Context {
-    background: Arc<Background>,
+    pub(super) pages: Arc<Pages>,
     downloads: Arc<Downloads>,
     yt_dlp: Arc<YtDlp>,
     account: Arc<dyn SaveAccount + Send>,
-    owner: Arc<Account>,
-    pub(super) prober: Arc<Prober>,
     tools: PathBuf,
 }
 
-/// Probes a stream's watch page outside the supervisor, without holding a handle to `Downloads`.
-pub(super) struct StationProbe {
-    background: Arc<Background>,
-    owner: Arc<Account>,
-    prober: Arc<Prober>,
+/// Asks streams' watch pages, also outside the supervisor, so it holds no handle to `Downloads`.
+pub(super) struct Pages {
+    pub(super) background: Arc<Background>,
+    pub(super) owner: Arc<dyn queue::Account>,
+    pub(super) prober: Arc<dyn Probe>,
 }
 
 /// Whether a watch page called a stream a YouTube Station.
@@ -59,35 +57,29 @@ pub(crate) enum StationCheck {
 
 impl Context {
     pub(super) fn new(app: &AppHandle, background: &Arc<Background>) -> Self {
-        let owner = app.state::<Arc<Account>>().inner().clone();
         let account: Arc<dyn SaveAccount + Send> = Arc::new(Signing::new(app));
         let (pacer, anonymous) = background.innertube();
         Self {
-            background: background.clone(),
+            pages: Arc::new(Pages {
+                background: background.clone(),
+                owner: app.state::<Arc<Account>>().inner().clone(),
+                prober: Arc::new(Prober::new(pacer, anonymous, account.clone())),
+            }),
             downloads: app.state::<Arc<Downloads>>().inner().clone(),
             yt_dlp: app.state::<Arc<YtDlp>>().inner().clone(),
-            prober: Arc::new(Prober::new(pacer, anonymous, account.clone())),
             account,
-            owner,
             tools: crate::tools::bundled_folder(),
         }
     }
-
-    pub(super) fn station_probe(&self) -> StationProbe {
-        StationProbe {
-            background: self.background.clone(),
-            owner: self.owner.clone(),
-            prober: self.prober.clone(),
-        }
-    }
-
-    /// Whether someone is signed in.
-    pub(super) fn is_signed_in(&self) -> bool {
-        queue::Account::signed_in(&*self.owner)
-    }
 }
 
-impl StationProbe {
+impl Pages {
+    /// Whether someone is signed in.
+    pub(super) fn is_signed_in(&self) -> bool {
+        self.owner.signed_in()
+    }
+
+    /// Tells whether the item's stream is a YouTube Station.
     pub(super) fn check(
         &self,
         library: &Library,
@@ -98,15 +90,45 @@ impl StationProbe {
         let Some(stream) = Stream::of(library, item) else {
             return StationCheck::Other;
         };
-        let has_account = queue::Account::signed_in(&*self.owner);
         probe_station_with(
             self.prober.as_ref(),
             &stream.video,
             signed_in,
-            has_account,
+            self.is_signed_in(),
             stopped,
-            |probed, due| log_probe_with(&self.background, probed, item, &stream, due),
+            |probed, due| self.log(probed, item, &stream, due),
         )
+    }
+
+    /// Logs a probe that sent a request as a `live_probe` poll, which counts in the InnerTube
+    /// budget.
+    pub(super) fn log(&self, probed: &Probed, item: ItemId, stream: &Stream, due: Timestamp) {
+        if !probed.sent {
+            return;
+        }
+        let outcome = match &probed.status {
+            Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
+            Status::Unknown(Unknown::Network) => PollOutcome::Network,
+            Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
+            Status::Gone { .. } => PollOutcome::Absent,
+            _ => PollOutcome::Ok,
+        };
+        diagnostics::emit(Event::Poll(Poll {
+            channel: stream.channel,
+            youtube: stream.youtube.clone(),
+            source: Source::LiveProbe,
+            mode: log_mode(self.background.mode()),
+            due,
+            start: probed.start,
+            duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
+            requests: 1,
+            status: probed.http,
+            outcome,
+            listed: usize::from(outcome == PollOutcome::Ok),
+            new: Vec::new(),
+            backoff_until: probed.backoff_until,
+            item: Some(item),
+        }));
     }
 }
 
@@ -209,7 +231,7 @@ impl Recorder {
             live::record(
                 &target,
                 &capture as &dyn Capture,
-                context.prober.as_ref() as &dyn Probe,
+                context.pages.prober.as_ref(),
                 control,
                 &live::Config::default(),
                 &mut observe,
@@ -313,7 +335,9 @@ impl Recorder {
                     },
                 );
             }
-            live::Event::Probed(probed) => log_probe(context, probed, item, stream, probed.start),
+            live::Event::Probed(probed) => {
+                context.pages.log(probed, item, stream, probed.start);
+            }
         }
     }
 
@@ -424,7 +448,7 @@ impl Recorder {
             None => {}
         }
         // A finished recording frees yt-dlp, so the queue's next save may run now.
-        context.background.wake();
+        context.pages.background.wake();
     }
 
     /// Ends the item's job in the queue. Reads whether the person ended it under the Workspace's
@@ -507,7 +531,7 @@ fn start_chat(
     stream: &Stream,
     target: &live::Target,
 ) -> Option<Collector> {
-    let background = context.background.clone();
+    let background = context.pages.background.clone();
     let (channel, youtube) = (stream.channel, stream.youtube.clone());
     let chat = ChatTarget {
         item: target.item,
@@ -537,51 +561,4 @@ fn log_mode(mode: Mode) -> LogMode {
 
 pub(super) fn record(item: ItemId, event: RecordingEvent) {
     diagnostics::emit(Event::Recording(Recording { item, event }));
-}
-
-/// Logs a probe that sent a request as a `live_probe` poll, which counts in the InnerTube
-/// budget.
-pub(super) fn log_probe(
-    context: &Context,
-    probed: &Probed,
-    item: ItemId,
-    stream: &Stream,
-    due: Timestamp,
-) {
-    log_probe_with(&context.background, probed, item, stream, due);
-}
-
-fn log_probe_with(
-    background: &Background,
-    probed: &Probed,
-    item: ItemId,
-    stream: &Stream,
-    due: Timestamp,
-) {
-    if !probed.sent {
-        return;
-    }
-    let outcome = match &probed.status {
-        Status::Unknown(Unknown::Limited) => PollOutcome::Throttled,
-        Status::Unknown(Unknown::Network) => PollOutcome::Network,
-        Status::Unknown(Unknown::Unreadable) => PollOutcome::Parse,
-        Status::Gone { .. } => PollOutcome::Absent,
-        _ => PollOutcome::Ok,
-    };
-    diagnostics::emit(Event::Poll(Poll {
-        channel: stream.channel,
-        youtube: stream.youtube.clone(),
-        source: Source::LiveProbe,
-        mode: log_mode(background.mode()),
-        due,
-        start: probed.start,
-        duration_ms: u64::try_from(probed.took.as_millis()).unwrap_or(u64::MAX),
-        requests: 1,
-        status: probed.http,
-        outcome,
-        listed: usize::from(outcome == PollOutcome::Ok),
-        new: Vec::new(),
-        backoff_until: probed.backoff_until,
-        item: Some(item),
-    }));
 }
