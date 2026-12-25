@@ -1316,7 +1316,7 @@ fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next
 }
 
 #[test]
-fn with_automation_off_only_the_watch_pages_of_promotions_are_read() {
+fn with_automation_off_a_promotion_still_reads_its_watch_page() {
     use crate::promotion::watch::tests::{page, player};
 
     let mut harness = Harness::new(FakeYoutube::default());
