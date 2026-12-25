@@ -54,9 +54,10 @@ fn chat_that_was_read_aloud_and_its_answer_are_told() {
         .map(|one| (one.moment.t_s, &*one.moment.label))
         .collect();
     assert_eq!(asked, [(10.0, "水族館に行きました？")]);
-    let near = f.context(10.0, 5.0).read_aloud;
-    assert_eq!(near.len(), 1);
-    assert_eq!(near[0], detail.read_aloud[0]);
+    let near = f.context(10.0, 5.0);
+    assert_eq!(near.read_aloud, detail.read_aloud[..1]);
+    let read = near.read_aloud[0].line_idx;
+    assert!(near.lines.iter().any(|one| one.idx == read));
 
     // The chat that a player has open stays open.
     assert_eq!(crate::chat::opened(&f.library, f.item), Some(playing));
@@ -413,7 +414,7 @@ fn fetched_captions_give_songs_topics_and_lines_until_the_archive_has_its_own() 
     let near = view::context(&f.library, item, 65.0, 10.0).unwrap();
     assert_eq!(near.songs.len(), 1);
     assert_eq!(near.songs[0].title, "Sora");
-    assert!(near.lines[0].is_lyric);
+    assert!(near.lines[0].line.is_lyric);
     let stamp = || lock(&f.library.workspace).memory_stamps(f.channel).unwrap()[&item].clone();
     let fetched = stamp();
     f.sync();

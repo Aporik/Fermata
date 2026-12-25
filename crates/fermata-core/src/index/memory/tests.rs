@@ -427,9 +427,11 @@ fn lists_go_by_broadcast_and_leave_hidden_items_out() {
     );
 
     let context = f.w.item_memory_context(first, 50.0, 5.0).unwrap();
-    let texts: Vec<_> = context.iter().map(|line| line.text.as_str()).collect();
-    assert_eq!(texts, ["歌います", "歌詞のペンギン"]);
-    assert!(context[1].is_lyric);
+    let texts: Vec<_> = (context.iter())
+        .map(|(idx, line)| (*idx, line.text.as_str()))
+        .collect();
+    assert_eq!(texts, [(4, "歌います"), (5, "歌詞のペンギン")]);
+    assert!(context[1].1.is_lyric);
 }
 
 #[test]

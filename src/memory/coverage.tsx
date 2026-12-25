@@ -1,5 +1,5 @@
-import { Match, Show, Switch } from "solid-js";
-import type { ChannelMemoryOverview, EmbeddingModelState } from "../desktop/bindings";
+import { For, Match, Show, Switch } from "solid-js";
+import type { ChannelMemoryOverview, EmbeddingModelState, SourceCounts } from "../desktop/bindings";
 import { Button } from "../ui/components/button";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
@@ -17,7 +17,7 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
       align="end"
       trigger={(trigger) => (
         <Button {...trigger} size="sm" variant="ghost">
-          <Show when={props.overview.indexing.running}>
+          <Show when={props.overview.indexing.running || props.overview.fetching.running}>
             <Icon name="loading" size={14} />
           </Show>
           <span class={styles.count}>
@@ -32,11 +32,20 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
           <span>
             {formatWhole(props.overview.indexed)}/{formatWhole(props.overview.totalItems)}
           </span>
+          <For each={sourcesOf(props.overview.sources)} keyed={({ label }) => label}>
+            {(source) => (
+              <>
+                <span class={styles.part}>{source().label}</span>
+                <span class={styles.part}>{formatWhole(source().count)}</span>
+              </>
+            )}
+          </For>
           <span>의미 검색</span>
           <span>
             {formatWhole(props.overview.embedded)}/{formatWhole(props.overview.indexed)}
           </span>
         </div>
+        <Fetching memory={props.memory} overview={props.overview} />
         <div class={styles.work}>
           <Show
             when={props.overview.indexing.running}
@@ -50,6 +59,58 @@ export function Coverage(props: { memory: Memory; overview: ChannelMemoryOvervie
         </div>
       </div>
     </Popover>
+  );
+}
+
+/** Where the text of the broadcasts comes from. */
+function sourcesOf({ transcript, caption, remoteCaption }: SourceCounts) {
+  return [
+    { label: "음성 인식", count: transcript },
+    { label: "저장된 자막", count: caption },
+    { label: "가져온 자막", count: remoteCaption },
+  ].filter(({ count }) => count > 0);
+}
+
+/** Captions of past broadcasts, which nothing fetches until the person asks. */
+function Fetching(props: { memory: Memory; overview: ChannelMemoryOverview }) {
+  const run = () => props.overview.fetching;
+  return (
+    <Show when={run().running || run().error || props.overview.uncachedRemote > 0}>
+      <div class={styles.work}>
+        <Show
+          when={run().running}
+          fallback={
+            <>
+              <Show when={run().error}>
+                {(error) => (
+                  <p>
+                    <ErrorText error={error()} text="자막을 더 가져오지 못했어요." />
+                  </p>
+                )}
+              </Show>
+              <Show when={props.overview.uncachedRemote > 0}>
+                <Button size="sm" onClick={props.memory.fetchCaptions}>
+                  과거 방송 자막으로 더 읽기 ({formatWhole(props.overview.uncachedRemote)}개)
+                </Button>
+              </Show>
+            </>
+          }
+        >
+          <Progress
+            label="자막 가져오는 중"
+            note={run().total ? `${run().done} / ${run().total}` : undefined}
+            value={run().total ? (run().done / run().total) * 100 : null}
+            labelled
+          />
+          <Show when={run().paused}>
+            <p>녹화·저장이 끝나면 이어서 가져와요</p>
+          </Show>
+          <Button size="sm" onClick={props.memory.cancelCaptionFetch}>
+            취소
+          </Button>
+        </Show>
+      </div>
+    </Show>
   );
 }
 

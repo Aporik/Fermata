@@ -35,6 +35,13 @@ export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"
   /** Brings the channel up to date in the background. `overview` follows it. */
   index(channel: ChannelId): Promise<void>;
   cancelIndexing(channel: ChannelId): Promise<void>;
+  /**
+   * Fetches captions and top comments of the broadcasts without a transcript in the background.
+   * `overview` follows it.
+   */
+  fetchCaptions(channel: ChannelId): Promise<void>;
+  /** What was fetched stays. */
+  cancelCaptionFetch(channel: ChannelId): Promise<void>;
   /** Downloads the embedding model. Nothing else does. */
   prepareModel(): Promise<EmbeddingModelState>;
   retryModel(): Promise<EmbeddingModelState>;

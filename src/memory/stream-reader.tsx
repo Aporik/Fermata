@@ -1,10 +1,11 @@
-import { createSignal, flush, For, Show } from "solid-js";
+import { createSignal, flush, For, Match, Show, Switch } from "solid-js";
 import type {
   ItemMemoryDetail,
   MemorySegment,
   MemorySong,
   MemoryStream,
   MemoryTopic,
+  ReadAloudMatch,
 } from "../desktop/bindings";
 import { Failed } from "../ui/components/failed";
 import { Bar } from "../ui/components/skeleton";
@@ -16,16 +17,10 @@ import { createLatest } from "./latest";
 import type { Memory } from "./memory";
 import { ReaderHead, WatchLink } from "./memory-reader";
 import styles from "./memory-reader.module.css";
-import { dayOf, highlightsOf, watchHref } from "./rows";
+import { dayOf, highlightsOf, type Pane, panesOf, watchHref } from "./rows";
 import { SaidText } from "./said";
 
-type Pane = "gist" | "songs";
-const panes: { value: Pane; label: string }[] = [
-  { value: "gist", label: "핵심" },
-  { value: "songs", label: "노래" },
-];
-
-/** One broadcast to catch up on: what it was about, and what was sung. */
+/** One broadcast to catch up on: what it was about, what chat it read, and what was sung. */
 export function StreamReader(props: { memory: Memory; stream: MemoryStream }) {
   const [pane, setPane] = createKept<Pane>("memory pane", "gist");
   const read = createLatest(
@@ -33,6 +28,9 @@ export function StreamReader(props: { memory: Memory; stream: MemoryStream }) {
     ({ item }) => props.memory.source().detail(item),
     (answered, asked) => answered.item === asked.item,
   );
+  /** The chosen pane, where this broadcast has it. */
+  const shown = (detail: ItemMemoryDetail) =>
+    panesOf(detail).find(({ value }) => value === pane())?.value ?? "gist";
   const facts = () => {
     const { date, durationSeconds } = props.stream;
     return [dayOf(date), ...(durationSeconds === null ? [] : [formatClock(durationSeconds)])];
@@ -56,15 +54,22 @@ export function StreamReader(props: { memory: Memory; stream: MemoryStream }) {
       >
         {(detail) => (
           <>
-            <Show when={detail().songs.length}>
-              <Choices label="방송 내용" value={pane()} options={panes} onChange={setPane} />
+            <Show when={panesOf(detail()).length > 1}>
+              <Choices
+                label="방송 내용"
+                value={shown(detail())}
+                options={panesOf(detail())}
+                onChange={setPane}
+              />
             </Show>
-            <Show
-              when={pane() === "songs" && detail().songs.length}
-              fallback={<Gist memory={props.memory} detail={detail()} />}
-            >
-              <Songs memory={props.memory} songs={detail().songs} />
-            </Show>
+            <Switch fallback={<Gist memory={props.memory} detail={detail()} />}>
+              <Match when={shown(detail()) === "chat"}>
+                <ReadAloudList memory={props.memory} messages={detail().readAloud} />
+              </Match>
+              <Match when={shown(detail()) === "songs"}>
+                <Songs memory={props.memory} songs={detail().songs} />
+              </Match>
+            </Switch>
           </>
         )}
       </Show>
@@ -134,7 +139,12 @@ function Gist(props: { memory: Memory; detail: ItemMemoryDetail }) {
                   >
                     <span class={styles.time}>{formatClock(highlight.at)}</span>
                     <span class={styles.moment}>
-                      <SaidText said={highlight.said} original={props.memory.original()} />
+                      <Show when={highlight.about}>
+                        {(about) => <span class={styles.about}>{about()}</span>}
+                      </Show>
+                      <Show when={highlight.said}>
+                        {(said) => <SaidText said={said()} original={props.memory.original()} />}
+                      </Show>
                       <span class={styles.meta}>{highlight.label}</span>
                     </span>
                   </button>
@@ -227,6 +237,37 @@ function Segment(props: {
         </For>
       </ul>
     </div>
+  );
+}
+
+/** The chat that was read aloud. The time is when it was read. */
+function ReadAloudList(props: { memory: Memory; messages: ReadAloudMatch[] }) {
+  return (
+    <ol class={styles.script}>
+      <For each={props.messages}>
+        {(message) => (
+          <li>
+            <button
+              type="button"
+              class={styles.line}
+              data-paid={message.paid ? "" : undefined}
+              onClick={() => props.memory.player.seek(message.spokenTS ?? 0)}
+            >
+              <span class={styles.time}>{formatClock(message.spokenTS ?? 0)}</span>
+              <span class={styles.moment}>
+                <SaidText
+                  said={{ text: message.chatText, textKo: message.chatTextKo }}
+                  original={props.memory.original()}
+                />
+                <Show when={message.isQuestion}>
+                  <span class={styles.meta}>질문</span>
+                </Show>
+              </span>
+            </button>
+          </li>
+        )}
+      </For>
+    </ol>
   );
 }
 

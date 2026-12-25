@@ -175,7 +175,7 @@ impl Fixture {
 
     fn korean(&self) -> Vec<Option<String>> {
         let lines = self.context(0.0, 1_000.0).lines;
-        lines.into_iter().map(|line| line.text_ko).collect()
+        lines.into_iter().map(|one| one.line.text_ko).collect()
     }
 
     /// Another item of a day in February 2026 that says `text`.
@@ -307,7 +307,7 @@ fn a_channel_is_read_and_searched_without_a_model() {
         .context(0.0, 1_000.0)
         .lines
         .iter()
-        .map(|line| line.is_lyric)
+        .map(|one| one.line.is_lyric)
         .collect();
     assert_eq!(lyrics, [false, true, false, false]);
 

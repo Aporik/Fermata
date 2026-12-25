@@ -144,7 +144,7 @@ test("a hit opens a minute on both sides of its line, and a strip its best five 
 test("the script shows its songs between the lines", () => {
   const lines = [line(100, "before"), line(160, "after")];
   const songs = [20, 130].map((startS) => ({ key: `s${startS}`, title: "Rain", startS }));
-  const script = rows.scriptOf({ lines, songs });
+  const script = rows.scriptOf({ lines, songs, readAloud: [] });
   assert.deepEqual(
     script.map(({ kind, start }) => [kind, start]),
     [
@@ -171,6 +171,76 @@ test("a highlight says what was said, once, and never a bare count", () => {
     found.map(({ at, said }) => [at, said.text]),
     [[10, "A concert in May"]],
   );
+});
+
+test("a highlight tells what it is about beside what was said", () => {
+  const moment = (kind, label, quote, songTitle = null) => ({
+    kind,
+    tS: 10,
+    label,
+    quote,
+    quoteKo: null,
+    songTitle,
+  });
+  const found = rows.highlightsOf([
+    moment("fan_stamp", "The lost umbrella", "I left it on a train"),
+    // A topic without talk near it quotes itself.
+    moment("fan_stamp", "The new desk", "The new desk"),
+    moment("song_talk", "연습이 길었어요", "I practiced for weeks", "Rain"),
+    moment("qa", "Do you like tea?", "I drink it daily"),
+    // The same question may get another answer.
+    moment("qa", "Do you like tea?", "Still daily"),
+    moment("announcement", "発表", "A concert in May"),
+    moment("reaction_peak", "58", "The cat came in"),
+  ]);
+  assert.deepEqual(
+    found.map(({ label, about, said }) => [label, about, said?.text]),
+    [
+      ["팬 표시", "The lost umbrella", "I left it on a train"],
+      ["팬 표시", "The new desk", undefined],
+      ["노래 곁의 말 · ♪ Rain", "연습이 길었어요", "I practiced for weeks"],
+      ["질문·답변", "Do you like tea?", "I drink it daily"],
+      ["질문·답변", "Do you like tea?", "Still daily"],
+      ["공지", undefined, "A concert in May"],
+      ["채팅 반응", undefined, "The cat came in"],
+    ],
+  );
+});
+
+test("a moment of any kind opens the script where it was said", () => {
+  for (const kind of ["fan_stamp", "song_talk", "qa", "announcement", "reaction_peak"]) {
+    const moment = { ...broadcast, kind, tS: 90, label: "x", quote: "hi", quoteKo: "안녕" };
+    const [row] = rows.rowsOf({ kind: "moments", moments: [moment] }, { spread: false });
+    const scene = rows.sceneOf(row);
+    assert.deepEqual([scene.at, scene.center, scene.said.textKo], [90, 90, "안녕"]);
+  }
+});
+
+test("every line that reads a chat message has it, and no line around it", () => {
+  const lines = [4, 5, 6, 7].map((idx) => ({ ...line(idx * 10, `line ${idx}`), idx }));
+  const read = (lineIdx, endLineIdx, chatText) => ({ lineIdx, endLineIdx, chatText });
+  const readAloud = [read(2, 4, "early"), read(5, 6, "long"), read(6, 6, "short")];
+  assert.deepEqual(
+    rows
+      .scriptOf({ lines, songs: [], readAloud })
+      .map(({ line, read }) => [line.idx, read.map(({ chatText }) => chatText)]),
+    [
+      [4, ["early"]],
+      [5, ["long"]],
+      [6, ["long", "short"]],
+      [7, []],
+    ],
+  );
+});
+
+test("a broadcast offers its read chat from three messages on, and songs from one", () => {
+  const panes = (messages, songs) =>
+    rows
+      .panesOf({ readAloud: Array(messages).fill({}), songs: Array(songs).fill({}) })
+      .map(({ label }) => label);
+  assert.deepEqual(panes(2, 0), ["핵심"]);
+  assert.deepEqual(panes(2, 1), ["핵심", "노래"]);
+  assert.deepEqual(panes(3, 0), ["핵심", "읽은 채팅"]);
 });
 
 test("a line names the song it follows or leads to", () => {
@@ -315,13 +385,16 @@ test("the preview stops and lets go of its broadcast once there is no place to s
 });
 
 /** The memory of a channel whose source answers as `answers` says. */
-async function memoryOf(t, answers) {
+async function memoryOf(t, answers, channel = () => "studio") {
   const overview = {
     indexed: 1,
     embedded: 0,
+    qaCount: 0,
+    songTalkCount: 0,
     terms: [{ term: "snow", streams: 1, count: 2 }],
     embeddingModel: { state: "notInstalled", size: 1 },
     indexing: { running: false },
+    fetching: { running: false, fetched: 0 },
   };
   const source = {
     overview: async () => overview,
@@ -336,7 +409,7 @@ async function memoryOf(t, answers) {
   };
   const made = createRoot((dispose) => ({
     dispose,
-    memory: createMemory({ channel: () => "studio", source: () => source }),
+    memory: createMemory({ channel, source: () => source }),
   }));
   t.after(made.dispose);
   await settle();
@@ -422,4 +495,103 @@ test("a run that ends before anyone looks still reads the lists again", async (t
   memory.index();
   await settle();
   assert.equal(memory.current().stream.title, "첫눈");
+});
+
+test("questions show from five on and song talk from one, in the list and in a search", () => {
+  const offered = (counts) => [
+    rows.browsesOf(counts).map(({ value }) => value),
+    rows.scopesOf(counts).map(({ value }) => value),
+  ];
+  assert.deepEqual(offered({ qaCount: 4, songTalkCount: 0 }), [
+    ["streams", "announcements", "terms"],
+    ["all", "announcement"],
+  ]);
+  assert.deepEqual(offered({ qaCount: 5, songTalkCount: 1 }), [
+    ["streams", "qa", "song_talk", "announcements", "terms"],
+    ["all", "qa", "song_talk", "announcement"],
+  ]);
+});
+
+test("a channel without questions shows its broadcasts and searches everything", async (t) => {
+  const [channel, setChannel] = createSignal("talkative");
+  const asked = [];
+  const memory = await memoryOf(
+    t,
+    (overview) => ({
+      overview: async (id) => ({ ...overview, qaCount: id === "talkative" ? 5 : 4 }),
+      moments: async (id, { moment }) => {
+        asked.push(["moments", id, moment]);
+        return [];
+      },
+      search: async (id, _, { moment }) => {
+        asked.push(["search", id, moment]);
+        return { hits: [], streams: [], semantic: false };
+      },
+    }),
+    channel,
+  );
+  memory.setBrowse("qa");
+  memory.setScope("qa");
+  await settle();
+  assert.equal(memory.browse(), "qa");
+  setChannel("quiet");
+  await settle();
+  assert.deepEqual([memory.browse(), memory.scope()], ["streams", "all"]);
+  assert.equal(memory.current().kind, "stream");
+  memory.search("tea");
+  await settle();
+  setChannel("talkative");
+  await settle();
+  assert.deepEqual(asked, [
+    ["moments", "talkative", "qa"],
+    ["search", "quiet", null],
+    ["search", "talkative", "qa"],
+  ]);
+  memory.search("");
+  memory.setBrowse("streams");
+  memory.setScope("all");
+});
+
+test("fetched captions refresh the lists while the fetch runs, until it is cancelled", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let fetching = { running: false, fetched: 0 };
+  let looks = 0;
+  const asked = [];
+  const memory = await memoryOf(t, (overview) => ({
+    overview: async () => {
+      looks++;
+      return { ...overview, fetching };
+    },
+    streams: async () => [{ ...broadcast, title: `${fetching.fetched}`, songs: [], terms: [] }],
+    fetchCaptions: async (channel) => {
+      asked.push(["fetch", channel]);
+      fetching = { running: true, fetched: 0 };
+    },
+    cancelCaptionFetch: async (channel) => {
+      asked.push(["cancel", channel]);
+      fetching = { ...fetching, running: false };
+    },
+  }));
+  const look = async () => {
+    t.mock.timers.tick(1200);
+    await settle();
+  };
+  await look();
+  assert.equal(looks, 1);
+  memory.fetchCaptions();
+  await settle();
+  assert.equal(memory.overview.value().fetching.running, true);
+  fetching = { running: true, fetched: 2 };
+  await look();
+  assert.equal(memory.current().stream.title, "2");
+  memory.cancelCaptionFetch();
+  await settle();
+  assert.equal(memory.overview.value().fetching.running, false);
+  const last = looks;
+  await look();
+  assert.equal(looks, last);
+  assert.deepEqual(asked, [
+    ["fetch", "studio"],
+    ["cancel", "studio"],
+  ]);
 });

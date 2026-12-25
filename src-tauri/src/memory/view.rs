@@ -171,11 +171,20 @@ pub struct MemorySong {
     pub start_s: f64,
 }
 
+#[derive(Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryContextLine {
+    /// Its index among all lines of the item, as [`ReadAloudMatch`] has them.
+    pub idx: u32,
+    #[serde(flatten)]
+    pub line: MemoryLine,
+}
+
 /// What was said and sung around a time.
 #[derive(Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryContext {
-    pub lines: Vec<MemoryLine>,
+    pub lines: Vec<MemoryContextLine>,
     /// In time order. One that is sung as the lines begin starts before them.
     pub songs: Vec<MemorySong>,
     /// Chat that the lines read aloud.
@@ -509,7 +518,9 @@ pub(super) fn context(
         sung.extend((fetched.filter(|song| near(song.start_s, song.end_s))).map(MemorySong::from));
     }
     Ok(MemoryContext {
-        lines: said,
+        lines: (said.into_iter())
+            .map(|(idx, line)| MemoryContextLine { idx, line })
+            .collect(),
         songs: sung,
         read_aloud,
     })

@@ -1782,12 +1782,17 @@ export type MediaState = "metadataOnly" |
 
 /**  What was said and sung around a time. */
 export type MemoryContext = {
-	lines: MemoryLine[],
+	lines: MemoryContextLine[],
 	/**  In time order. One that is sung as the lines begin starts before them. */
 	songs: MemorySong[],
 	/**  Chat that the lines read aloud. */
 	readAloud: ReadAloudMatch[],
 };
+
+export type MemoryContextLine = {
+	/**  Its index among all lines of the item, as [`ReadAloudMatch`] has them. */
+	idx: number,
+} & MemoryLine;
 
 export type MemoryDetailMoment = {
 	songTitle: string | null,

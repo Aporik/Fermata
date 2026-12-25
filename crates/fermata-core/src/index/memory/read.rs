@@ -198,21 +198,22 @@ impl Workspace {
         }))
     }
 
-    /// The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`.
+    /// The item's lines, lyrics included, that reach within `window_s` seconds of `center_s`, each
+    /// after its index among all lines.
     pub fn item_memory_context(
         &self,
         item: ItemId,
         center_s: f64,
         window_s: f64,
-    ) -> Result<Vec<MemoryLine>> {
+    ) -> Result<Vec<(u32, MemoryLine)>> {
         self.db
             .prepare_cached(&format!(
-                "SELECT {LINE} FROM memory_lines l
+                "SELECT l.idx, {LINE} FROM memory_lines l
                  WHERE l.item = ?1 AND l.end_s >= ?2 AND l.start_s <= ?3 ORDER BY l.idx"
             ))?
             .query_and_then(
                 params![item.to_string(), center_s - window_s, center_s + window_s],
-                |row| line(row, 0),
+                |row| Ok((row.get(0)?, line(row, 1)?)),
             )?
             .collect()
     }

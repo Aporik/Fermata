@@ -280,6 +280,8 @@ const memory: MemorySource = {
     commands.channelMemoryTermAppearances(channel, term, filter, offset()),
   index: done(commands.indexChannelMemory),
   cancelIndexing: commands.cancelMemoryIndexing,
+  fetchCaptions: done(commands.fetchChannelMemoryCaptions),
+  cancelCaptionFetch: commands.cancelMemoryCaptionFetch,
   prepareModel: commands.prepareEmbeddingModel,
   retryModel: commands.retryEmbeddingModel,
   appendNote: (item, line) => appendNote(organize, item, line),

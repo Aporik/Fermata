@@ -15,19 +15,26 @@ import { createLatest, same } from "./latest";
 import { createPreviewPlayer } from "./player";
 import {
   type Broadcast,
+  type Browse,
+  browsesOf,
   type Found,
   noteLine,
   type Row,
   rowBeside,
   rowsOf,
   type Said,
+  type Scope,
   sceneOf,
+  scopesOf,
 } from "./rows";
 import type { MemorySource } from "./source";
 
-/** What the list shows while nothing is searched. */
-export type Browse = "streams" | "announcements" | "terms";
-export type Scope = "all" | "announcement";
+/** The kind of moment that a list of moments shows. */
+const listed = {
+  qa: "qa",
+  song_talk: "song_talk",
+  announcements: "announcement",
+} satisfies Partial<Record<Browse, MomentKind>>;
 
 /** Milliseconds between looks at a download or a run. */
 const FOLLOW = 1200;
@@ -41,17 +48,24 @@ type Asked =
 
 function moves(overview: ChannelMemoryOverview) {
   const { state } = overview.embeddingModel;
-  return overview.indexing.running || state === "downloading" || state === "preparing";
+  return (
+    overview.indexing.running ||
+    overview.fetching.running ||
+    state === "downloading" ||
+    state === "preparing"
+  );
 }
+
+const listOf = (ask: Asked) => (ask.kind === "moments" ? ask.filter.moment : ask.kind);
 
 export type Memory = ReturnType<typeof createMemory>;
 
 /** What `기억` of one channel shows. Going back finds what was searched, filtered and chosen. */
 export function createMemory(options: { channel: () => ChannelId; source: () => MemorySource }) {
   const { channel, source } = options;
-  const [browse, setBrowse] = createKept<Browse>("memory browse", "streams");
+  const [keptBrowse, setBrowse] = createKept<Browse>("memory browse", "streams");
   const [query, setQuery] = createKept("memory query", "");
-  const [scope, setScope] = createKept<Scope>("memory scope", "all");
+  const [keptScope, setScope] = createKept<Scope>("memory scope", "all");
   const [spread, setSpread] = createKept("memory spread", false);
   const [song, setSong] = createKept<SongAnchor | null>("memory song", null);
   const [period, setPeriod] = createKept<PeriodFilter>("memory period", "all");
@@ -77,10 +91,31 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     },
   );
 
+  /** What was chosen, or the first choice on a channel that does not offer it. */
+  const offered = <T extends string>(options: { value: T }[], kept: T, first: T) =>
+    options.some(({ value }) => value === kept) ? kept : first;
+  const browse = createMemo((): Browse => {
+    const now = overview.value();
+    return now ? offered(browsesOf(now), keptBrowse(), "streams") : keptBrowse();
+  });
+  const scope = createMemo((): Scope => {
+    const now = overview.value();
+    return now ? offered(scopesOf(now), keptScope(), "all") : keptScope();
+  });
+
   /** Changes when what is read from the channel may say more. */
   const revision = createMemo(() => {
     const now = overview.value();
-    return now && `${now.indexed} ${now.indexing.running ? "" : `${now.embedded} ${now.run}`}`;
+    if (!now) return undefined;
+    const { indexing, fetching } = now;
+    return [
+      now.indexed,
+      now.qaCount,
+      now.songTalkCount,
+      fetching.running,
+      fetching.fetched,
+      ...(indexing.running ? [] : [now.embedded, now.run]),
+    ].join(" ");
   });
   const searching = () => query() !== "";
   const filter = (moment: MomentKind | null = null): SearchFilter => ({
@@ -89,15 +124,18 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     moment,
   });
   const asks = (): Asked | undefined => {
-    if (searching())
+    if (searching()) {
+      const within = scope();
       return {
         kind: "search",
         query: query(),
-        filter: filter(scope() === "announcement" ? "announcement" : null),
+        filter: filter(within === "all" ? null : within),
       };
-    if (browse() === "streams") return { kind: "streams", period: period() };
-    if (browse() === "announcements") return { kind: "moments", filter: filter("announcement") };
-    return undefined;
+    }
+    const shown = browse();
+    if (shown === "streams") return { kind: "streams", period: period() };
+    if (shown === "terms") return undefined;
+    return { kind: "moments", filter: filter(listed[shown]) };
   };
   const found = createLatest(
     () => {
@@ -118,7 +156,8 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
       }
     },
     // A list narrows in place. Another list starts empty.
-    (answered, asked) => answered.channel === asked.channel && answered.ask.kind === asked.ask.kind,
+    (answered, asked) =>
+      answered.channel === asked.channel && listOf(answered.ask) === listOf(asked.ask),
   );
 
   /** `undefined` until the first read lands. */
@@ -262,6 +301,8 @@ export function createMemory(options: { channel: () => ChannelId; source: () => 
     },
     index: () => void index(source(), channel()),
     cancelIndexing: () => void run(() => source().cancelIndexing(channel())),
+    fetchCaptions: () => void run(() => source().fetchCaptions(channel())),
+    cancelCaptionFetch: () => void run(() => source().cancelCaptionFetch(channel())),
     prepareModel() {
       wanted = true;
       void run(() => source().prepareModel());

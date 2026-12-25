@@ -4,7 +4,9 @@ import type {
   ChannelMoment,
   ChannelTerm,
   ItemId,
+  ItemMemoryDetail,
   MemoryContext,
+  MemoryContextLine,
   MemoryDetailMoment,
   MemoryDistribution,
   MemoryHit,
@@ -15,6 +17,7 @@ import type {
   MemoryStream,
   MomentKind,
   PeriodFilter,
+  ReadAloudMatch,
   SongRelation,
 } from "../desktop/bindings";
 import { playHref } from "../player/playlist/playlist";
@@ -35,7 +38,7 @@ export type Found =
 /** A row of the list. Its key holds across reads. */
 export type Row = { key: string } & (
   | { kind: "stream"; stream: MemoryStream }
-  | { kind: "announcement"; moment: ChannelMoment }
+  | { kind: "moment"; moment: ChannelMoment }
   | { kind: "hit"; hit: MemoryHit }
   | { kind: "spread"; stream: MemoryDistribution }
   | { kind: "term"; term: ChannelTerm }
@@ -51,7 +54,7 @@ export function rowsOf(found: Found, options: { song?: string; spread: boolean }
     case "moments":
       return found.moments.map((moment) => ({
         key: `${moment.item} ${moment.tS} ${moment.label}`,
-        kind: "announcement",
+        kind: "moment",
         moment,
       }));
     case "search":
@@ -111,10 +114,10 @@ export function sceneAround(broadcast: Broadcast, line: Said & Pick<MemoryLine, 
   return { broadcast, at, center: at, reach: REACH, said: line };
 }
 
-/** The scene of a hit, an announcement, or the cell of a strip that starts at `cell`. */
+/** The scene of a hit, a moment, or the cell of a strip that starts at `cell`. */
 export function sceneOf(row: Row, cell?: number): Scene | undefined {
   switch (row.kind) {
-    case "announcement": {
+    case "moment": {
       const { tS, quote, quoteKo } = row.moment;
       return sceneAround(row.moment, { startS: tS, text: quote, textKo: quoteKo });
     }
@@ -136,46 +139,91 @@ export function sceneOf(row: Row, cell?: number): Scene | undefined {
 
 /** A line of the script, or a song that starts between the lines. */
 export type ScriptRow =
-  | { kind: "line"; start: number; line: MemoryLine }
+  | {
+      kind: "line";
+      start: number;
+      line: MemoryContextLine;
+      /** The chat messages that the line reads. */
+      read: ReadAloudMatch[];
+    }
   | { kind: "song"; start: number; song: MemorySong };
 
+/** The chat messages that the line at `idx` reads, whole or in part. */
+export function readBy(matches: ReadAloudMatch[], idx: number): ReadAloudMatch[] {
+  return matches.filter(({ lineIdx, endLineIdx }) => lineIdx <= idx && idx <= endLineIdx);
+}
+
 /** The lines with the songs between them, in time order. */
-export function scriptOf({ lines, songs }: MemoryContext): ScriptRow[] {
+export function scriptOf({ lines, songs, readAloud }: MemoryContext): ScriptRow[] {
   const rows: ScriptRow[] = [
     ...songs.map((song): ScriptRow => ({ kind: "song", start: song.startS ?? 0, song })),
-    ...lines.map((line): ScriptRow => ({ kind: "line", start: line.startS ?? 0, line })),
+    ...lines.map((line): ScriptRow => ({
+      kind: "line",
+      start: line.startS ?? 0,
+      line,
+      read: readBy(readAloud, line.idx),
+    })),
   ];
   // The sort is stable, so a song stands before the line that starts with it.
   return rows.toSorted((a, b) => a.start - b.start);
 }
 
 /** The line said at `seconds`, or the last one before. */
-export function lineAt(lines: MemoryLine[], seconds: number): MemoryLine | undefined {
+export function lineAt<T extends MemoryLine>(lines: T[], seconds: number): T | undefined {
   // A seek lands a little before the line it was asked for.
   return lines.findLast(({ startS }) => (startS ?? 0) <= seconds + 0.05);
 }
 
 const momentKinds: Record<MomentKind, string> = {
+  fan_stamp: "팬 표시",
   announcement: "공지",
   reaction_peak: "채팅 반응",
+  song_talk: "노래 곁의 말",
+  qa: "질문·답변",
   summary_topic: "주제",
 };
 
 export interface Highlight {
   at: number;
-  /** What makes it one, in a word. */
+  /** What makes it one, in a word, and the song that it is about. */
   label: string;
-  said: Said;
+  /** What it is about, such as the topic or the question. */
+  about?: string;
+  said?: Said;
 }
 
-/** The moments worth a row: what was said, each once. Topics show with the summary instead. */
+/** What a moment's label says beside its quote. */
+function aboutOf({ kind, label }: MemoryDetailMoment): string | undefined {
+  switch (kind) {
+    case "fan_stamp":
+    case "song_talk":
+    case "qa":
+      return label;
+    // Their labels are a keyword, a count of messages, and what the summary shows.
+    case "announcement":
+    case "reaction_peak":
+    case "summary_topic":
+      return undefined;
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
+
+/** The moments worth a row, each once. Topics show with the summary instead. */
 export function highlightsOf(moments: MemoryDetailMoment[]): Highlight[] {
   const seen = new Set<string>();
-  return moments.flatMap(({ kind, tS, quote, quoteKo }) => {
-    const text = quote.trim();
-    if (kind === "summary_topic" || !text || seen.has(text)) return [];
-    seen.add(text);
-    return [{ at: tS ?? 0, label: momentKinds[kind], said: { text: quote, textKo: quoteKo } }];
+  return moments.flatMap((moment) => {
+    const { kind, tS, quote, quoteKo, songTitle } = moment;
+    const [about, text] = [aboutOf(moment), quote.trim()];
+    const key = `${about ?? ""}\n${text}`;
+    if (kind === "summary_topic" || !(about || text) || seen.has(key)) return [];
+    seen.add(key);
+    // A topic without talk near it quotes itself.
+    const said = text && text !== about ? { text: quote, textKo: quoteKo } : undefined;
+    const song = kind === "song_talk" && songTitle ? ` · ♪ ${songTitle}` : "";
+    return [{ at: tS ?? 0, label: momentKinds[kind] + song, about, said }];
   });
 }
 
@@ -199,6 +247,59 @@ export const relations: { value: SongRelation; label: string }[] = [
   { value: "after_song", label: "곡 직후" },
   { value: "before_song", label: "곡 직전" },
 ];
+
+/** Fewer questions than this make a thin list. */
+const QUESTIONS = 5;
+/** Fewer messages than this make a thin list. */
+const MESSAGES = 3;
+
+/** What the list shows while nothing is searched. */
+export type Browse = "streams" | "qa" | "song_talk" | "announcements" | "terms";
+/** What a search keeps to. */
+export type Scope = "all" | "qa" | "song_talk" | "announcement";
+/** What the reader shows of a broadcast. */
+export type Pane = "gist" | "chat" | "songs";
+
+interface Choice<T> {
+  value: T;
+  label: string;
+}
+type Counts = Pick<ChannelMemoryOverview, "qaCount" | "songTalkCount">;
+
+/** The kinds of moment that only some channels have enough of. */
+function someKinds({ qaCount, songTalkCount }: Counts): Choice<"qa" | "song_talk">[] {
+  return [
+    ...(qaCount >= QUESTIONS ? [{ value: "qa" as const, label: momentKinds.qa }] : []),
+    ...(songTalkCount > 0 ? [{ value: "song_talk" as const, label: momentKinds.song_talk }] : []),
+  ];
+}
+
+export function browsesOf(counts: Counts): Choice<Browse>[] {
+  return [
+    { value: "streams", label: "방송별" },
+    ...someKinds(counts),
+    { value: "announcements", label: momentKinds.announcement },
+    { value: "terms", label: "자주 나온 말" },
+  ];
+}
+
+export function scopesOf(counts: Counts): Choice<Scope>[] {
+  return [
+    { value: "all", label: "전체" },
+    ...someKinds(counts),
+    { value: "announcement", label: momentKinds.announcement },
+  ];
+}
+
+export function panesOf({
+  readAloud,
+  songs,
+}: Pick<ItemMemoryDetail, "readAloud" | "songs">): Choice<Pane>[] {
+  const panes: Choice<Pane>[] = [{ value: "gist", label: "핵심" }];
+  if (readAloud.length >= MESSAGES) panes.push({ value: "chat", label: "읽은 채팅" });
+  if (songs.length) panes.push({ value: "songs", label: "노래" });
+  return panes;
+}
 
 /** The periods to choose from: all, the last days, and each month with a broadcast. */
 export function periodsOf(

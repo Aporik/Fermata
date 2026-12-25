@@ -10,7 +10,7 @@ import type {
 import { formatClock, formatWhole } from "../ui/format";
 import type { Memory } from "./memory";
 import styles from "./memory-list.module.css";
-import { dayOf, songBeside, type Row } from "./rows";
+import { dayOf, highlightsOf, songBeside, type Row } from "./rows";
 import { SaidText } from "./said";
 
 /** A strip over more broadcasts than this gets a hint to narrow it. */
@@ -75,8 +75,8 @@ function RowLine(props: { memory: Memory; row: Row; longest: number }) {
       >
         <Switch>
           <Match when={only("stream")}>{(row) => <StreamLine stream={row().stream} />}</Match>
-          <Match when={only("announcement")}>
-            {(row) => <AnnouncementLine moment={row().moment} original={props.memory.original()} />}
+          <Match when={only("moment")}>
+            {(row) => <MomentLine moment={row().moment} original={props.memory.original()} />}
           </Match>
           <Match when={only("hit")}>
             {(row) => <HitLine hit={row().hit} original={props.memory.original()} />}
@@ -131,15 +131,22 @@ function StreamLine(props: { stream: MemoryStream }) {
   );
 }
 
-function AnnouncementLine(props: { moment: ChannelMoment; original: boolean }) {
+/** What was said at a moment, below what it is about where its label tells. */
+function MomentLine(props: { moment: ChannelMoment; original: boolean }) {
+  const highlight = () => highlightsOf([props.moment])[0];
   return (
     <>
-      <Quoted>
-        <SaidText
-          said={{ text: props.moment.quote, textKo: props.moment.quoteKo }}
-          original={props.original}
-        />
-      </Quoted>
+      <Show when={highlight()?.about}>{(text) => <span class={styles.about}>{text()}</span>}</Show>
+      <Show when={highlight()?.said}>
+        {(said) => (
+          <Quoted>
+            <SaidText said={said()} original={props.original} />
+          </Quoted>
+        )}
+      </Show>
+      <Show when={props.moment.kind === "song_talk" && props.moment.songTitle}>
+        {(song) => <span class={styles.meta}>♪ {song()}</span>}
+      </Show>
       <Source date={props.moment.date} at={props.moment.tS} title={props.moment.title} />
     </>
   );
