@@ -29,6 +29,8 @@ export function PlaylistTab(props: {
   organizer: Organizer;
   /** The panel shows its tabs, which scrolling into view needs. */
   onScreen: boolean;
+  /** The person opens a row, just before it plays. */
+  onOpen: () => void;
 }) {
   return (
     <SidePanelTab value="playlist">
@@ -149,7 +151,14 @@ function Rows(props: ComponentProps<typeof PlaylistTab>) {
               title={entry().title}
               meta={<Show when={entry().channel}>{(name) => <span>{name()}</span>}</Show>}
               image={entry().image}
-              onOpen={failed() ? undefined : () => switchTo(place())}
+              onOpen={
+                failed()
+                  ? undefined
+                  : () => {
+                      props.onOpen();
+                      switchTo(place());
+                    }
+              }
               menu={
                 entry().video || removable()
                   ? () => (

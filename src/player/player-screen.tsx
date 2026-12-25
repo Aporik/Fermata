@@ -103,8 +103,11 @@ const UNSETTLED = "unsettled";
 /** Parts of the seek bar that chat is counted in. */
 const ACTIVITY_PARTS = 160;
 
-/** The `run` of the list whose `재생목록` tab was open when Watch last moved on through it. */
-let playlistOpen: number | undefined;
+/**
+ * The person's panel tab on the latest page, with the item and list `run` it was picked in. The same
+ * item again in that run keeps it, as repeat does, and another item keeps only `재생목록`.
+ */
+let lastPick: { run: number; item: ItemId; tab: PanelTab | undefined } | undefined;
 
 interface Props {
   item: ItemId;
@@ -674,10 +677,21 @@ function Watch(props: Props & { onUnread: () => void }) {
     if (props.notes) return "notes";
     return props.overview || props.transcript !== undefined ? "timeline" : undefined;
   });
-  /** The tab the person picked on this page. Moving on through a list keeps `재생목록` open. */
-  const [chosenTab, setChosenTab] = createSignal<PanelTab | undefined>(
-    untrack(queue)?.run === playlistOpen && playlistOpen !== undefined ? "playlist" : undefined,
+  /** Keeps the person's pick where the next page reads it. */
+  function keepPick(tab: PanelTab | undefined) {
+    const list = untrack(queue);
+    lastPick = list && { run: list.run, item: props.item, tab };
+  }
+  /** The tab the person picked, here or as `lastPick` hands on. */
+  const [chosenTab, setChosenTab] = createSignal(
+    untrack((): PanelTab | undefined => {
+      const list = queue();
+      if (!lastPick || lastPick.run !== list?.run) return undefined;
+      if (lastPick.item === props.item) return lastPick.tab;
+      return lastPick.tab === "playlist" ? "playlist" : undefined;
+    }),
   );
+  keepPick(untrack(chosenTab));
   const tab = createMemo(
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
@@ -688,14 +702,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   function chooseTab(value: PanelTab) {
     setAsked(undefined);
     setChosenTab(value);
+    keepPick(value);
   }
-  // Once the list moves on, the next page reads what this one left.
-  createEffect(
-    () => ({ list: queue(), open: tab() === "playlist" }),
-    ({ list, open }) => {
-      if (list) playlistOpen = open ? list.run : undefined;
-    },
-  );
 
   function openLink(url: string) {
     props.source.openLink(url).catch(fail);
@@ -794,6 +802,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                         state={state()}
                         organizer={props.organizer}
                         onScreen={frame.showsTabs()}
+                        onOpen={() => chooseTab("playlist")}
                       />
                     )}
                   </Show>
