@@ -10,12 +10,19 @@ use std::collections::HashMap;
 struct Paced<'a> {
     background: &'a Background,
     automatic: Option<(&'a Library, &'a str)>,
+    /// A person waits for the next request, which goes at once.
+    asked: bool,
     http: Http,
 }
 
+/// What a read that YouTube limits says.
+const LIMITED: &str = "YouTube is limiting requests";
+
 impl Transport for Paced<'_> {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        let asked = std::mem::take(&mut self.asked);
         let bg = self.background;
+        let limited = || lock(&bg.backoff).until(Timestamp::now()).is_some();
         let stopped = || {
             bg.is_stopping()
                 || self.automatic.is_some_and(|(library, id)| {
@@ -23,15 +30,22 @@ impl Transport for Paced<'_> {
                         || !playlists::following(&lock(&library.workspace), id).unwrap_or(false)
                 })
         };
-        if lock(&bg.backoff).until(Timestamp::now()).is_some()
-            || !bg.pacer.take_page(&Timestamp::now, &stopped)
-        {
+        if limited() {
+            return Err(LIMITED.into());
+        }
+        let taken = if asked {
+            bg.pacer.take_asked(&Timestamp::now, &stopped)
+        } else {
+            bg.pacer.take_page(&Timestamp::now, &stopped)
+        };
+        if !taken {
             return Err("playlist read paused".into());
+        }
+        // The slot can wait for probes, which may have hit a limit meanwhile.
+        if limited() {
+            return Err(LIMITED.into());
         }
         let now = Timestamp::now();
-        if lock(&bg.backoff).until(now).is_some() {
-            return Err("playlist read paused".into());
-        }
         let result = self.http.send(request);
         match &result {
             Ok(_) => lock(&bg.backoff).succeeded(now),
@@ -49,9 +63,20 @@ impl Background {
         &'a self,
         automatic: Option<(&'a Library, &'a str)>,
     ) -> impl Transport + 'a {
+        self.paced(automatic, false)
+    }
+
+    /// Like [`Self::playlist_transport`], for a read that a person waits for. Its first request takes
+    /// [`fermata_core::youtube::Pacer::take_asked`], unless YouTube limits requests.
+    pub(crate) fn asked_transport(&self) -> impl Transport + '_ {
+        self.paced(None, true)
+    }
+
+    fn paced<'a>(&'a self, automatic: Option<(&'a Library, &'a str)>, asked: bool) -> Paced<'a> {
         Paced {
             background: self,
             automatic,
+            asked,
             http: Http::default(),
         }
     }

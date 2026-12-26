@@ -191,7 +191,7 @@ fn older_channel_memory_is_dropped_and_the_rest_of_the_workspace_stays() {
             f.w.db
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-        assert_eq!(version, 36);
+        assert_eq!(version, crate::index::SCHEMA_VERSION);
         for table in ["memory_items", "memory_lines", "memory_lines_fts"] {
             assert_eq!(f.rows(table), 0, "{table}");
         }

@@ -1,9 +1,11 @@
 import { createMemo, createSignal, For, Loading, onSettled, Show } from "solid-js";
 import type { PreviewDto } from "../desktop/bindings";
-import { IconButton } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Combobox } from "../ui/components/combobox";
+import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
 import { StatusChip } from "../ui/components/status";
+import { errorText, knownCause } from "../ui/error-text";
 import type { PlaylistChoices } from "./playlist-choices";
 import { playlistId } from "./plans";
 import styles from "./download-dialog.module.css";
@@ -19,14 +21,15 @@ export function PlaylistPicker(props: {
   const [query, setQuery] = createSignal("");
   const [badUrl, setBadUrl] = createSignal(false);
   onSettled(() => props.choices.load());
-  const status = () => props.choices.state()?.state;
   // One object per playlist, so the list keeps its rows while the choice changes.
-  const every = createMemo(() => {
-    const current = props.choices.state();
-    return current?.state === "ready"
-      ? current.list.map(([id, label]) => ({ value: id, label }))
-      : [];
-  });
+  const every = createMemo(() =>
+    props.choices.list().map((playlist) => ({
+      value: playlist.id,
+      label: playlist.name,
+      description: playlist.videos === null ? undefined : `동영상 ${playlist.videos}개`,
+      image: props.choices.image(playlist),
+    })),
+  );
   const name = (id: string) => every().find((option) => option.value === id)?.label;
   const options = () => every().filter((option) => !props.chosen.includes(option.value));
   function add(id: string) {
@@ -45,6 +48,7 @@ export function PlaylistPicker(props: {
         }}
         options={options()}
         optionIcon="playlist"
+        images
         onSelect={add}
         createLabel="URL로 추가"
         onCreate={() => {
@@ -58,11 +62,27 @@ export function PlaylistPicker(props: {
           재생목록 URL이 아니에요
         </p>
       </Show>
-      <Show when={status() === "loading"}>
+      <Show when={props.choices.loading()}>
         <p class={styles.meta}>채널 재생목록 불러오는 중</p>
       </Show>
-      <Show when={status() === "failed"}>
-        <p class={styles.meta}>채널 재생목록을 불러오지 못했어요</p>
+      <Show when={props.choices.error()}>
+        {(failed) => (
+          <div class={styles.failed}>
+            <p class={styles.meta}>
+              <ErrorText
+                error={failed().error}
+                text={
+                  knownCause(errorText(failed().error).detail)
+                    ? undefined
+                    : "채널 재생목록을 불러오지 못했어요. 잠시 뒤 다시 시도하세요."
+                }
+              />
+            </p>
+            <Button size="sm" onClick={() => props.choices.load()}>
+              다시 시도
+            </Button>
+          </div>
+        )}
       </Show>
       <Show when={props.chosen.length}>
         <ul class={styles.chosen}>

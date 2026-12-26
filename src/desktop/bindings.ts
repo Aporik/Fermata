@@ -548,7 +548,16 @@ export const commands = {
 	/**  Newest first. */
 	batches: BatchDto_Serialize[],
 } | null>("download_plan", { channel }),
-	channelPlaylists: (source: SourceId) => __TAURI_INVOKE<([string, string])[]>("channel_playlists", { source }),
+	/**
+	 *  The playlists of a linked YouTube channel as its Playlists tab last listed them, in its order.
+	 *  `null` before the first complete read.
+	 */
+	savedChannelPlaylists: (source: SourceId) => __TAURI_INVOKE<ChannelPlaylistDto[] | null>("saved_channel_playlists", { source }),
+	/**
+	 *  Reads the Playlists tab of a linked YouTube channel and keeps what it lists, unless a read
+	 *  finished within [`LISTING_FRESH`]. The first request goes at once.
+	 */
+	channelPlaylists: (source: SourceId) => __TAURI_INVOKE<ChannelPlaylistDto[]>("channel_playlists", { source }),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */
 	setRules: (channel: ChannelId, rules: RuleInputDto_Deserialize[]) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("set_rules", { channel, rules }),
 	/**  The items of a channel that meet `condition` now. */
@@ -966,6 +975,19 @@ export type ChannelPlanDto_Serialize = {
 	rules: RuleDto_Serialize[],
 	/**  Newest first. */
 	batches: BatchDto_Serialize[],
+};
+
+/**  One playlist on a linked YouTube channel's Playlists tab. */
+export type ChannelPlaylistDto = {
+	id: string,
+	name: string,
+	/**  The videos that the tab counts. */
+	videos: number | null,
+	/**
+	 *  Names the image that the tab showed, which `thumb` serves under `/channel-playlist/<id>`.
+	 *  `null` when it showed none.
+	 */
+	image: string | null,
 };
 
 export type ChannelSinging = {

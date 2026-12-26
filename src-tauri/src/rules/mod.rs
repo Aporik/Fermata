@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels::{self, ChannelItemView};
+use fermata_core::index::ChannelPlaylist;
 use fermata_core::rules::{self, Action, BatchId, Condition, Kind, Rule, RuleId};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -15,15 +16,73 @@ use fermata_core::youtube::catalog::members::SignedIn;
 use crate::background::Background;
 use fermata_core::youtube::playlists;
 
+/// One playlist on a linked YouTube channel's Playlists tab.
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPlaylistDto {
+    id: String,
+    name: String,
+    /// The videos that the tab counts.
+    videos: Option<u32>,
+    /// Names the image that the tab showed, which `thumb` serves under `/channel-playlist/<id>`.
+    /// `null` when it showed none.
+    image: Option<String>,
+}
+
+impl From<ChannelPlaylist> for ChannelPlaylistDto {
+    fn from(playlist: ChannelPlaylist) -> Self {
+        Self {
+            image: playlist.thumbnail.as_deref().map(channels::url_cache_key),
+            id: playlist.id,
+            name: playlist.name,
+            videos: playlist.videos,
+        }
+    }
+}
+
+/// A listing that finished this recently stands in for a new read.
+const LISTING_FRESH: SignedDuration = SignedDuration::from_mins(10);
+
+/// The playlists of a linked YouTube channel as its Playlists tab last listed them, in its order.
+/// `null` before the first complete read.
+#[tauri::command]
+#[specta::specta]
+pub async fn saved_channel_playlists(
+    source: SourceId,
+    opened: State<'_, Opened>,
+) -> Result<Option<Vec<ChannelPlaylistDto>>, String> {
+    blocking(opened, move |library| {
+        let saved = lock(&library.workspace).channel_playlists(&source);
+        Ok(saved
+            .map_err(error)?
+            .map(|(list, _)| list.into_iter().map(Into::into).collect()))
+    })
+    .await
+}
+
+/// Reads the Playlists tab of a linked YouTube channel and keeps what it lists, unless a read
+/// finished within [`LISTING_FRESH`]. The first request goes at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_playlists(
     source: SourceId,
+    opened: State<'_, Opened>,
     background: State<'_, Arc<Background>>,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<ChannelPlaylistDto>, String> {
     let background = background.inner().clone();
-    run_blocking(move || playlists::choices(&mut background.playlist_transport(None), &source.id))
-        .await?
+    blocking(opened, move |library| {
+        let saved = lock(&library.workspace).channel_playlists(&source);
+        if let Some((list, read_at)) = saved.map_err(error)?
+            && Timestamp::now() < read_at + LISTING_FRESH
+        {
+            return Ok(list.into_iter().map(Into::into).collect());
+        }
+        let listed = playlists::choices(&mut background.asked_transport(), &source.id)?;
+        (lock(&library.workspace).set_channel_playlists(&source, &listed, Timestamp::now()))
+            .map_err(error)?;
+        Ok(listed.into_iter().map(Into::into).collect())
+    })
+    .await
 }
 
 fn normalize(condition: &mut Condition) -> Result<(), String> {
@@ -37,7 +96,7 @@ fn normalize(condition: &mut Condition) -> Result<(), String> {
     Ok(())
 }
 use crate::channels::LinkedSourceDto;
-use crate::media::{Library, Opened, blocking, error, lock, run_blocking};
+use crate::media::{Library, Opened, blocking, error, lock};
 use crate::youtube::download::{Downloads, QualityDto};
 
 /// The preview lists at most this many items, and counts the rest.

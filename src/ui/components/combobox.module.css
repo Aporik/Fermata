@@ -20,6 +20,11 @@
   padding-block: 5px;
 }
 
+.image {
+  flex: none;
+  width: 48px;
+}
+
 .text {
   flex: 1;
   display: grid;

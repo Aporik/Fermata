@@ -4,6 +4,7 @@ import type {
   BatchInputDto,
   ChannelId,
   ChannelPlanDto,
+  ChannelPlaylistDto,
   ConditionDto,
   KindDto,
   LinkedSourceDto,
@@ -20,8 +21,12 @@ export interface PlansSource {
   /** Replaces a channel's rules, in order. */
   setRules(channel: ChannelId, rules: RuleInputDto[]): Promise<ChannelPlanDto>;
   preview(channel: ChannelId, condition: ConditionDto): Promise<PreviewDto>;
-  /** The public playlists of a linked YouTube channel as `[id, name]`. Reads YouTube. */
-  channelPlaylists(source: SourceId): Promise<[string, string][]>;
+  /** The playlists of a linked YouTube channel as its Playlists tab last listed them. `null` before a read. */
+  savedChannelPlaylists(source: SourceId): Promise<ChannelPlaylistDto[] | null>;
+  /** Reads the Playlists tab of a linked YouTube channel now, and keeps what it lists. */
+  channelPlaylists(source: SourceId): Promise<ChannelPlaylistDto[]>;
+  /** The image that a channel's Playlists tab showed for the playlist `id`, which `image` names. */
+  channelPlaylistImage(id: string, image: string): string;
   /** Starts the batches that have something to save. */
   startBatches(channel: ChannelId, batches: BatchInputDto[]): Promise<ChannelPlanDto>;
   /** Cancels the saves of a batch that have not started. */

@@ -47,13 +47,20 @@ pub fn handle(
     });
 }
 
-/// A post image under `/post/`, a channel's avatar under `/channel/`, a picture of its chat under
+/// A post image under `/post/`, a channel's avatar under `/channel/`, the image that a channel's
+/// Playlists tab showed for a playlist under `/channel-playlist/`, a picture of its chat under
 /// `/chat/`, or a frame of a clip under `/clip/`. Else an item's own thumbnail, else its cached or
 /// fetched YouTube one, else a frame of its representative video, which only the Workspace cache
 /// keeps.
 fn resolve(library: &Library, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(post) = path.strip_prefix("/post/") {
         return super::posts::image(library, post);
+    }
+    if let Some(playlist) = path.strip_prefix("/channel-playlist/") {
+        let url = lock(&library.workspace)
+            .channel_playlist_thumbnail(playlist)
+            .ok()??;
+        return cached(library, &url_cache_key(&url), &url);
     }
     if let Some(channel) = path.strip_prefix("/channel/") {
         let id = channel.parse().ok()?;

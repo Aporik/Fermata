@@ -208,3 +208,65 @@ fn queue_once_and_register_uploader_later() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(archive.catalog().items.len(), 2);
 }
+struct Tab(Vec<Value>);
+impl Transport for Tab {
+    fn send(&mut self, request: &Request) -> Result<String, TransportError> {
+        match request {
+            Request::Playlist { browse_id, .. } => assert_eq!(browse_id, OWNER),
+            Request::BrowseNext { token } => assert_eq!(token.as_str(), "more"),
+            _ => panic!("unexpected request"),
+        }
+        Ok(self.0.remove(0).to_string())
+    }
+}
+fn listed(id: &str, badge: Option<&str>) -> Value {
+    let overlays: Vec<Value> = badge
+        .map(|text| json!({"thumbnailOverlayBadgeViewModel":{"thumbnailBadges":[{"thumbnailBadgeViewModel":{"text":text}}]}}))
+        .into_iter()
+        .chain([json!({"thumbnailHoverOverlayViewModel":{"text":{"content":"Play all"}}})])
+        .collect();
+    let image = json!({"sources":[
+        {"url":format!("https://i.ytimg.com/vi/{id}/default.jpg"),"width":120,"height":90},
+        {"url":format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),"width":480,"height":270}
+    ]});
+    json!({"richItemRenderer":{"content":{"lockupViewModel":{
+        "contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST","contentId":id,
+        "contentImage":{"collectionThumbnailViewModel":{"primaryThumbnail":{"thumbnailViewModel":{"image":image,"overlays":overlays}}}},
+        "metadata":{"lockupMetadataViewModel":{"title":{"content":format!("{id} name")}}}
+    }}}})
+}
+#[test]
+fn a_channel_lists_its_playlists_with_their_pictures_and_counts() {
+    let tab = |items: Vec<Value>| {
+        json!({"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[
+            {"tabRenderer":{"selected":false,"endpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/@fake/videos"}}}}},
+            {"tabRenderer":{"selected":true,"endpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/@fake/playlists"}}},
+                "content":{"richGridRenderer":{"contents":items}}}}
+        ]}}})
+    };
+    let more = json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[listed("PLthird", Some("1 video"))]}}]});
+    let pages = vec![
+        tab(vec![
+            listed("PLfirst", Some("1,204 videos")),
+            listed("PLsecond", None),
+            token("more"),
+        ]),
+        more,
+    ];
+    let listed = choices(&mut Tab(pages), OWNER).unwrap();
+    let shown: Vec<_> = (listed.iter())
+        .map(|p| (p.id.as_str(), p.name.as_str(), p.videos))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("PLfirst", "PLfirst name", Some(1204)),
+            ("PLsecond", "PLsecond name", None),
+            ("PLthird", "PLthird name", Some(1)),
+        ]
+    );
+    assert_eq!(
+        listed[0].thumbnail.as_deref(),
+        Some("https://i.ytimg.com/vi/PLfirst/hqdefault.jpg")
+    );
+}
