@@ -464,7 +464,7 @@ export function ChannelsApp(props: {
                       status={
                         recording().has(channel().id)
                           ? "recording"
-                          : scans()[channel().id]?.active
+                          : scans()[channel().id]?.active && scans()[channel().id]?.full
                             ? "collecting"
                             : undefined
                       }
