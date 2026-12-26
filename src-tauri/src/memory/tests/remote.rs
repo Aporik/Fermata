@@ -16,7 +16,7 @@ use super::*;
 struct Never;
 
 impl RemoteFetcher for Never {
-    fn fetch(&self, _: &Library, _: ItemId, _: &str, _: &Cancel) -> Option<Fetched> {
+    fn fetch(&self, _: &Library, _: ItemId, _: &str, _: bool, _: &Cancel) -> Option<Fetched> {
         panic!("nothing was to be fetched");
     }
 }
@@ -193,6 +193,8 @@ struct Gate {
     signed_in: AtomicBool,
     /// The videos asked for, in order.
     asked: Mutex<Vec<String>>,
+    /// Whether each of them took its turn at once.
+    at_once: Mutex<Vec<bool>>,
     /// Fetches wait while it is held.
     held: Mutex<bool>,
     changed: Condvar,
@@ -201,8 +203,16 @@ struct Gate {
 struct Fake(Arc<Gate>, Box<Answer>);
 
 impl RemoteFetcher for Fake {
-    fn fetch(&self, _: &Library, item: ItemId, video: &str, cancel: &Cancel) -> Option<Fetched> {
+    fn fetch(
+        &self,
+        _: &Library,
+        item: ItemId,
+        video: &str,
+        asked: bool,
+        cancel: &Cancel,
+    ) -> Option<Fetched> {
         lock(&self.0.asked).push(video.into());
+        lock(&self.0.at_once).push(asked);
         let mut held = lock(&self.0.held);
         while *held && !cancel.is_cancelled() {
             let step = Duration::from_millis(10);
@@ -343,6 +353,8 @@ fn captions_are_fetched_newest_first_once_for_items_without_any() {
         }
     );
     assert_eq!(run.asked(), ["v4", "v3", "v2"]);
+    // Only the first one goes without waiting for a spare slot.
+    assert_eq!(*lock(&run.gate.at_once), [true, false, false]);
     let statuses = [
         ("v4", RemoteCacheStatus::Ok),
         ("v3", RemoteCacheStatus::NoCaptions),

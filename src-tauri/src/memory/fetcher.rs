@@ -46,12 +46,14 @@ pub(super) enum Fetched {
 }
 
 pub(super) trait RemoteFetcher: Send + Sync {
-    /// Waits for its turn at YouTube, then asks for one video. `None` once cancelled.
+    /// Waits for its turn at YouTube, then asks for one video. `asked` takes the turn at once, for
+    /// the first video that a person waits for. `None` once cancelled.
     fn fetch(
         &self,
         library: &Library,
         item: ItemId,
         video: &str,
+        asked: bool,
         cancel: &Cancel,
     ) -> Option<Fetched>;
 }
@@ -71,11 +73,17 @@ impl RemoteFetcher for YtDlpFetcher {
         library: &Library,
         item: ItemId,
         video: &str,
+        asked: bool,
         cancel: &Cancel,
     ) -> Option<Fetched> {
         let limited = || lock(&self.backoff).until(Timestamp::now()).is_some();
         let stopped = || cancel.is_cancelled() || limited();
-        if !self.pacer.take_spare(&Timestamp::now, &stopped) {
+        let taken = if asked {
+            self.pacer.take_asked(&Timestamp::now, &stopped)
+        } else {
+            self.pacer.take_spare(&Timestamp::now, &stopped)
+        };
+        if !taken {
             return (!cancel.is_cancelled()).then_some(Fetched::RateLimited);
         }
         let Some(tool) = self.yt_dlp.resolve() else {
