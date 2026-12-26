@@ -616,21 +616,6 @@ export const commands = {
 	listYoutubeChannels: () => __TAURI_INVOKE<YoutubeChannelDto[]>("list_youtube_channels"),
 	/**  Makes Fermata act as the channel with `page_id`, or the account's own channel for `None`. */
 	chooseYoutubeChannel: (pageId: string | null) => __TAURI_INVOKE<null>("choose_youtube_channel", { pageId }),
-	/**
-	 *  Plays `video` from `start`, or a stream that airs from its live edge, in the signed-in window,
-	 *  opening it when needed, and sends what its player does to `events` until another open or the
-	 *  window closes.
-	 */
-	openYoutubePlayer: (video: string, start: number | null, title: string, events: Channel<PlayerEvent>) => __TAURI_INVOKE<null>("open_youtube_player", { video, start, title, events }),
-	/**  Works the signed-in window's player. Does nothing without the window. */
-	controlYoutubePlayer: (command: PlayerCommand) => __TAURI_INVOKE<null>("control_youtube_player", { command }),
-	/**
-	 *  The frame that the signed-in window shows, as the data URL of a PNG at the source's size. `None`
-	 *  while it shows none.
-	 */
-	youtubePlayerFrame: () => __TAURI_INVOKE<string | null>("youtube_player_frame"),
-	/**  Closes the signed-in window, which stops its reader. */
-	closeYoutubePlayer: () => __TAURI_INVOKE<null>("close_youtube_player"),
 };
 
 /* Types */
@@ -2189,21 +2174,6 @@ export type PlayableChannel = {
 	id: ChannelId,
 	name: string,
 };
-
-export type PlayerCommand = { kind: "play" } | { kind: "pause" } | { kind: "seek"; seconds: number | null } | 
-/**  `level` from 0 to 1. */
-{ kind: "volume"; level: number | null; muted: boolean } | { kind: "rate"; rate: number | null };
-
-/**  What the page's player reports. */
-export type PlayerEvent = { kind: "state"; seconds: number | null; length: number | null; playing: boolean; 
-/**  The video played to its end, or YouTube moved on to another. */
-ended: boolean; 
-/**  YouTube refuses the video to this account. */
-refused: boolean } | 
-/**  An advert plays, and the video waits for it. */
-{ kind: "advert" } | 
-/**  The person closed the window. */
-{ kind: "closed" };
 
 export type PlaylistAvailability = "available" | "unavailable";
 

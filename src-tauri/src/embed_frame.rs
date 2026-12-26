@@ -4,7 +4,7 @@
 /// In a page with YouTube's player, the frame that shows as the data URL of a PNG at the source's
 /// size, or `null` without one. `toBlob` waits for idle time, which a paused embed can lack for
 /// seconds.
-pub const FRAME: &str = "(() => { \
+const FRAME: &str = "(() => { \
     const video = document.querySelector('#movie_player video'); \
     if (!(video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) return null; \
     const canvas = document.createElement('canvas'); \

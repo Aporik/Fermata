@@ -2,8 +2,8 @@ import { Button } from "../ui/components/button";
 import { Empty } from "../ui/components/empty";
 import { WatchPlaceholder } from "./watch-layout";
 
-/** Neither the embed nor the signed-in window plays the broadcast. */
-export function UnseenBroadcast(props: { onBrowse: () => void }) {
+/** YouTube's embed refuses the video, or did not start it. */
+export function Refused(props: { onBrowse: () => void }) {
   return (
     <WatchPlaceholder>
       <Empty

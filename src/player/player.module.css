@@ -39,19 +39,6 @@
   border: 0;
 }
 
-/* Stands in for a picture that plays in a window of its own. */
-.elsewhere {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: var(--space-8);
-  font-size: var(--text-control);
-  color: var(--media-fg);
-  pointer-events: none;
-}
-
 /* Every file of the current and the next piece is here, cued. Only the picture shows. */
 .video {
   object-fit: contain;

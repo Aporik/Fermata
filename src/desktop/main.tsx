@@ -18,7 +18,7 @@ import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
 import { mount } from "../ui/mount";
-import { commands, type EntryStatus, type Found, type PlayerEvent, type Turn } from "./bindings";
+import { commands, type EntryStatus, type Found, type Turn } from "./bindings";
 import { QuitDialog } from "./quit-dialog";
 
 /** The command as a source takes it, where it resolves to nothing instead of `null`. */
@@ -174,18 +174,6 @@ const channels: ChannelsSource = {
     },
     cancelExport: done(commands.cancelExport),
     online: {
-      signedIn: async () => {
-        const found = await commands.accountStatus();
-        return found.status === "signedIn" && found.source === "profile";
-      },
-      open: async (video, start, title, onEvent) => {
-        const events = new Channel<PlayerEvent>();
-        events.onmessage = onEvent;
-        await commands.openYoutubePlayer(video, start, title, events);
-      },
-      control: done(commands.controlYoutubePlayer),
-      frame: commands.youtubePlayerFrame,
-      close: done(commands.closeYoutubePlayer),
       browse: async (video) => {
         await commands.openLink({ kind: "video", video });
       },
