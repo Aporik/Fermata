@@ -82,7 +82,9 @@ impl Background {
                         signing.clone(),
                         Box::new(move || stopping.is_stopping()),
                     );
-                    if check.manual.is_some() {
+                    // Asking by hand clears the last failure, which a retry that runs on its own
+                    // still holds.
+                    if check.manual.is_some() && check.retry.failure.is_none() {
                         fetch = fetch.asked();
                     }
                     let mut stats = Stats::default();
