@@ -242,6 +242,10 @@ pub struct BatchDto {
     failed: u32,
     /// Waiting, running, or blocked.
     open: u32,
+    /// Whether it still reads playlists before it queues what they add.
+    reading: bool,
+    /// How many of its playlists it failed to read.
+    unread: u32,
 }
 
 /// What the download dialog shows of a channel.
@@ -322,6 +326,8 @@ fn plan(library: &Library, channel: ChannelId) -> Result<ChannelPlanDto, String>
                     done: progress.done,
                     failed: progress.failed,
                     open: progress.open,
+                    reading: !batch.reading.is_empty(),
+                    unread: count(batch.unread.len()),
                 })
             })
             .collect::<Result<_, String>>()?,
@@ -434,7 +440,8 @@ pub async fn preview_condition(
 
 /// Starts each of `batches` that has something to queue: the items of a channel that meet its
 /// condition, have no media, and were never queued. While signed in, first lists the members-only
-/// uploads that the account can see, once for all of them.
+/// uploads that the account can see, once for all of them. A batch on playlists starts before it
+/// reads them, which the background does next.
 #[tauri::command]
 #[specta::specta]
 pub async fn start_batches(
@@ -471,11 +478,6 @@ pub async fn start_batches(
             channel,
             batches.iter().map(|(condition, ..)| condition),
         );
-        for (condition, ..) in &batches {
-            for id in &condition.playlists {
-                background.read_playlist(&library, &downloads, id, Some(condition))?;
-            }
-        }
         for (condition, quality, recent) in batches {
             let started = {
                 let archive = lock(&library.archive);

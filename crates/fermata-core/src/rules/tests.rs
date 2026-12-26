@@ -744,6 +744,9 @@ fn a_batch_counts_a_blocked_save_as_open_and_one_that_is_gone_as_failed() {
         quality: Quality::Best,
         created: start(),
         items,
+        recent: None,
+        reading: Vec::new(),
+        unread: Vec::new(),
     };
     let expected = Progress {
         done: 1,

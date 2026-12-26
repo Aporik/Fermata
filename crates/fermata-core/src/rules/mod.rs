@@ -172,8 +172,17 @@ pub struct Batch {
     pub condition: Condition,
     pub quality: Quality,
     pub created: Timestamp,
-    /// The items it queued, newest first.
+    /// The items it queued, each read's newest first.
     pub items: Vec<ItemId>,
+    /// How many of the newest matches it takes. `None` takes all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recent: Option<usize>,
+    /// The playlists of its condition that it reads before it queues what they add, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reading: Vec<String>,
+    /// The playlists whose read failed. It took what the Archive last recorded of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 /// The first rule that decides `item`. `None` when an earlier rule cannot tell yet, so the item
@@ -388,9 +397,29 @@ pub(crate) fn queueable(
     Ok(unsaved)
 }
 
+/// The items of `channel` that meet `condition`, have no media, and were never queued, newest
+/// first. `recent` takes only those among that many of the newest matches, queued before or not.
+fn takes(
+    archive: &Archive,
+    workspace: &Workspace,
+    channel: ChannelId,
+    condition: &Condition,
+    recent: Option<usize>,
+) -> Result<Vec<ItemId>> {
+    let found = preview(archive, workspace, channel, condition)?;
+    let mut items = found.queueable;
+    if let Some(recent) = recent {
+        let newest: HashSet<ItemId> = found.matched.into_iter().take(recent).collect();
+        items.retain(|item| newest.contains(item));
+    }
+    Ok(items)
+}
+
 /// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
 /// newest first, in one Workspace transaction. `recent` takes only that many of the newest matches,
-/// queued before or not. `None` when there is nothing to queue or collect.
+/// queued before or not. A condition on playlists leaves the batch to read them, through
+/// [`batch_read`]. Until then it queues what the Archive last recorded of them, or nothing when it
+/// takes only the newest. `None` when there is nothing to queue, collect, or read.
 pub fn start_batch(
     archive: &Archive,
     workspace: &mut Workspace,
@@ -400,12 +429,12 @@ pub fn start_batch(
     recent: Option<usize>,
     now: Timestamp,
 ) -> Result<Option<(Batch, Vec<Job>)>> {
-    let found = preview(archive, workspace, channel, &condition)?;
-    let mut items = found.queueable;
-    if let Some(recent) = recent {
-        let newest: HashSet<ItemId> = found.matched.into_iter().take(recent).collect();
-        items.retain(|item| newest.contains(item));
-    }
+    let reading = condition.playlists.clone();
+    let items = if reading.is_empty() || recent.is_none() {
+        takes(archive, workspace, channel, &condition, recent)?
+    } else {
+        Vec::new()
+    };
     let post_sources: Vec<SourceId> = if condition.takes_posts() {
         archive
             .catalog()
@@ -424,7 +453,7 @@ pub fn start_batch(
     } else {
         Vec::new()
     };
-    if items.is_empty() && post_sources.is_empty() {
+    if items.is_empty() && post_sources.is_empty() && reading.is_empty() {
         return Ok(None);
     }
     let post_ids: Vec<_> = if !post_sources.is_empty() {
@@ -446,6 +475,9 @@ pub fn start_batch(
             quality,
             created: now,
             items,
+            recent,
+            reading,
+            unread: Vec::new(),
         };
         workspace.insert_batch(&mut batch)?;
         let origin = Origin::Batch(batch.id);
@@ -461,6 +493,59 @@ pub fn start_batch(
             workspace.reopen_post_image_jobs(*post, now)?;
         }
         Ok(Some((batch, jobs)))
+    })
+}
+
+/// Records that batch `id` read `playlist`, or that the read failed when `read` is false, and
+/// queues the matches it lacks. A batch that takes only the newest matches waits until it read
+/// every playlist. `None` when the batch is gone or no longer reads `playlist`.
+pub fn batch_read(
+    archive: &Archive,
+    workspace: &mut Workspace,
+    id: BatchId,
+    playlist: &str,
+    read: bool,
+    now: Timestamp,
+) -> Result<Option<Vec<Job>>> {
+    workspace.atomically(|workspace| {
+        let Some(mut batch) = workspace.batch(id)? else {
+            return Ok(None);
+        };
+        let Some(at) = batch.reading.iter().position(|p| p == playlist) else {
+            return Ok(None);
+        };
+        batch.reading.remove(at);
+        if !read {
+            batch.unread.push(playlist.to_owned());
+        }
+        let mut jobs = Vec::new();
+        if batch.recent.is_none() || batch.reading.is_empty() {
+            let found = takes(
+                archive,
+                workspace,
+                batch.channel,
+                &batch.condition,
+                batch.recent,
+            )?;
+            for item in found {
+                // An item whose job is gone counts as failed, and stays so.
+                if batch.items.contains(&item) {
+                    continue;
+                }
+                let origin = Origin::Batch(id);
+                jobs.push(queue::enqueue(
+                    workspace,
+                    item,
+                    Purpose::Media,
+                    batch.quality,
+                    origin,
+                    now,
+                )?);
+                batch.items.push(item);
+            }
+        }
+        workspace.update_batch(&batch)?;
+        Ok(Some(jobs))
     })
 }
 
@@ -496,6 +581,11 @@ pub fn progress(workspace: &Workspace, batch: &Batch) -> Result<Progress> {
 /// attachments alone, and returns them. Jobs that another origin took over stay.
 pub fn stop_batch(workspace: &mut Workspace, batch: &Batch) -> Result<Vec<Job>> {
     workspace.atomically(|workspace| {
+        if !batch.reading.is_empty() {
+            let mut stopped = batch.clone();
+            stopped.reading.clear();
+            workspace.update_batch(&stopped)?;
+        }
         let mut cancelled = Vec::new();
         for item in &batch.items {
             for purpose in [Purpose::Media, Purpose::Attachments, Purpose::Chat] {

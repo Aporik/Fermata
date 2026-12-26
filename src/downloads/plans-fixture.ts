@@ -131,6 +131,8 @@ export function plansFixture(
           // The preview cannot write an Archive, so every save fails.
           failed: 0,
           open: total,
+          reading: false,
+          unread: 0,
         };
         batches.set(id, [batch, ...(batches.get(id) ?? [])]);
       }
@@ -192,6 +194,8 @@ export function longPlans(channel: string, source: SourceId) {
       { id: 11, condition: conditions[0], total: 1284, done: 311, failed: 27, open: 946 },
       { id: 12, condition: conditions[0], total: 1284, done: 1257, failed: 27, open: 0 },
       { id: 13, condition: conditions[3], total: 1, done: 1, failed: 0, open: 0 },
-    ].map((batch): BatchDto => ({ ...batch, quality: best })),
+      { id: 14, condition: conditions[1], total: 0, done: 0, failed: 0, open: 0, reading: true },
+      { id: 15, condition: conditions[1], total: 3, done: 3, failed: 0, open: 0, unread: 1 },
+    ].map((batch): BatchDto => ({ reading: false, unread: 0, ...batch, quality: best })),
   };
 }

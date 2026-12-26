@@ -46,8 +46,8 @@ pub enum ScanEventDto {
         source: SourceId,
         error: String,
     },
-    /// The background added or changed items of the channel or read more of them, or its avatar
-    /// changed.
+    /// The background added or changed items of the channel or read more of them, its avatar
+    /// changed, or one of its batches read a playlist.
     Discovered { channel_id: ChannelId },
 }
 

@@ -565,7 +565,8 @@ export const commands = {
 	/**
 	 *  Starts each of `batches` that has something to queue: the items of a channel that meet its
 	 *  condition, have no media, and were never queued. While signed in, first lists the members-only
-	 *  uploads that the account can see, once for all of them.
+	 *  uploads that the account can see, once for all of them. A batch on playlists starts before it
+	 *  reads them, which the background does next.
 	 */
 	startBatches: (channel: ChannelId, batches: BatchInputDto_Deserialize[]) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("start_batches", { channel, batches }),
 	/**  Cancels the jobs of a batch that have not started. */
@@ -760,6 +761,10 @@ export type BatchDto_Deserialize = {
 	failed: number,
 	/**  Waiting, running, or blocked. */
 	open: number,
+	/**  Whether it still reads playlists before it queues what they add. */
+	reading: boolean,
+	/**  How many of its playlists it failed to read. */
+	unread: number,
 };
 
 export type BatchDto_Serialize = {
@@ -772,6 +777,10 @@ export type BatchDto_Serialize = {
 	failed: number,
 	/**  Waiting, running, or blocked. */
 	open: number,
+	/**  Whether it still reads playlists before it queues what they add. */
+	reading: boolean,
+	/**  How many of its playlists it failed to read. */
+	unread: number,
 };
 
 export type BatchId = number;
@@ -2504,8 +2513,8 @@ export type RunningWorkDto = {
 
 export type ScanEventDto = { state: "started"; channelId: ChannelId; source: SourceId; full: boolean } | { state: "progress"; channelId: ChannelId; source: SourceId; pages: number; created: number; updated: number } | { state: "finished"; continuing: boolean; channelId: ChannelId; source: SourceId } | { state: "failed"; continuing: boolean; channelId: ChannelId; source: SourceId; error: string } | 
 /**
- *  The background added or changed items of the channel or read more of them, or its avatar
- *  changed.
+ *  The background added or changed items of the channel or read more of them, its avatar
+ *  changed, or one of its batches read a playlist.
  */
 { state: "discovered"; channelId: ChannelId };
 
