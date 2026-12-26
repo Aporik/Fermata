@@ -82,6 +82,9 @@ impl Background {
                         signing.clone(),
                         Box::new(move || stopping.is_stopping()),
                     );
+                    if check.manual.is_some() {
+                        fetch = fetch.asked();
+                    }
                     let mut stats = Stats::default();
                     let start = Timestamp::now();
                     let began = Instant::now();

@@ -62,7 +62,8 @@ pub struct Sent {
     pub backoff_until: Option<Timestamp>,
 }
 
-/// Takes a free InnerTube pacer slot for each request and holds back a context that backs off.
+/// Takes a free InnerTube pacer slot for each request, the first one of a check by hand at once, and
+/// holds back a context that backs off.
 /// Signed-in requests share the account's backoff, which a bot check, a network failure, or a
 /// server error also starts.
 pub struct Paced {
@@ -70,6 +71,8 @@ pub struct Paced {
     anonymous: Arc<Mutex<Backoff>>,
     account: Arc<dyn Account + Send>,
     stopped: Box<dyn Fn() -> bool + Send>,
+    /// A person waits for the next request, which takes [`Pacer::take_asked`].
+    asked: bool,
     http: Http,
     /// The session that signed the last signed-in request.
     session: Option<u64>,
@@ -89,10 +92,18 @@ impl Paced {
             anonymous,
             account,
             stopped,
+            asked: false,
             http: Http::default(),
             session: None,
             sent: Vec::new(),
         }
+    }
+
+    /// Sends the first request at once, for a check that a person asked for.
+    #[must_use]
+    pub fn asked(mut self) -> Self {
+        self.asked = true;
+        self
     }
 
     fn backoff(&self, context: Context) -> &Mutex<Backoff> {
@@ -114,7 +125,12 @@ impl Fetch for Paced {
         if self.backs_off(context) {
             return Err(Refused::Limited(None));
         }
-        if !self.pacer.take_spare(&Timestamp::now, &*self.stopped) {
+        let taken = if std::mem::take(&mut self.asked) {
+            self.pacer.take_asked(&Timestamp::now, &*self.stopped)
+        } else {
+            self.pacer.take_spare(&Timestamp::now, &*self.stopped)
+        };
+        if !taken {
             return Err(Refused::Stopped);
         }
         // The slot can wait for probes, which may have hit a limit meanwhile.

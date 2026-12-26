@@ -30,6 +30,8 @@ struct OneTimePosts {
     source: SourceId,
     phase: Phase,
     scan: PageScan,
+    /// The person who started the batch waits for its next request, which goes at once.
+    asked: bool,
 }
 
 #[derive(Default)]
@@ -95,6 +97,7 @@ impl Runner {
                         source: source.clone(),
                         phase: Phase::Anonymous,
                         scan: PageScan::all_pages(owner, source),
+                        asked: true,
                     });
                     break;
                 }
@@ -130,10 +133,13 @@ impl Runner {
             self.one_time = Some(active);
             return Work::Wait(Some(now + background.pacer.mode().spacing()));
         };
-        if !background
-            .pacer
-            .take_page(&Timestamp::now, &|| background.is_stopping())
-        {
+        let stopped = || background.is_stopping();
+        let taken = if std::mem::take(&mut active.asked) {
+            background.pacer.take_asked(&Timestamp::now, &stopped)
+        } else {
+            background.pacer.take_page(&Timestamp::now, &stopped)
+        };
+        if !taken {
             self.one_time = Some(active);
             return Work::Wait(None);
         }
@@ -212,6 +218,7 @@ impl Runner {
                             source: active.source,
                             phase: Phase::Members,
                             scan,
+                            asked: false,
                         });
                     } else {
                         finish_one_time(library, &active.source);

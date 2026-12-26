@@ -123,6 +123,8 @@ impl Backfill {
         }
         update(&|progress| progress.total = u32::try_from(videos.len()).unwrap_or(u32::MAX));
         let mut failures = 0;
+        // The person who started the run waits for its first request.
+        let mut asked = true;
         for (place, (item, video)) in videos.iter().enumerate() {
             let item = *item;
             if place > 0 {
@@ -140,7 +142,13 @@ impl Backfill {
             let transcribed = (lock(&library.archive).catalog().transcripts).contains_key(&item);
             let (mut fetched, mut skipped) = (false, false);
             if !transcribed {
-                match remotes.fetcher.fetch(library, item, video, cancel) {
+                match remotes.fetcher.fetch(
+                    library,
+                    item,
+                    video,
+                    std::mem::take(&mut asked),
+                    cancel,
+                ) {
                     None => return Ok(()),
                     Some(Fetched::Answer(answer)) => {
                         failures = 0;

@@ -59,19 +59,14 @@ impl Transport for Paced<'_> {
 }
 
 impl Background {
-    pub(crate) fn playlist_transport<'a>(
-        &'a self,
-        automatic: Option<(&'a Library, &'a str)>,
-    ) -> impl Transport + 'a {
-        self.paced(automatic, false)
-    }
-
-    /// Like [`Self::playlist_transport`], for a read that a person waits for. Its first request takes
+    /// Reads through the pacer for a read that a person waits for. Its first request takes
     /// [`fermata_core::youtube::Pacer::take_asked`], unless YouTube limits requests.
     pub(crate) fn asked_transport(&self) -> impl Transport + '_ {
         self.paced(None, true)
     }
 
+    /// `automatic` names the library and playlist of a read that following it started, which ends
+    /// once automation goes off or the playlist is no longer followed.
     fn paced<'a>(&'a self, automatic: Option<(&'a Library, &'a str)>, asked: bool) -> Paced<'a> {
         Paced {
             background: self,
@@ -90,7 +85,8 @@ impl Background {
     ) -> Result<Option<ChannelId>, String> {
         let source = SourceId::youtube(id);
         let old = playlists::current(&lock(&library.archive), &source).cloned();
-        let mut transport = self.playlist_transport(batch.is_none().then_some((library, id)));
+        // A person who starts a batch waits for its first request.
+        let mut transport = self.paced(batch.is_none().then_some((library, id)), batch.is_some());
         let playlist = playlists::confirmed(&mut transport, &source, old.as_ref())?;
         let jobs = {
             let mut archive = lock(&library.archive);
