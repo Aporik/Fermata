@@ -168,7 +168,7 @@
 
 .captions {
   position: absolute;
-  inset: auto 6% 78px;
+  inset: auto 6% 80px;
   pointer-events: none;
   text-align: center;
   font-size: clamp(16px, 3.1cqw, 52px);
@@ -179,7 +179,7 @@
   text-wrap: balance;
 
   .player:has(.activity) & {
-    bottom: 92px;
+    bottom: 94px;
   }
 
   > p > span {
@@ -215,7 +215,7 @@
   inset: auto 0 0;
   display: grid;
   gap: var(--space-4);
-  padding: 0 var(--space-8) var(--space-6);
+  padding: 0 var(--space-8) var(--space-8);
   transition: opacity var(--dur-base);
 
   .player[data-idle]:not(
