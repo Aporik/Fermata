@@ -1,8 +1,10 @@
 .slider {
-  --thumb: 12px;
+  --thumb: 11px;
   --track: 3px;
 
   &[data-kind="seek"] {
+    flex: 1;
+    min-width: 0;
     --track: 4px;
   }
 
@@ -17,13 +19,24 @@
   height: 16px;
   cursor: pointer;
   touch-action: none;
+
+  .slider[data-kind="seek"] & {
+    height: 22px;
+  }
 }
 
 .track {
+  position: relative;
   width: 100%;
   height: var(--track);
   border-radius: var(--radius-full);
   background: var(--media-track);
+
+  .slider[data-kind="seek"] & {
+    height: 12px;
+    border-radius: 0;
+    background: none;
+  }
 }
 
 .indicator {
@@ -32,33 +45,63 @@
   background: var(--media-fg);
 }
 
-/* Holes cut the track and its fill, which the mask places in the track's width. */
-.slider[data-holes] {
-  .track {
-    container-type: inline-size;
-    background: none;
+.empty {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: var(--track);
+  border-radius: var(--radius-full);
+  background: var(--media-track);
+  translate: 0 -50%;
+}
 
-    &::before {
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      background: var(--media-track);
-      content: "";
-      mask-image: var(--kept);
-    }
+.segment {
+  position: absolute;
+  top: 50%;
+  min-width: 2px;
+  height: var(--track);
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--media-track);
+  translate: 0 -50%;
+  transition:
+    height var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+
+  &[data-first] {
+    border-start-start-radius: var(--radius-full);
+    border-end-start-radius: var(--radius-full);
   }
 
-  .indicator {
-    mask-image: var(--kept);
-    mask-size: 100cqw 100%;
-    mask-repeat: no-repeat;
+  &[data-last] {
+    border-start-end-radius: var(--radius-full);
+    border-end-end-radius: var(--radius-full);
   }
+
+  &[data-hot] {
+    height: 6.5px;
+    background: var(--media-track-hover);
+  }
+}
+
+.segmentFill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  background: var(--media-fg);
 }
 
 .hole {
   position: absolute;
-  inset-block: 0;
-  background: repeating-linear-gradient(-45deg, var(--media-gap-stripe) 0 1px, transparent 1px 6px);
+  top: 50%;
+  height: 2px;
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0 2px,
+    var(--media-gap-dot) 2px 4px,
+    transparent 4px 7px
+  );
+  translate: 0 -50%;
 }
 
 .thumb {

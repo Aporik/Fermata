@@ -54,7 +54,7 @@ check(
 const gradients = {
   "src/records/shots.module.css .caption background": "keeps a caption readable over its picture",
   "src/shorts/shorts-screen.module.css .title background": "keeps a title readable over its video",
-  "src/ui/components/slider.module.css .hole background": "hatches a slider where nothing plays",
+  "src/ui/components/slider.module.css .hole background": "dots a slider where nothing plays",
   "src/ui/layout/list-page.module.css .hero &::after background":
     "keeps text readable over the cover",
   "src/ui/tokens.css :root --backdrop": "the ground under the window's glass, from OshiArchive",
