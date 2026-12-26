@@ -168,7 +168,7 @@
 
 .captions {
   position: absolute;
-  inset: auto 6% 90px;
+  inset: auto 6% 78px;
   pointer-events: none;
   text-align: center;
   font-size: clamp(16px, 3.1cqw, 52px);
@@ -179,7 +179,7 @@
   text-wrap: balance;
 
   .player:has(.activity) & {
-    bottom: 104px;
+    bottom: 92px;
   }
 
   > p > span {
@@ -214,8 +214,8 @@
   position: absolute;
   inset: auto 0 0;
   display: grid;
-  gap: 7px;
-  padding: 0 var(--space-12) var(--space-12);
+  gap: var(--space-4);
+  padding: 0 var(--space-8) var(--space-6);
   transition: opacity var(--dur-base);
 
   .player[data-idle]:not(
@@ -233,8 +233,8 @@
 .rail {
   display: flex;
   align-items: center;
-  height: 22px;
-  padding-inline: 11px;
+  height: 20px;
+  padding-inline: var(--space-10);
   border-radius: var(--radius-full);
   background: var(--media-control);
   backdrop-filter: var(--media-badge-blur);
@@ -253,8 +253,8 @@
 .edge {
   display: flex;
   align-items: center;
-  height: 22px;
-  padding-inline: 11px;
+  height: 20px;
+  padding-inline: var(--space-10);
   border-radius: var(--radius-full);
   background: var(--media-control);
   backdrop-filter: var(--media-badge-blur);
@@ -272,10 +272,10 @@
 /* How much chat each part of the bar has, rising smoothly off the seek capsule. */
 .activity {
   position: absolute;
-  bottom: 22px;
-  left: 11px;
-  width: calc(100% - 22px);
-  height: 15px;
+  bottom: 20px;
+  left: var(--space-10);
+  width: calc(100% - 20px);
+  height: 14px;
   fill: var(--media-activity);
   opacity: 0.88;
   pointer-events: none;
@@ -340,7 +340,7 @@
 
 .hoverTrack {
   position: absolute;
-  inset: 0 11px;
+  inset: 0 var(--space-10);
   pointer-events: none;
   container-type: inline-size;
 }
@@ -348,7 +348,7 @@
 .hover {
   position: absolute;
   z-index: 1;
-  bottom: 30px;
+  bottom: 28px;
   left: 0;
   display: grid;
   justify-items: center;
@@ -361,7 +361,7 @@
   pointer-events: none;
 
   .seek:has(.activity) & {
-    bottom: 42px;
+    bottom: 40px;
   }
 
   > span {
@@ -400,13 +400,13 @@
 
 .row {
   display: flex;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 .group {
   display: flex;
   align-items: center;
-  height: 38px;
+  height: 36px;
   border-radius: var(--radius-full);
   background: var(--media-control);
   backdrop-filter: var(--media-badge-blur);
@@ -431,7 +431,7 @@
 
 .time {
   gap: var(--space-4);
-  padding-inline: 13px;
+  padding-inline: var(--space-12);
   font-size: var(--text-control);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -461,7 +461,7 @@
   align-content: flex-start;
   min-width: 0;
   overflow: hidden;
-  line-height: 38px;
+  line-height: 36px;
 }
 
 .end {

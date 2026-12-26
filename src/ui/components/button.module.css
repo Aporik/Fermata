@@ -132,7 +132,7 @@
 }
 
 .button[data-shape="player"] {
-  height: 38px;
+  height: 36px;
   color: inherit;
 
   &:is(:hover:enabled, [aria-expanded="true"]) {
