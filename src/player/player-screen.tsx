@@ -312,7 +312,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     return found !== undefined && stuck(found);
   });
   /** Other media goes on paused, unless what played stopped because it failed. */
-  const paused = () => !playing() && !blocked();
+  const paused = () => !playing() && !blocked() && !isRefused();
   /** Where the item starts when the page opens, which nothing changes later. */
   const opening = createMemo((before?: { at: number | undefined }) => {
     if (before) return before;
@@ -888,7 +888,8 @@ function Watch(props: Props & { onUnread: () => void }) {
                   onError={() => {
                     const video = onlineVideo();
                     if (video !== undefined) {
-                      if (airing() || !skipOn()) setRefused(video);
+                      // A list moves on only from a video it reached on its own.
+                      if (airing() || queue()?.picked || !skipOn()) setRefused(video);
                       return;
                     }
                     const message = "이 파일을 앱에서 재생할 수 없어요.";

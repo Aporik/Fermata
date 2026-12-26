@@ -222,7 +222,10 @@ const [shown, setShown] = createSignal<Playlist>();
 /** Turns only grow, so a new context never repeats a turn a closed one used. */
 let lastTurn = 0;
 /** The list a click is opening Watch from, until the route changes. */
-let asked: { context: () => Context; index: number; href: string; shuffle?: boolean } | undefined;
+/** `picked` where the person chose the entry, not only the list to play from its start or shuffled. */
+let asked:
+  | { context: () => Context; index: number; href: string; picked: boolean; shuffle?: boolean }
+  | undefined;
 
 export const playlist = shown;
 
@@ -246,7 +249,7 @@ function update(next: Playlist) {
 
 /** Opens Watch on the entry `index` of a list, which a click on its link is about to do. */
 export function follow(context: () => Context, index: number) {
-  asked = { context, index, href: location.hash };
+  asked = { context, index, href: location.hash, picked: true };
 }
 
 /** Opens Watch on the first entry of a list that can play, or on any one of them to shuffle. */
@@ -254,7 +257,7 @@ export function playList(list: Context, shuffle: boolean) {
   const playable = list.entries.flatMap(({ play }, index) => (play ? [{ play, index }] : []));
   const first = playable[shuffle ? Math.floor(Math.random() * playable.length) : 0];
   if (!first) return;
-  asked = { context: () => list, index: first.index, href: location.hash, shuffle };
+  asked = { context: () => list, index: first.index, href: location.hash, picked: false, shuffle };
   location.hash = playHref(first.play);
 }
 
@@ -270,7 +273,7 @@ export function arrive(play: Play | undefined) {
     const context = opening.context();
     if (samePlay(context.entries[opening.index]?.play, play)) {
       const begun = begin(context, opening.index, lastTurn + 1);
-      const found = begun && { ...begun, href: opening.href || undefined };
+      const found = begun && { ...begun, href: opening.href || undefined, picked: opening.picked };
       return commit(found && opening.shuffle ? shuffled(found) : found);
     }
   }
