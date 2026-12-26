@@ -329,6 +329,21 @@ test("Watch keeps the context only from a list's click until it leaves", () => {
   assert.equal(playlist.playlist().kind, "video");
 });
 
+test("a click on an entry picks it, and playing the whole list does not", () => {
+  const list = context([entry("a"), entry("b")]);
+  playlist.follow(() => list, 1);
+  playlist.arrive(watch("b"));
+  flush();
+  assert.equal(playlist.playlist().picked, true);
+  playlist.arrive(undefined);
+  playlist.playList(list, false);
+  playlist.arrive(watch("a"));
+  flush();
+  assert.equal(playlist.playlist().picked, false);
+  playlist.arrive(undefined);
+  flush();
+});
+
 test("a new context never repeats a turn of one before", () => {
   const list = () => context([entry("a"), entry("b")]);
   playlist.follow(list, 0);

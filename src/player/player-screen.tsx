@@ -312,7 +312,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     return found !== undefined && stuck(found);
   });
   /** Other media goes on paused, unless what played stopped because it failed. */
-  const paused = () => !playing() && !blocked();
+  const paused = () => !playing() && !blocked() && !isRefused();
   /** Where the item starts when the page opens, which nothing changes later. */
   const opening = createMemo((before?: { at: number | undefined }) => {
     if (before) return before;
