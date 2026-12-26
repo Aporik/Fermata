@@ -328,7 +328,7 @@ function BatchRow(props: {
   onStop: () => void;
   onRemove: () => void;
 }) {
-  const finished = () => props.batch.open === 0;
+  const finished = () => props.batch.open === 0 && !props.batch.reading;
   const summary = () => {
     const { condition, quality } = props.batch;
     const parts = [describeCondition(condition, props.linked)];
@@ -336,9 +336,11 @@ function BatchRow(props: {
     return parts.join(" · ");
   };
   const status = () => {
-    const { done, failed, total } = props.batch;
-    const parts = [`${done}/${total}`];
+    const { done, failed, total, reading, unread } = props.batch;
+    const parts = reading && !total ? [] : [`${done}/${total}`];
+    if (reading) parts.unshift("재생목록 읽는 중");
     if (failed) parts.push(`${failed}개 못 함`);
+    if (unread) parts.push(`재생목록 ${unread}개 못 읽음`);
     return parts.join(" · ");
   };
   return (

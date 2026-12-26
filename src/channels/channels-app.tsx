@@ -298,6 +298,8 @@ export function ChannelsApp(props: {
     const id = event.channelId;
     if (event.state === "discovered") {
       reloads.soon(id);
+      // A batch of the channel may have read its playlists.
+      if (id === current()) setSaves((count) => count + 1);
       return;
     }
     track(event);

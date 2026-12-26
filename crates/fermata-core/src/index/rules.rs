@@ -129,11 +129,32 @@ impl Workspace {
             [batch.channel.to_string()],
         )?;
         batch.id = BatchId(self.db.last_insert_rowid());
+        self.update_batch(batch)
+    }
+
+    /// Stores `batch` over the one with its ID.
+    pub(crate) fn update_batch(&mut self, batch: &Batch) -> Result<()> {
         self.db.execute(
             "UPDATE batches SET record = ?2 WHERE id = ?1",
             params![batch.id.0, serde_json::to_string(batch)?],
         )?;
         Ok(())
+    }
+
+    /// The oldest batch that still reads a playlist.
+    pub fn reading_batch(&self) -> Result<Option<Batch>> {
+        let record: Option<String> = self
+            .db
+            .query_row(
+                "SELECT record FROM batches WHERE json_array_length(record, '$.reading') > 0
+                 ORDER BY id LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(record
+            .map(|record| serde_json::from_str(&record))
+            .transpose()?)
     }
 
     /// Forgets `batch`. Its jobs stay.
