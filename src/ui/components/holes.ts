@@ -1,4 +1,4 @@
-/** A stretch of a bar with nothing in it, in the bar's units. */
+/** A stretch of a bar, in the bar's units. */
 export interface Hole {
   start: number;
   end: number;
@@ -22,14 +22,4 @@ export function onHole(holes: readonly Hole[], x: number, width: number, min: nu
     const middle = pixels((hole.start + hole.end) / 2);
     return Math.abs(x - middle) < Math.max(pixels(hole.end) - middle, HOLE_PX / 2);
   });
-}
-
-/** A mask the width of the bar: opaque where it holds something, clear across each hole. */
-export function keptMask(holes: readonly Hole[], min: number, max: number): string {
-  const stops = ["black 0%"];
-  for (const hole of holes) {
-    const { from, to } = drawnHole(hole, min, max);
-    stops.push(`black ${from}`, `transparent ${from}`, `transparent ${to}`, `black ${to}`);
-  }
-  return `linear-gradient(to right, ${stops.join(", ")}, black 100%)`;
 }

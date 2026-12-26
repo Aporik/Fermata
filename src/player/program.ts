@@ -1,14 +1,10 @@
-import type { ClockSpan, ItemId, Playable, ProgramDto, SourceDto } from "../desktop/bindings";
-import type { Tone } from "../ui/components/status";
+import type { ClockSpan, ItemId, Playable, ProgramDto } from "../desktop/bindings";
 import type { Piece } from "./deck";
 import type { Program } from "./player";
 import type { PlayerSource } from "./source";
 
-/** Colored as the cards' bar colors them. */
-const tones = { vod: "neutral", recording: "live" } satisfies Record<SourceDto, Tone>;
-
 /** A piece of a live item's bar, and where it falls on the broadcast clock. */
-type LivePiece = Piece & { tone: Tone; broadcast: number };
+type LivePiece = Piece & { broadcast: number };
 
 export interface LiveProgram extends Program {
   pieces: LivePiece[];
@@ -30,7 +26,6 @@ export function liveProgram(
       sound: piece.sound
         ? { src: source.mediaUrl(item, piece.sound.version), at: piece.sound.at ?? 0 }
         : undefined,
-      tone: tones[piece.source],
       broadcast: piece.broadcast ?? piece.start ?? 0,
     })),
   };

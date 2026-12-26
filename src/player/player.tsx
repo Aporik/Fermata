@@ -1,30 +1,36 @@
 import type { SliderValueChangeReason } from "@ui-sdk/solid/slider";
 import { toast } from "@ui-sdk/solid/toast";
-import { createEffect, createMemo, createSignal, For, onSettled, Show, useContext } from "solid-js";
+import { createEffect, createMemo, createSignal, onSettled, Show, useContext } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { captionTrack, type Captions } from "./transcripts/captions";
 import { troubleOf } from "./translation/status";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
-import type { Tone } from "../ui/components/status";
 import { createFullscreenToggle } from "../ui/layout/fullscreen";
 import { formatClock } from "../ui/format";
 import { Deck, pictureAt, type Piece } from "./deck";
-import { activityPath } from "./activity";
+import { ACTIVITY_WIDTH, activityPath } from "./activity";
 import type { Engine, EngineEvents, PictureSize } from "./engine";
 import { gapsOf, snap, type Gap, type Toward } from "./gaps";
 import type { Glow } from "./glow";
 import { closedToTray, pauseWhenHidden } from "./hidden";
 import { KeyboardHelp } from "./keyboard-help";
 import { Online, type OnlineMedia } from "./online/online";
-import { keptMask, onHole } from "../ui/components/holes";
+import { onHole } from "../ui/components/holes";
 import { Scenes } from "./scenes";
 import { takeScreenshot } from "./screenshot";
 import { captionLanguages, SettingsButton, type Choice } from "./settings";
 import { clampSpeed, formatSpeed } from "./speed";
 import type { StillHandOff } from "./still";
-import { nextStart, playingAt, previousStart, type Track } from "./tracks";
+import {
+  chaptersOf,
+  nextStart,
+  playingAt,
+  previousStart,
+  type Chapter,
+  type Track,
+} from "./tracks";
 import { setVolume, sound, toggleMuted as toggleSound } from "./volume";
 import styles from "./player.module.css";
 
@@ -43,7 +49,7 @@ export interface Program {
   /** Seconds of the whole bar. */
   length: number;
   /** Sorted, with gaps where nothing plays. */
-  pieces: (Piece & { tone: Tone })[];
+  pieces: Piece[];
 }
 
 /** What the player plays. A new value starts playback over. */
@@ -260,6 +266,14 @@ export function Player(props: {
   const holes = createMemo(() =>
     gaps().map((gap) => ({ start: gap.start - origin(), end: gap.end - origin() })),
   );
+  /** Playable chapters on the bar's seconds, cut at track boundaries and gaps. */
+  const chapters = createMemo(() =>
+    chaptersOf({ start: origin(), end: origin() + duration() }, props.tracks ?? [], gaps()),
+  );
+  /** The same chapters on the seek track, from its start. */
+  const segments = createMemo(() =>
+    chapters().map((chapter) => ({ start: chapter.start - origin(), end: chapter.end - origin() })),
+  );
   const [stalled, setStalled] = createSignal(false);
   const [buffering, setBuffering] = createSignal(false);
   createEffect(stalled, (still) => {
@@ -297,11 +311,6 @@ export function Player(props: {
   }
   /** The range ended and has not moved since. */
   let ended = false;
-  // Colored by source only when more than one plays.
-  const sources = createMemo(() => {
-    const shown = program()?.pieces ?? [];
-    return shown.some((piece) => piece.tone !== shown[0].tone) ? shown : [];
-  });
   /** The edge a move into a gap just landed on, which the seek track bumps at. */
   const [bump, setBump] = createSignal<{ at: number; after: boolean }>();
   /** Where the landing the feedback shows now went, so a drag along a gap shows it once. */
@@ -525,9 +534,9 @@ export function Player(props: {
     skipped = total;
   }
 
-  /** Moves to a track's start, from where the engine is now, or to where its sound begins. */
-  function jump(to: (tracks: Track[], seconds: number) => number | undefined) {
-    const target = to(props.tracks ?? [], now());
+  /** Moves to a chapter's start, from where the engine is now, or to where its sound begins. */
+  function jump(to: (chapters: readonly Chapter[], seconds: number) => number | undefined) {
+    const target = to(chapters(), now());
     if (target !== undefined) move(target, "forward");
   }
 
@@ -541,9 +550,9 @@ export function Player(props: {
     else move(target, target < position() ? "back" : "forward");
   }
 
-  /** Previous and Next move between songs, not between videos. */
+  /** Previous and Next move between chapters, not between videos. */
   const bySong = () => props.steps !== undefined || (props.tracks?.length ?? 0) > 0;
-  /** What they step by: the songs of a queue, the ranges of a video's bar, or videos. */
+  /** What they step by: the songs of a queue, the chapters of a video's bar, or videos. */
   const unit = () => (props.steps ? (props.steps.unit ?? "곡") : bySong() ? "구간" : "영상");
   const stepping = () => bySong() || props.videos !== undefined;
   const previous = createMemo(
@@ -552,7 +561,7 @@ export function Player(props: {
         video: bySong() ? props.videos?.previous : undefined,
         go: !bySong()
           ? props.videos?.previous
-          : previousStart(props.tracks ?? [], position()) === undefined
+          : previousStart(chapters(), position()) === undefined
             ? undefined
             : () => jump(previousStart),
       },
@@ -563,7 +572,7 @@ export function Player(props: {
         video: bySong() ? props.videos?.next : undefined,
         go: !bySong()
           ? props.videos?.next
-          : nextStart(props.tracks ?? [], position()) === undefined
+          : nextStart(chapters(), position()) === undefined
             ? undefined
             : () => jump(nextStart),
       },
@@ -735,78 +744,67 @@ export function Player(props: {
           onPointerUp={leaveSlider}
         >
           <Show when={!live()} fallback={<div class={styles.edge} aria-hidden="true" />}>
-            <div
-              class={styles.seek}
-              onPointerMove={(event) => {
-                const bar = event.currentTarget.getBoundingClientRect();
-                const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
-                setOverHole(onHole(holes(), part * bar.width, bar.width, 0, duration()));
-                hover(part);
-              }}
-              onPointerLeave={() => hover(undefined)}
-            >
+            <div class={styles.seek}>
               {/* A gap has nothing to preview. */}
-              <Show when={duration() > 0 && hoverAt() !== undefined && !overHole()}>
-                <div class={styles.hover} style={{ "--at": hoverAt() }} aria-hidden="true">
-                  {scenes.canvas}
-                  <Show when={playingAt(props.tracks ?? [], hovered())}>
-                    {(track) => <span class={styles.hoverSong}>{track().title}</span>}
-                  </Show>
-                  <span class={styles.hoverTime}>{formatClock(hovered() - origin())}</span>
-                </div>
-              </Show>
+              <div class={styles.hoverTrack} aria-hidden="true">
+                <Show when={duration() > 0 && hoverAt() !== undefined && !overHole()}>
+                  <div class={styles.hover} style={{ "--at": hoverAt() }}>
+                    {scenes.canvas}
+                    <Show when={playingAt(props.tracks ?? [], hovered())}>
+                      {(track) => <span class={styles.hoverSong}>{track().title}</span>}
+                    </Show>
+                    <span class={styles.hoverTime}>{formatClock(hovered() - origin())}</span>
+                  </div>
+                </Show>
+              </div>
               <Show when={props.activity}>
                 {(parts) => (
                   <svg
                     class={styles.activity}
-                    style={{
-                      "mask-image": holes().length ? keptMask(holes(), 0, duration()) : undefined,
-                    }}
-                    viewBox={`0 0 ${parts().length} 1`}
+                    viewBox={`0 0 ${ACTIVITY_WIDTH} 1`}
                     preserveAspectRatio="none"
                     aria-hidden="true"
                   >
-                    <path d={activityPath(parts())} />
+                    <path d={activityPath(parts(), holes(), duration())} />
                   </svg>
                 )}
               </Show>
-              <Show when={sources().length > 0}>
-                <div class={styles.sources} aria-hidden="true">
-                  <For each={sources()}>
-                    {(piece) => (
-                      <span
-                        data-tone={piece.tone}
-                        style={{
-                          left: `${(piece.start / duration()) * 100}%`,
-                          width: `${((piece.end - piece.start) / duration()) * 100}%`,
-                        }}
-                      />
-                    )}
-                  </For>
+              <div class={styles.rail}>
+                <div
+                  class={styles.bar}
+                  onPointerMove={(event) => {
+                    const bar = event.currentTarget.getBoundingClientRect();
+                    const part = Math.min(Math.max((event.clientX - bar.left) / bar.width, 0), 1);
+                    setOverHole(onHole(holes(), part * bar.width, bar.width, 0, duration()));
+                    hover(part);
+                  }}
+                  onPointerLeave={() => hover(undefined)}
+                >
+                  <Slider
+                    kind="seek"
+                    label="재생 위치"
+                    value={Math.max(position() - origin(), 0)}
+                    max={duration()}
+                    format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
+                    onChange={slide}
+                    holes={holes()}
+                    segments={segments()}
+                    marks={
+                      <div class={styles.gaps} aria-hidden="true">
+                        <Show when={bump()} keyed>
+                          {(shown) => (
+                            <span
+                              class={styles.bump}
+                              data-after={shown.after ? "" : undefined}
+                              style={{ left: `${((shown.at - origin()) / duration()) * 100}%` }}
+                            />
+                          )}
+                        </Show>
+                      </div>
+                    }
+                  />
                 </div>
-              </Show>
-              <Slider
-                kind="seek"
-                label="재생 위치"
-                value={Math.max(position() - origin(), 0)}
-                max={duration()}
-                format={(value) => `${formatClock(value)} / ${formatClock(duration())}`}
-                onChange={slide}
-                holes={holes()}
-                marks={
-                  <div class={styles.gaps} aria-hidden="true">
-                    <Show when={bump()} keyed>
-                      {(shown) => (
-                        <span
-                          class={styles.bump}
-                          data-after={shown.after ? "" : undefined}
-                          style={{ left: `${((shown.at - origin()) / duration()) * 100}%` }}
-                        />
-                      )}
-                    </Show>
-                  </div>
-                }
-              />
+              </div>
             </div>
           </Show>
           <div class={styles.row} ref={setRow} data-cc={props.captions ? "" : undefined}>

@@ -101,12 +101,15 @@
   --segment-thumb: light-dark(#ffffff, rgb(255 255 255 / 13%));
   /* Media overlays stay dark in both themes. */
   --media-fg: #fff;
-  --media-track: rgb(255 255 255 / 25%);
-  /* The faint hatching of a stretch of the seek track where nothing plays. */
-  --media-gap-stripe: rgb(255 255 255 / 16%);
-  --media-control: rgb(0 0 0 / 30%);
+  --media-track: rgb(255 255 255 / 24%);
+  --media-track-hover: rgb(255 255 255 / 38%);
+  /* Calm dots across a stretch of the seek track where nothing plays. */
+  --media-gap-dot: rgb(255 255 255 / 32%);
+  /* Chat activity silhouette rising off the seek capsule, visible over bright and dark frames. */
+  --media-activity: rgb(118 120 128 / 38%);
+  --media-control: rgb(14 14 16 / 68%);
   --media-badge: rgb(14 14 16 / 60%);
-  --media-badge-blur: blur(10px) saturate(1.5);
+  --media-badge-blur: blur(14px) saturate(1.5);
   --media-bg: #000;
   --media-hover: rgb(255 255 255 / 14%);
   --media-shade: rgb(0 0 0 / 55%);
@@ -156,6 +159,9 @@
   --shadow-thumbnail: inset 0 0 0 1px rgb(255 255 255 / 6%);
   --shadow-media-badge:
     inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 12%);
+  --shadow-media-control:
+    inset 0 0 0 0.5px rgb(255 255 255 / 16%), inset 0 1px 0 rgb(255 255 255 / 12%),
+    0 2px 10px rgb(0 0 0 / 18%);
   /* A light edge, since the scene lies on a picture much like itself. */
   --shadow-scene: 0 0 0 1.5px rgb(255 255 255 / 85%), 0 4px 16px rgb(0 0 0 / 40%);
   --shadow-lifted: 0 0 0 1px var(--border), 0 10px 28px rgb(0 0 0 / 28%);
@@ -395,7 +401,7 @@
     --control-hover: light-dark(#eeeff2, #38383d);
     --tabs-bg: var(--raised);
     --tabs-blur: none;
-    --media-control: rgb(0 0 0 / 72%);
+    --media-control: rgb(14 14 16 / 86%);
     --media-badge: rgb(14 14 16 / 82%);
     --media-badge-blur: none;
   }
@@ -411,5 +417,6 @@
       0 0 0 1px light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 35%)),
       0 16px 40px -6px light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 55%));
     --shadow-media-badge: inset 0 0 0 1px rgb(255 255 255 / 45%);
+    --shadow-media-control: inset 0 0 0 1px rgb(255 255 255 / 45%);
   }
 }

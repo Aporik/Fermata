@@ -56,7 +56,7 @@ export function SettingsButton(props: {
         side="top"
         align="end"
         anchor={props.anchor}
-        sideOffset={30}
+        sideOffset={37}
         trigger={(trigger) => (
           <IconButton {...trigger} icon="settings" label="설정" shape="player" />
         )}
