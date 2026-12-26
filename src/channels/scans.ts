@@ -12,7 +12,8 @@ function aggregate(channel: ChannelScans): Scan {
   const sources = Object.values(channel.sources);
   return {
     active: channel.continuing || sources.some((scan) => scan.active),
-    full: sources.some((scan) => scan.full),
+    // A scan resumed before anything listened has no sources yet, and its status does not say whether it is full.
+    full: (channel.continuing && !sources.length) || sources.some((scan) => scan.full),
     pages: sources.reduce((sum, scan) => sum + scan.pages, 0),
     created: sources.reduce((sum, scan) => sum + scan.created, 0),
     error:
