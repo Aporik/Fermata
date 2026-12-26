@@ -381,11 +381,8 @@ pub async fn refresh_channel(
 
 #[tauri::command]
 #[specta::specta]
-pub fn refresh_status(
-    runtime: State<'_, Arc<ChannelRuntime>>,
-    background: State<'_, Arc<Background>>,
-) -> Result<RefreshStatusDto, String> {
-    Ok(runtime.status(background.automation()))
+pub fn refresh_status(runtime: State<'_, Arc<ChannelRuntime>>) -> Result<RefreshStatusDto, String> {
+    Ok(runtime.status())
 }
 
 #[tauri::command]

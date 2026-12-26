@@ -45,11 +45,10 @@ pub fn next(
 }
 
 pub fn following(workspace: &Workspace, id: &str) -> index::Result<bool> {
-    Ok(workspace.automation()?
-        && workspace
-            .playlist_rules()?
-            .iter()
-            .any(|r| r.condition.playlists.iter().any(|p| p == id)))
+    Ok(workspace
+        .playlist_rules()?
+        .iter()
+        .any(|r| r.condition.playlists.iter().any(|p| p == id)))
 }
 
 fn matches(condition: &Condition, playlist: &Playlist, entry: &Entry) -> bool {
@@ -152,11 +151,7 @@ pub fn commit(
     playlist: &Playlist,
     batch: Option<&Condition>,
 ) -> Result<Vec<Job>, Error> {
-    let rules = if workspace.automation()? {
-        workspace.playlist_rules()?
-    } else {
-        vec![]
-    };
+    let rules = workspace.playlist_rules()?;
     let old = current(archive, playlist.source()).cloned();
     let mut selected = vec![];
     for (entry, added) in additions(old.as_ref(), playlist) {

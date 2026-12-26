@@ -173,7 +173,6 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       saved: saved.sort((a, b) => (b.savedAt ?? "").localeCompare(a.savedAt ?? "")),
     };
   };
-  let automation = false;
   let emit: (event: ScanEventDto) => void;
   const active = new Set<string>();
   const names = new Map(links.map((link) => [link.source.id, link]));
@@ -295,8 +294,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       return summary(channel);
     },
     refresh: async (id, full) => scan(find(id), full),
-    refreshStatus: async () => ({ automation, active: [...active] }),
-    setAutomation: async (value) => (automation = value),
+    refreshStatus: async () => ({ active: [...active] }),
     subscribeEvents: async (listener) => {
       emit = listener;
     },

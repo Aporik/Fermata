@@ -45,7 +45,7 @@ pub struct Check {
     pub ended: Option<Timestamp>,
     /// Scheduled checks that have not run, earliest first.
     pub due: Vec<Timestamp>,
-    /// The `singing` tag is on, so due checks run while automation is on.
+    /// The `singing` tag is on, so due checks run.
     pub on: bool,
     /// When the person asked for a check that has not run yet.
     pub manual: Option<Timestamp>,
@@ -105,15 +105,15 @@ impl Check {
         }
     }
 
-    /// When the next check may run. Due checks wait while `automatic` is false or the tag is off.
-    pub fn next(&self, automatic: bool) -> Option<Timestamp> {
+    /// When the next check may run. Due checks wait while the tag is off.
+    pub fn next(&self) -> Option<Timestamp> {
         if self.retry.session.is_some() {
             return None;
         }
-        let scheduled = (automatic && self.on && !self.retry.ended)
+        let scheduled = (self.on && !self.retry.ended)
             .then(|| self.retry.at.or(self.due.first().copied()))
             .flatten();
-        // A failed check by hand retries whether or not automatic checks run.
+        // A failed check by hand retries whether or not the tag is on.
         let manual = (self.manual).map(|manual| self.retry.at.map_or(manual, |at| at.max(manual)));
         match (manual, scheduled) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -404,15 +404,13 @@ pub enum Next {
 }
 
 /// Claims the check due first and runs `work` on it without a lock, with whether it is the first
-/// collection and the context it starts in. `automatic` lets scheduled checks run. A check waits
-/// for the backoff of the context it starts in, and of the signed-in one too while its last
-/// attempt ended signed in.
+/// collection and the context it starts in. A check waits for the backoff of the context it
+/// starts in, and of the signed-in one too while its last attempt ended signed in.
 pub fn run_next(
     workspace: &Mutex<Workspace>,
     anonymous: &Mutex<Backoff>,
     signed_in: &Mutex<Backoff>,
     account: &dyn Account,
-    automatic: bool,
     clock: impl Fn() -> Timestamp,
     work: impl FnOnce(&Check, bool, Context) -> (Outcome, Context),
 ) -> Result<Next> {
@@ -423,7 +421,7 @@ pub fn run_next(
     let start = |check: &Check| check.retry.context.resume(sign_in.is_some());
     let at = |check: &Check| {
         let backoff = (check.retry.context).backoff(start(check), anonymous_until, signed_in_until);
-        Some(check.next(automatic)?.max(backoff.unwrap_or(started)))
+        Some(check.next()?.max(backoff.unwrap_or(started)))
     };
     let mut check = {
         let mut workspace = lock(workspace);
@@ -432,7 +430,7 @@ pub fn run_next(
         let Some(mut check) = (checks.iter())
             .filter_map(|check| Some((at(check)?, check)))
             .filter(|(at, _)| *at <= started)
-            .min_by_key(|(at, check)| (*at, check.next(automatic), check.item))
+            .min_by_key(|(at, check)| (*at, check.next(), check.item))
             .map(|(_, check)| check.clone())
         else {
             return Ok(checks

@@ -110,7 +110,7 @@ fn the_report_answers_each_alpha_question_from_the_fixture_log() {
     let (workspaces, root, id) = fixture(folder.path());
     let now = "2026-12-11T00:00:00Z".parse().unwrap();
     let inputs = read(&workspaces, &root, id, 2, now).unwrap();
-    assert_eq!((inputs.lines.len(), inputs.unreadable), (31, 2));
+    assert_eq!((inputs.lines.len(), inputs.unreadable), (30, 2));
     let report = report::report(&inputs);
 
     let day = &report.requests.by_day["2026-12-10"];

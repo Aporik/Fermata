@@ -1,12 +1,10 @@
 import { createEffect, createMemo, createSignal, onSettled, Show } from "solid-js";
 import type { ChannelId, ChannelLookupDto, ChannelSummary } from "../desktop/bindings";
-import { nothing, plansFor, takesNew, takesPast } from "../downloads/collect";
+import { nothing, plansFor, takesPast } from "../downloads/collect";
 import { CollectTable } from "../downloads/collect-table";
 import { createPlaylistChoices } from "../downloads/playlist-choices";
 import { itemKinds, type ItemKind, type PlansSource } from "../downloads/plans";
-import { Alert } from "../ui/components/alert";
 import { Avatar } from "../ui/components/avatar";
-import { Button } from "../ui/components/button";
 import { Failed } from "../ui/components/failed";
 import { Field } from "../ui/components/field";
 import { Progress } from "../ui/components/progress";
@@ -166,12 +164,7 @@ export function FindChannel(props: {
 }
 
 /** The second step: what to save of the channel that was just added. */
-export function ChooseCollecting(props: {
-  setup: AddChannel;
-  channel: ChannelSummary;
-  automation: boolean;
-  onAutomation: () => void;
-}) {
+export function ChooseCollecting(props: { setup: AddChannel; channel: ChannelSummary }) {
   const [counts, setCounts] = createSignal<Partial<Record<ItemKind, number>>>({});
   const playlists = createPlaylistChoices({
     source: () => props.setup.plans(),
@@ -258,13 +251,6 @@ export function ChooseCollecting(props: {
         disabled={props.setup.busy()}
         onChange={(value) => props.setup.setCollecting(value)}
       />
-      <Show when={!props.automation && takesNew(props.setup.collecting())}>
-        <Alert
-          tone="info"
-          title="자동 갱신이 꺼져 있어요"
-          action={<Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>}
-        />
-      </Show>
       <Show when={props.setup.problem()}>
         {(message) => <Failed title="저장하지 못했어요" error={message()} />}
       </Show>

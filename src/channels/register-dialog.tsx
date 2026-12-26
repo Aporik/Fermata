@@ -10,8 +10,6 @@ export function RegisterChannelDialog(props: {
   source: ChannelsSource;
   plans: PlansSource;
   scans: Record<ChannelId, Scan>;
-  automation: boolean;
-  onAutomation: () => void;
   onClose: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
@@ -87,14 +85,7 @@ export function RegisterChannelDialog(props: {
           />
         }
       >
-        {(channel) => (
-          <ChooseCollecting
-            setup={setup}
-            channel={channel()}
-            automation={props.automation}
-            onAutomation={() => props.onAutomation()}
-          />
-        )}
+        {(channel) => <ChooseCollecting setup={setup} channel={channel()} />}
       </Show>
     </Dialog>
   );

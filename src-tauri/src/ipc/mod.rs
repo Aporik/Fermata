@@ -1,9 +1,8 @@
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use crate::{
-    account, background, channels, chat, clips, diagnostics, language, library, live, media,
-    memory, music, promotion, quit, rules, screen_cover, speech, tools, user, window, workspace,
-    youtube,
+    account, channels, chat, clips, diagnostics, language, library, live, media, memory, music,
+    promotion, quit, rules, screen_cover, speech, tools, user, window, workspace, youtube,
 };
 
 pub fn builder() -> Builder<tauri::Wry> {
@@ -142,7 +141,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             channels::link_channel_source,
             channels::refresh_channel,
             channels::refresh_status,
-            background::set_automation,
             channels::subscribe_channel_events,
             workspace::archive_status,
             workspace::archive_connection,

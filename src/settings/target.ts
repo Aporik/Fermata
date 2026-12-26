@@ -15,7 +15,6 @@ export type CategoryId = (typeof categoryIds)[number];
 
 /** The controls that other screens lead to, by element ID, with the category that holds each. */
 const controls = {
-  "setting-automation": "general",
   "setting-sign-in": "account",
   "setting-summary-model": "analysis",
   "setting-translation-model": "translation",

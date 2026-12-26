@@ -66,8 +66,6 @@ impl ScanEventDto {
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RefreshStatusDto {
-    /// Background polling and automatic queueing are on.
-    pub automation: bool,
     pub active: Vec<ChannelId>,
 }
 
@@ -154,9 +152,8 @@ impl ChannelRuntime {
         }
     }
 
-    pub fn status(&self, automation: bool) -> RefreshStatusDto {
+    pub fn status(&self) -> RefreshStatusDto {
         RefreshStatusDto {
-            automation,
             active: lock(&self.active)
                 .iter()
                 .filter(|(_, state)| !state.claimed || !state.pending.is_empty())
@@ -594,7 +591,7 @@ mod tests {
         };
         let task = thread::spawn(move || worker.run(&background, &mut listings));
         ready.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(runtime.status(false).active, [id]);
+        assert_eq!(runtime.status().active, [id]);
         assert!(!detail(&library, id).unwrap().items.is_empty());
         release.send(()).unwrap();
         task.join().unwrap();
@@ -615,7 +612,7 @@ mod tests {
                 .is_source_scanned(&summary.sources[0])
                 .unwrap()
         );
-        assert!(runtime.status(false).active.is_empty());
+        assert!(runtime.status().active.is_empty());
         assert_eq!(requests.try_iter().count(), 6);
     }
 
@@ -645,7 +642,7 @@ mod tests {
                 assert_eq!(events.try_recv().unwrap()["state"], "progress");
             }
             assert_eq!(events.try_recv().unwrap()["state"], "failed");
-            assert!(runtime.status(false).active.is_empty());
+            assert!(runtime.status().active.is_empty());
         }
     }
 
@@ -740,7 +737,7 @@ mod tests {
             );
             assert_eq!(feeds, if again { 3 } else { 1 });
             assert_eq!(scanned(), again);
-            assert!(runtime.status(false).active.is_empty());
+            assert!(runtime.status().active.is_empty());
         }
     }
 
@@ -773,13 +770,13 @@ mod tests {
             "started"
         );
         // Without a pending refresh, a claim only releases the channel.
-        while runtime.status(false).active.contains(&summary.id) {
+        while runtime.status().active.contains(&summary.id) {
             thread::yield_now();
         }
         // Its feed listed new items.
         assert!(wakes.try_recv().is_ok());
         drop(runtime.claim(&library, summary.id).unwrap());
-        assert!(runtime.status(false).active.is_empty());
+        assert!(runtime.status().active.is_empty());
     }
 
     /// A channel whose Live tab lists one stream with this badge.

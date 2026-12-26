@@ -112,7 +112,7 @@ Run once before tagging R2, on a packaged build with a fresh profile, a disposab
   - The first cookie file, exported from a private window, stopped working about 70 minutes after import. A second export from `robots.txt` worked. Watch file sessions in the alpha.
   - The members-only chat failed as `unavailable` because chat requests are sent signed out. A follow-up adds the signed-in chat transport.
 - [x] Update yt-dlp from the nightly channel, roll back, and fall back to the bundled copy. On the packaged build from fcdc1f9, launch updated the bundled 2026.12.12 to nightly 2026.12.14.235905. Stable installed 2026.12.12, nightly switched back, rollback returned to the stable download and skipped the nightly tag, and `bundled` showed the app's copy.
-- [ ] Run the alpha for 14 days with automation on, on the person's own Archive. From the `alpha:report`, every new item that matches a rule runs once under its first matching rule, no `baseline` or `seen` item is queued by a rule, and the session stays signed in. Review the report with the user and revisit the `Monitoring`, `Retries`, and `Account` timings.
+- [ ] Run the alpha for 14 days on the person's own Archive. From the `alpha:report`, every new item that matches a rule runs once under its first matching rule, no `baseline` or `seen` item is queued by a rule, and the session stays signed in. Review the report with the user and revisit the `Monitoring`, `Retries`, and `Account` timings.
 - [ ] Review every R2 screen with the user.
 
 ## Not in R2

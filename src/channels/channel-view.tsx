@@ -15,7 +15,6 @@ import { DownloadDialog } from "../downloads/download-dialog";
 import type { PlansSource } from "../downloads/plans";
 import type { LibrarySource } from "../library/source";
 import type { Live } from "../live/live";
-import { SettingsContext, toControl } from "../settings/target";
 import { ChannelMemoryTab, MemorySkeleton } from "../memory/channel-memory-tab";
 import type { MemorySource } from "../memory/source";
 import { confirm } from "../ui/components/dialog";
@@ -50,13 +49,10 @@ export function ChannelView(props: {
   channel: ChannelDetail;
   tab: ChannelTab;
   scan?: Scan;
-  automation: boolean;
-  onAutomation: () => void;
   onVisit: (id: ChannelId) => void;
 }) {
   const [dialog, setDialog] = createSignal<"rename" | "link" | "download">();
   const avatars = useContext(ChannelAvatars);
-  const settings = useContext(SettingsContext);
   /** What a new condition starts from when the download dialog opens. */
   const [preset, setPreset] = createSignal<ConditionDto>();
   /** Counts closed download dialogs, which may have started saving posts. */
@@ -173,14 +169,6 @@ export function ChannelView(props: {
               <MenuItem icon="link" onSelect={() => setDialog("link")}>
                 YouTube 채널 연결
               </MenuItem>
-              <Show when={linked()}>
-                <MenuItem
-                  icon="settings"
-                  onSelect={() => settings.open(toControl("setting-automation"))}
-                >
-                  자동 갱신 설정
-                </MenuItem>
-              </Show>
               <Show when={linked() && props.channel.subscribed}>
                 <MenuSeparator />
                 <MenuItem icon="close" danger onSelect={() => void remove()}>
@@ -272,8 +260,6 @@ export function ChannelView(props: {
         <DownloadDialog
           channel={props.channel.id}
           source={props.plans}
-          automation={props.automation}
-          onAutomation={props.onAutomation}
           revision={props.revision}
           preset={preset()}
           onClose={() => {

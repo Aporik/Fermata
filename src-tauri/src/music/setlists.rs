@@ -505,7 +505,7 @@ pub async fn edit_setlist(
     Ok(view)
 }
 
-/// Asks for a check of the item's sources now, whether or not automation is on.
+/// Asks for a check of the item's sources now.
 fn refresh_check(library: &Library, item: ItemId) -> Result<Manual, String> {
     if !lock(&library.archive).catalog().items.contains_key(&item) {
         return Err(archive::Error::UnknownItem(item).to_string());

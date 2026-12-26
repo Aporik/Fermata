@@ -25,7 +25,6 @@ const FIELDS: &[&str] = &[
     "shown",
     "seconds",
     "connected",
-    "on",
     // poll
     "channel",
     "youtube",
@@ -198,7 +197,6 @@ fn samples() -> Vec<Event> {
         Event::App(App::Window { shown: false }),
         Event::App(App::TickGap { seconds: 600 }),
         Event::App(App::Archive { connected: false }),
-        Event::App(App::Automation { on: true }),
         Event::App(App::Leftovers {
             items: 2,
             bytes: 1024,
@@ -543,7 +541,6 @@ fn shape(event: &Event) -> &'static str {
             App::Window { .. } => "app.window",
             App::TickGap { .. } => "app.tick_gap",
             App::Archive { .. } => "app.archive",
-            App::Automation { .. } => "app.automation",
             App::Leftovers { .. } => "app.leftovers",
         },
         Event::Poll(poll) if poll.source == Source::LiveChat => "poll.live_chat",

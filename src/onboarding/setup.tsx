@@ -109,7 +109,6 @@ function ChannelStep(props: {
   onDone: (id?: ChannelId) => void;
 }) {
   let content: HTMLDivElement | undefined;
-  const [automation, setAutomation] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
   const { scans, receive } = createScans();
   const setup = createAddChannel({
@@ -117,17 +116,13 @@ function ChannelStep(props: {
     plans: () => props.plans,
     scan: (id) => scans()[id],
   });
-  const fail = (error: unknown) => setFailure(String(error));
   onSettled(() => {
     let disposed = false;
-    async function listen() {
-      await props.channels.subscribeEvents((event) => {
+    void props.channels
+      .subscribeEvents((event) => {
         if (!disposed) receive(event);
-      });
-      const status = await props.channels.refreshStatus();
-      if (!disposed) setAutomation(status.automation);
-    }
-    void listen().catch(fail);
+      })
+      .catch((error: unknown) => setFailure(String(error)));
     // A dialog does this itself, and a browser honors `autofocus` only once in a page.
     content?.querySelector<HTMLElement>("[autofocus]")?.focus();
     return () => {
@@ -159,16 +154,7 @@ function ChannelStep(props: {
             />
           }
         >
-          {(channel) => (
-            <ChooseCollecting
-              setup={setup}
-              channel={channel()}
-              automation={automation()}
-              onAutomation={() =>
-                void props.channels.setAutomation(!automation()).then(setAutomation).catch(fail)
-              }
-            />
-          )}
+          {(channel) => <ChooseCollecting setup={setup} channel={channel()} />}
         </Show>
       </div>
       <Show when={failure()}>

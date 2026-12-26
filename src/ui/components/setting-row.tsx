@@ -73,7 +73,6 @@ export function SettingRow(
 
 /** A setting that is on or off. A press anywhere on its row switches it. */
 export function SwitchRow(props: {
-  id?: string;
   name: string;
   /** Helps but is not needed, so it waits in a tooltip beside the name. */
   hint?: string;
@@ -81,11 +80,10 @@ export function SwitchRow(props: {
   checked: boolean | undefined;
   onChange: (on: boolean) => void;
 }) {
-  const own = createUniqueId();
-  const id = () => props.id ?? own;
+  const id = createUniqueId();
   return (
     // Without `for`, a press would reach the button of the hint, which comes first.
-    <label class={styles.row} for={id()} data-press="" data-setting-row="">
+    <label class={styles.row} for={id} data-press="" data-setting-row="">
       <span class={styles.words}>
         <span class={styles.name}>
           {props.name}
@@ -94,7 +92,7 @@ export function SwitchRow(props: {
       </span>
       <Show when={props.checked !== undefined} fallback={<SwitchPlace />}>
         <SwitchControl
-          id={id()}
+          id={id}
           label={props.name}
           checked={props.checked ?? false}
           onChange={(on) => props.onChange(on)}

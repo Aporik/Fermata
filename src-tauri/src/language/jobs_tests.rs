@@ -58,7 +58,6 @@ impl Fixture {
         let version = {
             let mut archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
-            workspace.set_automation(true).unwrap();
             let channel = Channel::new("private-channel", vec![]);
             let _ = archive.create_channel(&channel, &mut workspace).unwrap();
             let media = archive
@@ -737,7 +736,6 @@ fn stale_results_in_a_fresh_workspace_never_queue() {
     assert!(f.read().stale);
     let mut workspace = Workspace::open(f._dir.path().join("fresh.db")).unwrap();
     lock(&f.library.archive).reindex(&mut workspace).unwrap();
-    workspace.set_automation(true).unwrap();
     workspace
         .summary_due(&lock(&f.library.archive), f.item, f.sound[0].version)
         .unwrap();
@@ -788,7 +786,7 @@ fn provisional_media_and_model_downloads_leave_the_lane_free() {
     stop.cancel();
     run.finish(library, Err(Failure::Model.into()), &[]);
     let mut workspace = lock(&library.workspace);
-    workspace.set_automation(false).unwrap();
+    workspace.set_automatic_summary(false).unwrap();
     workspace.resume_summaries(true).unwrap();
     assert!(workspace.pending_summaries().unwrap().is_empty());
 }

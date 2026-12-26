@@ -20,12 +20,6 @@ export function nothing(): Collecting {
   };
 }
 
-export function takesNew({ kinds, posts, playlists }: Collecting) {
-  return (
-    posts || (playlists.auto && playlists.ids.length > 0) || itemKinds.some((k) => kinds[k].auto)
-  );
-}
-
 export function takesPast({ kinds }: Collecting) {
   return itemKinds.some((kind) => kinds[kind].past !== "none");
 }

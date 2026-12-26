@@ -464,8 +464,6 @@ export const commands = {
 	linkChannelSource: (id: ChannelId, source: LinkedSourceDto) => __TAURI_INVOKE<ChannelSummary>("link_channel_source", { id, source }),
 	refreshChannel: (id: ChannelId, full: boolean) => __TAURI_INVOKE<null>("refresh_channel", { id, full }),
 	refreshStatus: () => __TAURI_INVOKE<RefreshStatusDto>("refresh_status"),
-	/**  Turns background polling on or off, and returns the new state. A fresh Workspace starts off. */
-	setAutomation: (on: boolean) => __TAURI_INVOKE<boolean>("set_automation", { on }),
 	subscribeChannelEvents: (onEvent: Channel<ScanEventDto>) => __TAURI_INVOKE<null>("subscribe_channel_events", { onEvent }),
 	/**  The open Archive, or why none is open. Answers once the launch is over. */
 	archiveStatus: () => __TAURI_INVOKE<ArchiveStatus>("archive_status"),
@@ -2405,8 +2403,6 @@ export type RecordsDto_Serialize = {
 };
 
 export type RefreshStatusDto = {
-	/**  Background polling and automatic queueing are on. */
-	automation: boolean,
 	active: ChannelId[],
 };
 

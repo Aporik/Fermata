@@ -143,7 +143,6 @@ pub struct Monitor {
     rss: Backoff,
     /// The InnerTube pacer, which live probes share.
     pacer: Arc<Pacer>,
-    automatic: bool,
 }
 
 impl Monitor {
@@ -162,7 +161,6 @@ impl Monitor {
             found: Vec::new(),
             rss: Backoff::default(),
             pacer,
-            automatic: true,
         }
     }
 
@@ -173,13 +171,6 @@ impl Monitor {
     pub fn set_mode(&mut self, mode: Mode, now: Timestamp) {
         self.schedule.set_mode(mode, now);
         self.pacer.set_mode(mode);
-    }
-
-    /// Whether to poll sources and apply rules. While not, it only reads watch pages: those of
-    /// promotions, which finish what a recording started, and those of streams on air for their
-    /// start.
-    pub fn set_automatic(&mut self, automatic: bool) {
-        self.automatic = automatic;
     }
 
     /// Polls every source once more, such as after waking from sleep.
@@ -204,12 +195,9 @@ impl Monitor {
     ) -> Stepped {
         let archive_guard = lock(archive);
         let mut workspace_guard = lock(workspace);
-        let synced = if self.automatic {
-            self.sync(&archive_guard, &workspace_guard, signed.is_signed_in(), now)
-                .and_then(|()| Ok(rules::apply(&archive_guard, &mut workspace_guard, now)?))
-        } else {
-            (self.sync_pages(&archive_guard, &workspace_guard, now)).map(|()| Vec::new())
-        };
+        let synced = self
+            .sync(&archive_guard, &workspace_guard, signed.is_signed_in(), now)
+            .and_then(|()| Ok(rules::apply(&archive_guard, &mut workspace_guard, now)?));
         drop(workspace_guard);
         drop(archive_guard);
         let queued = match synced {
@@ -237,11 +225,7 @@ impl Monitor {
         let next = {
             let mut pacer = self.pacer.lock();
             self.schedule.set_ready(pacer.for_monitor(now));
-            let next = if self.automatic {
-                self.schedule.next(now, blocked)
-            } else {
-                self.schedule.next_page(now, blocked.innertube)
-            };
+            let next = self.schedule.next(now, blocked);
             // A probe that asks meanwhile waits for the slot this task takes.
             if let Next::Run(task) = &next
                 && task.context() != Context::Rss
@@ -585,15 +569,6 @@ impl Monitor {
             self.schedule.clear_signed_posts_sweeps();
         }
         self.prune_sweeps();
-        self.sync_pages(archive, workspace, now)
-    }
-
-    fn sync_pages(
-        &mut self,
-        archive: &Archive,
-        workspace: &Workspace,
-        now: Timestamp,
-    ) -> Result<(), Error> {
         self.schedule.set_probes(workspace.probes()?);
         let recordings: HashSet<ItemId> = (live::jobs::open(workspace)?.iter())
             .map(|job| job.item)

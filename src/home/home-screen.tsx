@@ -23,7 +23,6 @@ import type { Live } from "../live/live";
 import { channelContext } from "../player/playlist/entries";
 import { follow } from "../player/playlist/playlist";
 import type { Problem } from "../settings/problems";
-import { Alert } from "../ui/components/alert";
 import { BrandMark } from "../ui/components/brand";
 import { Button } from "../ui/components/button";
 import { Failed } from "../ui/components/failed";
@@ -64,9 +63,6 @@ export function HomeScreen(
     list?: HomeList;
     channels: ChannelSummary[];
     problems: Problem[];
-    /** `undefined` until it is known. */
-    automation: boolean | undefined;
-    onAutomation: () => void;
     onAdd: () => void;
   },
 ) {
@@ -172,9 +168,6 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
   const empty = () =>
     !airing().length && !rows("unfinished").length && !rows("new").length && !rows("saved").length;
   const subscribed = () => props.channels.some((channel) => channel.subscribed);
-  /** Without automation nothing new would appear. */
-  const idle = () => subscribed() && props.automation === false;
-  const Automate = () => <Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>;
   return (
     <>
       <GridColumns onChange={setColumns} />
@@ -189,15 +182,7 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
           </div>
         </Match>
         <Match when={empty()}>
-          <Empty
-            icon="film"
-            title="아직 볼 영상이 없어요"
-            action={
-              <Show when={idle()}>
-                <Automate />
-              </Show>
-            }
-          />
+          <Empty icon="film" title="아직 볼 영상이 없어요" />
         </Match>
         <Match when={true}>
           <Show when={airing().length}>
@@ -232,23 +217,9 @@ function Overview(props: Parameters<typeof HomeScreen>[0]) {
               <Cards {...props} list="unfinished" rows={rows("unfinished")} />
             </Section>
           </Show>
-          <Show when={rows("new").length || idle()}>
-            <Section
-              title={homeLists.new}
-              action={
-                <Show when={rows("new").length}>
-                  <More list="new" />
-                </Show>
-              }
-            >
-              <Show
-                when={rows("new").length}
-                fallback={
-                  <Alert tone="info" title="자동 갱신이 꺼져 있어요" action={<Automate />} />
-                }
-              >
-                <Cards {...props} list="new" rows={rows("new")} />
-              </Show>
+          <Show when={rows("new").length}>
+            <Section title={homeLists.new} action={<More list="new" />}>
+              <Cards {...props} list="new" rows={rows("new")} />
             </Section>
           </Show>
           <Show when={rows("saved").length}>

@@ -403,11 +403,6 @@ fn a_restored_backup_starts_no_refresh() {
             .unwrap()
             .is_empty()
     );
-    // A fresh Workspace starts with automation off.
-    assert_eq!(
-        lock(&library.workspace).setting("automation").unwrap(),
-        None
-    );
 }
 
 /// The bytes and modification time of a file, or `None` for a folder.

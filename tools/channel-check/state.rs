@@ -24,7 +24,6 @@ pub fn seed(
     channels: &[Seeded],
     phases: &mut Phases,
 ) -> Result {
-    workspace.set_automation(true)?;
     for channel in channels.iter().filter(|channel| channel.subscribed) {
         follow(archive, &mut workspace, channel)?;
     }

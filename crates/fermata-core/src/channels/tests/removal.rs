@@ -27,7 +27,6 @@ impl Fixture {
         let channel =
             register_youtube_channel(&mut archive, &mut workspace, source.clone(), "Fake", at(0))
                 .unwrap();
-        workspace.set_automation(true).unwrap();
         workspace.mark_source_scanned(&source, at(1)).unwrap();
         Self {
             archive,

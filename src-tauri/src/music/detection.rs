@@ -201,10 +201,7 @@ impl Detection {
             return Err("analysis already queued".into());
         }
         let mut workspace = lock(&library.workspace);
-        if !manual
-            && !(workspace.automation().unwrap_or(false)
-                && workspace.automatic_detection().unwrap_or(false))
-        {
+        if !manual && !workspace.automatic_detection().unwrap_or(false) {
             return Ok(());
         }
         self.fetch();
@@ -334,7 +331,7 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
     }
     let archive = lock(&library.archive);
     let workspace = lock(&library.workspace);
-    if !workspace.automation().ok()? || !workspace.automatic_detection().ok()? {
+    if !workspace.automatic_detection().ok()? {
         return None;
     }
     let pending = workspace.pending_audio().ok()?;
@@ -370,8 +367,7 @@ fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
     }
     let archive = lock(&library.archive);
     let workspace = lock(&library.workspace);
-    let on = |setting: fermata_core::index::Result<bool>| setting.unwrap_or(false);
-    if !on(workspace.automation()) || !on(workspace.automatic_detection()) {
+    if !workspace.automatic_detection().unwrap_or(false) {
         return waiting;
     }
     let catalog = archive.catalog();

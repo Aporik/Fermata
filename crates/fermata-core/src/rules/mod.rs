@@ -1,10 +1,10 @@
 //! Ordered channel rules that queue new items, and one-time batches that queue old ones. The
 //! `Downloads` row of the roadmap holds the decisions.
 //!
-//! An item that becomes [`Class::New`](crate::discovery::Class::New) while automation is on waits
-//! for [`apply`], which the monitor calls on every step. The first rule of the item's channel
-//! that matches decides it, once. A batch freezes its matching items when it starts and queues
-//! them all in one Workspace transaction, so a restart resumes it through the queue alone.
+//! An item that becomes [`Class::New`](crate::discovery::Class::New) waits for [`apply`], which the
+//! monitor calls on every step. The first rule of the item's channel that matches decides it, once.
+//! A batch freezes its matching items when it starts and queues them all in one Workspace
+//! transaction, so a restart resumes it through the queue alone.
 
 #[cfg(test)]
 mod tests;
@@ -205,8 +205,7 @@ pub fn first_match<'a>(
 
 /// Decides every new item that waits for its channel's rules, and queues the ones whose first
 /// matching rule saves them. Also turns each waiting media save, of any origin, of an item that a
-/// Live tab now lists as airing into a recording. Returns the jobs it queued or turned. Call it
-/// only while automation is on.
+/// Live tab now lists as airing into a recording. Returns the jobs it queued or turned.
 pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     workspace.atomically(|workspace| decide(archive, workspace, now))
 }

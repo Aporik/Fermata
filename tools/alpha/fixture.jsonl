@@ -1,5 +1,4 @@
 {"at":"2026-12-10T09:59:00Z","kind":"app","event":"start","version":"0.1.0","yt_dlp":"2026.12.01"}
-{"at":"2026-12-10T09:59:01Z","kind":"app","event":"automation","on":true}
 {"at":"2026-12-10T10:00:00Z","kind":"poll","channel":"00000000-0000-4000-8000-000000000001","youtube":"UC0000000000000000000001","source":"live_tab","mode":"foreground","due":"2026-12-10T10:00:00Z","start":"2026-12-10T10:00:00Z","duration_ms":400,"requests":1,"status":200,"outcome":"ok","listed":3,"new":["00000000-0000-4000-8000-000000000101"],"backoff_until":null}
 {"at":"2026-12-10T10:00:00Z","kind":"item","item":"00000000-0000-4000-8000-000000000101","channel":"00000000-0000-4000-8000-000000000001","title":"Synthetic item 1","source":"live_tab","first":true,"class":"new","live":"upcoming","scheduled":"2026-12-10T12:00:00Z","published":null}
 {"at":"2026-12-10T10:00:01Z","kind":"notify","items":1}

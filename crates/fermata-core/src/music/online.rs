@@ -292,9 +292,7 @@ impl Cache {
     }
 
     /// Look up uncached queries in order while `allowed` holds, which is asked before every
-    /// request. A background pass passes the live Workspace automation setting, so it never looks
-    /// anything up with automation off. The first
-    /// error ends the pass and keeps what it found.
+    /// request. The first error ends the pass and keeps what it found.
     pub fn pass(
         &self,
         transport: &dyn Transport,

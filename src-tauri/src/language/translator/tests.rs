@@ -105,7 +105,6 @@ impl Fixture {
         {
             let mut archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
-            workspace.set_automation(true).unwrap();
             let channel = Channel::new("Sora Ch.", vec![]);
             let _ = archive.create_channel(&channel, &mut workspace).unwrap();
             let media = archive
