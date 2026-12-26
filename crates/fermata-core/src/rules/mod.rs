@@ -164,7 +164,8 @@ pub struct Rule {
     pub action: Action,
 }
 
-/// A one-time save of the items that matched a condition when it started.
+/// A one-time save of the items that matched a condition when it started, or when it read the
+/// playlists the condition names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
     pub id: BatchId,
@@ -397,22 +398,39 @@ pub(crate) fn queueable(
     Ok(unsaved)
 }
 
-/// The items of `channel` that meet `condition`, have no media, and were never queued, newest
-/// first. `recent` takes only those among that many of the newest matches, queued before or not.
-fn takes(
-    archive: &Archive,
-    workspace: &Workspace,
-    channel: ChannelId,
-    condition: &Condition,
-    recent: Option<usize>,
-) -> Result<Vec<ItemId>> {
-    let found = preview(archive, workspace, channel, condition)?;
-    let mut items = found.queueable;
-    if let Some(recent) = recent {
-        let newest: HashSet<ItemId> = found.matched.into_iter().take(recent).collect();
-        items.retain(|item| newest.contains(item));
+impl Batch {
+    /// The items that meet its condition, have no media, were never queued, and are not its own,
+    /// newest first. With `recent`, only those among that many of the newest matches, queued
+    /// before or not, and none while it still reads playlists.
+    fn lacking(&self, archive: &Archive, workspace: &Workspace) -> Result<Vec<ItemId>> {
+        if self.recent.is_some() && !self.reading.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = preview(archive, workspace, self.channel, &self.condition)?;
+        let mut items = found.queueable;
+        if let Some(recent) = self.recent {
+            let newest: HashSet<ItemId> = found.matched.into_iter().take(recent).collect();
+            items.retain(|item| newest.contains(item));
+        }
+        // An item whose job is gone counts as failed, and stays so.
+        items.retain(|item| !self.items.contains(item));
+        Ok(items)
     }
-    Ok(items)
+
+    /// Queues the media of `items` for this batch and adds them to its items.
+    fn queue(
+        &mut self,
+        workspace: &mut Workspace,
+        items: Vec<ItemId>,
+        now: Timestamp,
+    ) -> Result<Vec<Job>> {
+        let origin = Origin::Batch(self.id);
+        let jobs = (items.iter())
+            .map(|item| queue::enqueue(workspace, *item, Purpose::Media, self.quality, origin, now))
+            .collect::<Result<_>>()?;
+        self.items.extend(items);
+        Ok(jobs)
+    }
 }
 
 /// Queues every item of `channel` that meets `condition`, has no media, and was never queued,
@@ -429,12 +447,6 @@ pub fn start_batch(
     recent: Option<usize>,
     now: Timestamp,
 ) -> Result<Option<(Batch, Vec<Job>)>> {
-    let reading = condition.playlists.clone();
-    let items = if reading.is_empty() || recent.is_none() {
-        takes(archive, workspace, channel, &condition, recent)?
-    } else {
-        Vec::new()
-    };
     let post_sources: Vec<SourceId> = if condition.takes_posts() {
         archive
             .catalog()
@@ -453,7 +465,19 @@ pub fn start_batch(
     } else {
         Vec::new()
     };
-    if items.is_empty() && post_sources.is_empty() && reading.is_empty() {
+    let mut batch = Batch {
+        id: BatchId(0),
+        channel,
+        reading: condition.playlists.clone(),
+        condition,
+        quality,
+        created: now,
+        items: Vec::new(),
+        recent,
+        unread: Vec::new(),
+    };
+    let items = batch.lacking(archive, workspace)?;
+    if items.is_empty() && post_sources.is_empty() && batch.reading.is_empty() {
         return Ok(None);
     }
     let post_ids: Vec<_> = if !post_sources.is_empty() {
@@ -468,24 +492,9 @@ pub fn start_batch(
         Vec::new()
     };
     workspace.atomically(|workspace| {
-        let mut batch = Batch {
-            id: BatchId(0),
-            channel,
-            condition,
-            quality,
-            created: now,
-            items,
-            recent,
-            reading,
-            unread: Vec::new(),
-        };
         workspace.insert_batch(&mut batch)?;
-        let origin = Origin::Batch(batch.id);
-        let jobs = batch
-            .items
-            .iter()
-            .map(|item| queue::enqueue(workspace, *item, Purpose::Media, quality, origin, now))
-            .collect::<Result<_>>()?;
+        let jobs = batch.queue(workspace, items, now)?;
+        workspace.update_batch(&batch)?;
         for source in &post_sources {
             workspace.queue_posts_one_time(source)?;
         }
@@ -497,8 +506,7 @@ pub fn start_batch(
 }
 
 /// Records that batch `id` read `playlist`, or that the read failed when `read` is false, and
-/// queues the matches it lacks. A batch that takes only the newest matches waits until it read
-/// every playlist. `None` when the batch is gone or no longer reads `playlist`.
+/// queues the matches it lacks. `None` when the batch is gone or no longer reads `playlist`.
 pub fn batch_read(
     archive: &Archive,
     workspace: &mut Workspace,
@@ -518,32 +526,8 @@ pub fn batch_read(
         if !read {
             batch.unread.push(playlist.to_owned());
         }
-        let mut jobs = Vec::new();
-        if batch.recent.is_none() || batch.reading.is_empty() {
-            let found = takes(
-                archive,
-                workspace,
-                batch.channel,
-                &batch.condition,
-                batch.recent,
-            )?;
-            for item in found {
-                // An item whose job is gone counts as failed, and stays so.
-                if batch.items.contains(&item) {
-                    continue;
-                }
-                let origin = Origin::Batch(id);
-                jobs.push(queue::enqueue(
-                    workspace,
-                    item,
-                    Purpose::Media,
-                    batch.quality,
-                    origin,
-                    now,
-                )?);
-                batch.items.push(item);
-            }
-        }
+        let items = batch.lacking(archive, workspace)?;
+        let jobs = batch.queue(workspace, items, now)?;
         workspace.update_batch(&batch)?;
         Ok(Some(jobs))
     })

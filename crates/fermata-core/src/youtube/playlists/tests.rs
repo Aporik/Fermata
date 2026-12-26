@@ -257,13 +257,13 @@ fn a_batch_queues_what_its_playlist_reads_add() {
             .item_by_source(&SourceId::youtube(video))
             .unwrap()
     };
-    let read = |w: &mut Workspace, batch: BatchId, read| {
+    let record = |w: &mut Workspace, batch: BatchId, read| {
         rules::batch_read(&archive, w, batch, "PLfake", read, now).unwrap()
     };
-    let jobs = read(&mut w, newest.id, true).unwrap();
+    let jobs = record(&mut w, newest.id, true).unwrap();
     assert_eq!(jobs.iter().map(|j| j.item).collect::<Vec<_>>(), [item("c")]);
-    assert!(read(&mut w, newest.id, true).is_none());
-    let jobs = read(&mut w, all.id, false).unwrap();
+    assert!(record(&mut w, newest.id, true).is_none());
+    let jobs = record(&mut w, all.id, false).unwrap();
     assert_eq!(jobs.iter().map(|j| j.item).collect::<Vec<_>>(), [item("b")]);
     let all = w.batch(all.id).unwrap().unwrap();
     assert_eq!(all.items, [item("a"), item("b")]);
@@ -284,8 +284,40 @@ fn a_batch_queues_what_its_playlist_reads_add() {
     .unwrap()
     .unwrap();
     rules::stop_batch(&mut w, &stopped).unwrap();
+    assert!(record(&mut w, stopped.id, true).is_none());
     assert!(w.reading_batch().unwrap().is_none());
+    // The newest of two playlists wait for both reads.
+    let both = Condition {
+        playlists: vec!["PLother".to_owned(), "PLfake".to_owned()],
+        ..Default::default()
+    };
+    let (newest, jobs) = rules::start_batch(
+        &archive,
+        &mut w,
+        channel,
+        both.clone(),
+        Quality::Best,
+        Some(1),
+        now,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(jobs.is_empty());
+    let mut other = Playlist::new(SourceId::youtube("PLother"), "Other");
+    let d = read(None, &["d"]).entries()[0].clone();
+    other.complete_read(vec![(0, d)], now).unwrap();
+    commit(&mut archive, &mut w, &other, Some(&both)).unwrap();
+    let mut record = |playlist| {
+        rules::batch_read(&archive, &mut w, newest.id, playlist, true, now)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(record("PLother").is_empty());
+    let jobs = record("PLfake");
+    let d = archive.catalog().item_by_source(&SourceId::youtube("d"));
+    assert_eq!(jobs.iter().map(|j| Some(j.item)).collect::<Vec<_>>(), [d]);
 }
+
 struct Tab(Vec<Value>);
 impl Transport for Tab {
     fn send(&mut self, request: &Request) -> Result<String, TransportError> {
