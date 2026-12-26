@@ -33,9 +33,12 @@ impl Transport for Paced<'_> {
         if limited() {
             return Err(LIMITED.into());
         }
-        if asked && !stopped() {
-            bg.pacer.take_now(Timestamp::now());
-        } else if asked || !bg.pacer.take_page(&Timestamp::now, &stopped) {
+        let taken = if asked {
+            bg.pacer.take_asked(&Timestamp::now, &stopped)
+        } else {
+            bg.pacer.take_page(&Timestamp::now, &stopped)
+        };
+        if !taken {
             return Err("playlist read paused".into());
         }
         // The slot can wait for probes, which may have hit a limit meanwhile.
@@ -63,8 +66,8 @@ impl Background {
         self.paced(automatic, false)
     }
 
-    /// Like [`Self::playlist_transport`], for a read that a person waits for. Its first request goes
-    /// at once, unless YouTube limits requests.
+    /// Like [`Self::playlist_transport`], for a read that a person waits for. Its first request takes
+    /// [`fermata_core::youtube::Pacer::take_asked`], unless YouTube limits requests.
     pub(crate) fn asked_transport(&self) -> impl Transport + '_ {
         self.paced(None, true)
     }

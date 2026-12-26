@@ -49,6 +49,8 @@ pub(crate) struct State {
     page_next: bool,
     /// First probes that went without spacing since the last spaced request.
     burst: u32,
+    /// When the last request that a person waited for went at once.
+    asked: Option<Timestamp>,
     mode: Mode,
 }
 
@@ -180,12 +182,27 @@ impl Pacer {
         self.wait(Waiter::First, clock, stopped)
     }
 
-    /// Takes a slot at once for a request that a person waits for, even right after another
-    /// request. The requests after it keep their spacing from it, and it leaves the first probes
-    /// their count.
-    pub fn take_now(&self, now: Timestamp) {
-        self.lock().last = Some(now);
-        self.changed.notify_all();
+    /// Takes a slot for a request that a person waits for: at once, even right after another
+    /// request, unless another such request went at once within the mode's spacing, and then as
+    /// [`Self::take_page`] does. The requests after it keep their spacing from it, and it leaves
+    /// the first probes their count.
+    pub fn take_asked(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
+        {
+            let mut state = self.lock();
+            if stopped() {
+                return false;
+            }
+            let now = clock();
+            let spacing = state.mode.spacing();
+            if state.asked.is_none_or(|at| at + spacing <= now) {
+                state.asked = Some(now);
+                state.last = Some(now);
+                drop(state);
+                self.changed.notify_all();
+                return true;
+            }
+        }
+        self.wait(Waiter::Page, clock, stopped)
     }
 
     /// Like [`Self::take`], for a page of a playlist read or a one-time Posts batch.
@@ -299,20 +316,29 @@ mod tests {
     }
 
     #[test]
-    fn a_request_that_a_person_waits_for_goes_at_once_and_spaces_the_next_page() {
+    fn a_request_that_a_person_waits_for_goes_at_once_once_per_spacing() {
+        // Shows `early` until it was asked `looks` times, then `ready`, and counts the looks.
+        let clock = |looks: &std::cell::Cell<u32>, early: i64, ready: i64, after: u32| {
+            looks.set(looks.get() + 1);
+            at(if looks.get() <= after { early } else { ready })
+        };
         let pacer = Pacer::new(Mode::Foreground);
         pacer.lock().claim(at(0));
         pacer.lock().burst = 2;
-        pacer.take_now(at(1));
+        assert!(pacer.take_asked(&|| at(1), &|| false));
         assert_eq!(pacer.lock().burst, 2, "first probes keep their count");
         assert_eq!(pacer.lock().for_monitor(at(1)), Some(at(31)));
+
+        // Another one within the spacing waits as a page.
         let looks = std::cell::Cell::new(0);
-        let clock = || {
-            looks.set(looks.get() + 1);
-            at(if looks.get() == 1 { 30 } else { 31 })
-        };
-        assert!(pacer.take_page(&clock, &|| false));
-        assert_eq!(looks.get(), 2, "the page waits until 31 s");
+        assert!(pacer.take_asked(&|| clock(&looks, 30, 31, 2), &|| false));
+        assert_eq!(looks.get(), 3, "it waits until 31 s");
+
+        assert!(pacer.take_asked(&|| at(61), &|| false));
+        let looks = std::cell::Cell::new(0);
+        assert!(pacer.take_page(&|| clock(&looks, 90, 91, 1), &|| false));
+        assert_eq!(looks.get(), 2, "a page waits the spacing after it");
+        assert!(!pacer.take_asked(&|| at(200), &|| true));
     }
 
     #[test]

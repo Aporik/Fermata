@@ -554,8 +554,8 @@ export const commands = {
 	 */
 	savedChannelPlaylists: (source: SourceId) => __TAURI_INVOKE<ChannelPlaylistDto[] | null>("saved_channel_playlists", { source }),
 	/**
-	 *  Reads the Playlists tab of a linked YouTube channel now and keeps what it lists. The first
-	 *  request goes at once.
+	 *  Reads the Playlists tab of a linked YouTube channel and keeps what it lists, unless a read
+	 *  finished within [`LISTING_FRESH`]. The first request goes at once.
 	 */
 	channelPlaylists: (source: SourceId) => __TAURI_INVOKE<ChannelPlaylistDto[]>("channel_playlists", { source }),
 	/**  Replaces the rules of a channel, in order. The first rule that matches a new item decides it. */

@@ -6,7 +6,7 @@ use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels::{self, ChannelItemView};
 use fermata_core::index::ChannelPlaylist;
 use fermata_core::rules::{self, Action, BatchId, Condition, Kind, Rule, RuleId};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -40,6 +40,9 @@ impl From<ChannelPlaylist> for ChannelPlaylistDto {
     }
 }
 
+/// A listing that finished this recently stands in for a new read.
+const LISTING_FRESH: SignedDuration = SignedDuration::from_mins(10);
+
 /// The playlists of a linked YouTube channel as its Playlists tab last listed them, in its order.
 /// `null` before the first complete read.
 #[tauri::command]
@@ -52,13 +55,13 @@ pub async fn saved_channel_playlists(
         let saved = lock(&library.workspace).channel_playlists(&source);
         Ok(saved
             .map_err(error)?
-            .map(|list| list.into_iter().map(Into::into).collect()))
+            .map(|(list, _)| list.into_iter().map(Into::into).collect()))
     })
     .await
 }
 
-/// Reads the Playlists tab of a linked YouTube channel now and keeps what it lists. The first
-/// request goes at once.
+/// Reads the Playlists tab of a linked YouTube channel and keeps what it lists, unless a read
+/// finished within [`LISTING_FRESH`]. The first request goes at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_playlists(
@@ -68,8 +71,15 @@ pub async fn channel_playlists(
 ) -> Result<Vec<ChannelPlaylistDto>, String> {
     let background = background.inner().clone();
     blocking(opened, move |library| {
+        let saved = lock(&library.workspace).channel_playlists(&source);
+        if let Some((list, read_at)) = saved.map_err(error)?
+            && Timestamp::now() < read_at + LISTING_FRESH
+        {
+            return Ok(list.into_iter().map(Into::into).collect());
+        }
         let listed = playlists::choices(&mut background.asked_transport(), &source.id)?;
-        (lock(&library.workspace).set_channel_playlists(&source, &listed)).map_err(error)?;
+        (lock(&library.workspace).set_channel_playlists(&source, &listed, Timestamp::now()))
+            .map_err(error)?;
         Ok(listed.into_iter().map(Into::into).collect())
     })
     .await

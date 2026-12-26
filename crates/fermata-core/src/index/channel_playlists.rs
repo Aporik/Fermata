@@ -1,6 +1,7 @@
 //! The public playlists that each linked channel lists on its Playlists tab, as last read.
 //! Disposable: the next read replaces them, and following a playlist keeps its own record.
 
+use jiff::Timestamp;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +12,7 @@ use crate::archive::SourceId;
 pub(super) const SCHEMA: &str = "
     DROP TABLE IF EXISTS channel_playlists;
     CREATE TABLE channel_playlists (
-        provider TEXT NOT NULL, source_id TEXT NOT NULL, list TEXT NOT NULL,
+        provider TEXT NOT NULL, source_id TEXT NOT NULL, list TEXT NOT NULL, read_at TEXT NOT NULL,
         PRIMARY KEY (provider, source_id)
     ) STRICT;
 ";
@@ -40,35 +41,42 @@ pub(super) fn rebuild(tx: &Transaction) -> Result<()> {
 }
 
 impl Workspace {
-    /// Replaces what `source` lists with a complete read, in its order.
+    /// Replaces what `source` lists with a complete read that finished at `read_at`, in its order.
     pub fn set_channel_playlists(
         &mut self,
         source: &SourceId,
         playlists: &[ChannelPlaylist],
+        read_at: Timestamp,
     ) -> Result<()> {
         self.db.execute(
-            "INSERT INTO channel_playlists (provider, source_id, list) VALUES (?1, ?2, ?3)
-             ON CONFLICT DO UPDATE SET list = excluded.list",
+            "INSERT INTO channel_playlists (provider, source_id, list, read_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET list = excluded.list, read_at = excluded.read_at",
             params![
                 provider_key(source.provider),
                 source.id,
-                serde_json::to_string(playlists)?
+                serde_json::to_string(playlists)?,
+                read_at.to_string()
             ],
         )?;
         Ok(())
     }
 
-    /// `None` until a read completes.
-    pub fn channel_playlists(&self, source: &SourceId) -> Result<Option<Vec<ChannelPlaylist>>> {
-        let list: Option<String> = self
+    /// The last complete read of `source` and when it finished. `None` until one does.
+    pub fn channel_playlists(
+        &self,
+        source: &SourceId,
+    ) -> Result<Option<(Vec<ChannelPlaylist>, Timestamp)>> {
+        let row: Option<(String, String)> = self
             .db
             .query_row(
-                "SELECT list FROM channel_playlists WHERE provider = ?1 AND source_id = ?2",
+                "SELECT list, read_at FROM channel_playlists WHERE provider = ?1 AND source_id = ?2",
                 [provider_key(source.provider), &source.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        Ok(list.map(|list| serde_json::from_str(&list)).transpose()?)
+        row.map(|(list, read_at)| Ok((serde_json::from_str(&list)?, read_at.parse()?)))
+            .transpose()
     }
 
     /// The image that any channel's Playlists tab last showed for the playlist `id`.
@@ -105,16 +113,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
         let source = SourceId::youtube("UCfakefakefakefakefake00");
+        let at = |second: i64| Timestamp::from_second(1_800_000_000 + second).unwrap();
         assert_eq!(workspace.channel_playlists(&source).unwrap(), None);
+        let both = [playlist("PLa"), playlist("PLb")];
         workspace
-            .set_channel_playlists(&source, &[playlist("PLa"), playlist("PLb")])
+            .set_channel_playlists(&source, &both, at(0))
             .unwrap();
+        let one = [playlist("PLb")];
         workspace
-            .set_channel_playlists(&source, &[playlist("PLb")])
+            .set_channel_playlists(&source, &one, at(1))
             .unwrap();
         assert_eq!(
             workspace.channel_playlists(&source).unwrap(),
-            Some(vec![playlist("PLb")])
+            Some((one.to_vec(), at(1)))
         );
         assert_eq!(
             workspace
@@ -124,7 +135,12 @@ mod tests {
             Some("https://i.ytimg.com/vi/PLb/hqdefault.jpg")
         );
         assert_eq!(workspace.channel_playlist_thumbnail("PLa").unwrap(), None);
-        workspace.set_channel_playlists(&source, &[]).unwrap();
-        assert_eq!(workspace.channel_playlists(&source).unwrap(), Some(vec![]));
+        workspace
+            .set_channel_playlists(&source, &[], at(2))
+            .unwrap();
+        assert_eq!(
+            workspace.channel_playlists(&source).unwrap(),
+            Some((vec![], at(2)))
+        );
     }
 }

@@ -143,7 +143,7 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
     }];
     for source in &sources {
         workspace.name_source(source, &named).unwrap();
-        workspace.set_channel_playlists(source, &listed).unwrap();
+        (workspace.set_channel_playlists(source, &listed, START)).unwrap();
     }
     let seen = Seen {
         members: Some(true),
@@ -245,7 +245,7 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
         .map(|source| workspace.source_name(source).unwrap());
     assert_eq!(names, [Some(named), None, None]);
     let lists = sources.map(|source| workspace.channel_playlists(&source).unwrap());
-    assert_eq!(lists, [Some(listed.to_vec()), None, None]);
+    assert_eq!(lists, [Some((listed.to_vec(), START)), None, None]);
 }
 
 #[test]
