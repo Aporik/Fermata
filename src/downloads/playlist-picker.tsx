@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Loading, onSettled, Show } from "solid-js";
 import type { PreviewDto } from "../desktop/bindings";
-import { IconButton } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Combobox } from "../ui/components/combobox";
 import { ErrorText } from "../ui/components/error-text";
 import { Icon } from "../ui/components/icon";
@@ -27,7 +27,7 @@ export function PlaylistPicker(props: {
       value: playlist.id,
       label: playlist.name,
       description: playlist.videos === null ? undefined : `동영상 ${playlist.videos}개`,
-      image: playlist.hasThumbnail ? props.choices.image(playlist.id) : undefined,
+      image: props.choices.image(playlist),
     })),
   );
   const name = (id: string) => every().find((option) => option.value === id)?.label;
@@ -67,16 +67,21 @@ export function PlaylistPicker(props: {
       </Show>
       <Show when={props.choices.error()}>
         {(failed) => (
-          <p class={styles.meta}>
-            <ErrorText
-              error={failed().error}
-              text={
-                knownCause(errorText(failed().error).detail)
-                  ? undefined
-                  : "채널 재생목록을 불러오지 못했어요. 잠시 뒤 다시 시도하세요."
-              }
-            />
-          </p>
+          <div class={styles.failed}>
+            <p class={styles.meta}>
+              <ErrorText
+                error={failed().error}
+                text={
+                  knownCause(errorText(failed().error).detail)
+                    ? undefined
+                    : "채널 재생목록을 불러오지 못했어요. 잠시 뒤 다시 시도하세요."
+                }
+              />
+            </p>
+            <Button size="sm" onClick={() => props.choices.load()}>
+              다시 시도
+            </Button>
+          </div>
         )}
       </Show>
       <Show when={props.chosen.length}>

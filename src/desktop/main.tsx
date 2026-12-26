@@ -376,7 +376,8 @@ const plans: PlansSource = {
   preview: commands.previewCondition,
   savedChannelPlaylists: commands.savedChannelPlaylists,
   channelPlaylists: commands.channelPlaylists,
-  channelPlaylistImage: (id) => `${convertFileSrc("channel-playlist", "thumb")}/${id}`,
+  channelPlaylistImage: (id, image) =>
+    `${convertFileSrc("channel-playlist", "thumb")}/${id}?v=${image}`,
   startBatches: commands.startBatches,
   stopBatch: commands.stopBatch,
   removeBatch: commands.removeBatch,

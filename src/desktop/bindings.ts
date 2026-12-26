@@ -983,8 +983,11 @@ export type ChannelPlaylistDto = {
 	name: string,
 	/**  The videos that the tab counts. */
 	videos: number | null,
-	/**  Whether the tab showed an image, which `thumb` serves under `/channel-playlist/<id>`. */
-	hasThumbnail: boolean,
+	/**
+	 *  Names the image that the tab showed, which `thumb` serves under `/channel-playlist/<id>`.
+	 *  `null` when it showed none.
+	 */
+	image: string | null,
 };
 
 export type ChannelSinging = {

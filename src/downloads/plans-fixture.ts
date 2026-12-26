@@ -43,7 +43,7 @@ export function plansFixture(
       id,
       name,
       videos: items?.length ?? null,
-      hasThumbnail: items !== null,
+      image: items === null ? null : id,
     }));
   const kind = (item: ChannelItemView): KindDto => item.tab;
   const matches = (condition: ConditionDto, item: ChannelItemView) =>

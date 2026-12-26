@@ -24,14 +24,15 @@ pub struct ChannelPlaylistDto {
     name: String,
     /// The videos that the tab counts.
     videos: Option<u32>,
-    /// Whether the tab showed an image, which `thumb` serves under `/channel-playlist/<id>`.
-    has_thumbnail: bool,
+    /// Names the image that the tab showed, which `thumb` serves under `/channel-playlist/<id>`.
+    /// `null` when it showed none.
+    image: Option<String>,
 }
 
 impl From<ChannelPlaylist> for ChannelPlaylistDto {
     fn from(playlist: ChannelPlaylist) -> Self {
         Self {
-            has_thumbnail: playlist.thumbnail.is_some(),
+            image: playlist.thumbnail.as_deref().map(channels::url_cache_key),
             id: playlist.id,
             name: playlist.name,
             videos: playlist.videos,

@@ -181,9 +181,10 @@ impl Pacer {
     }
 
     /// Takes a slot at once for a request that a person waits for, even right after another
-    /// request. The requests after it keep their spacing from it.
+    /// request. The requests after it keep their spacing from it, and it leaves the first probes
+    /// their count.
     pub fn take_now(&self, now: Timestamp) {
-        self.lock().spend(now);
+        self.lock().last = Some(now);
         self.changed.notify_all();
     }
 
@@ -301,7 +302,9 @@ mod tests {
     fn a_request_that_a_person_waits_for_goes_at_once_and_spaces_the_next_page() {
         let pacer = Pacer::new(Mode::Foreground);
         pacer.lock().claim(at(0));
+        pacer.lock().burst = 2;
         pacer.take_now(at(1));
+        assert_eq!(pacer.lock().burst, 2, "first probes keep their count");
         assert_eq!(pacer.lock().for_monitor(at(1)), Some(at(31)));
         let looks = std::cell::Cell::new(0);
         let clock = || {

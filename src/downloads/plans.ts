@@ -25,8 +25,8 @@ export interface PlansSource {
   savedChannelPlaylists(source: SourceId): Promise<ChannelPlaylistDto[] | null>;
   /** Reads the Playlists tab of a linked YouTube channel now, and keeps what it lists. */
   channelPlaylists(source: SourceId): Promise<ChannelPlaylistDto[]>;
-  /** The image that a channel's Playlists tab showed for the playlist `id`. */
-  channelPlaylistImage(id: string): string;
+  /** The image that a channel's Playlists tab showed for the playlist `id`, which `image` names. */
+  channelPlaylistImage(id: string, image: string): string;
   /** Starts the batches that have something to save. */
   startBatches(channel: ChannelId, batches: BatchInputDto[]): Promise<ChannelPlanDto>;
   /** Cancels the saves of a batch that have not started. */
