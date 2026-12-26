@@ -253,7 +253,6 @@ impl Known {
         }
     }
 
-    /// Nothing of a chat read online is saved.
     pub(crate) fn is_saved(&self) -> bool {
         matches!(self, Self::Saved(_))
     }

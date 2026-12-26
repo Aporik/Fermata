@@ -178,7 +178,7 @@ impl Pictures {
     }
 
     /// Fetches the next picture and keeps it. Returns whether there was one.
-    fn step(
+    pub(super) fn step(
         &self,
         library: &Library,
         limit: &mut Backoff,
