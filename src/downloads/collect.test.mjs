@@ -13,7 +13,7 @@ registerHooks({
     }
   },
 });
-const { nothing, plansFor, takesNew, takesPast } = await import("./collect.ts");
+const { nothing, plansFor, takesPast } = await import("./collect.ts");
 
 const condition = (kinds, more) => ({ sources: null, kinds, words: [], ...more });
 
@@ -22,7 +22,6 @@ test("choosing nothing adds no rule or batch", () => {
   // A playlist line that is on without a playlist takes nothing either.
   collecting.playlists.auto = true;
   assert.deepEqual(plansFor(collecting), { rules: [], batches: [] });
-  assert.equal(takesNew(collecting), false);
   assert.equal(takesPast(collecting), false);
 });
 
@@ -45,7 +44,6 @@ test("kinds of one quality share a rule and a batch, after the chosen playlists"
     ],
     batches: [{ condition: condition([]), quality: { kind: "best" }, recent: null }],
   });
-  assert.equal(takesNew(collecting), true);
   assert.equal(takesPast(collecting), true);
 });
 

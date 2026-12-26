@@ -176,8 +176,8 @@ fn a_refresh_by_hand_waits_for_the_setlist_thread() {
         .setlist_check(item)
         .unwrap()
         .unwrap();
-    // Automation is off, and the check runs anyway.
-    assert!(check.next(false).is_some());
+    // The item has no tag, and the check runs anyway.
+    assert!(check.next().is_some());
     let gone: ItemId = "00000000-0000-4000-8000-000000000000".parse().unwrap();
     assert!(refresh_check(&library, gone).is_err());
 }

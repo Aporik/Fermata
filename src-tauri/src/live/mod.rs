@@ -1,4 +1,4 @@
-//! Records live streams for `record` jobs, whether automation is on or not.
+//! Records live streams for `record` jobs.
 //!
 //! One [`supervisor`] thread watches each waiting job's stream on the cadence of [`plan`],
 //! through the InnerTube pacer that the monitor shares, and starts a [`recording`] thread once a

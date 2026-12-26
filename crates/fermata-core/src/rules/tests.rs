@@ -25,7 +25,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A channel subscribed at [`start`] with automation on.
+    /// A channel subscribed at [`start`].
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut archive = Archive::create(dir.path().join("archive")).unwrap();
@@ -38,7 +38,6 @@ impl Fixture {
             start(),
         )
         .unwrap();
-        workspace.set_automation(true).unwrap();
         Self {
             archive,
             workspace,
@@ -199,19 +198,6 @@ fn the_first_matching_rule_decides_each_new_item_once() {
 }
 
 #[test]
-fn items_found_new_while_automation_is_off_never_queue() {
-    let mut fixture = Fixture::new();
-    fixture.rules(vec![(Condition::default(), Action::Save(Quality::Best))]);
-    let waiting = fixture.item("waiting", None);
-    fixture.discover(waiting);
-    fixture.workspace.set_automation(false).unwrap();
-    let off = fixture.item("off", None);
-    fixture.discover(off);
-    fixture.workspace.set_automation(true).unwrap();
-    assert_eq!(fixture.apply(), []);
-}
-
-#[test]
 fn a_restart_mid_batch_runs_each_remaining_item_once() {
     let mut fixture = Fixture::new();
     let items: Vec<ItemId> = (0..3)
@@ -368,15 +354,21 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
         broadcast: Some(Some(Broadcast::Upcoming { scheduled: None })),
         seen: start() + SignedDuration::from_mins(3),
     };
-    // Automation was off when the batch's item was found, so no rule decides it.
-    fixture.workspace.set_automation(false).unwrap();
-    for item in [stream, premiere, batched] {
+    // The batch's item was listed before the first full scan ended, so no rule decides it.
+    let baseline = Listing {
+        scanned: false,
+        ..listing.clone()
+    };
+    for (listing, item) in [
+        (&listing, stream),
+        (&listing, premiere),
+        (&baseline, batched),
+    ] {
         fixture
             .workspace
-            .record_discovery(&listing, item, &upcoming)
+            .record_discovery(listing, item, &upcoming)
             .unwrap();
     }
-    fixture.workspace.set_automation(true).unwrap();
     let _saved = fixture
         .archive
         .update_channel(fixture.channel, &mut fixture.workspace, |channel| {
@@ -434,17 +426,14 @@ fn a_missed_recording_of_a_rule_stays_a_save_while_a_live_tab_still_lists_it() {
     let (archive, workspace) = (&fixture.archive, &mut fixture.workspace);
     crate::live::jobs::end(archive, workspace, stream, ended, start()).unwrap();
 
-    for automation in [true, false] {
-        fixture.workspace.set_automation(automation).unwrap();
-        assert_eq!(fixture.apply(), []);
-        let open = queue::open_jobs(&fixture.workspace).unwrap();
-        let open: Vec<_> = (open.iter())
-            .map(|job| (job.purpose, job.state, job.quality, job.origin))
-            .collect();
-        let origin = Origin::Rule(rules[0].id);
-        let save = (Purpose::Media, State::Waiting, Quality::Audio, origin);
-        assert_eq!(open, [save]);
-    }
+    assert_eq!(fixture.apply(), []);
+    let open = queue::open_jobs(&fixture.workspace).unwrap();
+    let open: Vec<_> = (open.iter())
+        .map(|job| (job.purpose, job.state, job.quality, job.origin))
+        .collect();
+    let origin = Origin::Rule(rules[0].id);
+    let save = (Purpose::Media, State::Waiting, Quality::Audio, origin);
+    assert_eq!(open, [save]);
 }
 
 #[test]

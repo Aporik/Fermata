@@ -7,31 +7,7 @@ use super::{Result, Workspace};
 use crate::archive::{ChannelId, ItemId};
 use crate::rules::{Batch, BatchId, Rule, RuleId};
 
-/// The setting that holds whether automation is on: `on`, or anything else for off.
-const AUTOMATION: &str = "automation";
-
 impl Workspace {
-    /// Whether Fermata polls and queues by itself. A fresh Workspace starts with it off.
-    pub fn automation(&self) -> Result<bool> {
-        Ok(self.setting(AUTOMATION)?.is_some_and(|value| value == "on"))
-    }
-
-    /// Turning automation off also drops every item that waits for a rule, so time spent off
-    /// queues nothing later.
-    pub fn set_automation(&mut self, on: bool) -> Result<()> {
-        self.atomically(|workspace| {
-            workspace.set_setting(AUTOMATION, if on { "on" } else { "off" })?;
-            if !on {
-                workspace.drop_automatic_transcripts()?;
-                workspace.drop_automatic_summaries()?;
-                workspace
-                    .db
-                    .execute("UPDATE discoveries SET pending = 0 WHERE pending", [])?;
-            }
-            Ok(())
-        })
-    }
-
     /// New items that wait for their channel's rules, oldest first.
     pub(crate) fn pending_discoveries(&self) -> Result<Vec<ItemId>> {
         let mut statement = self

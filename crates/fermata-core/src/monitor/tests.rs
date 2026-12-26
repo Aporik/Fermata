@@ -620,7 +620,6 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
     let mut harness = Harness::new(subscribed_channel());
     let channel = lock(&harness.workspace).subscribed_channels().unwrap();
     let channel = *channel.first().unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     harness.run(start() + SignedDuration::from_secs(40));
     assert!(
         !lock(&harness.workspace)
@@ -715,7 +714,6 @@ fn a_step_that_queues_a_job_returns_before_it_sends_a_request() {
     lock(&harness.workspace)
         .set_rules(*channel.first().unwrap(), &mut rules)
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     harness.run(start() + hours(1));
     (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
     let mut queued = Vec::new();
@@ -1110,7 +1108,6 @@ fn a_full_scan_lists_every_members_only_upload_and_only_a_batch_queues_old_ones(
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     let mut save_all = vec![Rule {
         id: RuleId(0),
         condition: Condition::default(),
@@ -1319,31 +1316,6 @@ fn a_page_that_youtube_rejects_ends_the_listing_without_backing_off_and_the_next
     assert_eq!(harness.errors.len(), 1, "{:?}", harness.errors);
 }
 
-#[test]
-fn with_automation_off_a_promotion_still_reads_its_watch_page() {
-    use crate::promotion::watch::tests::{page, player};
-
-    let mut harness = Harness::new(FakeYoutube::default());
-    let item = harness.ended_stream();
-    let processed = player("OK", &json!({"lengthSeconds": "600"}), true);
-    harness
-        .youtube
-        .watch
-        .insert("ended000001".into(), page(&processed, &json!({})));
-    harness.monitor.set_automatic(false);
-    harness.run(start() + SignedDuration::from_mins(1));
-    let sent: Vec<_> = harness.sent.iter().map(|(_, category)| *category).collect();
-    assert_eq!(sent, ["watch"]);
-    let progress = lock(&harness.workspace).promotion(item).unwrap().unwrap();
-    assert_eq!(progress.save, Some(crate::promotion::Stage::Vod));
-
-    // Automation on again polls the channel.
-    harness.monitor.set_automatic(true);
-    harness.now = start() + SignedDuration::from_mins(2);
-    harness.run(start() + SignedDuration::from_mins(5));
-    assert!(harness.sent.len() > 1);
-}
-
 /// When the stream of [`airing_page`] started.
 const AIRED: &str = "2030-01-01T00:30:00Z";
 
@@ -1384,7 +1356,7 @@ fn a_live_stream_whose_start_is_unknown_has_its_watch_page_read_once() {
 }
 
 #[test]
-fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes_also_without_automation() {
+fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes() {
     let mut harness = Harness::new(subscribed_channel());
     (harness.youtube.live).insert(0, ("stream", "LIVE", "12 watching"));
     harness.run(start() + hours(1));
@@ -1393,16 +1365,13 @@ fn a_start_that_could_not_be_read_is_asked_again_after_15_minutes_also_without_a
     let quarter = SignedDuration::from_mins(15);
     assert!((reads.windows(2)).all(|pair| pair[1] - pair[0] >= quarter));
 
-    harness.monitor.set_automatic(false);
     (harness.youtube.watch).insert("stream".into(), airing_page());
-    let before = harness.sent.len();
     harness.run(start() + hours(2));
     assert_eq!(
         harness.started(harness.item("stream")),
         Some(AIRED.parse().unwrap())
     );
-    let sent: Vec<_> = harness.sent[before..].iter().map(|sent| sent.1).collect();
-    assert_eq!(sent, ["watch"]);
+    assert_eq!(harness.watch_reads().len(), reads.len() + 1);
 }
 
 #[test]
@@ -1439,7 +1408,7 @@ fn a_page_that_ends_a_stream_or_never_gives_its_start_is_read_once() {
         assert_eq!(harness.dated, [], "{name}");
 
         // No Live tab lists the stream again.
-        harness.monitor.set_automatic(false);
+        harness.youtube.live.remove(0);
         (harness.youtube.watch).insert("stream".into(), watch);
         let before = harness.watch_reads().len();
         harness.run(start() + hours(3));
@@ -1661,7 +1630,6 @@ fn automatic_post_condition_runs_initial_full_read_6h_polls_and_30d_full_read() 
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
 
     // Without a post condition, no Posts requests are sent.
     harness.run(start() + hours(7));
@@ -1755,7 +1723,6 @@ fn channel_with_members_feed_polls_posts_signed_in_every_6h_and_backs_off_alone(
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     let mut rules = vec![Rule {
         id: RuleId(0),
         condition: Condition {
@@ -1849,7 +1816,6 @@ fn image_429_during_posts_poll_preserves_anonymous_backoff() {
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     let mut rules = vec![Rule {
         id: RuleId(0),
         condition: Condition {
@@ -1922,7 +1888,6 @@ fn signed_posts_sweep_resumes_at_page_two_after_429_backoff() {
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     let mut rules = vec![Rule {
         id: RuleId(0),
         condition: Condition {
@@ -1982,7 +1947,6 @@ fn disabling_posts_condition_mid_sweep_stops_pagination() {
         .unwrap()
         .first()
         .unwrap();
-    lock(&harness.workspace).set_automation(true).unwrap();
     let mut rules = vec![Rule {
         id: RuleId(0),
         condition: Condition {

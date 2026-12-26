@@ -1414,7 +1414,6 @@ fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() 
     {
         let archive = lock(&fixture.archive);
         let mut workspace = lock(&fixture.workspace);
-        workspace.set_automation(true).unwrap();
         workspace.transcript_media(fixture.item).unwrap();
         // The recording at the stream's end holds the run.
         workspace.transcript_due(&archive, fixture.item).unwrap();

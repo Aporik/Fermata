@@ -65,9 +65,6 @@ pub enum App {
     Archive {
         connected: bool,
     },
-    Automation {
-        on: bool,
-    },
     /// The Archive opened or returned, and Fermata deleted `items` leftovers in `staging/` and
     /// could not delete `kept` others.
     Leftovers {
@@ -777,7 +774,7 @@ pub struct Setlist {
     pub signed_in: bool,
     /// Attempts spent in the current round.
     pub attempts: u32,
-    /// When the next check runs, as far as automation allows.
+    /// When the next check runs.
     pub next: Option<Timestamp>,
 }
 

@@ -1,7 +1,7 @@
-//! The MusicBrainz thread: while automation is on, looks up song lines that missed every local
-//! layer, one paced request at a time, on its own thread so collection and editing never wait on
-//! the network. Lines are derived again once a pass ends, so a backlog costs one full derive. A
-//! failed request stops the pass for as long as a failed music download waits.
+//! The MusicBrainz thread: looks up song lines that missed every local layer, one paced request at
+//! a time, on its own thread so collection and editing never wait on the network. Lines are derived
+//! again once a pass ends, so a backlog costs one full derive. A failed request stops the pass for
+//! as long as a failed music download waits.
 
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ impl Background {
         let mut retry: Option<Timestamp> = None;
         while !self.is_stopping() {
             let (state, generation) = self.snapshot();
-            let library = state.library.clone().filter(|_| state.automation);
+            let library = state.library.clone();
             drop(state);
             let Some(library) = library else {
                 self.wait(generation, None);
@@ -35,7 +35,6 @@ impl Background {
             let allowed = || {
                 let state = lock(&self.state);
                 !self.is_stopping()
-                    && state.automation
                     && (state.library.as_ref()).is_some_and(|open| Arc::ptr_eq(open, &library))
             };
             match lookup::pass(&library, &transport, &allowed) {

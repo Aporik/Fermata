@@ -108,7 +108,6 @@ fn queue_once_and_register_uploader_later() {
         now,
     )
     .unwrap();
-    w.set_automation(true).unwrap();
     let condition = Condition {
         playlists: vec![id("https://www.youtube.com/playlist?list=PLfake&index=1").unwrap()],
         ..Default::default()

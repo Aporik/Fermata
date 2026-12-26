@@ -101,7 +101,6 @@ const channels: ChannelsSource = {
   rename: commands.renameChannel,
   linkSource: commands.linkChannelSource,
   refresh: done(commands.refreshChannel),
-  setAutomation: commands.setAutomation,
   refreshStatus: commands.refreshStatus,
   subscribeEvents: follow(commands.subscribeChannelEvents),
   thumbnailUrl: (item) =>

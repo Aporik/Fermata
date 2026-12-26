@@ -907,7 +907,6 @@ fn a_broadcast_is_due_for_transcription_once_its_media_is_saved() {
     let mut fixture = Fixture::new();
     {
         let workspace = &mut lock(&fixture.workspace);
-        workspace.set_automation(true).unwrap();
         workspace.set_automatic_transcription(true).unwrap();
     }
     fixture.chat(public_replay());

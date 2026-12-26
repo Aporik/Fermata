@@ -21,7 +21,6 @@ impl Fixture {
         let mut workspace = Workspace::open(dir.path().join("workspace.db")).unwrap();
         let channel = Channel::new("Creator", vec![]);
         let _ = archive.create_channel(&channel, &mut workspace).unwrap();
-        workspace.set_automation(true).unwrap();
         Self {
             archive,
             workspace,
@@ -93,12 +92,12 @@ fn a_save_queues_once_when_it_ends() {
 }
 
 #[test]
-fn automation_off_at_the_end_of_a_save_queues_nothing() {
+fn a_setting_off_during_or_at_the_end_of_a_save_queues_nothing() {
     let mut f = Fixture::new();
     let item = f.save(None, None);
-    f.workspace.set_automation(false).unwrap();
+    f.workspace.set_automatic_transcription(false).unwrap();
     f.end(item);
-    f.workspace.set_automation(true).unwrap();
+    f.workspace.set_automatic_transcription(true).unwrap();
     f.end(item);
     assert!(f.pending().is_empty());
 
@@ -157,13 +156,13 @@ fn turning_off_drops_waiting_runs_but_not_a_running_one() {
         .find(|request| request.item == running)
         .unwrap();
     assert!(f.workspace.claim_transcript(request).unwrap());
-    f.workspace.set_automation(false).unwrap();
+    f.workspace.set_automatic_transcription(false).unwrap();
     let mut pending = f.pending();
     pending.sort();
     let mut expected = vec![running, manual];
     expected.sort();
     assert_eq!(pending, expected);
-    // At the next launch with automation off, the interrupted automatic run is dropped too.
+    // At the next launch with the setting off, the interrupted automatic run is dropped too.
     f.workspace.prune_transcripts().unwrap();
     assert_eq!(f.pending(), [manual]);
 }

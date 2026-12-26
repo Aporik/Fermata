@@ -32,7 +32,6 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
             )
             .unwrap();
         setlists::sync(&archive, &mut workspace, Timestamp::now()).unwrap();
-        workspace.set_automation(true).unwrap();
         media.version().id
     };
     assert!(automatic(&library).is_none());
@@ -45,10 +44,12 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
             })
             .unwrap();
         setlists::sync(&archive, &mut workspace, Timestamp::now()).unwrap();
-        workspace.set_automation(false).unwrap();
+        workspace.set_setting("automatic_detection", "off").unwrap();
     }
     assert!(automatic(&library).is_none());
-    lock(&library.workspace).set_automation(true).unwrap();
+    lock(&library.workspace)
+        .set_setting("automatic_detection", "on")
+        .unwrap();
     let (id, input) = automatic(&library).unwrap();
     assert_eq!(input, AudioInput::Local(version));
     let jobs = &library.detection;
@@ -104,7 +105,6 @@ fn the_singing_tag_in_tags_decides_automatic_detection() {
         setlists::sync(&archive, &mut lock(&library.workspace), Timestamp::now()).unwrap();
     };
     sync();
-    lock(&library.workspace).set_automation(true).unwrap();
     assert_eq!(automatic(&library).map(|(id, _)| id), Some(titled));
     // Tags turn the title's suggestion off and a plain title's tag on.
     let tag = |item, on| {
@@ -197,7 +197,6 @@ fn a_singing_transcript_waits_while_its_detection_is_due_or_running() {
         let _ = archive
             .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
             .unwrap();
-        workspace.set_automation(true).unwrap();
         workspace.transcript_media(item.id()).unwrap();
         workspace.transcript_due(&archive, item.id()).unwrap();
         // No setlist sync has run yet, so no setlist check lists the item.
@@ -386,7 +385,6 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
         let _ = archive
             .create_item(channel.id(), &item, None, &[], &mut workspace)
             .unwrap();
-        workspace.set_automation(true).unwrap();
     }
     let recording = add(Origin::Recording);
     {

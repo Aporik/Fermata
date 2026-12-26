@@ -57,7 +57,6 @@ mount(() => (
 function Preview() {
   if (variant === "components") return <Gallery />;
   const found = channelFixtures[variant]?.();
-  if (states.has("automation")) void found?.channels.setAutomation(true);
   const fixture = found && slow(found, delay);
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   // Such as `?variant=downloads&scene=failure#downloads`.

@@ -17,7 +17,6 @@ import type {
   LinkedSourceDto,
   RuleInputDto,
 } from "../desktop/bindings";
-import { Alert } from "../ui/components/alert";
 import { Button, ButtonPlace, IconButton } from "../ui/components/button";
 import { Dialog } from "../ui/components/dialog";
 import { Failed } from "../ui/components/failed";
@@ -39,8 +38,6 @@ import styles from "./download-dialog.module.css";
 export function DownloadDialog(props: {
   channel: ChannelId;
   source: PlansSource;
-  automation: boolean;
-  onAutomation: () => void;
   /** Changes whenever a save ends, so batch progress follows. */
   revision: number;
   /** Opens the editor for a new rule or batch that starts from this condition. */
@@ -127,17 +124,6 @@ export function DownloadDialog(props: {
                     <Show when={current().rules.length}>
                       <section aria-label="자동">
                         <h3 class={styles.label}>자동</h3>
-                        <Show when={!props.automation}>
-                          <div class={styles.notice}>
-                            <Alert
-                              tone="info"
-                              title="자동 갱신이 꺼져 있어요"
-                              action={
-                                <Button onClick={() => props.onAutomation()}>자동 갱신 켜기</Button>
-                              }
-                            />
-                          </div>
-                        </Show>
                         <ol class={styles.rows}>
                           <For each={current().rules} keyed={(rule) => rule.id}>
                             {(rule, index) => {

@@ -200,7 +200,7 @@ fn a_pass_verifies_answers_and_caches_hits_and_misses() {
 }
 
 #[test]
-fn background_passes_need_automation() {
+fn a_pass_stops_before_the_next_request_once_not_allowed() {
     let scene = scene();
     let (_dir, cache) = cache();
     let queries = [query("Kaze", "Kumo")];
@@ -209,18 +209,18 @@ fn background_passes_need_automation() {
         answers(0, false)
     );
     assert!(scene.fake.calls.borrow().is_empty());
-    // Turning automation off mid-pass stops before the next query.
+    // A stop mid-pass comes before the next query.
     let queries = [query("Nothing", "Nobody"), query("Kaze", "Kumo")];
-    let automation = std::cell::Cell::new(true);
-    let allowed = || automation.replace(false);
+    let going = std::cell::Cell::new(true);
+    let allowed = || going.replace(false);
     assert_eq!(
         cache.pass(&scene.fake, &queries, &allowed).unwrap(),
         answers(1, false)
     );
     assert_eq!(scene.fake.calls.borrow().len(), 1);
-    // Turning it off after a search sends none of its lookups and leaves the query uncached.
+    // A stop after a search sends none of its lookups and leaves the query uncached.
     let queries = [query("Kaze", "Kumo")];
-    automation.set(true);
+    going.set(true);
     assert_eq!(
         cache.pass(&scene.fake, &queries, &allowed).unwrap(),
         answers(0, false)

@@ -51,7 +51,7 @@ impl Workspace {
     }
 
     /// A running automatic run finishes.
-    pub(super) fn drop_automatic_transcripts(&mut self) -> Result<()> {
+    fn drop_automatic_transcripts(&mut self) -> Result<()> {
         self.db.execute(
             "DELETE FROM transcript_jobs WHERE NOT manual AND state IN ('held', 'queued')",
             [],
@@ -59,10 +59,10 @@ impl Workspace {
         Ok(())
     }
 
-    /// Drops automatic runs, a quit-interrupted one included, unless both settings are on.
+    /// Drops automatic runs, a quit-interrupted one included, unless the setting is on.
     /// Call only while no run is active.
     pub fn prune_transcripts(&mut self) -> Result<()> {
-        if !(self.automation()? && self.automatic_transcription()?) {
+        if !self.automatic_transcription()? {
             self.db.execute(
                 "DELETE FROM transcript_jobs WHERE NOT manual AND state != 'spent'",
                 [],
@@ -96,8 +96,8 @@ impl Workspace {
     }
 
     /// The save that brought `item`'s media ended, or its promotion moved on. Queues its held
-    /// run if automation and the setting are on, and its info.json names no spoken language
-    /// other than Japanese, and drops it otherwise. A live item keeps holding until
+    /// run if the setting is on and its info.json names no spoken language other than
+    /// Japanese, and drops it otherwise. A live item keeps holding until
     /// [`Self::analysis_ready`].
     pub fn transcript_due(&mut self, archive: &Archive, item: ItemId) -> Result<()> {
         let held: bool = self.db.query_one(
@@ -114,10 +114,7 @@ impl Workspace {
         let info = (entry.record.attachments().iter().rev())
             .find(|attachment| attachment.kind == AttachmentKind::Info)
             .map(|attachment| archive.root().join(&entry.folder).join(&attachment.file));
-        if self.automation()?
-            && self.automatic_transcription()?
-            && info.is_none_or(|path| japanese_or_unknown(&path))
-        {
+        if self.automatic_transcription()? && info.is_none_or(|path| japanese_or_unknown(&path)) {
             self.db.execute(
                 "UPDATE transcript_jobs SET state = 'queued', queued = ?1 WHERE item = ?2",
                 params![Timestamp::now().as_microsecond(), item.to_string()],

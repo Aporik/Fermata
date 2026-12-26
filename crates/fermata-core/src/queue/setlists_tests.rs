@@ -85,17 +85,16 @@ impl Checks {
     }
 
     fn next(&self) -> Option<Timestamp> {
-        self.check().next(true)
+        self.check().next()
     }
 
-    fn run(&mut self, now: Timestamp, automatic: bool, outcome: Outcome) -> Next {
+    fn run(&mut self, now: Timestamp, outcome: Outcome) -> Next {
         let mut ran = None;
         let next = run_next(
             &self.workspace,
             &self.anonymous,
             &self.signed_in,
             &self.account,
-            automatic,
             || now,
             |_, first, context| {
                 ran = Some((now, first, context));
@@ -122,21 +121,21 @@ fn checks_follow_the_end_and_combine_after_downtime() {
         POINTS.map(|point| end() + point).to_vec()
     );
     // The app was off from +20 minutes to +5 hours.
-    assert!(matches!(checks.run(after(10), true, DONE), Next::Ran(_)));
-    assert!(matches!(checks.run(after(300), true, DONE), Next::Ran(_)));
+    assert!(matches!(checks.run(after(10), DONE), Next::Ran(_)));
+    assert!(matches!(checks.run(after(300), DONE), Next::Ran(_)));
     assert_eq!(checks.ran.len(), 2, "one check for every point missed");
     assert_eq!(checks.next(), Some(after(600)));
-    assert_eq!(checks.run(after(301), true, DONE), Next::At(after(600)));
+    assert_eq!(checks.run(after(301), DONE), Next::At(after(600)));
 }
 
 #[test]
 fn a_high_result_ends_the_schedule_only_from_an_hour() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));
-    checks.run(after(10), true, DONE);
-    checks.run(after(30), true, HIGH);
+    checks.run(after(10), DONE);
+    checks.run(after(30), HIGH);
     assert_eq!(checks.next(), Some(after(60)));
-    checks.run(after(60), true, HIGH);
+    checks.run(after(60), HIGH);
     assert_eq!(checks.next(), None);
     assert!(checks.check().due.is_empty());
     let firsts: Vec<bool> = checks.ran.iter().map(|(_, first, _)| *first).collect();
@@ -148,7 +147,7 @@ fn a_late_discovery_gets_one_check() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(3 * 24 * 60));
     assert_eq!(checks.check().due, [after(3 * 24 * 60)]);
-    checks.run(after(3 * 24 * 60), true, DONE);
+    checks.run(after(3 * 24 * 60), DONE);
     assert_eq!(checks.next(), None);
     // Seen again later, it gets nothing more.
     checks.see(false, Some(end()), true, after(4 * 24 * 60));
@@ -162,27 +161,26 @@ fn a_tag_change_during_capture_holds_and_resumes_checks() {
     checks.see(true, None, false, after(-30));
     checks.see(false, Some(end()), false, after(1));
     assert_eq!(checks.next(), None, "the tag is off");
-    assert_eq!(checks.run(after(40), true, DONE), Next::Idle);
+    assert_eq!(checks.run(after(40), DONE), Next::Idle);
     // Turned on again at +2.5 hours, the missed checks run as one.
     checks.see(false, Some(end()), true, after(150));
-    checks.run(after(150), true, DONE);
+    checks.run(after(150), DONE);
     assert_eq!(checks.ran.len(), 1);
     assert_eq!(checks.next(), Some(after(600)));
 }
 
 #[test]
-fn a_check_by_hand_runs_now_without_automation_and_consumes_due_checks() {
+fn a_check_by_hand_runs_now_and_consumes_due_checks() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));
-    assert_eq!(checks.run(after(40), false, DONE), Next::Idle);
     refresh(&mut lock(&checks.workspace), item(), after(45)).unwrap();
-    assert!(matches!(checks.run(after(45), false, DONE), Next::Ran(_)));
+    assert!(matches!(checks.run(after(45), DONE), Next::Ran(_)));
     assert_eq!(checks.check().manual, None);
     assert_eq!(checks.next(), Some(after(60)));
     // A check by hand of a broadcast without a schedule.
     let mut fresh = Checks::new();
     refresh(&mut lock(&fresh.workspace), item(), after(0)).unwrap();
-    assert!(matches!(fresh.run(after(0), false, DONE), Next::Ran(_)));
+    assert!(matches!(fresh.run(after(0), DONE), Next::Ran(_)));
     assert_eq!(fresh.ran, [(after(0), true, Context::Anonymous)]);
     // Tagged later, it follows the end like any other broadcast.
     fresh.see(false, Some(end()), true, after(5));
@@ -195,25 +193,25 @@ fn a_check_by_hand_runs_now_without_automation_and_consumes_due_checks() {
 }
 
 #[test]
-fn a_failed_check_by_hand_retries_without_automation() {
+fn a_failed_check_by_hand_retries_with_the_tag_off() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), false, after(5));
     refresh(&mut lock(&checks.workspace), item(), after(20)).unwrap();
     let network = Outcome::Failed(Failed::Network("reset".into()));
-    checks.run(after(20), false, network);
-    let at = checks.check().next(false).unwrap();
+    checks.run(after(20), network);
+    let at = checks.check().next().unwrap();
     assert!(at > after(20));
-    assert_eq!(checks.run(after(21), false, DONE), Next::At(at));
-    checks.run(at, false, DONE);
+    assert_eq!(checks.run(after(21), DONE), Next::At(at));
+    checks.run(at, DONE);
     assert_eq!(checks.check().manual, None);
-    assert_eq!(checks.check().next(false), None);
+    assert_eq!(checks.check().next(), None);
     // A new request runs now instead of waiting for a pending retry.
     refresh(&mut lock(&checks.workspace), item(), at).unwrap();
-    checks.run(at, false, Outcome::Failed(Failed::Network("reset".into())));
+    checks.run(at, Outcome::Failed(Failed::Network("reset".into())));
     let again = at + SignedDuration::from_secs(1);
-    assert!(checks.check().next(false).unwrap() > again);
+    assert!(checks.check().next().unwrap() > again);
     refresh(&mut lock(&checks.workspace), item(), again).unwrap();
-    assert_eq!(checks.check().next(false), Some(again));
+    assert_eq!(checks.check().next(), Some(again));
 }
 
 #[test]
@@ -221,30 +219,22 @@ fn failures_retry_under_the_retries_row_and_a_success_clears_them() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));
     let network = Outcome::Failed(Failed::Network("reset".into()));
-    checks.run(after(10), true, network.clone());
+    checks.run(after(10), network.clone());
     let retry = checks.check().retry;
     let at = retry.at.unwrap();
     assert!(at >= after(14) && at <= after(16), "{at}");
     assert_eq!(retry.attempts, 1);
     // The due point at +30 minutes waits behind the retry.
-    checks.run(at, true, DONE);
+    checks.run(at, DONE);
     let check = checks.check();
     assert_eq!((check.retry.attempts, check.retry.at), (0, None));
     assert_eq!(check.due[0], after(30));
     // Unavailable retries at 1, 24 and 72 hours, then the schedule ends.
-    checks.run(after(30), true, Outcome::Failed(Failed::Unavailable));
+    checks.run(after(30), Outcome::Failed(Failed::Unavailable));
     assert_eq!(checks.next(), Some(after(90)));
-    checks.run(after(90), true, Outcome::Failed(Failed::Unavailable));
-    checks.run(
-        after(30 + 24 * 60),
-        true,
-        Outcome::Failed(Failed::Unavailable),
-    );
-    checks.run(
-        after(30 + 72 * 60),
-        true,
-        Outcome::Failed(Failed::Unavailable),
-    );
+    checks.run(after(90), Outcome::Failed(Failed::Unavailable));
+    checks.run(after(30 + 24 * 60), Outcome::Failed(Failed::Unavailable));
+    checks.run(after(30 + 72 * 60), Outcome::Failed(Failed::Unavailable));
     let check = checks.check();
     assert!(check.retry.ended && check.due.is_empty());
     assert_eq!(checks.next(), None);
@@ -258,19 +248,19 @@ fn failures_retry_under_the_retries_row_and_a_success_clears_them() {
 fn a_limit_spends_nothing_and_waits_for_its_backoff() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));
-    checks.run(after(10), true, Outcome::Failed(Failed::Limited(Some(429))));
+    checks.run(after(10), Outcome::Failed(Failed::Limited(Some(429))));
     // The pacer backed the context off as the request failed.
     lock(&checks.anonymous).throttled(after(10));
     assert_eq!(checks.check().retry.attempts, 0);
-    assert_eq!(checks.run(after(11), true, DONE), Next::At(after(25)));
-    assert!(matches!(checks.run(after(25), true, DONE), Next::Ran(_)));
+    assert_eq!(checks.run(after(11), DONE), Next::At(after(25)));
+    assert!(matches!(checks.run(after(25), DONE), Next::Ran(_)));
 }
 
 #[test]
 fn a_sign_in_blocks_until_the_account_changes_then_starts_signed_in() {
     let mut checks = Checks::new();
     checks.see(false, Some(end()), true, after(5));
-    checks.run(after(10), true, Outcome::Failed(Failed::SignInRequired));
+    checks.run(after(10), Outcome::Failed(Failed::SignInRequired));
     assert_eq!(checks.next(), None);
     assert_eq!(checks.check().retry.attempts, 0);
     checks.account.signed_in.store(true, Ordering::Relaxed);
@@ -283,12 +273,11 @@ fn a_sign_in_blocks_until_the_account_changes_then_starts_signed_in() {
         &checks.anonymous,
         &checks.signed_in,
         &checks.account,
-        true,
         || after(20),
         |_, _, _| (DONE, Context::SignedIn),
     )
     .unwrap();
-    checks.run(after(30), true, DONE);
+    checks.run(after(30), DONE);
     assert_eq!(checks.ran.last().unwrap().2, Context::SignedIn);
 }
 
@@ -297,11 +286,7 @@ fn a_check_by_hand_reports_where_it_stands() {
     let mut checks = Checks::new();
     refresh(&mut lock(&checks.workspace), item(), after(20)).unwrap();
     assert_eq!(checks.check().manual_state(), Manual::Waiting);
-    checks.run(
-        after(20),
-        false,
-        Outcome::Failed(Failed::Network("reset".into())),
-    );
+    checks.run(after(20), Outcome::Failed(Failed::Network("reset".into())));
     let failed = Manual::Failed {
         failure: Failure::Other,
         retrying: true,
@@ -310,11 +295,11 @@ fn a_check_by_hand_reports_where_it_stands() {
     // Asked again, it waits without the earlier failure, and a success leaves nothing to show.
     refresh(&mut lock(&checks.workspace), item(), after(21)).unwrap();
     assert_eq!(checks.check().manual_state(), Manual::Waiting);
-    checks.run(after(21), false, DONE);
+    checks.run(after(21), DONE);
     assert_eq!(checks.check().manual_state(), Manual::Idle);
     // A round that cannot go on shows its failure until the next request.
     refresh(&mut lock(&checks.workspace), item(), after(22)).unwrap();
-    checks.run(after(22), false, Outcome::Unsupported);
+    checks.run(after(22), Outcome::Unsupported);
     let ended = Manual::Failed {
         failure: Failure::Unsupported,
         retrying: false,
@@ -323,7 +308,7 @@ fn a_check_by_hand_reports_where_it_stands() {
     refresh(&mut lock(&checks.workspace), item(), after(23)).unwrap();
     assert_eq!(checks.check().manual_state(), Manual::Waiting);
     // A check waiting for a sign-in keeps saying so.
-    checks.run(after(23), false, Outcome::Failed(Failed::SignInRequired));
+    checks.run(after(23), Outcome::Failed(Failed::SignInRequired));
     refresh(&mut lock(&checks.workspace), item(), after(24)).unwrap();
     let blocked = Manual::Failed {
         failure: Failure::SignInRequired,
@@ -356,7 +341,6 @@ fn a_check_by_hand_asked_during_an_attempt_runs_next_whatever_it_left() {
             &checks.anonymous,
             &checks.signed_in,
             &checks.account,
-            true,
             || after(10),
             |_, _, context| {
                 refresh(&mut lock(&checks.workspace), item(), after(11)).unwrap();
@@ -366,8 +350,10 @@ fn a_check_by_hand_asked_during_an_attempt_runs_next_whatever_it_left() {
         .unwrap();
         let check = checks.check();
         assert_eq!(check.manual_state(), Manual::Waiting, "{outcome:?}");
-        assert_eq!(check.next(false), Some(after(11)), "{outcome:?}");
         assert!(!check.retry.ended, "{outcome:?}");
+        // With the tag off, only the asked check is left.
+        checks.see(false, Some(end()), false, after(11));
+        assert_eq!(checks.next(), Some(after(11)), "{outcome:?}");
     }
 }
 
@@ -481,7 +467,7 @@ fn sync_checks_new_tagged_broadcasts_only() {
         .unwrap();
     let checks = library.sync(after(4));
     assert!(!checks[&baseline].on);
-    assert_eq!(checks[&baseline].next(true), None);
+    assert_eq!(checks[&baseline].next(), None);
 }
 
 #[test]
@@ -586,7 +572,7 @@ fn the_tag_edit_starts_and_stops_automatic_checks() {
     }
     let checks = library.sync(after(2));
     assert!(checks[&plain].on && checks[&plain].scheduled);
-    assert_eq!(checks[&plain].next(true), Some(after(2)));
+    assert_eq!(checks[&plain].next(), Some(after(2)));
     assert!(!checks[&titled].on);
-    assert_eq!(checks[&titled].next(true), None);
+    assert_eq!(checks[&titled].next(), None);
 }

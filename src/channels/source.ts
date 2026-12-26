@@ -29,8 +29,6 @@ export interface ChannelsSource {
   rename(id: ChannelId, name: string): Promise<ChannelSummary>;
   linkSource(id: ChannelId, source: LinkedSourceDto): Promise<ChannelSummary>;
   refresh(id: ChannelId, full: boolean): Promise<void>;
-  /** Turns background polling on or off. A fresh Workspace starts with it off. */
-  setAutomation(on: boolean): Promise<boolean>;
   refreshStatus(): Promise<RefreshStatusDto>;
   subscribeEvents(listener: (event: ScanEventDto) => void): Promise<void>;
   thumbnailUrl(item: ChannelItemView): string | undefined;

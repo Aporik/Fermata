@@ -1,4 +1,4 @@
-//! App-wide catalog. No Workspace, Archive or automation setting is needed.
+//! App-wide catalog. No Workspace or Archive is needed.
 use crate::asset;
 pub(crate) use asset::backoff;
 #[cfg(test)]

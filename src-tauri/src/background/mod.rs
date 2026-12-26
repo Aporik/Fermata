@@ -1,12 +1,12 @@
 //! Polling and the job queue, which keep running while an Archive is open.
 //!
-//! One thread steps the [`Monitor`], which polls channels and lets their rules queue new items while
-//! automation is on, and reads the watch pages of promotions and of streams without a known start
-//! always. Another runs queued jobs one at a time whether automation is on or not, two more
-//! run chat replays beside it, one for each request context, a fourth runs setlist checks, and a
-//! fifth looks up unmatched setlist songs on MusicBrainz while automation is on. All share the anonymous InnerTube context's backoff with the
-//! [`Recorder`]'s probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor keeps the RSS context's backoff, and
-//! [`SignedIn`] holds the signed-in context's.
+//! One thread steps the [`Monitor`], which polls channels, lets their rules queue new items,
+//! and reads the watch pages of promotions and of streams without a known start.
+//! Another runs queued jobs one at a time, two more run chat replays beside it, one for each
+//! request context, a fourth runs setlist checks, and a fifth looks up unmatched setlist songs on
+//! MusicBrainz. All share the anonymous InnerTube context's backoff with the [`Recorder`]'s
+//! probes, and the monitor and setlist checks share the InnerTube pacer with them. The monitor
+//! keeps the RSS context's backoff, and [`SignedIn`] holds the signed-in context's.
 
 mod musicbrainz;
 mod notice;
@@ -32,13 +32,13 @@ use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::download::FailureReason;
 use fermata_core::youtube::{Backoff, Pacer};
 use jiff::{SignedDuration, Timestamp};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use crate::account::{Account, Signing};
 use crate::channels::{ChannelRuntime, ScanEventDto};
 use crate::diagnostics;
 use crate::live::{Recorder, Stream};
-use crate::media::{Library, lock, run_blocking};
+use crate::media::{Library, lock};
 use crate::tools::YtDlp;
 use crate::youtube::download::{Attempt, Downloads};
 
@@ -117,7 +117,6 @@ impl Outages {
 #[derive(Default)]
 struct Shared {
     library: Option<Arc<Library>>,
-    automation: bool,
     mode: Mode,
     /// Changes with every change above, so a waiting thread looks again.
     generation: u64,
@@ -128,8 +127,6 @@ impl Background {
     pub fn start(app: &AppHandle, library: Arc<Library>) {
         let background = app.state::<Arc<Self>>().inner().clone();
         diagnostics::archive(lock(&library.archive).id());
-        let automation = lock(&library.workspace).automation().unwrap_or(false);
-        diagnostics::emit(Event::App(App::Automation { on: automation }));
         if let Err(error) = queue::recover(&mut lock(&library.workspace), Timestamp::now()) {
             eprintln!("queue: {error}");
         }
@@ -138,7 +135,6 @@ impl Background {
         }
         background.change(|state| {
             state.library = Some(library.clone());
-            state.automation = automation;
         });
         // First, so a stream on air is probed before the rest of the launch asks YouTube for more.
         let recorder = app.state::<Arc<Recorder>>().inner().clone();
@@ -201,10 +197,6 @@ impl Background {
     /// Whether the window is open or the app runs in the tray.
     pub fn mode(&self) -> Mode {
         lock(&self.state).mode
-    }
-
-    pub fn automation(&self) -> bool {
-        lock(&self.state).automation
     }
 
     fn is_stopping(&self) -> bool {
@@ -282,12 +274,11 @@ impl Background {
         (state, generation)
     }
 
-    /// The open library once its Archive is connected, whether automation is on, and the
-    /// generation to wait after. Returns `None` after a wait without one, so work waits and
-    /// spends nothing.
-    fn connected(&self) -> Option<(Arc<Library>, bool, u64)> {
+    /// The open library once its Archive is connected, and the generation to wait after.
+    /// Returns `None` after a wait without one, so work waits and spends nothing.
+    fn connected(&self) -> Option<(Arc<Library>, u64)> {
         let (state, generation) = self.snapshot();
-        let (library, automatic) = (state.library.clone(), state.automation);
+        let library = state.library.clone();
         drop(state);
         let Some(library) = library else {
             self.wait(generation, None);
@@ -297,7 +288,7 @@ impl Background {
             self.wait(generation, Some(Timestamp::now() + RECONNECT));
             return None;
         }
-        Some((library, automatic, generation))
+        Some((library, generation))
     }
 
     /// Runs one attempt of a job with `work`. `None` leaves the job queued, as a cancel does while
@@ -368,23 +359,19 @@ impl Background {
         let mut transport = Http::default();
         let mut monitor: Option<Monitor> = None;
         let mut planned: Option<Timestamp> = None;
-        let mut paused = false;
         let mut outages = Outages::default();
         loop {
             let (state, generation) = self.snapshot();
             let library = state.library.clone();
-            let (automatic, mode) = (state.automation, state.mode);
+            let mode = state.mode;
             drop(state);
             let Some(library) = library else {
                 self.wait(generation, None);
                 continue;
             };
-            // Turning automation on again polls each source once.
-            paused |= !automatic;
             let now = Timestamp::now();
             let Some(returned) = outages.look(&library) else {
                 // Collection waits, and polls every source once the Archive returns.
-                paused = true;
                 self.wait(generation, Some(now + RECONNECT));
                 continue;
             };
@@ -395,14 +382,10 @@ impl Background {
             if monitor.mode() != mode {
                 monitor.set_mode(mode, now);
             }
-            monitor.set_automatic(automatic);
             let slept = planned.is_some_and(|planned| planned + SLEPT < now);
-            let catches_up = automatic && (mem::take(&mut paused) || slept);
-            if catches_up {
+            if returned || slept {
                 monitor.catch_up(now);
-            }
-            // A poll that changes no sighting would not wake it.
-            if catches_up || returned {
+                // A poll that changes no sighting would not wake it.
                 recorder.wake();
             }
             let stepped = monitor.step(
@@ -499,7 +482,7 @@ impl Background {
         let mut swept: Option<Timestamp> = None;
         let mut posts = posts::Runner::default();
         while !self.is_stopping() {
-            let Some((library, _, generation)) = self.connected() else {
+            let Some((library, generation)) = self.connected() else {
                 continue;
             };
             if swept.is_none_or(|at| at + TRASH_SWEEP <= Timestamp::now()) {
@@ -581,10 +564,10 @@ impl Background {
         }
     }
 
-    /// Runs due chat replays that start in `context`, one at a time, beside the job runner,
-    /// whether automation is on or not. They wait while the Archive is disconnected, and spend
-    /// nothing when it went away during an attempt. A chat replay that waited for a sign-in
-    /// runs once the session changes, even while the job runner saves.
+    /// Runs due chat replays that start in `context`, one at a time, beside the job runner.
+    /// They wait while the Archive is disconnected, and spend nothing when it went away during an
+    /// attempt. A chat replay that waited for a sign-in runs once the session changes, even while
+    /// the job runner saves.
     fn run_chats(
         &self,
         context: Context,
@@ -594,7 +577,7 @@ impl Background {
     ) {
         let mut session = None;
         while !self.is_stopping() {
-            let Some((library, _, generation)) = self.connected() else {
+            let Some((library, generation)) = self.connected() else {
                 continue;
             };
             follow_session(&library, account, &mut session);
@@ -633,19 +616,6 @@ impl Background {
                 }
             }
         }
-    }
-
-    fn set_automation(&self, on: bool) -> Result<(), String> {
-        let library = lock(&self.state)
-            .library
-            .clone()
-            .ok_or("no Archive is open")?;
-        lock(&library.workspace)
-            .set_automation(on)
-            .map_err(|error| error.to_string())?;
-        self.change(|state| state.automation = on);
-        diagnostics::emit(Event::App(App::Automation { on }));
-        Ok(())
     }
 }
 
@@ -690,17 +660,6 @@ fn sweep_trash(library: &Library) {
         }
     };
     diagnostics::emit(Event::Promotion(Promotion::Trash { outcome, items }));
-}
-
-/// Turns background polling on or off, and returns the new state. A fresh Workspace starts off.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_automation(
-    on: bool,
-    background: State<'_, Arc<Background>>,
-) -> Result<bool, String> {
-    let background = background.inner().clone();
-    run_blocking(move || background.set_automation(on).map(|()| on)).await?
 }
 
 #[cfg(test)]

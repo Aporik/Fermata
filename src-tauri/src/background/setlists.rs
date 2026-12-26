@@ -1,6 +1,5 @@
 //! The setlist thread: records each tagged broadcast's end and runs due setlist checks one at a
-//! time, through free slots of the InnerTube pacer. Scheduled checks run only while automation
-//! is on, and checks by hand run whether or not it is.
+//! time, through free slots of the InnerTube pacer.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -44,7 +43,7 @@ impl Background {
     ) {
         let mut session = None;
         while !self.is_stopping() {
-            let Some((library, automatic, generation)) = self.connected() else {
+            let Some((library, generation)) = self.connected() else {
                 continue;
             };
             let synced = {
@@ -72,7 +71,6 @@ impl Background {
                 &self.backoff,
                 signed_in.backoff(),
                 &**account,
-                automatic,
                 Timestamp::now,
                 |check, first, context| {
                     let stopping = self.clone();
@@ -124,7 +122,7 @@ impl Background {
             match next {
                 Ok(Next::Ran(check)) => {
                     if let Some(ran) = ran {
-                        log_check(ran, &check, automatic);
+                        log_check(ran, &check);
                     }
                 }
                 // A tag change or a check by hand wakes this thread, but nothing does when a
@@ -200,7 +198,7 @@ fn owner(library: &Library, item: ItemId) -> Option<(fermata_core::archive::Chan
     Some((owner, youtube))
 }
 
-fn log_check(ran: Ran, check: &setlists::Check, automatic: bool) {
+fn log_check(ran: Ran, check: &setlists::Check) {
     let (outcome, high) = match &ran.outcome {
         Outcome::Done { high } => (SetlistOutcome::Done, *high),
         Outcome::Failed(failed) => (
@@ -236,6 +234,6 @@ fn log_check(ran: Ran, check: &setlists::Check, automatic: bool) {
         sources: ran.sources,
         signed_in: ran.stats.signed_in,
         attempts: check.retry.attempts,
-        next: check.next(automatic),
+        next: check.next(),
     }));
 }

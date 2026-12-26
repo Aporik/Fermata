@@ -11,9 +11,6 @@ export interface SettingsApp {
   account: Account;
   ytDlp: YtDlp;
   downloads: DownloadsSource;
-  /** Follows the registered channels. `undefined` until it is read. */
-  automation: boolean | undefined;
-  onAutomation: (on: boolean) => void;
   /** An import runs or waits for a decision. */
   importing: boolean;
   onImport: () => void;

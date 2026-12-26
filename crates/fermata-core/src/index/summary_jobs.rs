@@ -41,7 +41,7 @@ impl Workspace {
         })
     }
 
-    pub(super) fn drop_automatic_summaries(&mut self) -> Result<()> {
+    fn drop_automatic_summaries(&mut self) -> Result<()> {
         self.db.execute(
             "DELETE FROM summary_jobs WHERE NOT manual AND state = 'queued'",
             [],
@@ -56,7 +56,7 @@ impl Workspace {
                 "UPDATE summary_jobs SET state = 'queued' WHERE state = 'running'",
                 [],
             )?;
-            if !(accepted && workspace.automation()? && workspace.automatic_summary()?) {
+            if !(accepted && workspace.automatic_summary()?) {
                 workspace.drop_automatic_summaries()?;
             }
             Ok(())
@@ -70,8 +70,7 @@ impl Workspace {
             .items
             .get(&item)
             .and_then(|entry| entry.record.representative());
-        if self.automation()?
-            && self.automatic_summary()?
+        if self.automatic_summary()?
             && current.is_some_and(|version| version.id == input)
             && matches!(archive.read_summary(item, &[]), Ok(None))
         {

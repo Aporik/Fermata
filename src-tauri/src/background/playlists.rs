@@ -20,7 +20,7 @@ struct Paced<'a> {
 /// What a background read is for, which decides whether it is still wanted.
 #[derive(Clone, Copy)]
 enum Read<'a> {
-    /// Following playlist `id`, wanted while automation is on and the playlist followed.
+    /// Following playlist `id`, wanted while the playlist is followed.
     Follow(&'a Library, &'a str),
     /// The first playlist that a batch still reads, wanted until the batch no longer reads it.
     Batch(&'a Library, &'a Batch, &'a str),
@@ -33,11 +33,9 @@ impl<'a> Read<'a> {
         }
     }
 
-    fn wanted(self, bg: &Background, workspace: &Workspace) -> bool {
+    fn wanted(self, workspace: &Workspace) -> bool {
         match self {
-            Read::Follow(_, id) => {
-                bg.automation() && playlists::following(workspace, id).unwrap_or(false)
-            }
+            Read::Follow(_, id) => playlists::following(workspace, id).unwrap_or(false),
             Read::Batch(_, batch, id) => workspace
                 .batch(batch.id)
                 .is_ok_and(|now| now.is_some_and(|b| b.reading.iter().any(|p| p == id))),
@@ -55,7 +53,7 @@ impl Transport for Paced<'_> {
         let limited = || lock(&bg.backoff).until(Timestamp::now()).is_some();
         let stopped = || {
             bg.is_stopping()
-                || read.is_some_and(|read| !read.wanted(bg, &lock(&read.library().workspace)))
+                || read.is_some_and(|read| !read.wanted(&lock(&read.library().workspace)))
         };
         if limited() {
             return Err(LIMITED.into());
@@ -127,7 +125,7 @@ impl Background {
         let jobs = {
             let mut archive = lock(&library.archive);
             let mut workspace = lock(&library.workspace);
-            if !read.wanted(self, &workspace) {
+            if !read.wanted(&workspace) {
                 return Ok(None);
             }
             if playlists::current(&archive, &source) != old.as_ref() {
@@ -175,7 +173,7 @@ impl Background {
                 if self.is_stopping()
                     || lock(&self.backoff).until(Timestamp::now()).is_some()
                     || !library.refresh_connection()
-                    || !read.wanted(self, &lock(&library.workspace)) =>
+                    || !read.wanted(&lock(&library.workspace)) =>
             {
                 return Ok(());
             }
@@ -223,19 +221,15 @@ impl Background {
         }
     }
 
-    /// A batch's playlist first, even with automation off, then a followed playlist that is due
-    /// while automation is on. Nothing reads while YouTube limits requests.
+    /// A batch's playlist first, then a followed playlist that is due. Nothing reads while
+    /// YouTube limits requests.
     fn next_read(
         &self,
         library: &Library,
-        on: bool,
         retries: &HashMap<String, Timestamp>,
         now: Timestamp,
     ) -> Result<Next, String> {
         let batch = (lock(&library.workspace).reading_batch()).map_err(|e| e.to_string())?;
-        if batch.is_none() && !on {
-            return Ok(Next::Wait(None));
-        }
         if let Some(until) = lock(&self.backoff).until(now) {
             return Ok(Next::Wait(Some(until)));
         }
@@ -259,11 +253,9 @@ impl Background {
     ) {
         let mut retries = HashMap::new();
         while !self.is_stopping() {
-            let (state, generation) = self.snapshot();
-            let on = state.automation;
-            drop(state);
+            let generation = self.snapshot().1;
             let now = Timestamp::now();
-            let next = match self.next_read(library, on, &retries, now) {
+            let next = match self.next_read(library, &retries, now) {
                 Ok(next) => next,
                 Err(e) => {
                     eprintln!("playlist: {e}");

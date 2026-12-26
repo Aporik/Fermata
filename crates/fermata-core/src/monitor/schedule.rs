@@ -630,17 +630,6 @@ impl Schedule {
         )
     }
 
-    /// As [`Self::next`], reading only watch pages.
-    pub fn next_page(&self, now: Timestamp, innertube: Option<Timestamp>) -> Next {
-        let Some(first) = self.pages_at() else {
-            return Next::Idle;
-        };
-        match not_before(first, self.ready.max(innertube)) {
-            at if at > now => Next::At(at),
-            _ => Next::Run(self.due_page(now).expect("the first one is due")),
-        }
-    }
-
     /// When the first watch page comes due.
     fn pages_at(&self) -> Option<Timestamp> {
         let probes = self.probes.values().map(|(_, at)| *at);

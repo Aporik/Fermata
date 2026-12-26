@@ -110,9 +110,6 @@ export function ChannelsApp(props: {
   const [registering, setRegistering] = createSignal(false);
   const [allChannels, setAllChannels] = createSignal(false);
   const [importActive, setImportActive] = createSignal(false);
-  /** `undefined` until it is read. */
-  const [automationRead, setAutomation] = createSignal<boolean>();
-  const automation = () => automationRead() ?? false;
   const [saves, setSaves] = createSignal(0);
   /** Changes whenever something that Home lists or Watch shows may have. */
   const [changes, setChanges] = createSignal(0);
@@ -341,7 +338,6 @@ export function ChannelsApp(props: {
       });
       const status = await props.channels.refreshStatus();
       if (disposed) return;
-      setAutomation(status.automation);
       resume(status.active);
     }
     window.addEventListener("hashchange", navigate);
@@ -356,22 +352,6 @@ export function ChannelsApp(props: {
   });
   const add = () => setRegistering(true);
   const relocate = () => void connection.relocate().catch(fail);
-  let savingAutomation = false;
-  /** Shows the change at once. One more waits until it is saved, so a failure returns to what is. */
-  async function saveAutomation(on: boolean) {
-    if (savingAutomation) return;
-    savingAutomation = true;
-    setAutomation(on);
-    try {
-      setAutomation(await props.channels.setAutomation(on));
-    } catch (error) {
-      setAutomation(!on);
-      fail(error);
-    } finally {
-      savingAutomation = false;
-    }
-  }
-  const toggleAutomation = () => void saveAutomation(!automation());
   return (
     <ItemActions
       source={props.downloads}
@@ -497,8 +477,6 @@ export function ChannelsApp(props: {
               downloads={downloads}
               live={live}
               problems={problems()}
-              automation={automationRead()}
-              onAutomation={toggleAutomation}
               onAdd={add}
             />
           )}
@@ -617,8 +595,6 @@ export function ChannelsApp(props: {
                             channel={channel()}
                             tab={channelTab()}
                             scan={scans()[id]}
-                            automation={automation()}
-                            onAutomation={toggleAutomation}
                             onVisit={visit}
                           />
                         )}
@@ -646,8 +622,6 @@ export function ChannelsApp(props: {
           source={props.channels}
           plans={props.plans}
           scans={scans()}
-          automation={automation()}
-          onAutomation={toggleAutomation}
           onClose={() => setRegistering(false)}
           onVisit={visit}
         />
@@ -661,8 +635,6 @@ export function ChannelsApp(props: {
         downloads={props.downloads}
         live={props.live}
         onTrashChanged={deletion.report}
-        automation={automationRead()}
-        onAutomation={(on) => void saveAutomation(on)}
         importing={importActive()}
         onImport={() => {
           settings.close();
