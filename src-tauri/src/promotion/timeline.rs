@@ -3,14 +3,19 @@
 //!
 //! At each broadcast second the bar shows the representative where it is confidently placed.
 //! Where the representative lacks the content, it shows another version that holds that second
-//! at a confident place. An excerpt holds only what the representative lacked, so it wins. What
-//! no version holds at a confident place follows the broadcast's end.
+//! at a confident place. An excerpt holds only what the representative lacked, so it wins. An
+//! estimated span of the representative counts as confidently placed where it continues such a
+//! span in both the file and the broadcast and overlaps no placed span. What no version holds at
+//! a confident place follows the broadcast's end.
 
 use fermata_core::MediaKind;
 use fermata_core::archive::{Origin, Span, Trashed, Version, VersionId};
 use fermata_core::promotion::{Check, DefectKind, Outcome, Pending, Plan, Verdict};
 use serde::Serialize;
 use specta::Type;
+
+/// A map's seconds are rounded to milliseconds at most.
+const SAME: f64 = 0.001;
 
 /// Where a stretch of the bar comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -74,7 +79,8 @@ struct Track<'a> {
     excerpt: bool,
     /// Plays its sound over another version's picture, as a `silence` excerpt does.
     sound_only: bool,
-    /// Measured spans, where the version sits confidently.
+    /// Where the version sits on the bar: its measured spans, and the representative's
+    /// estimated ones that [`place_continued`] adds.
     spans: Vec<Span>,
 }
 
@@ -115,7 +121,7 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
         Plan::Excerpt { reduce, .. } => reduce.first().copied(),
         Plan::Cover { .. } | Plan::Keep { .. } => None,
     });
-    let tracks: Vec<_> = (versions.listed.iter())
+    let mut tracks: Vec<_> = (versions.listed.iter())
         .map(|version| Track {
             version,
             source: source(version, versions, &checks, cutting),
@@ -126,6 +132,11 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
             spans: placed(version, versions.representative, &checks),
         })
         .collect();
+    let representative =
+        (0..tracks.len()).find(|&n| Some(tracks[n].version.id) == versions.representative);
+    if let Some(representative) = representative {
+        place_continued(&mut tracks, representative);
+    }
     let ranges = |track: &Track<'_>| -> Vec<(f64, f64)> {
         (track.spans.iter())
             .map(|span| (span.broadcast, span.broadcast + span.length))
@@ -135,8 +146,6 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
         .flat_map(ranges)
         .map(|(_, end)| end)
         .fold(0.0, f64::max);
-    let representative =
-        (0..tracks.len()).find(|&n| Some(tracks[n].version.id) == versions.representative);
     let lacks = lacks(versions.representative, &checks);
     let mut cuts: Vec<f64> = (tracks.iter())
         .flat_map(ranges)
@@ -189,6 +198,35 @@ fn layout<'a>(versions: &Versions<'a>, checks: &[Check], pending: Option<&Pendin
     }
 }
 
+/// Places each estimated span of the representative that continues one of its placed spans in
+/// both the file and the broadcast, unless it overlaps a placed span of any version.
+fn place_continued(tracks: &mut [Track<'_>], representative: usize) {
+    let mut taken: Vec<Span> = (tracks.iter())
+        .flat_map(|track| track.spans.iter().copied())
+        .collect();
+    let Track { version, spans, .. } = &mut tracks[representative];
+    let map = &version.map;
+    // A map is in file order, so only neighbors can continue each other.
+    let forward = (1..map.len()).map(|n| (n - 1, n));
+    let backward = (1..map.len()).rev().map(|n| (n, n - 1));
+    for (from, to) in forward.chain(backward) {
+        let (first, second) = (&map[from.min(to)], &map[from.max(to)]);
+        let continues = (first.at + first.length - second.at).abs() < SAME
+            && (first.broadcast + first.length - second.broadcast).abs() < SAME;
+        let span = map[to];
+        let overlaps = |other: &Span| {
+            let start = span.broadcast.max(other.broadcast);
+            let end = (span.broadcast + span.length).min(other.broadcast + other.length);
+            end - start >= SAME
+        };
+        if span.estimated && continues && spans.contains(&map[from]) && !taken.iter().any(overlaps)
+        {
+            spans.push(span);
+            taken.push(span);
+        }
+    }
+}
+
 /// Seconds of a version that sit at no confident place, as `(seconds into the file, length)`,
 /// in file order. `length` reads the file's length, asked only for a version placed nowhere.
 fn unplaced_spans(track: &Track<'_>, length: &impl Fn(&Version) -> Option<f64>) -> Vec<(f64, f64)> {
@@ -203,7 +241,7 @@ fn unplaced_spans(track: &Track<'_>, length: &impl Fn(&Version) -> Option<f64>) 
         };
     }
     (version.map.iter())
-        .filter(|span| span.estimated)
+        .filter(|span| !track.spans.contains(span))
         .map(|span| (span.at, span.length))
         .collect()
 }
@@ -264,8 +302,6 @@ pub fn program(
 
 /// Adds `piece`, or extends the last piece when the same files simply play on.
 fn push(pieces: &mut Vec<PieceDto>, piece: PieceDto) {
-    // A map's seconds are rounded to milliseconds at most.
-    const SAME: f64 = 0.001;
     let continues = |last: &PieceDto| {
         let length = last.end - last.start;
         let flows = |from: f64, to: f64| (from + length - to).abs() < SAME;
@@ -671,7 +707,7 @@ mod tests {
             at: jiff::Timestamp::UNIX_EPOCH,
         }];
         let program = program_of(&[vod, excerpt], 2, &trash, &[vod_check]);
-        assert_eq!(program.clock_end, 2000.0);
+        assert_eq!(program.clock_end, 3600.0);
         assert_eq!(
             sources(&program),
             [
@@ -679,6 +715,98 @@ mod tests {
                 (Recording, 998.0, 1202.0),
                 (Vod, 1202.0, 3600.0),
                 (Recording, 3600.0, 3648.0),
+            ]
+        );
+    }
+
+    /// The bar of a VOD with spans of `(at, broadcast, length, estimated)` that covered a
+    /// recording of 2298-8652.
+    fn covering_a_late_recording(spans: &[(f64, f64, f64, bool)]) -> ProgramDto {
+        let mut vod_check = check(2, 1, Verdict::Equivalent, &[]);
+        vod_check.outcome = Some(Outcome::Covered {
+            kept: id(2),
+            discarded: vec![id(1)],
+        });
+        let trash = [Trashed {
+            version: version(1, Origin::Recording, &[(2298.0, 8652.0)]),
+            reason: fermata_core::archive::Reason::Covered,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }];
+        let mut vod = version(2, Origin::Vod, &[]);
+        vod.map = (spans.iter())
+            .map(|&(at, broadcast, length, estimated)| Span {
+                at,
+                broadcast,
+                length,
+                estimated,
+            })
+            .collect();
+        program_of(&[vod], 2, &trash, &[vod_check])
+    }
+
+    #[track_caller]
+    fn assert_plays_whole(program: &ProgramDto, until: f64) {
+        let [piece] = &program.pieces[..] else {
+            panic!("{:#?}", program.pieces);
+        };
+        assert_eq!((piece.start, piece.at, piece.broadcast), (1.19, 0.0, 1.19));
+        assert!((piece.end - until).abs() < 0.001, "{piece:?}");
+        assert_eq!((program.clock_end, program.length), (piece.end, piece.end));
+    }
+
+    #[test]
+    fn a_vod_plays_in_place_before_a_late_recording_started() {
+        let program = covering_a_late_recording(&[
+            (0.0, 1.19, 2296.6, true),
+            (2296.6, 2297.79, 6354.2, false),
+        ]);
+        assert_plays_whole(&program, 8651.99);
+    }
+
+    #[test]
+    fn a_vod_plays_in_place_through_a_run_of_estimated_spans_after_a_recording_stopped() {
+        let program = covering_a_late_recording(&[
+            (0.0, 1.19, 8650.8, false),
+            (8650.8, 8651.99, 100.0, true),
+            (8750.8, 8751.99, 50.0, true),
+        ]);
+        assert_plays_whole(&program, 8801.99);
+    }
+
+    #[test]
+    fn an_estimated_span_over_a_placed_one_follows_the_end() {
+        // The VOD's own sound at 900 leaves no room for its 600-1000.
+        let program = covering_a_late_recording(&[
+            (0.0, 0.0, 600.0, false),
+            (600.0, 600.0, 400.0, true),
+            (1000.0, 900.0, 600.0, false),
+        ]);
+        assert_eq!(program.clock_end, 1500.0);
+        let mut estimated = piece(1500.0, 1900.0, 2, 600.0, Vod);
+        estimated.broadcast = 600.0;
+        assert_eq!(
+            program.pieces,
+            [
+                piece(0.0, 600.0, 2, 0.0, Vod),
+                piece(900.0, 1500.0, 2, 1000.0, Vod),
+                estimated,
+            ]
+        );
+
+        // The recording still holds part of what the VOD's map estimates.
+        let mut vod = version(2, Origin::Vod, &[(0.0, 1000.0), (1000.0, 1500.0)]);
+        vod.map[1].estimated = true;
+        let listed = [vod, version(1, Origin::Recording, &[(30.0, 1200.0)])];
+        let checks = [check(2, 1, Verdict::Equivalent, &[])];
+        let program = program_of(&listed, 2, &[], &checks);
+        let mut estimated = piece(1200.0, 1700.0, 2, 1000.0, Vod);
+        estimated.broadcast = 1000.0;
+        assert_eq!(
+            program.pieces,
+            [
+                piece(0.0, 1000.0, 2, 0.0, Vod),
+                piece(1000.0, 1200.0, 1, 970.0, Recording),
+                estimated,
             ]
         );
     }
