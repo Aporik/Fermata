@@ -182,9 +182,7 @@ export function Player(props: {
   const duration = createMemo(() =>
     props.range ? Math.max(props.range.end - props.range.start, 0) : length(),
   );
-  /** Playing in a window of its own, which the frame stands in for. */
-  const [elsewhere, setElsewhere] = createSignal(false);
-  const captions = createMemo(() => captionTrack(props.captions, elsewhere()));
+  const captions = createMemo(() => captionTrack(props.captions));
   const translation = useContext(TranslationContext);
   const lines = createMemo(
     () => {
@@ -224,7 +222,7 @@ export function Player(props: {
   /** In percent. */
   const [requestedSpeed, setSpeed] = createSignal(100);
   const [embedSpeed, setEmbedSpeed] = createSignal<number>();
-  const speed = () => (elsewhere() ? requestedSpeed() : (embedSpeed() ?? requestedSpeed()));
+  const speed = () => embedSpeed() ?? requestedSpeed();
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [hoverAt, setHoverAt] = createSignal<number>();
   /** The pointer is on a gap as the seek track draws it. */
@@ -379,7 +377,6 @@ export function Player(props: {
     ({ to, media, start, range }) => {
       if (!to) return;
       setFileLength(0);
-      setElsewhere(false);
       setEmbedSpeed(undefined);
       setAirs(undefined);
       setStalled(false);
@@ -397,7 +394,6 @@ export function Player(props: {
           from ?? 0,
           {
             ...events,
-            onElsewhere: setElsewhere,
             onRate: (rate) => setEmbedSpeed(Math.round(rate * 100)),
             onLive: setAirs,
           },
@@ -690,12 +686,6 @@ export function Player(props: {
         aria-label="플레이어"
       >
         <div ref={setHost} class={styles.deck} />
-        <Show when={elsewhere()}>
-          <div class={styles.elsewhere} role="status">
-            <Icon name="youtube" size={28} />
-            YouTube 창에서 재생 중
-          </div>
-        </Show>
         {/* The play button does the same for the keyboard. */}
         <div class={styles.surface} onClick={togglePlaying} onDblClick={toggleFullscreen} />
         <Show when={lines()?.original || lines()?.korean}>

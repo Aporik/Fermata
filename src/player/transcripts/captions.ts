@@ -80,8 +80,8 @@ function arrived(shown: Captions, korean: Extract<Korean, { kind: "captions" }>)
 }
 
 /** What the captions show at each second. Undefined where nothing can show. */
-export function captionTrack(captions: Captions | undefined, elsewhere: boolean) {
-  if (elsewhere || !captions?.cues.length) return undefined;
+export function captionTrack(captions: Captions | undefined) {
+  if (!captions?.cues.length) return undefined;
   const { cues, sentences = [] } = captions;
   const cuesAt = playing(cues);
   const sentencesAt = playing(sentences);

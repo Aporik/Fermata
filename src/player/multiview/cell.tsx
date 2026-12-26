@@ -158,7 +158,6 @@ export function Cell(props: {
             {(video) =>
               screen(
                 (host, events, muted) =>
-                  // Only the public embed plays here. The signed-in window cannot join a cell.
                   new Embed(
                     host,
                     "",

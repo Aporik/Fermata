@@ -10,7 +10,7 @@ test("seeks in either direction through gaps, overlaps and exclusive ends", () =
     { start: 2, end: 4, text: "also" },
     { start: 10, end: 11, text: "last" },
   ];
-  const track = captionTrack({ cues }, false);
+  const track = captionTrack({ cues });
   const at = (seconds) => track(seconds, "original").original;
   assert.equal(at(0), "");
   assert.equal(at(2), "long\nshort\nalso");
@@ -20,7 +20,7 @@ test("seeks in either direction through gaps, overlaps and exclusive ends", () =
   assert.equal(at(7.999), "long");
   assert.equal(at(1), "long");
   assert.equal(at(11), "");
-  assert.equal(captionTrack({ cues: [] }, false), undefined);
+  assert.equal(captionTrack({ cues: [] }), undefined);
 });
 
 test("a switch clears the old cue and only the latest clock can supply the embed", async (t) => {
@@ -35,7 +35,7 @@ test("a switch clears the old cue and only the latest clock can supply the embed
     changes: 0,
     korean: false,
   });
-  const shown = () => captionTrack(cues(), false)(1, "original").original;
+  const shown = () => captionTrack(cues())(1, "original").original;
   const cues = createRoot((dispose) => {
     t.after(dispose);
     return createCaptions(request, source);
@@ -69,7 +69,6 @@ test("a switch clears the old cue and only the latest clock can supply the embed
   await reply(3, "embed");
   await reply(2, "late");
   assert.equal(shown(), "embed");
-  assert.equal(captionTrack(cues(), true), undefined);
 });
 
 /** One sentence over two rows, an overlapping row that stays, and one more sentence. */
@@ -85,7 +84,7 @@ const sentences = [
 ];
 
 test("the Korean of a sentence stays while its rows pass, and each mode keeps what has none", () => {
-  const at = captionTrack({ revision: "r", cues, sentences }, false);
+  const at = captionTrack({ revision: "r", cues, sentences });
   const lines = (original, korean, room) => ({ original, korean, room });
   assert.deepEqual(at(1, "both"), lines("前半", "앞뒤 전부.", true));
   // Between its rows, and where a seek lands inside it.

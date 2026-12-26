@@ -25,7 +25,6 @@ type EmbedEvents = EngineEvents & {
 /**
  * Plays a YouTube video in the public embed, which the window's own WebView2 profile keeps
  * signed out. Speaks the embed's message protocol, so no YouTube script runs in Fermata's page.
- * A failure leaves the playing state as the person asked, for whatever plays next.
  */
 export class Embed implements Engine {
   readonly #frame: HTMLIFrameElement;
@@ -106,7 +105,7 @@ export class Embed implements Engine {
   }
 
   get position(): number {
-    // A refused embed can report zero before it fails. Keep the target for the fallback.
+    // An embed can report zero before it plays.
     return this.#started ? this.#clock.position : this.#start;
   }
 
@@ -249,6 +248,7 @@ export class Embed implements Engine {
   #fail() {
     if (this.#disposed) return;
     this.dispose();
+    this.#want(false);
     this.#events.onError();
   }
 

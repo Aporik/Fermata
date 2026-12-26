@@ -26,7 +26,7 @@ export interface EngineEvents {
   onError: () => void;
 }
 
-/** Plays one medium on a bar of seconds: saved files, an embed, or the signed-in window. */
+/** Plays one medium on a bar of seconds: saved files or an embed. */
 export interface Engine {
   /** Seconds on the bar now, ahead of the last `onTime` while keys are pressed in a row. */
   readonly position: number;

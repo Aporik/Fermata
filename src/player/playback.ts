@@ -36,7 +36,7 @@ export function playbackOf(options: {
       on: "remote",
       media: {
         kind: "online",
-        online: { video, title: playable.title, source: source.online, live: options.live },
+        online: { video, live: options.live },
       },
     };
   if (version === null) return undefined;

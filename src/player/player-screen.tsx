@@ -5,8 +5,10 @@ import {
   createSignal,
   Errored,
   For,
+  Match,
   onSettled,
   Show,
+  Switch,
   untrack,
   useContext,
 } from "solid-js";
@@ -80,7 +82,7 @@ import { createSetlists } from "./setlists/setlists";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/source";
 import type { BarSongs } from "./setlists/song-line";
 import type { PlayerSource } from "./source";
-import { PlaysOutside, UnseenBroadcast } from "./stage-notices";
+import { PlaysOutside, Refused } from "./stage-notices";
 import { createTalk } from "./timeline/talk";
 import { TimelineTab } from "./timeline/timeline-tab";
 import { tracksOf } from "./tracks";
@@ -271,7 +273,10 @@ function Watch(props: Props & { onUnread: () => void }) {
     if (!now) return;
     recheck(props.turn);
     setProblem(undefined);
+    setRefused(undefined);
   });
+  /** The YouTube video the embed refused. */
+  const [refused, setRefused] = createSignal<string>();
   const [picture, setPicture] = createSignal<PictureSize>();
   /** In the item's clock: seconds on a live item's bar, else the file's seconds. */
   const [position, setPosition] = createSignal(0);
@@ -440,8 +445,6 @@ function Watch(props: Props & { onUnread: () => void }) {
     item: props.item,
     source: props.source.chat.pictures,
   }));
-  /** Neither the embed nor the signed-in window plays the broadcast. */
-  const [unseen, setUnseen] = createSignal(false);
   let disposed = false;
   onSettled(() => () => {
     disposed = true;
@@ -494,7 +497,6 @@ function Watch(props: Props & { onUnread: () => void }) {
     setProblem(undefined);
     recheck(props.turn);
     play(saved.playable);
-    setUnseen(false);
     setHanded(true);
     setAiring(false);
   }
@@ -607,8 +609,23 @@ function Watch(props: Props & { onUnread: () => void }) {
    */
   function skipFailed(message = "이 영상을 재생할 수 없어요.") {
     setProblem({ title: message });
-    if (skip(props.turn)) toast.error("재생하지 못해 건너뛰었어요.");
+    skipOn();
   }
+
+  /** Returns whether the list plays another video now. */
+  function skipOn() {
+    const moved = skip(props.turn);
+    if (moved) toast.error("재생하지 못해 건너뛰었어요.");
+    return moved;
+  }
+
+  /** The YouTube video the page plays, also once a list is stuck on it. */
+  const onlineVideo = () => {
+    const found = playback();
+    return !alone() && found?.on === "remote" ? found.media.online.video : undefined;
+  };
+  /** The embed refused what the page would play. */
+  const isRefused = createMemo(() => refused() !== undefined && onlineVideo() === refused());
 
   /** What the page plays now: a version alone, else the item as it plays. */
   const media = (): Media | undefined => {
@@ -724,7 +741,7 @@ function Watch(props: Props & { onUnread: () => void }) {
   }
 
   /** The app has a player for the item, which could still have nothing to play. */
-  const hasPlayer = createMemo(() => !unseen() && (airing() || inApp()));
+  const hasPlayer = createMemo(() => !isRefused() && (airing() || inApp()));
   const hasChat = createMemo(() => tabs()[0].value === "chat");
   const frame = createWatchFrame({ player: hasPlayer, chat: hasChat });
   /** Fullscreen has room beside the player for the chat alone. */
@@ -845,63 +862,63 @@ function Watch(props: Props & { onUnread: () => void }) {
             )}
           </Show>
           <WatchStage picture={picture()}>
-            <Show when={airing() && unseen()}>
-              <UnseenBroadcast onBrowse={browse} />
-            </Show>
-            <Show
-              when={inApp() && !(airing() && unseen())}
-              fallback={
-                <Show when={!problem() && !airing()}>
-                  <PlaysOutside />
-                </Show>
-              }
-            >
-              <Player
-                media={media()}
-                captions={airing() ? { cues: [] } : transcript.captions()}
-                paused={!alone() && back()?.paused}
-                start={alone()?.start ?? back()?.at ?? opening().at}
-                gain={gain()}
-                tracks={tracks()}
-                activity={activity()}
-                glow={glow()}
-                stills={stills}
-                notes
-                videos={videos()}
-                autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
-                light={{ on: glows(), toggle: () => setGlows(!glows()) }}
-                onEnded={() => {
-                  if (airing()) return;
-                  if (!playingAlone) finish(props.turn);
-                }}
-                onError={() => {
-                  if (airing()) return void setUnseen(true);
-                  const message = playsFile()
-                    ? "이 파일을 앱에서 재생할 수 없어요."
-                    : "이 영상을 재생할 수 없어요.";
-                  if (playingAlone) setProblem({ title: message });
-                  else skipFailed(message);
-                }}
-                onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
-                onPosition={moved}
-                onPicture={setPicture}
-                onFullscreen={frame.toggleFullscreen}
-                panel={
-                  frame.canToggle()
-                    ? {
-                        open: frame.open(),
-                        label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
-                        toggle: frame.toggle,
-                      }
-                    : undefined
-                }
-                onLength={setDuration}
-                onPlaying={setPlaying}
-                onControls={(found) => {
-                  controls = found;
-                }}
-              />
-            </Show>
+            <Switch>
+              <Match when={isRefused()}>
+                <Refused onBrowse={browse} />
+              </Match>
+              <Match when={inApp()}>
+                <Player
+                  media={media()}
+                  captions={airing() ? { cues: [] } : transcript.captions()}
+                  paused={!alone() && back()?.paused}
+                  start={alone()?.start ?? back()?.at ?? opening().at}
+                  gain={gain()}
+                  tracks={tracks()}
+                  activity={activity()}
+                  glow={glow()}
+                  stills={stills}
+                  notes
+                  videos={videos()}
+                  autoplay={{ on: autoplay(), toggle: () => setAutoplay(!autoplay()) }}
+                  light={{ on: glows(), toggle: () => setGlows(!glows()) }}
+                  onEnded={() => {
+                    if (airing()) return;
+                    if (!playingAlone) finish(props.turn);
+                  }}
+                  onError={() => {
+                    const video = onlineVideo();
+                    if (video !== undefined) {
+                      if (airing() || !skipOn()) setRefused(video);
+                      return;
+                    }
+                    const message = "이 파일을 앱에서 재생할 수 없어요.";
+                    if (playingAlone) setProblem({ title: message });
+                    else skipFailed(message);
+                  }}
+                  onScreenshot={!playsFile() || playable().video ? saveScreenshot : undefined}
+                  onPosition={moved}
+                  onPicture={setPicture}
+                  onFullscreen={frame.toggleFullscreen}
+                  panel={
+                    frame.canToggle()
+                      ? {
+                          open: frame.open(),
+                          label: frame.fullscreen() ? "채팅" : "오른쪽 패널",
+                          toggle: frame.toggle,
+                        }
+                      : undefined
+                  }
+                  onLength={setDuration}
+                  onPlaying={setPlaying}
+                  onControls={(found) => {
+                    controls = found;
+                  }}
+                />
+              </Match>
+              <Match when={!problem() && !airing()}>
+                <PlaysOutside />
+              </Match>
+            </Switch>
           </WatchStage>
           <WatchDetails>
             <Show when={alone()}>
