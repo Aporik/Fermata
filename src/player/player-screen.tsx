@@ -888,7 +888,8 @@ function Watch(props: Props & { onUnread: () => void }) {
                   onError={() => {
                     const video = onlineVideo();
                     if (video !== undefined) {
-                      if (airing() || !skipOn()) setRefused(video);
+                      // A list moves on only from a video it reached on its own.
+                      if (airing() || queue()?.picked || !skipOn()) setRefused(video);
                       return;
                     }
                     const message = "이 파일을 앱에서 재생할 수 없어요.";
