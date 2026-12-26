@@ -254,7 +254,6 @@ Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.t
 - [x] At launch call `prepareTranslation` only while a Korean mode is on.
 - [x] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
 - [x] Test a seek during a request, a source replaced after transcription, a corrected row, online Watch, a switch in `재생목록` and speed 2x.
-- [ ] Test the signed-in window.
 - [x] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
 - [x] Confirm that `끄기` and `원문` never start the model or its download, and send nothing.
 
