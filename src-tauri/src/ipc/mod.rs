@@ -165,6 +165,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             promotion::restore_version,
             promotion::delete_trash,
             rules::download_plan,
+            rules::saved_channel_playlists,
             rules::channel_playlists,
             rules::set_rules,
             rules::preview_condition,

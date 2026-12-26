@@ -5,11 +5,12 @@ import {
   ComboboxItem,
   ComboboxList,
 } from "@ui-sdk/solid/combobox";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import styles from "./combobox.module.css";
 import field from "./field.module.css";
 import { Icon, type IconName } from "./icon";
 import menu from "./menu.module.css";
+import { Thumbnail } from "./thumbnail";
 
 const create = "+create";
 
@@ -23,8 +24,10 @@ export function Combobox(props: {
   placeholder?: string;
   query: string;
   onQueryChange: (query: string) => void;
-  options: { value: string; label: string; description?: string }[];
+  options: { value: string; label: string; description?: string; image?: string }[];
   optionIcon: IconName;
+  /** Each option shows its image, or the icon in its place. */
+  images?: boolean;
   onSelect: (value: string) => void;
   createLabel: string;
   onCreate: () => void;
@@ -69,7 +72,11 @@ export function Combobox(props: {
           <For each={props.options}>
             {(option) => (
               <ComboboxItem class={styles.item} value={option.value} label={option.label}>
-                <Icon name={props.optionIcon} />
+                <Show when={props.images} fallback={<Icon name={props.optionIcon} />}>
+                  <span class={styles.image}>
+                    <Thumbnail shape="compact" image={option.image} icon={props.optionIcon} />
+                  </span>
+                </Show>
                 <span class={styles.text}>
                   <span>{option.label}</span>
                   <span class={styles.description}>{option.description}</span>

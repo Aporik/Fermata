@@ -3,6 +3,7 @@ use crate::archive::{
     playlist::{Availability, Entry},
 };
 use crate::channels::url::is_channel_id;
+use crate::index::ChannelPlaylist;
 use crate::youtube::catalog::{
     Request, Transport,
     playlist::{continuation, count, find, texts},
@@ -145,10 +146,11 @@ fn pages(
     }
 }
 
+/// The playlists on the Playlists tab of the channel `source`, in its order.
 pub fn choices(
     transport: &mut impl Transport,
     source: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<ChannelPlaylist>, String> {
     if !is_channel_id(source) {
         return Err("invalid channel".into());
     }
@@ -178,19 +180,39 @@ pub fn choices(
         |item| {
             let model = &item["richItemRenderer"]["content"]["lockupViewModel"];
             if model["contentType"] == "LOCKUP_CONTENT_TYPE_PLAYLIST" {
-                choices.push((
-                    id(model["contentId"].as_str().ok_or("missing playlist ID")?)?,
-                    model
-                        .pointer("/metadata/lockupMetadataViewModel/title/content")
-                        .and_then(Value::as_str)
-                        .ok_or("missing playlist name")?
-                        .to_owned(),
-                ));
+                choices.push(choice(model)?);
             }
             Ok(())
         },
     )?;
     Ok(choices)
+}
+
+fn choice(model: &Value) -> Result<ChannelPlaylist, String> {
+    let image = &model["contentImage"]["collectionThumbnailViewModel"]["primaryThumbnail"]["thumbnailViewModel"];
+    let thumbnail = (image["image"]["sources"].as_array().into_iter().flatten())
+        .filter_map(|source| Some((source["width"].as_u64()?, source["url"].as_str()?)))
+        .max_by_key(|(width, _)| *width)
+        .map(|(_, url)| url.to_owned());
+    let videos = (image["overlays"].as_array().into_iter().flatten())
+        .flat_map(|overlay| {
+            (overlay["thumbnailOverlayBadgeViewModel"]["thumbnailBadges"].as_array())
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|badge| badge["thumbnailBadgeViewModel"]["text"].as_str())
+        .find_map(count)
+        .and_then(|n| u32::try_from(n).ok());
+    Ok(ChannelPlaylist {
+        id: id(model["contentId"].as_str().ok_or("missing playlist ID")?)?,
+        name: model
+            .pointer("/metadata/lockupMetadataViewModel/title/content")
+            .and_then(Value::as_str)
+            .ok_or("missing playlist name")?
+            .to_owned(),
+        thumbnail,
+        videos,
+    })
 }
 
 pub(super) fn request(source: &SourceId) -> Request {

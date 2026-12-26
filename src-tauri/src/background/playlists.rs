@@ -10,6 +10,8 @@ use std::collections::HashMap;
 struct Paced<'a> {
     background: &'a Background,
     automatic: Option<(&'a Library, &'a str)>,
+    /// A person waits for the next request, which goes at once.
+    asked: bool,
     http: Http,
 }
 
@@ -23,7 +25,13 @@ impl Transport for Paced<'_> {
                         || !playlists::following(&lock(&library.workspace), id).unwrap_or(false)
                 })
         };
-        if lock(&bg.backoff).until(Timestamp::now()).is_some()
+        if self.asked {
+            self.asked = false;
+            if lock(&bg.backoff).until(Timestamp::now()).is_some() {
+                return Err("YouTube is limiting requests".into());
+            }
+            bg.pacer.take_now(Timestamp::now());
+        } else if lock(&bg.backoff).until(Timestamp::now()).is_some()
             || !bg.pacer.take_page(&Timestamp::now, &stopped)
         {
             return Err("playlist read paused".into());
@@ -52,6 +60,18 @@ impl Background {
         Paced {
             background: self,
             automatic,
+            asked: false,
+            http: Http::default(),
+        }
+    }
+
+    /// Like [`Self::playlist_transport`], for a read that a person waits for. Its first request goes
+    /// at once, unless YouTube limits requests.
+    pub(crate) fn asked_transport(&self) -> impl Transport + '_ {
+        Paced {
+            background: self,
+            automatic: None,
+            asked: true,
             http: Http::default(),
         }
     }

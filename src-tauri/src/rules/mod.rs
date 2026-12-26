@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use fermata_core::archive::{ChannelId, SourceId};
 use fermata_core::channels::{self, ChannelItemView};
+use fermata_core::index::ChannelPlaylist;
 use fermata_core::rules::{self, Action, BatchId, Condition, Kind, Rule, RuleId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -15,15 +16,62 @@ use fermata_core::youtube::catalog::members::SignedIn;
 use crate::background::Background;
 use fermata_core::youtube::playlists;
 
+/// One playlist on a linked YouTube channel's Playlists tab.
+#[derive(Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelPlaylistDto {
+    id: String,
+    name: String,
+    /// The videos that the tab counts.
+    videos: Option<u32>,
+    /// Whether the tab showed an image, which `thumb` serves under `/channel-playlist/<id>`.
+    has_thumbnail: bool,
+}
+
+impl From<ChannelPlaylist> for ChannelPlaylistDto {
+    fn from(playlist: ChannelPlaylist) -> Self {
+        Self {
+            has_thumbnail: playlist.thumbnail.is_some(),
+            id: playlist.id,
+            name: playlist.name,
+            videos: playlist.videos,
+        }
+    }
+}
+
+/// The playlists of a linked YouTube channel as its Playlists tab last listed them, in its order.
+/// `null` before the first complete read.
+#[tauri::command]
+#[specta::specta]
+pub async fn saved_channel_playlists(
+    source: SourceId,
+    opened: State<'_, Opened>,
+) -> Result<Option<Vec<ChannelPlaylistDto>>, String> {
+    blocking(opened, move |library| {
+        let saved = lock(&library.workspace).channel_playlists(&source);
+        Ok(saved
+            .map_err(error)?
+            .map(|list| list.into_iter().map(Into::into).collect()))
+    })
+    .await
+}
+
+/// Reads the Playlists tab of a linked YouTube channel now and keeps what it lists. The first
+/// request goes at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn channel_playlists(
     source: SourceId,
+    opened: State<'_, Opened>,
     background: State<'_, Arc<Background>>,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<ChannelPlaylistDto>, String> {
     let background = background.inner().clone();
-    run_blocking(move || playlists::choices(&mut background.playlist_transport(None), &source.id))
-        .await?
+    blocking(opened, move |library| {
+        let listed = playlists::choices(&mut background.asked_transport(), &source.id)?;
+        (lock(&library.workspace).set_channel_playlists(&source, &listed)).map_err(error)?;
+        Ok(listed.into_iter().map(Into::into).collect())
+    })
+    .await
 }
 
 fn normalize(condition: &mut Condition) -> Result<(), String> {
@@ -37,7 +85,7 @@ fn normalize(condition: &mut Condition) -> Result<(), String> {
     Ok(())
 }
 use crate::channels::LinkedSourceDto;
-use crate::media::{Library, Opened, blocking, error, lock, run_blocking};
+use crate::media::{Library, Opened, blocking, error, lock};
 use crate::youtube::download::{Downloads, QualityDto};
 
 /// The preview lists at most this many items, and counts the rest.

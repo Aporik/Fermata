@@ -2,7 +2,8 @@
 //! `Monitoring` row of the roadmap holds the spacing. A probe goes [`PROBE_SPACING`] after the
 //! last request, and every other request waits the mode's spacing after it.
 //!
-//! Playlist reads and one-time Posts batches wait here for each page. The monitor's own Posts
+//! Playlist reads and one-time Posts batches wait here for each page. A request that a person
+//! waits for takes its slot at once. The monitor's own Posts
 //! polls and sweeps are its tasks. A probe or page that waits goes before the monitor's next
 //! task, but after [`IN_A_ROW`] of them the next slot is left to the monitor or a page, in turns.
 //! Setlist reads take only slots that no probe or page waits for.
@@ -179,6 +180,13 @@ impl Pacer {
         self.wait(Waiter::First, clock, stopped)
     }
 
+    /// Takes a slot at once for a request that a person waits for, even right after another
+    /// request. The requests after it keep their spacing from it.
+    pub fn take_now(&self, now: Timestamp) {
+        self.lock().spend(now);
+        self.changed.notify_all();
+    }
+
     /// Like [`Self::take`], for a page of a playlist read or a one-time Posts batch.
     pub fn take_page(&self, clock: &dyn Fn() -> Timestamp, stopped: &dyn Fn() -> bool) -> bool {
         self.wait(Waiter::Page, clock, stopped)
@@ -287,6 +295,21 @@ mod tests {
         let pacer = Pacer::new(Mode::Tray);
         assert!(pacer.take(&|| at(-16), &|| false));
         probe_at(&pacer, 14);
+    }
+
+    #[test]
+    fn a_request_that_a_person_waits_for_goes_at_once_and_spaces_the_next_page() {
+        let pacer = Pacer::new(Mode::Foreground);
+        pacer.lock().claim(at(0));
+        pacer.take_now(at(1));
+        assert_eq!(pacer.lock().for_monitor(at(1)), Some(at(31)));
+        let looks = std::cell::Cell::new(0);
+        let clock = || {
+            looks.set(looks.get() + 1);
+            at(if looks.get() == 1 { 30 } else { 31 })
+        };
+        assert!(pacer.take_page(&clock, &|| false));
+        assert_eq!(looks.get(), 2, "the page waits until 31 s");
     }
 
     #[test]

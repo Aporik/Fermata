@@ -2,13 +2,14 @@
 //!
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
-//! analyses, derived song lines, and the names of linked sources survive index rebuilds. Cached
-//! transcript segments and caption cues, and the channel memory built from them, survive while
-//! their stamps do. Saved translations stay until newer ones replace them, and captions fetched for
+//! analyses, derived song lines, and the names and playlists of linked sources survive index
+//! rebuilds. Cached transcript segments and caption cues, and the channel memory built from them,
+//! survive while their stamps do. Saved translations stay until newer ones replace them, and captions fetched for
 //! the memory of an item without any stay while the item does.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
+mod channel_playlists;
 mod detection;
 mod infos;
 pub use detection::{AudioInput, AudioResult, AudioResults};
@@ -59,6 +60,7 @@ use rusqlite::{
     Connection, OptionalExtension, Row, Savepoint, TransactionBehavior, params, params_from_iter,
 };
 
+pub use channel_playlists::ChannelPlaylist;
 pub use songs::{FreshLines, SongLine, StaleLines};
 pub use source_names::SourceName;
 pub use transcripts::CachedTranscript;
@@ -69,7 +71,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 36;
+const SCHEMA_VERSION: i64 = 37;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -286,6 +288,9 @@ impl Workspace {
             tx.execute_batch(memory::DROP)?;
             tx.execute_batch(memory::SCHEMA)?;
         }
+        if version < 37 {
+            tx.execute_batch(channel_playlists::SCHEMA)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -475,6 +480,7 @@ impl Workspace {
         infos::rebuild(&tx)?;
         marks::rebuild(&tx)?;
         source_names::rebuild(&tx)?;
+        channel_playlists::rebuild(&tx)?;
         for work in catalog.user_work.values() {
             put_user_work(&tx, work)?;
         }

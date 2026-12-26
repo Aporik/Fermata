@@ -36,6 +36,15 @@ export function plansFixture(
   const rules = new Map(start.map(({ channel, rules }) => [channel, rules]));
   const batches = new Map(start.map(({ channel, batches }) => [channel, batches]));
   let next = 100;
+  /** Whether the Playlists tab was read, which keeps what it listed. */
+  let read = false;
+  const listed = () =>
+    playlists.map(({ id, name, items }) => ({
+      id,
+      name,
+      videos: items?.length ?? null,
+      hasThumbnail: items !== null,
+    }));
   const kind = (item: ChannelItemView): KindDto => item.tab;
   const matches = (condition: ConditionDto, item: ChannelItemView) =>
     (!condition.kinds.length || condition.kinds.includes(kind(item))) &&
@@ -96,9 +105,16 @@ export function plansFixture(
         }),
       };
     },
+    savedChannelPlaylists: async () => (read ? listed() : null),
     channelPlaylists: async () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      return playlists.map(({ id, name }) => [id, name]);
+      read = true;
+      return listed();
+    },
+    channelPlaylistImage: (id) => {
+      const hue = (playlists.findIndex((playlist) => playlist.id === id) * 67) % 360;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="hsl(${hue},40%,45%)"/></svg>`;
+      return "data:image/svg+xml," + encodeURIComponent(svg);
     },
     startBatches: async (id, starting) => {
       for (const { condition, quality, recent } of starting) {

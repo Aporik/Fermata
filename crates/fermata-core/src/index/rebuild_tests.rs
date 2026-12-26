@@ -135,8 +135,15 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
         name: "Name".into(),
         handle: None,
     };
+    let listed = [ChannelPlaylist {
+        id: "PLfake".into(),
+        name: "Playlist".into(),
+        thumbnail: None,
+        videos: None,
+    }];
     for source in &sources {
         workspace.name_source(source, &named).unwrap();
+        workspace.set_channel_playlists(source, &listed).unwrap();
     }
     let seen = Seen {
         members: Some(true),
@@ -233,8 +240,12 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
             .unwrap();
         assert_eq!(survivors, items, "{table}");
     }
-    let names = sources.map(|source| workspace.source_name(&source).unwrap());
+    let names = sources
+        .each_ref()
+        .map(|source| workspace.source_name(source).unwrap());
     assert_eq!(names, [Some(named), None, None]);
+    let lists = sources.map(|source| workspace.channel_playlists(&source).unwrap());
+    assert_eq!(lists, [Some(listed.to_vec()), None, None]);
 }
 
 #[test]
