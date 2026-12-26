@@ -683,6 +683,60 @@ mod tests {
         );
     }
 
+    /// The bar of a VOD with spans of `(at, broadcast, length, estimated)` that covered a
+    /// recording of 2298-8652.
+    fn covering_a_late_recording(spans: &[(f64, f64, f64, bool)]) -> ProgramDto {
+        let mut vod_check = check(2, 1, Verdict::Equivalent, &[]);
+        vod_check.outcome = Some(Outcome::Covered {
+            kept: id(2),
+            discarded: vec![id(1)],
+        });
+        let trash = [Trashed {
+            version: version(1, Origin::Recording, &[(2298.0, 8652.0)]),
+            reason: fermata_core::archive::Reason::Covered,
+            at: jiff::Timestamp::UNIX_EPOCH,
+        }];
+        let mut vod = version(2, Origin::Vod, &[]);
+        vod.map = (spans.iter())
+            .map(|&(at, broadcast, length, estimated)| Span {
+                at,
+                broadcast,
+                length,
+                estimated,
+            })
+            .collect();
+        program_of(&[vod], 2, &trash, &[vod_check])
+    }
+
+    #[track_caller]
+    fn assert_plays_whole(program: &ProgramDto, until: f64) {
+        let [piece] = &program.pieces[..] else {
+            panic!("{:#?}", program.pieces);
+        };
+        assert_eq!((piece.start, piece.at, piece.broadcast), (1.19, 0.0, 1.19));
+        assert!((piece.end - until).abs() < 0.001, "{piece:?}");
+        assert_eq!((program.clock_end, program.length), (piece.end, piece.end));
+    }
+
+    #[test]
+    fn a_vod_plays_in_place_before_a_late_recording_started() {
+        let program = covering_a_late_recording(&[
+            (0.0, 1.19, 2296.6, true),
+            (2296.6, 2297.79, 6354.2, false),
+        ]);
+        assert_plays_whole(&program, 8651.99);
+    }
+
+    #[test]
+    fn a_vod_plays_in_place_through_a_run_of_estimated_spans_after_a_recording_stopped() {
+        let program = covering_a_late_recording(&[
+            (0.0, 1.19, 8650.8, false),
+            (8650.8, 8651.99, 100.0, true),
+            (8750.8, 8751.99, 50.0, true),
+        ]);
+        assert_plays_whole(&program, 8801.99);
+    }
+
     fn piece(start: f64, end: f64, version: u32, at: f64, source: SourceDto) -> PieceDto {
         PieceDto {
             start,
