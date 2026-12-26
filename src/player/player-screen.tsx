@@ -268,6 +268,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** What the page says in place of a player, or a request that failed. */
   const [problem, setProblem] = createSignal<{ title: string; error?: unknown }>();
   const fail = (error: unknown) => setProblem({ title: "요청을 처리하지 못했어요", error });
+  /** The YouTube video the embed refused. */
+  const [refused, setRefused] = createSignal<string>();
   // The broadcast is something new to play, so what stopped the online video no longer counts.
   createEffect(airing, (now) => {
     if (!now) return;
@@ -275,8 +277,6 @@ function Watch(props: Props & { onUnread: () => void }) {
     setProblem(undefined);
     setRefused(undefined);
   });
-  /** The YouTube video the embed refused. */
-  const [refused, setRefused] = createSignal<string>();
   const [picture, setPicture] = createSignal<PictureSize>();
   /** In the item's clock: seconds on a live item's bar, else the file's seconds. */
   const [position, setPosition] = createSignal(0);
