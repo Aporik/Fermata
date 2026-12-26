@@ -1,6 +1,5 @@
 //! The one YouTube account of this install.
 
-pub mod player;
 pub mod profile;
 mod session;
 mod store;
