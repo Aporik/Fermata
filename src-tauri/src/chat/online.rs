@@ -1,5 +1,5 @@
 //! Chat of a video that plays online, read signed out from YouTube while its page asks for it.
-//! Nothing of it is saved.
+//! Its messages are not saved. The pictures they show are kept under the item's channel.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,7 @@ use tauri::State;
 use super::live::{ChatPlace, LiveChatPage};
 use super::{ChatWindow, MOST_LINES};
 use crate::background::Background;
-use crate::media::{Opened, blocking, lock};
+use crate::media::{Library, Opened, blocking, lock};
 
 /// How a page reads an online chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -271,15 +271,20 @@ async fn replay(
     item: ItemId,
     read: impl FnOnce(&ReplayChat) -> Result<Lines, fermata_core::youtube::chat::Error> + Send + 'static,
 ) -> Result<ChatWindow, String> {
-    blocking(opened, move |library| {
-        match &*library.online.chat(item)? {
-            OnlineChat::Replay(chat) => read(chat)
-                .map(ChatWindow::from)
-                .map_err(|error| error.to_string()),
-            OnlineChat::Live(_) => Err("the broadcast is live".to_owned()),
-        }
-    })
-    .await
+    blocking(opened, move |library| shown_replay(&library, item, read)).await
+}
+
+fn shown_replay(
+    library: &Library,
+    item: ItemId,
+    read: impl FnOnce(&ReplayChat) -> Result<Lines, fermata_core::youtube::chat::Error>,
+) -> Result<ChatWindow, String> {
+    let lines = match &*library.online.chat(item)? {
+        OnlineChat::Replay(chat) => read(chat).map_err(|error| error.to_string())?,
+        OnlineChat::Live(_) => return Err("the broadcast is live".to_owned()),
+    };
+    library.pictures.show(library, item, &lines.messages);
+    Ok(lines.into())
 }
 
 async fn live(
@@ -287,27 +292,35 @@ async fn live(
     item: ItemId,
     read: impl FnOnce(&LiveChat) -> Lines + Send + 'static,
 ) -> Result<LiveChatPage, String> {
-    blocking(opened, move |library| {
-        match &*library.online.chat(item)? {
-            OnlineChat::Live(chat) => Ok(read(chat).into()),
-            OnlineChat::Replay(_) => Err("the broadcast is over".to_owned()),
-        }
-    })
-    .await
+    blocking(opened, move |library| shown_live(&library, item, read)).await
+}
+
+fn shown_live(
+    library: &Library,
+    item: ItemId,
+    read: impl FnOnce(&LiveChat) -> Lines,
+) -> Result<LiveChatPage, String> {
+    let lines = match &*library.online.chat(item)? {
+        OnlineChat::Live(chat) => read(chat),
+        OnlineChat::Replay(_) => return Err("the broadcast is over".to_owned()),
+    };
+    library.pictures.show(library, item, &lines.messages);
+    Ok(lines.into())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::super::tests::{library, say};
     use super::*;
-    use crate::media::Library;
 
-    /// A replay of two messages, a second apart, for every video but `gone`.
-    struct Replay;
+    struct Chat {
+        live: bool,
+        actions: Vec<Value>,
+    }
 
-    impl Transport for Replay {
+    impl Transport for Chat {
         fn send(&self, request: &Request) -> Result<String, TransportError> {
             let next =
                 |token: &str| json!([{ "reloadContinuationData": { "continuation": token } }]);
@@ -318,33 +331,39 @@ pub(crate) mod tests {
                     "continuation": { "reloadContinuationData": { "continuation": title } },
                 })
             };
-            let (watch, full) = match request {
+            let header = |full: bool| {
+                json!({ "liveChatHeaderRenderer": { "viewSelector": {
+                    "sortFilterSubMenuRenderer": { "subMenuItems": [
+                        view("Top chat", !full), view("Live chat", full),
+                    ]},
+                }}})
+            };
+            let full = match request {
                 Request::Watch { video } if video == "gone" => {
                     return Err(TransportError::Status(429));
                 }
-                Request::Watch { .. } => (true, false),
-                Request::Replay { continuation, .. } => (false, continuation == "Live chat replay"),
-                request => panic!("a replay sent {request:?}"),
+                Request::Watch { .. } => {
+                    let data = json!({ "contents": { "twoColumnWatchNextResults": {
+                        "conversationBar": { "liveChatRenderer": {
+                            "isReplay": !self.live, "continuations": next("Top chat"),
+                        }},
+                    }}});
+                    return Ok(format!("<script>var ytInitialData = {data};</script>"));
+                }
+                Request::LivePopout { .. } if self.live => {
+                    let data = json!({ "contents": { "liveChatRenderer": {
+                        "header": header(false),
+                    }}});
+                    return Ok(format!(
+                        "<script>window[\"ytInitialData\"] = {data};</script>"
+                    ));
+                }
+                Request::Live { continuation } if self.live => continuation == "Live chat",
+                Request::Replay { continuation, .. } if !self.live => continuation == "Live chat",
+                request => panic!("the chat sent {request:?}"),
             };
-            if watch {
-                let data = json!({ "contents": { "twoColumnWatchNextResults": {
-                    "conversationBar": { "liveChatRenderer": {
-                        "isReplay": true, "continuations": next("Top chat replay"),
-                    }},
-                }}});
-                return Ok(format!("<script>var ytInitialData = {data};</script>"));
-            }
-            let lines = [say("空が好きです", 0), say("また明日ね", 1_000)];
-            let actions: Vec<serde_json::Value> = (lines.iter())
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
             Ok(json!({ "continuationContents": { "liveChatContinuation": {
-                "actions": actions,
-                "header": { "liveChatHeaderRenderer": { "viewSelector": {
-                    "sortFilterSubMenuRenderer": { "subMenuItems": [
-                        view("Top chat replay", !full), view("Live chat replay", full),
-                    ]},
-                }}},
+                "actions": self.actions, "header": header(full),
             }}})
             .to_string())
         }
@@ -354,15 +373,157 @@ pub(crate) mod tests {
         }
     }
 
+    fn japanese() -> Arc<Chat> {
+        let lines = [say("空が好きです", 0), say("また明日ね", 1_000)];
+        Arc::new(Chat {
+            live: false,
+            actions: (lines.iter())
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect(),
+        })
+    }
+
+    fn open(library: &Library, item: ItemId, chat: Arc<Chat>) -> OnlineChatKind {
+        let cancel = library.online.replace(item);
+        let kind = library.online.open(&cancel, "video", chat);
+        kind.unwrap().unwrap()
+    }
+
     /// Opens a replay of two Japanese lines for `item`, and returns its index.
     pub(crate) fn open_replay(library: &Library, item: ItemId) -> u32 {
-        let cancel = library.online.replace(item);
-        let kind = library.online.open(&cancel, "video", Arc::new(Replay));
-        assert_eq!(kind, Ok(Some(OnlineChatKind::Replay)));
-        let OnlineChat::Replay(chat) = &*library.online.chat(item).unwrap() else {
-            unreachable!("it opened a replay");
+        assert_eq!(open(library, item, japanese()), OnlineChatKind::Replay);
+        let window = shown_replay(library, item, |chat| chat.window(0, 10, 10));
+        window.unwrap().index
+    }
+
+    fn pictured() -> Vec<Value> {
+        let image = |picture: &str| {
+            json!({ "thumbnails": [
+                { "url": format!("https://yt3.ggpht.com/{picture}=w96"), "width": 96 },
+            ]})
         };
-        chat.window(0, 10, 10).unwrap().index
+        let add = |renderer: &str, second: u32, mut message: Value| {
+            message["id"] = json!(second.to_string());
+            message["timestampUsec"] = json!((second * 1_000_000).to_string());
+            json!({ "addChatItemAction": { "item": { renderer: message } } })
+        };
+        vec![
+            add(
+                "liveChatTextMessageRenderer",
+                0,
+                json!({ "message": { "runs": [{ "emoji": {
+                    "isCustomEmoji": true, "shortcuts": [":_e:"], "image": image("emoji"),
+                }}]}}),
+            ),
+            add(
+                "liveChatTextMessageRenderer",
+                1,
+                json!({
+                    "message": { "runs": [{ "text": "hi" }] },
+                    "authorBadges": [{ "liveChatAuthorBadgeRenderer": {
+                        "customThumbnail": image("badge"),
+                    }}],
+                }),
+            ),
+            add(
+                "liveChatPaidStickerRenderer",
+                2,
+                json!({
+                    "purchaseAmountText": { "simpleText": "¥500" }, "sticker": image("sticker"),
+                }),
+            ),
+        ]
+    }
+
+    fn fetch(library: &Library) -> Vec<String> {
+        let mut fetched = Vec::new();
+        let mut limit = Backoff::default();
+        while library.pictures.step(library, &mut limit, |url| {
+            let picture = url.trim_start_matches("https://yt3.ggpht.com/");
+            fetched.push(picture.trim_end_matches("=w96").to_owned());
+            Ok([b"\x89PNG\r\n\x1a\n", url.as_bytes()].concat())
+        }) {}
+        fetched
+    }
+
+    fn kept(library: &Library, item: ItemId) -> Vec<String> {
+        let archive = lock(&library.archive);
+        let channel = archive.catalog().items[&item].owner;
+        let kept = archive.chat_pictures(channel).unwrap();
+        kept.into_keys().collect()
+    }
+
+    fn pictured_replay() -> Arc<Chat> {
+        let actions = (pictured().into_iter().enumerate())
+            .map(|(second, action)| {
+                json!({ "replayChatItemAction": {
+                    "actions": [action], "videoOffsetTimeMsec": (second * 1_000).to_string(),
+                }})
+            })
+            .collect();
+        Arc::new(Chat {
+            live: false,
+            actions,
+        })
+    }
+
+    #[test]
+    fn opening_online_chat_fetches_no_pictures() {
+        let (_dir, library, item, _) = library(vec![]);
+        assert_eq!(
+            open(&library, item, pictured_replay()),
+            OnlineChatKind::Replay
+        );
+        assert!(fetch(&library).is_empty());
+
+        let live = Arc::new(Chat {
+            live: true,
+            actions: pictured(),
+        });
+        assert_eq!(open(&library, item, live), OnlineChatKind::Live);
+        assert!(fetch(&library).is_empty());
+    }
+
+    #[test]
+    fn a_replay_keeps_the_pictures_it_shows_once() {
+        let (_dir, library, item, _) = library(vec![]);
+        assert_eq!(
+            open(&library, item, pictured_replay()),
+            OnlineChatKind::Replay
+        );
+
+        let window = shown_replay(&library, item, |chat| chat.window(0, 1, 0)).unwrap();
+        assert_eq!((window.from, window.to), (0, 1));
+        assert_eq!(fetch(&library), ["emoji"]);
+        shown_replay(&library, item, |chat| chat.lines(1, 3)).unwrap();
+        assert_eq!(fetch(&library), ["badge", "sticker"]);
+        assert_eq!(kept(&library, item), ["badge", "emoji", "sticker"]);
+
+        shown_replay(&library, item, |chat| chat.window(0, 10, 10)).unwrap();
+        assert!(fetch(&library).is_empty());
+    }
+
+    #[test]
+    fn a_broadcast_keeps_the_pictures_it_shows_but_those_kept_before() {
+        let (_dir, library, item, _) = library(vec![]);
+        {
+            let mut archive = lock(&library.archive);
+            let channel = archive.catalog().items[&item].owner;
+            let saved = archive.save_chat_picture(channel, "badge", b"\x89PNG\r\n\x1a\n");
+            assert!(saved.unwrap().is_some());
+        }
+        let chat = Chat {
+            live: true,
+            actions: pictured(),
+        };
+        assert_eq!(open(&library, item, Arc::new(chat)), OnlineChatKind::Live);
+
+        let last = shown_live(&library, item, |chat| chat.last(None, 1)).unwrap();
+        assert_eq!(last.messages.len(), 1);
+        assert_eq!(fetch(&library), ["sticker"]);
+        shown_live(&library, item, |chat| chat.after(0, 3)).unwrap();
+        assert_eq!(fetch(&library), ["emoji"]);
+        assert_eq!(kept(&library, item), ["badge", "emoji", "sticker"]);
     }
 
     #[test]
@@ -381,7 +542,7 @@ pub(crate) mod tests {
         library.online.close(other);
         assert!(library.online.chat(item).is_ok());
         let cancel = library.online.replace(other);
-        assert!((library.online.open(&cancel, "gone", Arc::new(Replay))).is_err());
+        assert!((library.online.open(&cancel, "gone", japanese())).is_err());
         assert!(library.online.chat(item).is_err());
 
         open_replay(&library, item);
@@ -391,6 +552,6 @@ pub(crate) mod tests {
         // A page that left before its chat opened sends nothing for it.
         let cancel = library.online.replace(item);
         library.online.close(item);
-        assert!((library.online.open(&cancel, "video", Arc::new(Replay))).is_err());
+        assert!((library.online.open(&cancel, "video", japanese())).is_err());
     }
 }
