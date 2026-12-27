@@ -170,7 +170,7 @@ export function Player(props: {
   const program = () => (props.media?.kind === "program" ? props.media.program : undefined);
   /** Whether the online video airs, once its embed contradicts the media. */
   const [airs, setAirs] = createSignal<boolean>();
-  /** A broadcast at its live edge, which has no bar to move along and no other speed. */
+  /** A broadcast at its live edge, which has no seek bar and no other speed. */
   const live = () => props.media?.kind === "online" && (airs() ?? props.media.online.live === true);
   const length = createMemo(() => program()?.length ?? fileLength());
   createEffect(length, (seconds) => {
@@ -733,7 +733,7 @@ export function Player(props: {
           onMouseDown={(event) => event.preventDefault()}
           onPointerUp={leaveSlider}
         >
-          <Show when={!live()} fallback={<div class={styles.edge} aria-hidden="true" />}>
+          <Show when={!live()}>
             <div class={styles.seek}>
               {/* A gap has nothing to preview. */}
               <div class={styles.hoverTrack} aria-hidden="true">
