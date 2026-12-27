@@ -73,6 +73,8 @@ pub enum TranslationState {
 pub enum TranslationStop {
     /// The download failed. It goes on by itself later.
     Download,
+    /// The person removed the model. Nothing brings one here until they ask.
+    Removed,
     /// The runtime failed.
     Start,
     /// The model runs only on a GPU, which has too little free memory.
@@ -312,16 +314,14 @@ impl Translator {
     fn fetch(&self, round: &Cancel) {
         while self.goes_on(None, round) {
             if lock(&self.desk).asked {
-                let download = self.choice.download();
-                self.show(if download.retrying {
-                    TranslationState::Stopped {
-                        reason: TranslationStop::Download,
-                    }
-                } else {
-                    TranslationState::Model {
+                let stopped = |reason| TranslationState::Stopped { reason };
+                self.show(match self.choice.download() {
+                    None => stopped(TranslationStop::Removed),
+                    Some(download) if download.retrying => stopped(TranslationStop::Download),
+                    Some(download) => TranslationState::Model {
                         percent: download.percent,
                         size: self.choice.local.wanted().pin.size,
-                    }
+                    },
                 });
             }
             self.rest(None);

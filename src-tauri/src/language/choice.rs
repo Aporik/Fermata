@@ -249,8 +249,8 @@ impl ModelChoice {
         self.ready()
     }
 
-    /// How the local model's download goes.
-    pub(crate) fn download(&self) -> Download {
+    /// How the local model's download goes. `None` once the person removed the last model.
+    pub(crate) fn download(&self) -> Option<Download> {
         self.local.download()
     }
 

@@ -2999,6 +2999,8 @@ size: number } |
 export type TranslationStop = 
 /**  The download failed. It goes on by itself later. */
 { kind: "download" } | 
+/**  The person removed the model. Nothing brings one here until they ask. */
+{ kind: "removed" } | 
 /**  The runtime failed. */
 { kind: "start" } | 
 /**  The model runs only on a GPU, which has too little free memory. */

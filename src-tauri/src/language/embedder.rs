@@ -144,10 +144,9 @@ impl Embedder {
             };
         }
         let size = models.wanted().pin.size;
-        if !desk.asked {
+        let Some(download) = models.download().filter(|_| desk.asked) else {
             return EmbeddingModelState::NotInstalled { size };
-        }
-        let download = models.download();
+        };
         EmbeddingModelState::Downloading {
             percent: download.percent,
             retrying: download.retrying,

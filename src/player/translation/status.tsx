@@ -47,6 +47,8 @@ function stopOf(reason: TranslationStop): { text: string; fix: "retry" | "settin
   switch (reason.kind) {
     case "download":
       return { text: "번역 모델을 다운로드하지 못했어요", fix: "retry" };
+    case "removed":
+      return { text: "번역 모델이 설치되어 있지 않아요", fix: "retry" };
     case "start":
       return { text: "번역을 시작하지 못했어요", fix: "retry" };
     case "memory":

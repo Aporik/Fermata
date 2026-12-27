@@ -1040,12 +1040,12 @@ fn a_removed_model_comes_back_only_when_the_person_asks() {
         f.translator.follow();
         // The server lets go of the file first.
         until("the stop", || {
-            f.state() == "stopped download" && !folder.exists()
+            f.state() == "stopped removed" && !folder.exists()
         });
         f.read(1, 2);
         f.translator.follow();
         pause(300);
-        assert!(!folder.exists());
+        assert!(!folder.exists() && f.state() == "stopped removed");
         f.translator.retry().unwrap();
         until("the attempt", || folder.join("checked").exists());
         until("the failure", || f.state() == "stopped download");

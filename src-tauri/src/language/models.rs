@@ -1,6 +1,6 @@
 //! The models of one purpose on this PC: the person's choice, the downloads and the installed
 //! files. Each model has a folder with its GGUF, or with an unfinished `.part` and its schedule. A
-//! folder without its GGUF is a download that was asked for.
+//! folder without its GGUF is a download that was asked for, and one with [`REMOVED`] counts as gone.
 #[cfg(test)]
 #[path = "models_tests.rs"]
 mod tests;
@@ -23,6 +23,9 @@ use std::time::{Duration, SystemTime};
 /// Holds the chosen model's ID, once a model is here.
 const CHOICE: &str = "choice";
 
+/// Marks a model's folder that the person removed and that [`Shared::sweep`] has yet to delete.
+const REMOVED: &str = "removed";
+
 pub(crate) struct Models {
     shared: Arc<Shared>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
@@ -43,13 +46,10 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
+    /// Here or on its way, which [`Shared::settle`] sees to.
     choice: Option<&'static Entry>,
-    /// What a run opens: the choice, else another model that is here.
-    installed: Option<&'static Entry>,
     /// The models that runs hold, one entry per run.
     held: Vec<&'static Entry>,
-    /// What the person removed and [`Shared::sweep`] has yet to delete. Counts as gone.
-    dropping: Vec<&'static Entry>,
     demand: Demand,
     /// The worker has something new to look at.
     news: bool,
@@ -66,6 +66,8 @@ enum Demand {
     #[default]
     None,
     Asked,
+    /// Asked for, but the download could not begin. The worker tries again later.
+    Failed,
     /// The person removed the last model, so runs wait until the person asks again.
     Declined,
 }
@@ -91,7 +93,7 @@ impl Drop for Hold {
         if let Some(at) = state.held.iter().position(|held| *held == self.entry) {
             state.held.swap_remove(at);
         }
-        self.shared.sweep(&mut state);
+        self.shared.sweep(&state);
         self.shared.notify(&mut state);
     }
 }
@@ -114,7 +116,7 @@ pub(crate) enum Presence {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Download {
-    /// The last attempt failed, or nothing downloads until the person asks again.
+    /// The last attempt failed. The next one comes by itself.
     pub retrying: bool,
     /// The share of a running transfer, `None` before it and while the file is hashed.
     pub percent: Option<u8>,
@@ -150,7 +152,9 @@ impl Models {
         {
             let mut state = lock(&shared.state);
             state.choice = choice;
-            state.installed = shared.find(&state);
+            shared.sweep(&state);
+            shared.tidy();
+            shared.settle(&mut state);
         }
         Self {
             shared: Arc::new(shared),
@@ -160,8 +164,7 @@ impl Models {
 
     /// Continues unfinished downloads, without asking for a first model.
     pub(crate) fn resume(&self) {
-        let pending = self.shared.pending(&lock(&self.shared.state)).is_some();
-        if pending {
+        if self.shared.pending().is_some() {
             self.work();
         }
     }
@@ -173,14 +176,14 @@ impl Models {
 
     /// Asks for a first model for the person, also after they removed the last one.
     pub(crate) fn ask(&self) {
-        self.demand(|demand| *demand != Demand::Asked);
+        self.demand(|demand| matches!(demand, Demand::None | Demand::Declined));
     }
 
     /// The worker picks the model, as that can wait for the device list.
     fn demand(&self, rises: impl FnOnce(&Demand) -> bool) {
         {
             let mut state = lock(&self.shared.state);
-            if state.installed.is_none() && rises(&state.demand) {
+            if rises(&state.demand) && self.shared.find(&state).is_none() {
                 state.demand = Demand::Asked;
                 self.shared.notify(&mut state);
             }
@@ -205,11 +208,14 @@ impl Models {
         {
             let mut state = lock(&shared.state);
             for entry in shared.purpose.models {
-                if shared.is_pending(&state, entry) {
+                if shared.is_pending(entry) {
                     asset::skip_wait(&shared.folder(entry))?;
                 }
             }
             state.retrying.clear();
+            if state.demand == Demand::Failed {
+                state.demand = Demand::Asked;
+            }
             shared.notify(&mut state);
         }
         self.ask();
@@ -222,13 +228,11 @@ impl Models {
         let entry = shared.purpose.find(id).ok_or("unknown model")?;
         {
             let mut state = lock(&shared.state);
-            shared.want(&mut state, entry)?;
+            shared.want(entry)?;
             asset::skip_wait(&shared.folder(entry))?;
             state.retrying.retain(|other| *other != entry);
             // A run can still hold the file that the person removed.
-            if shared.has(entry) {
-                shared.land(&mut state, entry);
-            }
+            shared.settle(&mut state);
             shared.notify(&mut state);
         }
         self.work();
@@ -241,21 +245,16 @@ impl Models {
         let entry = shared.purpose.find(id).ok_or("unknown model")?;
         {
             let mut state = lock(&shared.state);
-            if state.choice == Some(entry) {
-                let mut models = shared.purpose.models.iter();
-                let next = models.find(|other| *other != entry && shared.is_here(&state, other));
-                shared.save_choice(next)?;
-                state.choice = next;
-            }
-            if shared.folder(entry).is_dir() && !state.dropping.contains(&entry) {
-                state.dropping.push(entry);
+            let folder = shared.folder(entry);
+            if folder.is_dir() {
+                fs::write(folder.join(REMOVED), "")?;
             }
             state.retrying.retain(|other| *other != entry);
-            state.installed = shared.find(&state);
-            if state.installed.is_none() {
+            shared.settle(&mut state);
+            if shared.find(&state).is_none() {
                 state.demand = Demand::Declined;
             }
-            shared.sweep(&mut state);
+            shared.sweep(&state);
             shared.notify(&mut state);
         }
         // Tries again what could not be deleted.
@@ -268,12 +267,11 @@ impl Models {
         let shared = &self.shared;
         let entry = shared.purpose.find(id).ok_or("unknown model")?;
         let mut state = lock(&shared.state);
-        if !shared.is_here(&state, entry) {
+        if !shared.is_here(entry) {
             return Err("not installed".into());
         }
         shared.save_choice(Some(entry))?;
         state.choice = Some(entry);
-        state.installed = Some(entry);
         Ok(())
     }
 
@@ -290,9 +288,9 @@ impl Models {
         let pc = shared.pc();
         let state = lock(&shared.state);
         let presence = |entry| {
-            if shared.is_here(&state, entry) {
+            if shared.is_here(entry) {
                 Presence::Installed
-            } else if shared.is_pending(&state, entry) {
+            } else if shared.is_pending(entry) {
                 Presence::Downloading(shared.download(&state, entry))
             } else {
                 Presence::Absent
@@ -304,7 +302,7 @@ impl Models {
                 .map(|entry| (entry, presence(entry)))
                 .collect(),
             recommended: shared.purpose.recommended(pc),
-            installed: state.installed,
+            installed: shared.find(&state),
         }
     }
 
@@ -317,20 +315,22 @@ impl Models {
         self.installed().is_some()
     }
 
-    /// The model that [`Models::open`] opens.
+    /// The model that [`Models::open`] opens. Reads only the size of a few files.
     pub(crate) fn installed(&self) -> Option<&'static Entry> {
-        lock(&self.shared.state).installed
+        self.shared.find(&lock(&self.shared.state))
     }
 
-    /// How the download that runs wait for goes. Never waits for the device list.
-    pub(crate) fn download(&self) -> Download {
+    /// How the download that runs wait for goes. `None` once the person removed the last model,
+    /// until they ask for one. Never waits for the device list.
+    pub(crate) fn download(&self) -> Option<Download> {
         let state = lock(&self.shared.state);
         match self.shared.coming(&state) {
-            Some(entry) => self.shared.download(&state, entry),
-            None => Download {
-                retrying: state.demand == Demand::Declined,
+            Some(entry) => Some(self.shared.download(&state, entry)),
+            None if state.demand == Demand::Declined => None,
+            None => Some(Download {
+                retrying: state.demand == Demand::Failed,
                 percent: None,
-            },
+            }),
         }
     }
 
@@ -340,7 +340,7 @@ impl Models {
         let shared = &self.shared;
         let entry = {
             let mut state = lock(&shared.state);
-            let entry = state.installed.ok_or("no installed model")?;
+            let entry = shared.find(&state).ok_or("no installed model")?;
             state.held.push(entry);
             entry
         };
@@ -357,10 +357,7 @@ impl Models {
         };
         if !intact {
             let _ = fs::remove_file(&gguf);
-            {
-                let mut state = lock(&shared.state);
-                state.installed = shared.find(&state);
-            }
+            shared.settle(&mut lock(&shared.state));
             // The drop wakes the worker.
             drop(hold);
             self.request();
@@ -403,18 +400,22 @@ impl Shared {
         entry.pin.is_in(&self.folder(entry))
     }
 
-    fn is_here(&self, state: &State, entry: &Entry) -> bool {
-        !state.dropping.contains(&entry) && self.has(entry)
+    fn is_removed(&self, entry: &Entry) -> bool {
+        self.folder(entry).join(REMOVED).is_file()
+    }
+
+    fn is_here(&self, entry: &Entry) -> bool {
+        self.has(entry) && !self.is_removed(entry)
     }
 
     /// Whether its download was asked for and is not done.
-    fn is_pending(&self, state: &State, entry: &Entry) -> bool {
-        !state.dropping.contains(&entry) && self.folder(entry).is_dir() && !self.has(entry)
+    fn is_pending(&self, entry: &Entry) -> bool {
+        self.folder(entry).is_dir() && !self.has(entry) && !self.is_removed(entry)
     }
 
-    fn pending(&self, state: &State) -> Option<&'static Entry> {
+    fn pending(&self) -> Option<&'static Entry> {
         let mut models = self.purpose.models.iter();
-        models.find(|entry| self.is_pending(state, entry))
+        models.find(|entry| self.is_pending(entry))
     }
 
     /// The installed model to use now, preferably the choice.
@@ -422,12 +423,12 @@ impl Shared {
         let models = self.purpose.models.iter();
         (state.choice.into_iter())
             .chain(models)
-            .find(|entry| self.is_here(state, entry))
+            .find(|entry| self.is_here(entry))
     }
 
     /// The model that is first to be used, as far as the person or a run settled it.
     fn coming(&self, state: &State) -> Option<&'static Entry> {
-        state.choice.or_else(|| self.pending(state))
+        state.choice.or_else(|| self.pending())
     }
 
     fn download(&self, state: &State, entry: &Entry) -> Download {
@@ -459,31 +460,59 @@ impl Shared {
     }
 
     /// Makes `entry` a download, or takes back its removal.
-    fn want(&self, state: &mut State, entry: &Entry) -> io::Result<()> {
-        fs::create_dir_all(self.folder(entry))?;
-        state.dropping.retain(|other| *other != entry);
-        Ok(())
+    fn want(&self, entry: &Entry) -> io::Result<()> {
+        let folder = self.folder(entry);
+        fs::create_dir_all(&folder)?;
+        gone(fs::remove_file(folder.join(REMOVED)))
     }
 
-    /// Uses the first model that is here at once. A later one changes nothing in use.
-    fn land(&self, state: &mut State, entry: &'static Entry) {
-        if state.choice.is_none() || state.installed.is_none() {
-            let used = state.installed.unwrap_or(entry);
-            // An unsaved choice still holds in this launch.
-            let _ = self.save_choice(Some(used));
-            state.choice = Some(used);
+    /// Replaces a choice that is neither here nor on its way with a model that is here, if any.
+    fn settle(&self, state: &mut State) {
+        let stays = |entry| self.is_here(entry) || self.is_pending(entry);
+        if state.choice.is_some_and(stays) {
+            return;
         }
-        state.installed = self.find(state);
+        let next = self.find(state);
+        if state.choice != next {
+            // An unsaved choice still holds in this launch, and the next one settles again.
+            let _ = self.save_choice(next);
+            state.choice = next;
+        }
+    }
+
+    /// Deletes the models that the catalog no longer names.
+    fn tidy(&self) {
+        let names: Vec<_> = (self.purpose.models.iter()).map(Entry::folder).collect();
+        for found in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            if found.file_type().is_ok_and(|kind| kind.is_dir())
+                && !names.iter().any(|name| found.file_name() == **name)
+            {
+                let _ = fs::remove_dir_all(found.path());
+            }
+        }
     }
 
     /// Deletes what the person removed, except what a run holds or the running attempt writes.
-    fn sweep(&self, state: &mut State) {
-        let (held, fetching) = (&state.held, state.fetching);
-        state.dropping.retain(|entry| {
-            held.contains(entry)
-                || fetching == Some(entry)
-                || gone(fs::remove_dir_all(self.folder(entry))).is_err()
-        });
+    fn sweep(&self, state: &State) {
+        for entry in self.purpose.models {
+            if self.is_removed(entry)
+                && !state.held.contains(&entry)
+                && state.fetching != Some(entry)
+            {
+                // The marker stays with what could not be deleted.
+                let _ = self.discard(entry);
+            }
+        }
+    }
+
+    /// Renames the folder first, as deleting it can stop halfway. The rest then belongs to no
+    /// model, and [`Shared::tidy`] deletes it.
+    fn discard(&self, entry: &Entry) -> io::Result<()> {
+        let folder = self.folder(entry);
+        let rest = folder.with_added_extension(REMOVED);
+        gone(fs::remove_dir_all(&rest))?;
+        fs::rename(folder, &rest)?;
+        fs::remove_dir_all(rest)
     }
 
     fn notify(&self, state: &mut State) {
@@ -525,7 +554,7 @@ impl Shared {
                 if state.stop {
                     return None;
                 }
-                let pending = self.is_pending(&state, entry);
+                let pending = self.is_pending(entry);
                 if pending {
                     state.fetching = Some(entry);
                     state.retrying.retain(|other| *other != entry);
@@ -535,18 +564,17 @@ impl Shared {
             let wait = pending.then(|| self.attempt(entry)).flatten();
             let mut state = lock(&self.state);
             state.fetching = None;
-            if self.is_here(&state, entry) {
-                self.land(&mut state, entry);
-            } else if self.is_pending(&state, entry)
-                && let Some(wait) = wait
+            self.settle(&mut state);
+            if let Some(wait) = wait
+                && self.is_pending(entry)
             {
                 state.retrying.push(entry);
                 waits.push(wait);
             }
-            self.sweep(&mut state);
-            if !state.dropping.is_empty() {
-                waits.push(asset::RETRY);
-            }
+            self.sweep(&state);
+        }
+        if (self.purpose.models.iter()).any(|entry| self.is_removed(entry)) {
+            waits.push(asset::RETRY);
         }
         waits.into_iter().min()
     }
@@ -554,9 +582,9 @@ impl Shared {
     /// Makes the wanted model a download if runs ask for one and none is here or on its way.
     fn supply(&self) -> Option<Duration> {
         let lacks = |state: &State| {
-            state.demand == Demand::Asked
-                && state.installed.is_none()
-                && self.pending(state).is_none()
+            matches!(state.demand, Demand::Asked | Demand::Failed)
+                && self.find(state).is_none()
+                && self.pending().is_none()
         };
         if !lacks(&lock(&self.state)) {
             return None;
@@ -567,8 +595,13 @@ impl Shared {
         if !lacks(&state) {
             return None;
         }
-        let error = self.want(&mut state, wanted).err()?;
+        let made = self.want(wanted);
+        state.demand = match made {
+            Ok(()) => Demand::Asked,
+            Err(_) => Demand::Failed,
+        };
         drop(state);
+        let error = made.err()?;
         let asset = self.purpose.asset;
         Some(asset::failed_download(
             asset,
@@ -583,7 +616,7 @@ impl Shared {
         let folder = self.folder(entry);
         let stopped = || {
             let state = lock(&self.state);
-            state.stop || state.dropping.contains(&entry)
+            state.stop || self.is_removed(entry)
         };
         let result = asset::next_writer(&self.folder).and_then(|_lock| {
             // The process before this one can have finished it.

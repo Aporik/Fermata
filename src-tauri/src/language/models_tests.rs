@@ -7,6 +7,7 @@ use fermata_core::diagnostics::{Event, MusicAsset, MusicDownload};
 use rsa::sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::os::windows::fs::OpenOptionsExt;
 use std::time::Instant;
 
 const GB: u64 = 1_000_000_000;
@@ -240,10 +241,15 @@ impl Fixture {
         lock(&self.served).fault = fault;
     }
 
-    /// One look for a run without the worker.
+    /// One look without the worker.
     fn step(&self) -> Option<Duration> {
-        lock(&self.models.shared.state).demand = Demand::Asked;
         self.models.shared.step()
+    }
+
+    /// Asks for a first model as a run does, then looks once without the worker.
+    fn ask_and_step(&self) -> Option<Duration> {
+        lock(&self.models.shared.state).demand = Demand::Asked;
+        self.step()
     }
 
     /// Takes the paths and first bytes of the file requests since the last call.
@@ -272,7 +278,14 @@ impl Fixture {
     }
 
     fn retrying(&self) -> bool {
-        self.models.download().retrying
+        (self.models.download()).is_some_and(|download| download.retrying)
+    }
+
+    /// Holds a file as a program that lets nobody delete it.
+    fn hold(&self, path: PathBuf) -> fs::File {
+        const READ_AND_WRITE: u32 = 3;
+        let mut options = fs::File::options();
+        (options.read(true).share_mode(READ_AND_WRITE).open(path)).unwrap()
     }
 
     fn folder(&self, name: &str) -> PathBuf {
@@ -328,7 +341,7 @@ fn due(folder: &Path) {
 #[test]
 fn a_verified_file_installs_with_a_generic_client_name() {
     let f = Fixture::new(1000, GPU);
-    let events = crate::diagnostics::capture(|| assert_eq!(f.step(), None));
+    let events = crate::diagnostics::capture(|| assert_eq!(f.ask_and_step(), None));
     assert!(matches!(
         events[..],
         [Event::MusicDownload(MusicDownload::Installed {
@@ -367,7 +380,7 @@ fn a_broken_download_resumes_by_range_across_attempts_and_launches() {
     for cut in [0, 500, 1000] {
         let mut f = Fixture::new(1000, GPU);
         f.set(Fault::Cut(cut));
-        let wait = f.step().unwrap();
+        let wait = f.ask_and_step().unwrap();
         assert!(wait <= asset::RETRY && wait > asset::RETRY - Duration::from_secs(5));
         assert_eq!(
             fs::metadata(f.part("large.gguf")).unwrap().len(),
@@ -393,7 +406,7 @@ fn a_broken_transfer_that_made_headway_goes_on_in_the_same_attempt() {
     let f = Fixture::new(LONG, GPU);
     let step = 2 << 20;
     f.set(Fault::Cut(step));
-    assert_eq!(f.step(), None);
+    assert_eq!(f.ask_and_step(), None);
     let starts: Vec<_> = (f.requests().into_iter()).map(|(_, from)| from).collect();
     assert_eq!(starts, [0, step as u64, 2 * step as u64]);
 }
@@ -402,7 +415,7 @@ fn a_broken_transfer_that_made_headway_goes_on_in_the_same_attempt() {
 fn a_server_that_ignores_the_range_starts_the_file_over() {
     let f = Fixture::new(1000, GPU);
     f.set(Fault::Cut(600));
-    f.step();
+    f.ask_and_step();
     due(&f.folder("large.gguf"));
     f.set(Fault::NoRange);
     assert_eq!(f.step(), None);
@@ -429,7 +442,7 @@ fn a_failed_attempt_waits_by_its_kind_and_keeps_what_it_can_use() {
     ] {
         let f = Fixture::new(1000, GPU);
         f.set(Fault::Cut(600));
-        f.step();
+        f.ask_and_step();
         due(&f.folder("large.gguf"));
         f.set(fault.clone());
         let events = crate::diagnostics::capture(|| {
@@ -453,7 +466,7 @@ fn a_failed_attempt_waits_by_its_kind_and_keeps_what_it_can_use() {
 fn low_disk_asks_only_for_the_missing_bytes_and_keeps_them() {
     let f = Fixture::new(1000, GPU);
     f.set(Fault::Cut(600));
-    f.step();
+    f.ask_and_step();
     let folder = f.folder("large.gguf");
     due(&folder);
     f.requests();
@@ -461,13 +474,8 @@ fn low_disk_asks_only_for_the_missing_bytes_and_keeps_them() {
         assert_eq!(needed, 401);
         Err(io::ErrorKind::StorageFull.into())
     };
-    let models = Models::with(
-        f.dir.path(),
-        f.purpose,
-        Hub::local(f.root.clone()),
-        full,
-        || GPU,
-    );
+    let hub = Hub::local(f.root.clone());
+    let models = Models::with(f.dir.path(), f.purpose, hub, full, || GPU);
     let events = crate::diagnostics::capture(|| {
         let left = models.shared.step().unwrap();
         assert!(left > Duration::from_secs(6 * 3600 - 5));
@@ -476,7 +484,7 @@ fn low_disk_asks_only_for_the_missing_bytes_and_keeps_them() {
         &events[..],
         [Event::MusicDownload(MusicDownload::Failed { failure, .. })] if failure == "io"
     ));
-    assert!(models.download().retrying);
+    assert!(models.download().unwrap().retrying);
     assert_eq!(f.requests(), []);
     assert_eq!(fs::metadata(f.part("large.gguf")).unwrap().len(), 600);
 }
@@ -488,8 +496,8 @@ fn the_first_model_is_used_at_once_and_later_ones_when_chosen() {
         assert!(f.models.choose(id).is_err(), "{id} is not installed");
     }
     f.models.fetch("large.gguf").unwrap();
-    until("large", || f.installed() == Some("large.gguf"));
-    assert_eq!(f.choice().unwrap(), "large.gguf");
+    until("the choice", || f.choice().as_deref() == Some("large.gguf"));
+    assert_eq!(f.installed(), Some("large.gguf"));
     f.models.fetch("small.gguf").unwrap();
     until("small", || f.presence("small.gguf") == Presence::Installed);
     assert_eq!(f.presence("large.gguf"), Presence::Installed);
@@ -507,7 +515,7 @@ fn the_first_model_is_used_at_once_and_later_ones_when_chosen() {
 fn a_model_in_use_without_a_choice_stays_in_use() {
     let mut f = Fixture::new(1000, WEAK);
     f.models.fetch("huge.gguf").unwrap();
-    until("huge", || f.models.ready());
+    until("the choice", || f.choice().is_some());
     f.stop();
     fs::remove_file(f.dir.path().join("summary/choice")).unwrap();
     f.relaunch(WEAK);
@@ -551,7 +559,7 @@ fn a_removed_model_stays_for_the_run_that_holds_it() {
 #[test]
 fn a_file_goes_while_another_model_downloads() {
     let f = Fixture::new(LONG, WEAK);
-    f.step();
+    f.ask_and_step();
     lock(&f.served).paused = true;
     f.models.fetch("huge.gguf").unwrap();
     f.until_half("huge.gguf");
@@ -581,16 +589,141 @@ fn a_cancelled_download_stops_and_deletes_what_came() {
     // Runs do not bring it back until the person asks.
     f.models.request();
     assert_eq!(f.models.shared.step(), None);
-    assert!(f.folders().is_empty() && f.retrying());
+    assert!(f.folders().is_empty() && f.models.download().is_none());
     f.models.ask();
     until("small", || f.installed() == Some("small.gguf"));
     assert_eq!(f.requests(), [("small.gguf".into(), 0)]);
 }
 
 #[test]
+fn a_deletion_that_a_program_blocks_is_tried_again() {
+    let f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    let held = f.hold(f.folder("small.gguf").join("small.gguf"));
+    f.models.remove("small.gguf").unwrap();
+    assert_eq!(f.presence("small.gguf"), Presence::Absent);
+    assert_eq!(f.step(), Some(asset::RETRY));
+    assert_eq!(f.folders(), ["small.gguf-1"]);
+    drop(held);
+    assert_eq!(f.step(), None);
+    assert!(f.folders().is_empty());
+}
+
+#[test]
+fn a_launch_deletes_what_was_removed_while_a_run_held_it() {
+    let mut f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    // Quitting never lets go of it.
+    let _run = f.models.open(&Cancel::default()).unwrap().unwrap();
+    f.models.remove("small.gguf").unwrap();
+    f.stop();
+    assert_eq!(f.folders(), ["small.gguf-1"]);
+    f.relaunch(WEAK);
+    assert!(f.folders().is_empty() && !f.models.ready());
+    assert_eq!(f.presence("small.gguf"), Presence::Absent);
+}
+
+#[test]
+fn a_launch_deletes_a_cancelled_download_instead_of_resuming_it() {
+    let mut f = Fixture::new(LONG, WEAK);
+    lock(&f.served).paused = true;
+    f.models.fetch("large.gguf").unwrap();
+    f.until_half("large.gguf");
+    let held = f.hold(f.part("large.gguf"));
+    f.models.remove("large.gguf").unwrap();
+    f.stop();
+    f.requests();
+    // A launch that cannot delete it yet does not resume it either.
+    f.relaunch(WEAK);
+    f.models.resume();
+    assert_eq!(f.step(), Some(asset::RETRY));
+    assert_eq!(f.presence("large.gguf"), Presence::Absent);
+    assert_eq!(f.folders(), ["large.gguf-1"]);
+    drop(held);
+    f.relaunch(WEAK);
+    assert!(f.folders().is_empty());
+    assert_eq!((f.step(), f.requests()), (None, vec![]));
+}
+
+#[test]
+fn a_download_after_a_removal_lasts_through_a_launch() {
+    let mut f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    let run = f.models.open(&Cancel::default()).unwrap().unwrap();
+    f.models.remove("small.gguf").unwrap();
+    f.models.fetch("small.gguf").unwrap();
+    drop(run);
+    f.relaunch(WEAK);
+    assert_eq!(f.installed(), Some("small.gguf"));
+}
+
+#[test]
+fn a_removal_that_cannot_be_noted_changes_nothing() {
+    let f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    fs::create_dir(f.folder("small.gguf").join(REMOVED)).unwrap();
+    assert!(f.models.remove("small.gguf").is_err());
+    assert_eq!(f.presence("small.gguf"), Presence::Installed);
+    assert_eq!(f.installed(), Some("small.gguf"));
+    assert_eq!(f.choice().unwrap(), "small.gguf");
+}
+
+#[test]
+fn a_launch_deletes_only_folders_that_the_catalog_does_not_name() {
+    let mut f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    let folder = f.dir.path().join("summary");
+    for old in ["small.gguf-0", "retired-1"] {
+        fs::create_dir(folder.join(old)).unwrap();
+        fs::write(folder.join(old).join("old.gguf"), "old").unwrap();
+    }
+    f.relaunch(WEAK);
+    assert_eq!(f.folders(), ["small.gguf-1"]);
+    assert_eq!(f.installed(), Some("small.gguf"));
+    assert_eq!(f.choice().unwrap(), "small.gguf");
+    assert!(folder.join("writer.lock").exists());
+}
+
+#[test]
+fn a_choice_whose_file_is_gone_gives_way_to_the_model_on_its_way() {
+    let mut f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    f.set(Fault::Offline);
+    f.models.fetch("huge.gguf").unwrap();
+    until("the failure", || {
+        matches!(
+            f.presence("huge.gguf"),
+            Presence::Downloading(Download { retrying: true, .. })
+        )
+    });
+    f.stop();
+    fs::remove_dir_all(f.folder("small.gguf")).unwrap();
+    f.relaunch(WEAK);
+    assert_eq!(f.models.wanted().name, "huge.gguf");
+    f.set(Fault::None);
+    f.models.retry().unwrap();
+    until("the choice", || f.choice().as_deref() == Some("huge.gguf"));
+    assert_eq!(f.installed(), Some("huge.gguf"));
+    assert_eq!(f.folders(), ["huge.gguf-1"]);
+}
+
+#[test]
+fn a_download_that_cannot_begin_shows_as_failed_until_a_retry() {
+    let f = Fixture::new(1000, WEAK);
+    // Takes the place of the model's folder.
+    fs::create_dir(f.dir.path().join("summary")).unwrap();
+    fs::write(f.folder("small.gguf"), "").unwrap();
+    f.models.request();
+    until("the failure", || f.retrying());
+    fs::remove_file(f.folder("small.gguf")).unwrap();
+    f.models.retry().unwrap();
+    until("small", || f.installed() == Some("small.gguf"));
+}
+
+#[test]
 fn the_last_model_leaves_no_choice() {
     let mut f = Fixture::new(1000, WEAK);
-    f.step();
+    f.ask_and_step();
     f.models.remove("small.gguf").unwrap();
     assert!(!f.models.ready() && f.choice().is_none());
     assert!(f.folders().is_empty());
@@ -659,7 +792,7 @@ fn a_launch_resumes_only_what_was_left_unfinished() {
     f.models.resume();
     assert!(lock(&f.models.worker).is_none(), "nothing was asked for");
     f.set(Fault::Cut(400));
-    f.step();
+    f.ask_and_step();
     f.relaunch(GPU);
     // A purpose whose mode is off never calls `resume`, and nothing starts by itself.
     assert!(lock(&f.models.worker).is_none() && f.requests().len() == 1);
@@ -678,7 +811,7 @@ fn a_launch_waits_for_the_lock_of_the_process_before_it() {
     let f = Fixture::new(1000, GPU);
     let lock = asset::writer(&f.models.shared.folder).unwrap();
     thread::scope(|scope| {
-        let step = scope.spawn(|| f.step());
+        let step = scope.spawn(|| f.ask_and_step());
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(200) {
             assert!(!step.is_finished() && !f.retrying());
@@ -695,17 +828,15 @@ fn a_launch_waits_for_the_lock_of_the_process_before_it() {
 fn a_stopped_attempt_sends_nothing_more_and_keeps_its_failures() {
     let f = Fixture::new(1000, GPU);
     f.set(Fault::Status(503, ""));
-    f.step();
+    f.ask_and_step();
     due(&f.folder("large.gguf"));
     f.set(Fault::Offline);
     lock(&f.served).requests.clear();
     let writer = asset::writer(&f.models.shared.folder).unwrap();
     thread::scope(|scope| {
         let step = scope.spawn(|| f.step());
-        until("the attempt", || {
-            lock(&f.models.shared.state).fetching.is_some()
-        });
-        lock(&f.models.shared.state).stop = true;
+        until("the attempt", || !f.retrying());
+        f.models.stop().unwrap();
         drop(writer);
         assert_eq!(step.join().unwrap(), None);
     });
@@ -721,7 +852,7 @@ fn summaries_switch_between_local_models_and_an_api_only_when_asked() {
     use crate::language::choice::{Engine, ModelChoice};
 
     let f = Fixture::new(LONG, WEAK);
-    f.step();
+    f.ask_and_step();
     f.requests();
     let folder = f.dir.path().join("api");
     let launch = || {
@@ -826,6 +957,27 @@ fn a_damaged_install_is_replaced_and_cancellation_leaves_it() {
     });
     assert_eq!(f.requests(), [("large.gguf".into(), 0)]);
     assert!(lock(&f.models.shared.state).held.is_empty());
+}
+
+#[test]
+fn a_damaged_choice_comes_back_into_use_after_its_repair() {
+    let f = Fixture::new(1000, WEAK);
+    for id in ["large.gguf", "small.gguf"] {
+        f.models.fetch(id).unwrap();
+        until(id, || f.presence(id) == Presence::Installed);
+    }
+    f.models.choose("large.gguf").unwrap();
+    f.set(Fault::Offline);
+    fs::write(f.folder("large.gguf").join("large.gguf"), vec![0; 1001]).unwrap();
+    assert!(f.models.open(&Cancel::default()).is_err());
+    // Another one stands in for it meanwhile.
+    assert_eq!(f.installed(), Some("small.gguf"));
+    let stand_in = f.models.open(&Cancel::default()).unwrap().unwrap();
+    assert_eq!(stand_in.id, "small.gguf");
+    assert_eq!(f.choice().unwrap(), "large.gguf");
+    f.set(Fault::None);
+    f.models.fetch("large.gguf").unwrap();
+    until("the repair", || f.installed() == Some("large.gguf"));
 }
 
 /// Downloads a model of the catalog from Hugging Face and runs it on Vulkan, then on the CPU:
