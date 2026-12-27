@@ -64,8 +64,8 @@
   align-items: center;
   gap: var(--space-12);
   width: 100%;
-  min-height: 48px;
-  padding: 5px var(--space-10);
+  height: 40px;
+  padding-inline: var(--space-10);
   border-radius: var(--radius-lg);
   font-weight: 500;
   text-align: start;
@@ -83,28 +83,6 @@
 
   &:focus-visible {
     outline-offset: -2px;
-  }
-}
-
-.words {
-  display: grid;
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.trouble {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  overflow: hidden;
-  font-size: var(--text-xs);
-  font-weight: 400;
-  color: var(--tone-fg);
-
-  > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 }
 

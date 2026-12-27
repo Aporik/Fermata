@@ -33,7 +33,7 @@ const failures = {
 const TOOL: ControlId = "setting-tool";
 
 /** What the last check could not do. */
-export function failureOf(status: YtDlpStatus): string | undefined {
+function failureOf(status: YtDlpStatus): string | undefined {
   const outcome = status.lastCheck?.outcome;
   return outcome?.kind === "failed" ? failures[outcome.failure] : undefined;
 }

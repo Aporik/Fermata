@@ -68,7 +68,3 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
 /** The ID of the model in use, or [`API`]. */
 export const chosenOf = ({ api, selected }: LanguageModels) =>
   api?.selected ? API : (selected ?? undefined);
-
-/** The model in use needs more GPU memory than this PC has, as after a change of its GPU. */
-export const lacksMemory = ({ models, selected }: LanguageModels) =>
-  models.some((model) => model.id === selected && model.lacks !== null);
