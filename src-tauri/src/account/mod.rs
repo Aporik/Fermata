@@ -1,11 +1,11 @@
 //! The one YouTube account of this install.
 
+mod photos;
 pub mod profile;
 mod session;
 mod store;
 mod webview;
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{
-    Account as SaveAccount, Answer, Channel, Innertube, Jar, MAX_FILE, Session,
+    Account as SaveAccount, Answer, Innertube, Jar, MAX_FILE, Session,
 };
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -46,8 +46,7 @@ const SIGN_IN: &str = "youtube-sign-in";
 pub struct Account {
     pub owner: Owner<webview::Profile, Http>,
     listeners: Arc<Mutex<Vec<Events<AccountDto>>>>,
-    /// The channels' profile photos as `data:` URLs, by address. Never written to disk.
-    photos: Mutex<HashMap<String, String>>,
+    photos: photos::Current,
 }
 
 #[derive(Clone, Copy, Serialize, Type)]
@@ -160,26 +159,6 @@ impl Account {
         let (status, source) = self.owner.snapshot();
         dto(status, source)
     }
-
-    /// The profile photo of each channel. `None` where it has none or it could not be fetched.
-    fn photos(&self, channels: &[Channel]) -> Vec<Option<String>> {
-        let missing: Vec<&str> = {
-            let kept = lock(&self.photos);
-            (channels.iter())
-                .filter_map(|channel| channel.photo.as_deref())
-                .filter(|url| !kept.contains_key(*url))
-                .collect()
-        };
-        let fetched = avatars(missing.iter().copied().map(Some), fetch_account_photo);
-        let mut kept = lock(&self.photos);
-        kept.extend(
-            (missing.into_iter().zip(fetched))
-                .filter_map(|(url, photo)| Some((url.to_owned(), photo?))),
-        );
-        (channels.iter())
-            .map(|channel| kept.get(channel.photo.as_deref()?).cloned())
-            .collect()
-    }
 }
 
 fn dto(status: Status, source: Option<SourceKind>) -> AccountDto {
@@ -223,7 +202,7 @@ pub fn start(app: &AppHandle, folder: PathBuf) -> Arc<Account> {
     let account = Arc::new(Account {
         owner,
         listeners,
-        photos: Mutex::default(),
+        photos: photos::Current::default(),
     });
     app.manage(Arc::clone(&account));
     let worker = Arc::clone(&account);
@@ -292,6 +271,7 @@ pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result
                     thread::spawn(move || {
                         let active = webview::active(&window);
                         if account.owner.finish_sign_in(&active) == Some(Status::SignedIn) {
+                            account.photos.renew();
                             let _ = window.close();
                         }
                     });
@@ -351,6 +331,7 @@ pub async fn import_cookie_file(
             .owner
             .import(jar)
             .map_err(|error| error.to_string())?;
+        account.photos.renew();
         Ok(true)
     })
     .await?
@@ -363,7 +344,7 @@ pub async fn sign_out(account: State<'_, Arc<Account>>) -> Result<(), String> {
     let account = Arc::clone(&account);
     run_blocking(move || {
         account.owner.sign_out()?;
-        lock(&account.photos).clear();
+        account.photos.renew();
         Ok(())
     })
     .await?
@@ -389,9 +370,12 @@ pub async fn list_youtube_channels(
 ) -> Result<Vec<YoutubeChannelDto>, String> {
     let account = Arc::clone(&account);
     run_blocking(move || {
+        let photos = account.photos.get();
         let channels =
             (account.owner.channels()).ok_or("YouTube did not list the channels. Try again")?;
-        let photos = account.photos(&channels);
+        let photos = photos.of(&channels, |urls| {
+            avatars(urls.iter().copied().map(Some), fetch_account_photo)
+        });
         Ok(channels
             .into_iter()
             .zip(photos)
