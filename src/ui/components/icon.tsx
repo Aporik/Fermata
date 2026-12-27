@@ -9,6 +9,7 @@ import calendar from "remixicon/icons/Business/calendar-schedule-line.svg?raw";
 import talk from "remixicon/icons/Communication/chat-smile-2-line.svg?raw";
 import multiview from "remixicon/icons/Design/layout-grid-line.svg?raw";
 import panelRight from "remixicon/icons/Design/layout-right-line.svg?raw";
+import tools from "remixicon/icons/Design/tools-line.svg?raw";
 import edit from "remixicon/icons/Design/edit-line.svg?raw";
 import clip from "remixicon/icons/Design/scissors-cut-line.svg?raw";
 import maximize from "remixicon/icons/Design/square-line.svg?raw";
@@ -59,6 +60,7 @@ import external from "remixicon/icons/System/external-link-line.svg?raw";
 import filter from "remixicon/icons/System/filter-3-line.svg?raw";
 import info from "remixicon/icons/System/information-line.svg?raw";
 import loading from "remixicon/icons/System/loader-4-line.svg?raw";
+import signOut from "remixicon/icons/System/logout-box-r-line.svg?raw";
 import moreVertical from "remixicon/icons/System/more-2-fill.svg?raw";
 import more from "remixicon/icons/System/more-fill.svg?raw";
 import refresh from "remixicon/icons/System/refresh-line.svg?raw";
@@ -173,6 +175,7 @@ export const icons = {
   select,
   settings,
   show,
+  signOut,
   shuffle,
   speed,
   star,
@@ -182,6 +185,7 @@ export const icons = {
   talk,
   translate,
   takeOut,
+  tools,
   trash,
   unlink,
   volume,

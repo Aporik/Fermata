@@ -11,6 +11,7 @@ import {
   SettingRow,
   SwitchRow,
 } from "../ui/components/setting-row";
+import { DownloadTool } from "./download-tool";
 import { ModelList } from "./model-list";
 import type { SettingsState } from "./state";
 import { ThemeTiles } from "./theme-tiles";
@@ -23,18 +24,9 @@ export function GeneralPane(props: { state: SettingsState }) {
           <SettingRow name="테마" below={<ThemeTiles />} />
         </SettingBox>
       </SettingGroup>
-      <SettingGroup title="수집">
-        <SettingBox>
-          <SettingRow name="파일 가져오기">
-            <Button size="sm" icon="folder" onClick={() => props.state.onImport()}>
-              {props.state.importing ? "이어서 보기" : "가져오기"}
-            </Button>
-          </SettingRow>
-        </SettingBox>
-      </SettingGroup>
       <SettingGroup title="재생">
         <SettingBox>
-          <SwitchRow name="채널·검색 목록 자동 재생" checked={autoplay()} onChange={setAutoplay} />
+          <SwitchRow name="자동 재생" checked={autoplay()} onChange={setAutoplay} />
           <SwitchRow
             name="조명 효과"
             hint="영상 주변에 색이 번져요."
@@ -87,10 +79,19 @@ export function AccountPane(props: { state: SettingsState }) {
   return <AccountControls account={props.state.account} waiting={waiting()} />;
 }
 
-export function AnalysisPane(props: { state: SettingsState }) {
+export function CollectionPane(props: { state: SettingsState }) {
   const source = () => props.state.downloads;
   return (
     <>
+      <SettingGroup title="수집">
+        <SettingBox>
+          <SettingRow name="파일 가져오기">
+            <Button size="sm" icon="folder" onClick={() => props.state.onImport()}>
+              {props.state.importing ? "이어서 보기" : "가져오기"}
+            </Button>
+          </SettingRow>
+        </SettingBox>
+      </SettingGroup>
       <SettingGroup title="저장한 방송 처리">
         <SettingBox>
           <SavedSwitchRow
@@ -110,21 +111,24 @@ export function AnalysisPane(props: { state: SettingsState }) {
           />
         </SettingBox>
       </SettingGroup>
-      <SettingGroup title="요약 모델">
-        <ModelList id="setting-summary-model" models={props.state.summary} label="요약 모델" />
-      </SettingGroup>
     </>
   );
 }
 
-export function TranslationPane(props: { state: SettingsState }) {
+export function ToolsPane(props: { state: SettingsState }) {
   return (
-    <SettingGroup title="번역 모델">
-      <ModelList
-        id="setting-translation-model"
-        models={props.state.translation}
-        label="번역 모델"
-      />
-    </SettingGroup>
+    <>
+      <DownloadTool ytDlp={props.state.ytDlp} />
+      <SettingGroup title="요약 모델">
+        <ModelList id="setting-summary-model" models={props.state.summary} label="요약 모델" />
+      </SettingGroup>
+      <SettingGroup title="번역 모델">
+        <ModelList
+          id="setting-translation-model"
+          models={props.state.translation}
+          label="번역 모델"
+        />
+      </SettingGroup>
+    </>
   );
 }

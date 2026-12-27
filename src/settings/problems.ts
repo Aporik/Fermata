@@ -11,8 +11,6 @@ export type Problem =
   | { kind: "toolMissing" };
 
 interface Words {
-  /** Beside the entry to Settings and in its list. */
-  badge: string;
   title: string;
   /** What it stops, where no number of saves tells it. */
   note?: string;
@@ -24,21 +22,18 @@ interface Words {
 
 export const problemWords: Record<Problem["kind"], Words> = {
   signInExpired: {
-    badge: "로그인 만료",
     title: "로그인이 만료됐어요",
     icon: "key",
     fix: "다시 로그인",
     target: toControl("setting-sign-in"),
   },
   signInNeeded: {
-    badge: "로그인 필요",
     title: "로그인이 필요해요",
     icon: "key",
     fix: "로그인",
     target: toControl("setting-sign-in"),
   },
   toolMissing: {
-    badge: "다운로드 도구 없음",
     title: "다운로드 도구가 없어요",
     note: "영상을 다운로드하지 못하고 있어요.",
     icon: "warning",
@@ -47,7 +42,7 @@ export const problemWords: Record<Problem["kind"], Words> = {
   },
 };
 
-/** The one list of problems that Home's notices and the entry to Settings both show. */
+/** The one list of problems that Home shows. The entry to Settings opens on the first. */
 export function createProblems(options: { account: Account; downloads: Downloads; ytDlp: YtDlp }) {
   return createMemo(() => {
     const found: Problem[] = [];
@@ -62,11 +57,4 @@ export function createProblems(options: { account: Account; downloads: Downloads
     if (tool && !tool.current && !tool.checking) found.push({ kind: "toolMissing" });
     return found;
   });
-}
-
-/** What the entry to Settings says of all of them. */
-export function problemBadge(problems: Problem[]): string | undefined {
-  const [first, ...others] = problems;
-  if (!first) return undefined;
-  return others.length ? `문제 ${problems.length}개` : problemWords[first.kind].badge;
 }

@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::catalog::browse::approximate;
-use super::{array, percent_decode};
+use super::{array, percent_decode, with_scheme};
 use crate::archive::Published;
 
 pub mod collect;
@@ -133,13 +133,8 @@ pub struct Image {
 
 impl Image {
     fn new(url: &str) -> Self {
-        let url = if url.starts_with("//") {
-            format!("https:{url}")
-        } else {
-            url.to_owned()
-        };
         Self {
-            url: format!("{}=s0", without_size(&url)),
+            url: format!("{}=s0", without_size(&with_scheme(url))),
         }
     }
 

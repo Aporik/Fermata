@@ -1,4 +1,5 @@
 import type { AccountDto, YoutubeChannelDto } from "../desktop/bindings";
+import { artwork } from "../preview/artwork";
 import type { AccountSource } from "./source";
 
 /** Signs in after a moment, with two channels to act as. Never reaches YouTube. */
@@ -16,8 +17,20 @@ export function accountFixture(
     emit(next);
   };
   const channels = (): YoutubeChannelDto[] => [
-    { name: "미리보기 계정", pageId: null, selected: chosen === null },
-    { name: "미리보기 브랜드 채널", pageId: "brand", selected: chosen === "brand" },
+    {
+      name: "미리보기 계정",
+      handle: "@preview",
+      photo: artwork(4, { width: 108, height: 108 }),
+      pageId: null,
+      selected: chosen === null,
+    },
+    {
+      name: "미리보기 브랜드 채널",
+      handle: "@preview-brand",
+      photo: artwork(9, { width: 108, height: 108 }),
+      pageId: "brand",
+      selected: chosen === "brand",
+    },
   ];
   return {
     status: async () => {

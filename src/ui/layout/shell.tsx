@@ -108,8 +108,6 @@ export function NavItem(
     count?: number;
     /** Number of problems to look at. */
     alerts?: number;
-    /** Something to solve behind this item. A collapsed sidebar shows a dot. */
-    problem?: string;
   },
 ) {
   const compact = useContext(Compact);
@@ -123,7 +121,6 @@ export function NavItem(
     "status",
     "count",
     "alerts",
-    "problem",
   );
   const content = () => (
     <>
@@ -145,14 +142,6 @@ export function NavItem(
           <span class={styles.hidden}>개 문제</span>
         </span>
       </Show>
-      <Show when={props.problem}>
-        <span class={styles.problem} data-tone="warning">
-          <Show when={compact()} fallback={<Icon name="warning" size={14} />}>
-            <span class={styles.dot} />
-          </Show>
-          <span class={compact() ? styles.hidden : undefined}>{props.problem}</span>
-        </span>
-      </Show>
       <Show when={props.status === "collecting" && !compact()}>
         <StatusChip status="collecting" />
       </Show>
@@ -165,13 +154,7 @@ export function NavItem(
   return (
     <Tooltip
       {...rest}
-      label={
-        props.status
-          ? `${props.label} · ${statuses[props.status].label}`
-          : props.problem
-            ? `${props.label} · ${props.problem}`
-            : props.label
-      }
+      label={props.status ? `${props.label} · ${statuses[props.status].label}` : props.label}
       side="right"
       disabled={!compact() && !props.keys}
       render={(trigger) => (

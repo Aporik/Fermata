@@ -45,5 +45,8 @@
 }
 
 .place {
+  --place-icon: calc(var(--size) / 2);
+
+  color: var(--fg-3);
   background: var(--active);
 }

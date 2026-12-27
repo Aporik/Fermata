@@ -1,21 +1,12 @@
-.problem {
-  margin-bottom: var(--space-12);
-}
-
-.foot {
-  display: flex;
-  justify-content: end;
-  margin-top: var(--space-10);
-}
-
-.version {
-  font-variant-numeric: tabular-nums;
-}
-
-.outcome {
+.facts {
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+
+  > :not(:first-child)::before {
+    content: "·";
+    margin-inline: var(--space-4);
+  }
 }
 
 .tools {

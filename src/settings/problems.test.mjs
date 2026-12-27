@@ -14,7 +14,7 @@ registerHooks({
     }
   },
 });
-const { createProblems, problemBadge } = await import("./problems.ts");
+const { createProblems } = await import("./problems.ts");
 
 /** What stops collection in an app where `states` are the saves and yt-dlp is `tool`. */
 function problems(account, states, tool) {
@@ -49,10 +49,4 @@ test("yt-dlp counts while it is missing and nothing fetches it", () => {
   const failed = { ...here, lastCheck: { outcome: { kind: "failed", failure: "network" } } };
   assert.deepEqual(problems("signedIn", {}, failed), []);
   assert.deepEqual(problems(undefined, {}, undefined), []);
-});
-
-test("the badge names one problem and counts more", () => {
-  assert.equal(problemBadge([]), undefined);
-  assert.equal(problemBadge(problems("expired", {}, here)), "로그인 만료");
-  assert.equal(problemBadge(problems("expired", {}, gone)), "문제 2개");
 });

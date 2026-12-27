@@ -7,6 +7,7 @@ use sha1::{Digest, Sha1};
 
 use super::{Answer, Jar};
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION};
+use crate::youtube::with_scheme;
 
 const ORIGIN: &str = "https://www.youtube.com";
 const ACCOUNT_MENU: &str =
@@ -20,6 +21,10 @@ const ACCOUNTS_LIST: &str =
 pub struct Channel {
     /// Shown only in the account screen, never logged.
     pub name: String,
+    /// The `@handle`. `None` for a Google account without a channel. As private as `name`.
+    pub handle: Option<String>,
+    /// The address of the largest profile photo. As private as `name`.
+    pub photo: Option<String>,
     /// `None` for the Google account's own channel. A brand channel's ID, sent as
     /// `X-Goog-PageId`.
     pub page_id: Option<String>,
@@ -34,6 +39,8 @@ impl std::fmt::Debug for Channel {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Channel")
+            .field("handle", &self.handle.is_some())
+            .field("photo", &self.photo.is_some())
             .field("brand", &self.page_id.is_some())
             .field("data_sync_id", &self.data_sync_id.is_some())
             .field("switch_path", &self.switch_path.is_some())
@@ -119,10 +126,16 @@ pub fn channels(jar: &Jar, page_id: Option<&str>, client: &impl Client) -> Optio
 }
 
 fn channel(item: &Value) -> Option<Channel> {
-    let name = item
-        .pointer("/accountName/simpleText")?
-        .as_str()?
-        .to_owned();
+    let text = |path: &str| Some(item.pointer(path)?.as_str()?.to_owned());
+    let name = text("/accountName/simpleText")?;
+    let photo = item
+        .pointer("/accountPhoto/thumbnails")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .max_by_key(|photo| photo["width"].as_u64())
+        .and_then(|photo| photo["url"].as_str())
+        .map(with_scheme);
     let mut tokens = Vec::new();
     collect("supportedTokens", item, &mut tokens);
     let token = |kind: &str, field: &str| {
@@ -134,6 +147,8 @@ fn channel(item: &Value) -> Option<Channel> {
     };
     Some(Channel {
         name,
+        handle: text("/channelHandle/simpleText"),
+        photo,
         page_id: token("pageIdToken", "pageId"),
         data_sync_id: token("datasyncIdToken", "datasyncIdToken"),
         switch_path: token("accountSigninToken", "signinUrl"),
@@ -296,6 +311,54 @@ mod tests {
             assert!(authorization.starts_with("SAPISIDHASH "), "{authorization}");
             assert!(authorization.contains(" SAPISID3PHASH "), "{authorization}");
         }
+    }
+
+    #[test]
+    fn a_listed_channel_carries_its_handle_and_largest_photo() {
+        let fake = Fake {
+            answer: Some((
+                200,
+                r#"{"contents":[
+                    {"accountItem":{
+                        "accountName":{"simpleText":"One"},
+                        "channelHandle":{"simpleText":"@one"},
+                        "accountPhoto":{"thumbnails":[
+                            {"url":"https://photos.invalid/one=s48","width":48,"height":48},
+                            {"url":"https://photos.invalid/one=s108","width":108,"height":108},
+                            {"url":"https://photos.invalid/one=s88","width":88,"height":88}
+                        ]},
+                        "isSelected":true
+                    }},
+                    {"accountItem":{"accountName":{"simpleText":"Two"}}},
+                    {"accountItem":{
+                        "accountName":{"simpleText":"Three"},
+                        "accountPhoto":{"thumbnails":[{"url":"//photos.invalid/three=s88"}]}
+                    }}
+                ]}"#,
+            )),
+            sent: RefCell::default(),
+        };
+        let found = channels(&jar(), None, &fake).unwrap();
+        let shown: Vec<_> = found
+            .iter()
+            .map(|channel| {
+                (
+                    &*channel.name,
+                    channel.handle.as_deref(),
+                    channel.photo.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("One", Some("@one"), Some("https://photos.invalid/one=s108")),
+                ("Two", None, None),
+                ("Three", None, Some("https://photos.invalid/three=s88")),
+            ]
+        );
+        let debug = format!("{found:?}");
+        assert!(!debug.contains("one") && !debug.contains("One"), "{debug}");
     }
 
     #[test]

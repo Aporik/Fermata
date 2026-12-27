@@ -22,15 +22,16 @@ const SMALL: u64 = 1024 * 1024;
 /// yt-dlp's Windows build is about 18 MB.
 const LARGE: u64 = 512 * 1024 * 1024;
 
-/// A release stream that Fermata can update from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A release stream that Fermata can update yt-dlp from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub enum Repo {
+pub enum YtDlpChannel {
+    #[default]
     Nightly,
     Stable,
 }
 
-impl Repo {
+impl YtDlpChannel {
     fn path(self) -> &'static str {
         match self {
             Self::Nightly => "yt-dlp/yt-dlp-nightly-builds",
@@ -159,16 +160,16 @@ impl Releases {
     }
 
     /// The release page of `tag`, which links its source and notices.
-    pub fn page(&self, repo: Repo, tag: &Tag) -> String {
-        format!("{}/{}/releases/tag/{tag}", self.base, repo.path())
+    pub fn page(&self, channel: YtDlpChannel, tag: &Tag) -> String {
+        format!("{}/{}/releases/tag/{tag}", self.base, channel.path())
     }
 
-    /// The newest tag of `repo`, read from where `releases/latest` redirects. This is not an
+    /// The newest tag of `channel`, read from where `releases/latest` redirects. This is not an
     /// API call, so GitHub's API quota does not apply.
-    pub fn latest(&self, repo: Repo) -> Result<Tag, Error> {
+    pub fn latest(&self, channel: YtDlpChannel) -> Result<Tag, Error> {
         let response = self
             .agent
-            .get(format!("{}/{}/releases/latest", self.base, repo.path()))
+            .get(format!("{}/{}/releases/latest", self.base, channel.path()))
             .config()
             .max_redirects(0)
             .build()
@@ -196,9 +197,9 @@ impl Releases {
     }
 
     /// The SHA-256 of `yt-dlp.exe` in `tag`, from a `SHA2-256SUMS` that the pinned key signed.
-    pub fn checksum(&self, repo: Repo, tag: &Tag) -> Result<[u8; 32], Error> {
-        let sums = self.small(repo, tag, "SHA2-256SUMS")?;
-        let signature = self.small(repo, tag, "SHA2-256SUMS.sig")?;
+    pub fn checksum(&self, channel: YtDlpChannel, tag: &Tag) -> Result<[u8; 32], Error> {
+        let sums = self.small(channel, tag, "SHA2-256SUMS")?;
+        let signature = self.small(channel, tag, "SHA2-256SUMS.sig")?;
         self.key
             .verify(&sums, &signature)
             .map_err(|error| Error::new(UpdateFailure::Signature, error))?;
@@ -213,12 +214,12 @@ impl Releases {
     /// Downloads `yt-dlp.exe` of `tag` to `to`, and checks it against `expected`.
     pub fn download(
         &self,
-        repo: Repo,
+        channel: YtDlpChannel,
         tag: &Tag,
         expected: &[u8; 32],
         to: &Path,
     ) -> Result<(), Error> {
-        let mut response = self.agent.get(self.asset(repo, tag, EXE)).call()?;
+        let mut response = self.agent.get(self.asset(channel, tag, EXE)).call()?;
         let mut body = response.body_mut().with_config().limit(LARGE).reader();
         let storage = storage(to);
         let mut file = File::create(to).map_err(&storage)?;
@@ -245,18 +246,18 @@ impl Releases {
         }
     }
 
-    fn asset(&self, repo: Repo, tag: &Tag, name: &str) -> String {
+    fn asset(&self, channel: YtDlpChannel, tag: &Tag, name: &str) -> String {
         format!(
             "{}/{}/releases/download/{tag}/{name}",
             self.base,
-            repo.path()
+            channel.path()
         )
     }
 
-    fn small(&self, repo: Repo, tag: &Tag, name: &str) -> Result<Vec<u8>, Error> {
+    fn small(&self, channel: YtDlpChannel, tag: &Tag, name: &str) -> Result<Vec<u8>, Error> {
         Ok(self
             .agent
-            .get(self.asset(repo, tag, name))
+            .get(self.asset(channel, tag, name))
             .call()?
             .body_mut()
             .with_config()

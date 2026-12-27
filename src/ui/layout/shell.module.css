@@ -172,16 +172,6 @@
   color: var(--tone-fg);
 }
 
-.problem {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-4);
-  margin-inline-start: auto;
-  font-size: var(--text-control);
-  color: var(--tone-fg);
-}
-
 .dot {
   flex: none;
   width: 8px;

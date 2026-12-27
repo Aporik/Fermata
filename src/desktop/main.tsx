@@ -377,7 +377,6 @@ const ytDlpSource: YtDlpSource = {
   status: commands.ytDlpStatus,
   check: commands.checkYtDlp,
   setChannel: commands.setYtDlpChannel,
-  rollBack: commands.rollBackYtDlp,
   openRelease: done(commands.openYtDlpRelease),
   subscribe: follow(commands.subscribeYtDlpEvents),
 };

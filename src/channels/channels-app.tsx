@@ -37,7 +37,7 @@ import type { LiveSource } from "../live/source";
 import { ArchiveConnected } from "../onboarding/connection";
 import type { LibrarySource } from "../library/source";
 import type { MemorySource } from "../memory/source";
-import { createProblems, problemBadge, problemWords } from "../settings/problems";
+import { createProblems, problemWords } from "../settings/problems";
 import { SETTINGS_ENTRY, SettingsWindow } from "../settings/settings-window";
 import type { YtDlpSource } from "../settings/source";
 import { createSettings, type Settings, SettingsContext } from "../settings/target";
@@ -388,7 +388,6 @@ export function ChannelsApp(props: {
               label="설정"
               icon="settings"
               keys="Ctrl ,"
-              problem={problemBadge(problems())}
               aria-haspopup="dialog"
               onClick={() => {
                 const first = problems()[0];

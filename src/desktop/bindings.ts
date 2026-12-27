@@ -578,11 +578,10 @@ export const commands = {
 	/**  Takes a batch off the list. Its saves stay. */
 	removeBatch: (batch: BatchId) => __TAURI_INVOKE<ChannelPlanDto_Serialize>("remove_batch", { batch }),
 	ytDlpStatus: () => __TAURI_INVOKE<YtDlpStatus>("yt_dlp_status"),
-	/**  Checks for a newer release now and installs it, even one that the person rolled back from. */
+	/**  Checks for a newer release now and installs it. */
 	checkYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("check_yt_dlp"),
 	/**  Switches the channel and installs its newest release. */
 	setYtDlpChannel: (channel: YtDlpChannel) => __TAURI_INVOKE<YtDlpStatus>("set_yt_dlp_channel", { channel }),
-	rollBackYtDlp: () => __TAURI_INVOKE<YtDlpStatus>("roll_back_yt_dlp"),
 	/**  Opens the release page of the downloaded yt-dlp in the browser. */
 	openYtDlpRelease: () => __TAURI_INVOKE<null>("open_yt_dlp_release"),
 	subscribeYtDlpEvents: (onEvent: Channel<YtDlpStatus>) => __TAURI_INVOKE<null>("subscribe_yt_dlp_events", { onEvent }),
@@ -3191,16 +3190,19 @@ export type WatchModes = {
 	chat: ChatMode,
 };
 
-/**  A channel the account can act as. Its name is shown only in the account screen. */
+/**  A channel the account can act as. What names it is shown only in the account screen. */
 export type YoutubeChannelDto = {
 	name: string,
+	handle: string | null,
+	/**  A `data:` URL. */
+	photo: string | null,
 	/**  `None` for the Google account's own channel. */
 	pageId: string | null,
 	selected: boolean,
 };
 
-/**  Where yt-dlp comes from. `bundled` never updates. */
-export type YtDlpChannel = "nightly" | "stable" | "bundled";
+/**  A release stream that Fermata can update yt-dlp from. */
+export type YtDlpChannel = "nightly" | "stable";
 
 export type YtDlpCheck = {
 	/**  RFC 3339 UTC. */
@@ -3223,8 +3225,6 @@ export type YtDlpStatus = {
 	channel: YtDlpChannel,
 	/**  What the next save runs. `None` when even the bundled copy is missing. */
 	current: YtDlpCurrent | null,
-	/**  The tag that a rollback returns to. */
-	previous: string | null,
 	checking: boolean,
 	lastCheck: YtDlpCheck | null,
 };

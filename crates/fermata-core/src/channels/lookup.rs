@@ -4,6 +4,7 @@ use super::url::{ChannelInput, is_address, is_channel_id, parse_channel_input};
 use crate::archive::SourceId;
 use crate::index::SourceName;
 use crate::youtube::catalog::{Http, TransportError, browse};
+use crate::youtube::with_scheme;
 use serde_json::{Value, json};
 
 /// How many channels a name search returns.
@@ -193,10 +194,7 @@ fn candidates(body: &str) -> Result<Vec<ResolvedChannel>, LookupError> {
             let avatar_url = channel["thumbnail"]["thumbnails"]
                 .as_array()
                 .and_then(|images| images.last()?["url"].as_str())
-                .map(|url| match url.strip_prefix("//") {
-                    Some(rest) => format!("https://{rest}"),
-                    None => url.to_owned(),
-                });
+                .map(with_scheme);
             Some(ResolvedChannel {
                 source: SourceId::youtube(id),
                 name: text(&channel["title"])?,

@@ -13,7 +13,7 @@ import { IconButton } from "../ui/components/button";
 import dialog from "../ui/components/dialog.module.css";
 import { Icon } from "../ui/components/icon";
 import { ApiPage } from "./api-page";
-import { categories, troubleOf } from "./categories";
+import { categories } from "./categories";
 import { createModels } from "./models";
 import { PaneHead } from "./pane-head";
 import { pointAt } from "./point-at";
@@ -116,8 +116,7 @@ function Categories(
   },
 ) {
   const state: SettingsState = merge(props, {
-    summary: createModels("summary", () => props.downloads),
-    translation: createModels("translation", () => props.downloads),
+    ...createModels(() => props.downloads),
     trash: createTrash({
       source: () => props.live,
       onChanged: (restored) => props.onTrashChanged(restored),
@@ -140,17 +139,7 @@ function Categories(
                 }}
               >
                 <Icon name={categories[id].icon} size={18} />
-                <span class={styles.words}>
-                  {categories[id].label}
-                  <Show when={troubleOf(id, state)}>
-                    {(trouble) => (
-                      <span class={styles.trouble} data-tone="warning">
-                        <Icon name="warning" size={12} />
-                        <span>{trouble()}</span>
-                      </span>
-                    )}
-                  </Show>
-                </span>
+                {categories[id].label}
               </TabsTab>
             )}
           </For>

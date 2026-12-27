@@ -1,5 +1,4 @@
-import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
-import type { JSX } from "@solidjs/web";
+import { RadioGroup } from "@ui-sdk/solid/radio";
 import { createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
 import type { LanguageModel, LanguageModels } from "../desktop/bindings";
 import { modelNeeds } from "../downloads/describe";
@@ -7,6 +6,7 @@ import { modelReceived, modelSize } from "../import/format";
 import { IconButton } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Icon } from "../ui/components/icon";
+import { RadioRow } from "../ui/components/radio-row";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
@@ -61,18 +61,22 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     return (enabled.find(({ id }) => id === chosen()) ?? enabled[0])?.id ?? API;
   };
   /** Coming back finds the list as it was, or with the new connection chosen. */
-  function connect() {
+  async function connect() {
     const opener = document.activeElement;
     const pane = opener?.closest("[role='tabpanel']");
     const top = pane?.scrollTop;
+    const from = settings.target();
+    // The page keeps the connection it opens with, which the other list may be changing.
+    await props.models.settled();
+    if (settings.target() !== from) return;
     settings.connectApi({
       models: props.models,
       saved: props.found.api,
       onLeave(changed) {
         pane?.scrollTo({ top });
         if (changed)
-          void props.models.reading
-            .reload()
+          void props.models
+            .refresh()
             .then(() => onFlush(() => document.getElementById(props.id)?.focus()));
         else if (opener instanceof HTMLElement) opener.focus();
       },
@@ -92,53 +96,57 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
         onValueChange={(id, details) => {
           if (id === API && !props.found.api?.model) {
             details.cancel();
-            connect();
+            void connect();
           } else if (id) void choose(id);
         }}
       >
         <For each={props.found.models} keyed={(model) => model.id}>
           {(model) => (
-            <div class={styles.row}>
-              <Choice
-                value={model().id}
-                id={model().id === landing() ? props.id : undefined}
-                disabled={!usable(model())}
-                lacking={model().lacks !== null}
-                name={
-                  <>
-                    {model().name}
-                    <Show when={model().recommended}>
-                      <StatusChip status="recommended" />
-                    </Show>
-                  </>
-                }
-                note={
-                  <Show when={downloadOf(model())} fallback={modelNeeds(model())}>
-                    {(download) => <DownloadNote size={model().size} download={download()} />}
+            <RadioRow
+              value={model().id}
+              id={model().id === landing() ? props.id : undefined}
+              disabled={!usable(model())}
+              dimmed={model().lacks !== null}
+              name={
+                <>
+                  {model().name}
+                  <Show when={model().recommended}>
+                    <StatusChip status="recommended" />
                   </Show>
-                }
-              />
+                </>
+              }
+              note={
+                <Show when={downloadOf(model())} fallback={modelNeeds(model())}>
+                  {(download) => <DownloadNote size={model().size} download={download()} />}
+                </Show>
+              }
+            >
               <FileButton models={props.models} model={model()} waits={downloading()} />
-            </div>
+            </RadioRow>
           )}
         </For>
-        <div class={styles.row}>
-          <Choice
-            value={API}
-            id={landing() === API ? props.id : undefined}
-            name="API"
-            note={
-              <Show when={props.found.api} fallback="OpenAI 호환 서버">
-                {(api) => <>{[api().model, host(api().address)].filter(Boolean).join(" · ")}</>}
-              </Show>
-            }
-          />
+        <RadioRow
+          value={API}
+          id={landing() === API ? props.id : undefined}
+          name="API"
+          note={
+            <Show when={props.found.api} fallback="OpenAI 호환 서버">
+              {(api) => <>{[api().model, host(api().address)].filter(Boolean).join(" · ")}</>}
+            </Show>
+          }
+        >
           <Show when={props.found.api}>
             <span class={styles.action}>
-              <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon="edit"
+                label="API 연결 수정"
+                onClick={() => void connect()}
+              />
             </span>
           </Show>
-        </div>
+        </RadioRow>
       </RadioGroup>
     </SettingBox>
   );
@@ -183,14 +191,14 @@ function Ring(props: { name: string; download: Download }) {
       aria-valuetext={props.download.retrying ? "다시 시도 대기 중" : undefined}
       aria-busy={spins() ? "true" : undefined}
     >
-      <svg viewBox="0 0 34 34" aria-hidden="true">
-        <circle cx="17" cy="17" r="15.875" />
+      <svg viewBox="0 0 28 28" aria-hidden="true">
+        <circle cx="14" cy="14" r="13" />
         <Show when={!props.download.retrying}>
           <circle
             class={styles.arc}
-            cx="17"
-            cy="17"
-            r="15.875"
+            cx="14"
+            cy="14"
+            r="13"
             pathLength="100"
             data-indeterminate={spins() ? "" : undefined}
             style={{ "--share": props.download.percent ?? 25 }}
@@ -242,6 +250,7 @@ function FileButton(props: {
     <span class={styles.action}>
       <IconButton
         size="sm"
+        variant="secondary"
         icon={action().icon}
         label={`${props.model.name} ${action().label}`}
         hint={action().label}
@@ -252,34 +261,6 @@ function FileButton(props: {
         {(download) => <Ring name={props.model.name} download={download()} />}
       </Show>
     </span>
-  );
-}
-
-function Choice(props: {
-  value: string;
-  id?: string;
-  disabled?: boolean;
-  /** This PC cannot run it, whether it is here or not. */
-  lacking?: boolean;
-  name: JSX.Element;
-  note: JSX.Element;
-}) {
-  return (
-    <Radio
-      class={styles.option}
-      data-lacking={props.lacking ? "" : undefined}
-      id={props.id}
-      value={props.value}
-      disabled={props.disabled}
-    >
-      <span class={styles.dot}>
-        <RadioIndicator />
-      </span>
-      <span class={styles.words}>
-        <span class={styles.name}>{props.name}</span>
-        <span class={styles.note}>{props.note}</span>
-      </span>
-    </Radio>
   );
 }
 

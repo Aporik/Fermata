@@ -417,10 +417,6 @@ pub enum Tool {
         /// What failed, such as `network` or `signature`.
         failure: Option<String>,
     },
-    Rollback {
-        from: String,
-        to: String,
-    },
     Channel {
         channel: String,
     },

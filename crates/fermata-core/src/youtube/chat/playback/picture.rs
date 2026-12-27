@@ -10,8 +10,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{ChatKind, ChatMessage, ChatRun, adds_messages, parse_line, scan};
+use crate::youtube::with_scheme;
 
-/// The only hosts that chat pictures are fetched from.
+/// The only hosts that chat pictures and account photos are fetched from.
 pub const HOSTS: [&str; 4] = [
     "https://yt3.ggpht.com/",
     "https://yt4.ggpht.com/",
@@ -52,11 +53,7 @@ impl ChatPicture {
         let (_, url) = (sizes.iter().filter(|(width, _)| *width >= WIDTH))
             .min_by_key(|(width, _)| width)
             .or_else(|| sizes.iter().max_by_key(|(width, _)| width))?;
-        // A sticker's address leaves the scheme out.
-        let url = match url.strip_prefix("//") {
-            Some(rest) => format!("https://{rest}"),
-            None => (*url).to_owned(),
-        };
+        let url = with_scheme(url);
         let path = HOSTS.iter().find_map(|host| url.strip_prefix(host))?;
         let id = path.split(['=', '?', '#']).next().unwrap_or(path);
         (!id.is_empty()).then(|| Self {

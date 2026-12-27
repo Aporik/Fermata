@@ -18,6 +18,14 @@ fn array(value: Option<&Value>) -> &[Value] {
     value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
 
+/// An image's address with its scheme, which YouTube leaves out of some.
+pub(crate) fn with_scheme(url: &str) -> String {
+    match url.strip_prefix("//") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_owned(),
+    }
+}
+
 /// Whether YouTube served `response` to a signed-out viewer.
 fn logged_out(response: &Value) -> bool {
     response.pointer("/responseContext/mainAppWebResponseContext/loggedOut")

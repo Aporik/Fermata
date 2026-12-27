@@ -4,6 +4,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use ureq::Agent;
 
+use crate::youtube::chat::playback::picture::HOSTS;
 use crate::youtube::http::config;
 
 static IMAGES: LazyLock<Agent> = LazyLock::new(|| {
@@ -13,15 +14,28 @@ static IMAGES: LazyLock<Agent> = LazyLock::new(|| {
         .into()
 });
 
-pub fn fetch_youtube_image(url: &str) -> Result<(Vec<u8>, &'static str), String> {
-    if ![
-        "https://i.ytimg.com/",
-        "https://yt3.ggpht.com/",
-        "https://yt3.googleusercontent.com/",
-    ]
-    .iter()
-    .any(|prefix| url.starts_with(prefix))
-    {
+/// An image's bytes and MIME type.
+pub type FetchedImage = (Vec<u8>, &'static str);
+
+/// Fetches a thumbnail or a channel's avatar.
+pub fn fetch_youtube_image(url: &str) -> Result<FetchedImage, String> {
+    fetch(
+        url,
+        &[
+            "https://i.ytimg.com/",
+            "https://yt3.ggpht.com/",
+            "https://yt3.googleusercontent.com/",
+        ],
+    )
+}
+
+/// Fetches a profile photo that the account switcher lists.
+pub fn fetch_account_photo(url: &str) -> Result<FetchedImage, String> {
+    fetch(url, &HOSTS)
+}
+
+fn fetch(url: &str, hosts: &[&str]) -> Result<FetchedImage, String> {
+    if !hosts.iter().any(|host| url.starts_with(host)) {
         return Err("Unsupported image URL".into());
     }
     let response = IMAGES.get(url).call().map_err(|e| e.to_string())?;

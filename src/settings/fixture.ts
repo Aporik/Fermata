@@ -13,34 +13,24 @@ const starts = {
   updated: {
     channel: "nightly",
     current: { version: nightly, downloaded: true },
-    previous: "2026.12.12",
     checking: false,
     lastCheck: { at: new Date().toISOString(), outcome: { kind: "upToDate" } },
   },
   failed: {
     channel: "nightly",
     current: { version: nightly, downloaded: true },
-    previous: null,
     checking: false,
     lastCheck: failed,
   },
   missing: {
     channel: "nightly",
     current: null,
-    previous: null,
     checking: false,
     lastCheck: failed,
   },
-  bundled: {
-    channel: "bundled",
-    current: { version: "2026.10.22", downloaded: false },
-    previous: null,
-    checking: false,
-    lastCheck: null,
-  },
 } satisfies Record<string, YtDlpStatus>;
 
-/** Pretends to update the bundled yt-dlp to a nightly, with an earlier one to roll back to. */
+/** Pretends to switch the channel, and to be limited by GitHub on a check. */
 export function ytDlpFixture(start: keyof typeof starts = "updated"): YtDlpSource {
   let emit: (status: YtDlpStatus) => void = () => {};
   let status: YtDlpStatus = starts[start];
@@ -77,21 +67,13 @@ export function ytDlpFixture(start: keyof typeof starts = "updated"): YtDlpSourc
       });
     },
     setChannel: async (channel: YtDlpChannel) => {
-      update({ channel, checking: channel !== "bundled" });
-      if (channel !== "bundled") await wait();
+      update({ channel, checking: true });
+      await wait();
+      const tag = channel === "nightly" ? nightly : "2026.12.12";
       return update({
         checking: false,
-        current:
-          channel === "bundled"
-            ? { version: "2026.12.12", downloaded: false }
-            : { version: channel === "nightly" ? nightly : "2026.12.12", downloaded: true },
-      });
-    },
-    rollBack: async () => {
-      const current = status.current?.version ?? null;
-      return update({
-        current: { version: status.previous, downloaded: true },
-        previous: current,
+        current: { version: tag, downloaded: true },
+        lastCheck: { at: new Date().toISOString(), outcome: { kind: "updated", tag } },
       });
     },
     openRelease: async () => {},

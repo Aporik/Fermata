@@ -1,5 +1,6 @@
 //! The one YouTube account of this install.
 
+mod photos;
 pub mod profile;
 mod session;
 mod store;
@@ -12,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use fermata_core::channels::fetch_account_photo;
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
 use fermata_core::youtube::Backoff;
@@ -28,6 +30,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
+use crate::channels::avatars;
 use crate::diagnostics;
 use crate::live::Recorder;
 use crate::media::{lock, run_blocking};
@@ -43,6 +46,7 @@ const SIGN_IN: &str = "youtube-sign-in";
 pub struct Account {
     pub owner: Owner<webview::Profile, Http>,
     listeners: Arc<Mutex<Vec<Events<AccountDto>>>>,
+    photos: photos::Current,
 }
 
 #[derive(Clone, Copy, Serialize, Type)]
@@ -70,11 +74,14 @@ pub struct AccountDto {
     source: Option<AccountSourceDto>,
 }
 
-/// A channel the account can act as. Its name is shown only in the account screen.
+/// A channel the account can act as. What names it is shown only in the account screen.
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct YoutubeChannelDto {
     name: String,
+    handle: Option<String>,
+    /// A `data:` URL.
+    photo: Option<String>,
     /// `None` for the Google account's own channel.
     page_id: Option<String>,
     selected: bool,
@@ -192,7 +199,11 @@ pub fn start(app: &AppHandle, folder: PathBuf) -> Arc<Account> {
             }
         }),
     );
-    let account = Arc::new(Account { owner, listeners });
+    let account = Arc::new(Account {
+        owner,
+        listeners,
+        photos: photos::Current::default(),
+    });
     app.manage(Arc::clone(&account));
     let worker = Arc::clone(&account);
     thread::spawn(move || {
@@ -260,6 +271,7 @@ pub async fn sign_in(app: AppHandle, account: State<'_, Arc<Account>>) -> Result
                     thread::spawn(move || {
                         let active = webview::active(&window);
                         if account.owner.finish_sign_in(&active) == Some(Status::SignedIn) {
+                            account.photos.renew();
                             let _ = window.close();
                         }
                     });
@@ -319,6 +331,7 @@ pub async fn import_cookie_file(
             .owner
             .import(jar)
             .map_err(|error| error.to_string())?;
+        account.photos.renew();
         Ok(true)
     })
     .await?
@@ -329,7 +342,12 @@ pub async fn import_cookie_file(
 #[specta::specta]
 pub async fn sign_out(account: State<'_, Arc<Account>>) -> Result<(), String> {
     let account = Arc::clone(&account);
-    run_blocking(move || account.owner.sign_out()).await?
+    run_blocking(move || {
+        account.owner.sign_out()?;
+        account.photos.renew();
+        Ok(())
+    })
+    .await?
 }
 
 /// Refreshes the session and asks YouTube whether it still works.
@@ -352,19 +370,23 @@ pub async fn list_youtube_channels(
 ) -> Result<Vec<YoutubeChannelDto>, String> {
     let account = Arc::clone(&account);
     run_blocking(move || {
-        account
-            .owner
-            .channels()
-            .ok_or_else(|| "YouTube did not list the channels. Try again".to_owned())
-            .map(|list| {
-                list.into_iter()
-                    .map(|channel| YoutubeChannelDto {
-                        name: channel.name,
-                        page_id: channel.page_id,
-                        selected: channel.selected,
-                    })
-                    .collect()
+        let photos = account.photos.get();
+        let channels =
+            (account.owner.channels()).ok_or("YouTube did not list the channels. Try again")?;
+        let photos = photos.of(&channels, |urls| {
+            avatars(urls.iter().copied().map(Some), fetch_account_photo)
+        });
+        Ok(channels
+            .into_iter()
+            .zip(photos)
+            .map(|(channel, photo)| YoutubeChannelDto {
+                name: channel.name,
+                handle: channel.handle,
+                photo,
+                page_id: channel.page_id,
+                selected: channel.selected,
             })
+            .collect())
     })
     .await?
 }

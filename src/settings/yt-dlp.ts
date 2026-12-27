@@ -5,7 +5,7 @@ import type { YtDlpSource } from "./source";
 
 export type YtDlp = ReturnType<typeof createYtDlp>;
 
-type Task = "check" | "setChannel" | "rollBack";
+type Task = "check" | "setChannel";
 
 /** Follows the yt-dlp status, including checks that run in the background. */
 export function createYtDlp(options: { source: () => YtDlpSource }) {
@@ -41,7 +41,6 @@ export function createYtDlp(options: { source: () => YtDlpSource }) {
     check: () => run("check", (source) => source.check()),
     setChannel: (channel: YtDlpChannel) =>
       run("setChannel", (source) => source.setChannel(channel)),
-    rollBack: () => run("rollBack", (source) => source.rollBack()),
     openRelease: () => {
       options
         .source()

@@ -3,22 +3,15 @@ import type { ApiConnection } from "../desktop/bindings";
 import { POPUP } from "../ui/components/popups";
 import type { Models } from "./models";
 
-export const categoryIds = [
-  "general",
-  "account",
-  "analysis",
-  "translation",
-  "engine",
-  "trash",
-] as const;
+export const categoryIds = ["general", "account", "collection", "tools", "trash"] as const;
 export type CategoryId = (typeof categoryIds)[number];
 
 /** The controls that other screens lead to, by element ID, with the category that holds each. */
 const controls = {
   "setting-sign-in": "account",
-  "setting-summary-model": "analysis",
-  "setting-translation-model": "translation",
-  "setting-tool": "engine",
+  "setting-tool": "tools",
+  "setting-summary-model": "tools",
+  "setting-translation-model": "tools",
 } satisfies Record<string, CategoryId>;
 export type ControlId = keyof typeof controls;
 

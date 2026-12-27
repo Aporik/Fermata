@@ -81,7 +81,8 @@ export function IconButton(
     >
       <Icon
         name={props.icon}
-        size={props.iconSize ?? (props.size === "xs" ? 14 : iconSizes[props.shape ?? "circle"])}
+        // An odd size would leave half a pixel on each side, as every button is an even one.
+        size={props.iconSize ?? (props.size === "xs" ? 14 : props.shape === "player" ? 20 : 16)}
       />
     </button>
   );
@@ -103,8 +104,6 @@ export function IconButton(
     </Show>
   );
 }
-
-const iconSizes = { circle: 17, tall: 17, tool: 17, player: 20 };
 
 /** Holds the place of a button with these words, or of an icon button without any. */
 export function ButtonPlace(props: {
