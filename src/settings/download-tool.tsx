@@ -70,7 +70,9 @@ function ToolRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
         name="yt-dlp"
         note={
           <span class={styles.facts}>
-            <Show when={props.status.current}>{(current) => <span>{current().version}</span>}</Show>
+            <Show when={props.status.current?.version}>
+              {(version) => <span>{version()}</span>}
+            </Show>
             <ToolNote status={props.status} />
           </span>
         }
