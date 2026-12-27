@@ -697,7 +697,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** Keeps the person's pick where the next page reads it. */
   function keepPick(tab: PanelTab | undefined) {
     const list = untrack(queue);
-    lastPick = list && { run: list.run, item: props.item, tab, tabs: lastPick?.tabs };
+    const tabs = lastPick?.run === list?.run ? lastPick?.tabs : undefined;
+    lastPick = list && { run: list.run, item: props.item, tab, tabs };
   }
   /** The tab the person picked, here or as `lastPick` hands on. */
   const [chosenTab, setChosenTab] = createSignal(
@@ -708,8 +709,15 @@ function Watch(props: Props & { onUnread: () => void }) {
       return lastPick.tab === "playlist" ? "playlist" : undefined;
     }),
   );
+  /** Without a link or a pick, a followed or own playlist opens on `재생목록`, else the first tab. */
+  const listFirst = () => queue()?.kind === "playlist";
   /** The tabs of the page before, which show with `재생목록` open until this page's are settled. */
-  const handedTabs = untrack(chosenTab) === "playlist" ? lastPick?.tabs : undefined;
+  const handedTabs = untrack(() =>
+    (chosenTab() ?? (listFirst() ? "playlist" : undefined)) === "playlist" &&
+    lastPick?.run === queue()?.run
+      ? lastPick?.tabs
+      : undefined,
+  );
   keepPick(untrack(chosenTab));
   createEffect(
     () => (queue() && settled() ? tabs() : undefined),
@@ -721,7 +729,7 @@ function Watch(props: Props & { onUnread: () => void }) {
     () =>
       tabs().find(({ value }) => value === asked())?.value ??
       tabs().find(({ value }) => value === chosenTab())?.value ??
-      tabs()[0]?.value ??
+      (listFirst() ? "playlist" : tabs()[0]?.value) ??
       "notes",
   );
   function chooseTab(value: PanelTab) {
