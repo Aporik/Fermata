@@ -30,7 +30,7 @@ export function TranscriptMenuItem(props: { item: ItemId; generated: boolean | u
   );
 }
 
-export function ModelProgress(props: { retrying: boolean; percent: number | null }) {
+function ModelProgress(props: { retrying: boolean; percent: number | null }) {
   return (
     <Show
       when={props.retrying}

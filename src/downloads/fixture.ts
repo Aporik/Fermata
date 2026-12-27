@@ -44,6 +44,8 @@ export function downloadsFixture(
     blocked?: boolean;
     /** Models that can only be read again. */
     modelsFail?: boolean;
+    /** The summary models stand at each step of a download. */
+    modelsComing?: boolean;
     /** The translation model was chosen on another GPU. */
     gpuLost?: boolean;
   } = {},
@@ -117,7 +119,13 @@ export function downloadsFixture(
       : { used: "small", api: false, started: new Map([["small", 0]]) },
   };
   const arrived = (started: number) => Math.floor((Date.now() - started) / 300);
+  const steps = new Map<string, LanguageModel["state"]>([
+    ["e2b", { kind: "downloading", retrying: false, percent: 16 }],
+    ["e4b", { kind: "downloading", retrying: false, percent: null }],
+    ["12b", { kind: "downloading", retrying: true, percent: null }],
+  ]);
   function stateOf(purpose: ModelPurpose, id: string): LanguageModel["state"] {
+    if (show.modelsComing && purpose === "summary") return steps.get(id) ?? { kind: "absent" };
     const started = onThisPc[purpose].started.get(id);
     if (started === undefined) return { kind: "absent" };
     const percent = arrived(started);
@@ -242,7 +250,10 @@ export function downloadsFixture(
       here.used ??= found.find(({ state }) => state.kind === "installed")?.id;
       return {
         models: found,
-        selected: here.api ? null : (here.used ?? null),
+        selected:
+          here.api || !found.some(({ id, state }) => id === here.used && state.kind === "installed")
+            ? null
+            : (here.used ?? null),
         api: api && {
           address: api.address,
           keyed: api.keyed,

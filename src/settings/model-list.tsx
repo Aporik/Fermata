@@ -3,10 +3,10 @@ import type { JSX } from "@solidjs/web";
 import { createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
 import type { LanguageModel, LanguageModels } from "../desktop/bindings";
 import { modelNeeds } from "../downloads/describe";
-import { ModelProgress } from "../downloads/transcripts";
-import { modelSize } from "../import/format";
-import { Button, IconButton } from "../ui/components/button";
+import { modelReceived, modelSize } from "../import/format";
+import { IconButton } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
+import { Icon } from "../ui/components/icon";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
@@ -112,14 +112,12 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
                     </Show>
                   </>
                 }
-                note={modelNeeds(model())}
-              >
-                <Show when={downloadOf(model())}>
-                  {(download) => (
-                    <ModelProgress retrying={download().retrying} percent={download().percent} />
-                  )}
-                </Show>
-              </Choice>
+                note={
+                  <Show when={downloadOf(model())} fallback={modelNeeds(model())}>
+                    {(download) => <DownloadNote size={model().size} download={download()} />}
+                  </Show>
+                }
+              />
               <FileButton models={props.models} model={model()} waits={downloading()} />
             </div>
           )}
@@ -136,7 +134,9 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
             }
           />
           <Show when={props.found.api}>
-            <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
+            <span class={styles.action}>
+              <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
+            </span>
           </Show>
         </div>
       </RadioGroup>
@@ -144,12 +144,69 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
   );
 }
 
+type Download = Extract<LanguageModel["state"], { kind: "downloading" }>;
+
 const downloadOf = ({ state }: LanguageModel) => (state.kind === "downloading" ? state : undefined);
 
+function DownloadNote(props: { size: number; download: Download }) {
+  const share = () => (props.download.percent === null ? "" : ` · ${props.download.percent}%`);
+  return (
+    <Show
+      when={!props.download.retrying}
+      fallback={
+        <span class={styles.failed} data-tone="warning">
+          <Icon name="refresh" size={14} />
+          <span>다운로드하지 못했어요 · 잠시 후 다시 시도해요{share()}</span>
+        </span>
+      }
+    >
+      <Show when={props.download.percent !== null} fallback="준비 중">
+        <span class={styles.received}>
+          {modelReceived(props.size, props.download.percent ?? 0)}
+        </span>
+        {` / ${modelSize(props.size)}${share()}`}
+      </Show>
+    </Show>
+  );
+}
+
+/** Circles the button of a download. The app does not tell a wait from a check of the file. */
+function Ring(props: { name: string; download: Download }) {
+  const value = () => (props.download.retrying ? null : props.download.percent);
+  const spins = () => !props.download.retrying && props.download.percent === null;
+  return (
+    <span
+      class={styles.ring}
+      role="progressbar"
+      aria-label={`${props.name} 다운로드`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={value() ?? undefined}
+      aria-valuetext={props.download.retrying ? "다시 시도 대기 중" : undefined}
+      aria-busy={spins() ? "true" : undefined}
+    >
+      <svg viewBox="0 0 34 34" aria-hidden="true">
+        <circle cx="17" cy="17" r="15.875" />
+        <Show when={!props.download.retrying}>
+          <circle
+            class={styles.arc}
+            cx="17"
+            cy="17"
+            r="15.875"
+            pathLength="100"
+            data-indeterminate={spins() ? "" : undefined}
+            style={{ "--share": value() ?? 25 }}
+          />
+        </Show>
+      </svg>
+    </span>
+  );
+}
+
 const fileActions = {
-  absent: { label: "다운로드", icon: "download", variant: "secondary" },
-  downloading: { label: "취소", icon: undefined, variant: "secondary" },
-  installed: { label: "삭제", icon: undefined, variant: "ghost" },
+  absent: { label: "다운로드", icon: "download" },
+  downloading: { label: "다운로드 취소", icon: "close" },
+  installed: { label: "삭제", icon: "trash" },
 } as const;
 
 /** One button through every state, so it keeps the focus. */
@@ -163,28 +220,30 @@ function FileButton(props: {
   async function act() {
     const { id, name, size, state } = props.model;
     if (state.kind === "absent") return props.models.download(id);
-    if (state.kind === "installed") {
-      const agreed = await confirm({
-        title: `${name} 모델을 삭제할까요?`,
-        description: `${modelSize(size)}를 다시 다운로드해야 쓸 수 있어요.`,
-        confirmLabel: "삭제",
-        danger: true,
-      });
-      if (!agreed) return;
-    }
-    await props.models.remove(id);
+    if (state.kind === "downloading") return props.models.cancel(id);
+    const agreed = await confirm({
+      title: `${name} 모델을 삭제할까요?`,
+      description: `${modelSize(size)}를 다시 다운로드해야 쓸 수 있어요.`,
+      confirmLabel: "삭제",
+      danger: true,
+    });
+    if (agreed) await props.models.remove(id);
   }
   return (
-    <Button
-      size="sm"
-      variant={action().variant}
-      icon={action().icon}
-      aria-label={`${props.model.name} ${action().label}`}
-      disabled={props.model.state.kind === "absent" && (props.waits || props.model.lacks !== null)}
-      onClick={() => void act()}
-    >
-      {action().label}
-    </Button>
+    <span class={styles.action}>
+      <IconButton
+        size="sm"
+        icon={action().icon}
+        label={action().label}
+        disabled={
+          props.model.state.kind === "absent" && (props.waits || props.model.lacks !== null)
+        }
+        onClick={() => void act()}
+      />
+      <Show when={downloadOf(props.model)}>
+        {(download) => <Ring name={props.model.name} download={download()} />}
+      </Show>
+    </span>
   );
 }
 
@@ -196,7 +255,6 @@ function Choice(props: {
   lacking?: boolean;
   name: JSX.Element;
   note: JSX.Element;
-  children?: JSX.Element;
 }) {
   return (
     <Radio
@@ -212,7 +270,6 @@ function Choice(props: {
       <span class={styles.words}>
         <span class={styles.name}>{props.name}</span>
         <span class={styles.note}>{props.note}</span>
-        {props.children}
       </span>
     </Radio>
   );

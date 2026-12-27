@@ -15,7 +15,9 @@ export type Models = ReturnType<typeof createModels>;
 /** What does one purpose's work for this PC, a local model or one behind an API, kept up to date. */
 export function createModels(purpose: ModelPurpose, source: () => DownloadsSource) {
   const reading = createReading({ read: () => source().languageModels(purpose) });
-  const [busy, setBusy] = createSignal(false);
+  const [waiting, setWaiting] = createSignal(0);
+  /** The last change. The next one starts after it, so a click during one is not lost. */
+  let last = Promise.resolve();
   onSettled(() => {
     const timer = setInterval(() => {
       // The first read waits for the device list, which can take longer than a turn, and one that
@@ -24,23 +26,25 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
     }, POLL_MS);
     return () => clearInterval(timer);
   });
-  async function change(act: () => Promise<void>, failure: string) {
-    if (busy()) return;
-    setBusy(true);
-    try {
-      await act();
-      await reading.reload();
-    } catch {
-      toast.error(failure);
-    } finally {
-      setBusy(false);
-    }
+  function change(act: () => Promise<void>, failure: string) {
+    setWaiting((count) => count + 1);
+    last = last.then(async () => {
+      try {
+        await act();
+        await reading.reload();
+      } catch {
+        toast.error(failure);
+      } finally {
+        setWaiting((count) => count - 1);
+      }
+    });
+    return last;
   }
   return {
     purpose,
     source,
     reading,
-    busy,
+    busy: () => waiting() > 0,
     choose: (id: string) =>
       change(
         () =>
@@ -54,7 +58,8 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
         () => source().downloadLanguageModel(purpose, id),
         "모델 다운로드를 시작하지 못했어요.",
       ),
-    /** Cancels a download or deletes an installed model. */
+    cancel: (id: string) =>
+      change(() => source().removeLanguageModel(purpose, id), "모델 다운로드를 취소하지 못했어요."),
     remove: (id: string) =>
       change(() => source().removeLanguageModel(purpose, id), "모델을 삭제하지 못했어요."),
   };

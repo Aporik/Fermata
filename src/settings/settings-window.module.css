@@ -110,14 +110,13 @@
 
 .pane {
   --pane-head: 60px;
-  --pane-end: 28px;
 
   /* Keeps the head below the close button. */
   isolation: isolate;
   overflow-y: auto;
   scroll-padding-top: var(--pane-head);
   scrollbar-gutter: stable;
-  padding: 0 var(--space-16) var(--pane-end) var(--space-24);
+  padding: 0 var(--space-16) var(--space-28) var(--space-24);
   outline: none;
 }
 
