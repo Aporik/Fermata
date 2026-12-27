@@ -41,7 +41,11 @@ export interface DownloadsSource {
   automaticSummary(): Promise<boolean>;
   setAutomaticSummary(on: boolean): Promise<void>;
   languageModels(purpose: ModelPurpose): Promise<LanguageModels>;
-  /** Uses the model on this PC from now on. */
+  /** Downloads the model, or tries again now. */
+  downloadLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  /** Cancels the model's download or deletes its file. */
+  removeLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  /** Uses the model, which has to be installed, from now on. */
   chooseLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
   /** Uses the saved API connection from now on. */
   chooseLanguageApi(purpose: ModelPurpose): Promise<void>;

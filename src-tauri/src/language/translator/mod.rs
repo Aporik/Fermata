@@ -217,9 +217,9 @@ impl Translator {
         self.wake.notify_all();
     }
 
-    /// Downloads the chosen model, or goes on with it. Returns whether something can answer now.
+    /// Downloads a first model, or goes on with it. Returns whether something can answer now.
     fn prepare(&self) -> bool {
-        self.choice.request();
+        self.choice.ask();
         lock(&self.desk).asked = true;
         self.choice.ready()
     }
@@ -240,10 +240,6 @@ impl Translator {
 
     /// Ends a load or a request at once whose model is no longer the chosen one.
     pub(super) fn follow(&self) {
-        // Downloads a model that was chosen in place of a service.
-        if lock(&self.desk).asked {
-            self.choice.request();
-        }
         let engine = self.engine();
         let mut desk = lock(&self.desk);
         if desk.engine != engine {

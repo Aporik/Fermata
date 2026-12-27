@@ -312,6 +312,8 @@ const downloads: DownloadsSource = {
   automaticSummary: commands.automaticSummary,
   setAutomaticSummary: done(commands.setAutomaticSummary),
   languageModels: commands.languageModels,
+  downloadLanguageModel: done(commands.downloadLanguageModel),
+  removeLanguageModel: done(commands.removeLanguageModel),
   chooseLanguageModel: done(commands.chooseLanguageModel),
   chooseLanguageApi: done(commands.chooseLanguageApi),
   connectLanguageApi: commands.connectLanguageApi,

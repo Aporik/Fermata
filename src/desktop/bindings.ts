@@ -223,7 +223,11 @@ export const commands = {
 	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
 	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
 	languageModels: (purpose: ModelPurpose) => __TAURI_INVOKE<LanguageModels>("language_models", { purpose }),
-	/**  Uses the model on this PC from now on. */
+	/**  Downloads the model, or tries again now. */
+	downloadLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("download_language_model", { purpose, id }),
+	/**  Cancels the model's download or deletes its file. */
+	removeLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("remove_language_model", { purpose, id }),
+	/**  Uses the model, which has to be installed, from now on. */
 	chooseLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("choose_language_model", { purpose, id }),
 	/**  Works through the saved connection from now on. It has to be checked for the purpose first. */
 	chooseLanguageApi: (purpose: ModelPurpose) => __TAURI_INVOKE<null>("choose_language_api", { purpose }),
@@ -1630,8 +1634,7 @@ export type LanguageModel = {
 	/**  Video memory in use while it runs on a GPU, in bytes. */
 	memory: number,
 	recommended: boolean,
-	/**  Its file is here, so choosing it downloads nothing. */
-	installed: boolean,
+	state: ModelState,
 	/**  The GPU's own memory it needs and this PC lacks, in bytes. Null where it runs. */
 	lacks: number | null,
 };
@@ -1639,9 +1642,8 @@ export type LanguageModel = {
 /**  The models that can do one purpose's work on this PC, in no Archive. */
 export type LanguageModels = {
 	models: LanguageModel[],
-	/**  The person's choice, else the recommended one. Null while the API is chosen. */
+	/**  The installed model that runs use. Null while the API is chosen or none is installed. */
 	selected: string | null,
-	download: ModelDownload | null,
 	/**  The last connection that answered. */
 	api: ApiConnection | null,
 };
@@ -2006,15 +2008,12 @@ export type Miss =
 /**  Its wait ran out before it aired. */
 "never_aired" | "ended" | "post_live" | "private" | "deleted";
 
-/**  The selected model is on its way. */
-export type ModelDownload = {
-	retrying: boolean,
-	/**  Null before the transfer and while the file is checked. */
-	percent: number | null,
-};
-
 /**  What models are for. Each purpose has its own choice on this PC. */
 export type ModelPurpose = "summary" | "translation";
+
+export type ModelState = { kind: "absent" } | { kind: "downloading"; retrying: boolean; 
+/**  Null before the transfer and while the file is checked. */
+percent: number | null } | { kind: "installed" };
 
 export type MomentKind = 
 /**  A topic that a chapter or a comment gives a time. */

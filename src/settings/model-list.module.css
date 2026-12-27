@@ -1,50 +1,48 @@
+.row {
+  display: flex;
+  align-items: center;
+
+  /* The box rounds its corners, and the focus ring follows them. */
+  &:first-child {
+    border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
+  }
+
+  &:last-child {
+    border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  }
+
+  &:has(> .option:hover:not([data-disabled], [data-readonly])) {
+    background: var(--hover);
+  }
+
+  > button:not(.option) {
+    margin-inline: var(--space-4) var(--space-12);
+  }
+}
+
 .option {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--space-12);
-  width: 100%;
   min-width: 0;
   min-height: 58px;
   padding: 9px var(--space-16);
   text-align: start;
+  border-radius: inherit;
   cursor: pointer;
-  /* The height of the question. */
-  scroll-margin-bottom: var(--space-64);
-
-  &:hover:not([data-disabled], [data-readonly]) {
-    background: var(--hover);
-  }
 
   &:is([data-disabled], [data-readonly]) {
     cursor: default;
   }
 
-  &[data-disabled] > * {
+  &[data-disabled] > .dot,
+  &[data-lacking] > .words {
     opacity: 0.5;
-  }
-
-  /* The box rounds its corners, and the focus ring follows them. */
-  &:first-child {
-    border-start-start-radius: calc(var(--radius-panel) - 1px);
-    border-start-end-radius: calc(var(--radius-panel) - 1px);
-  }
-
-  .api > & {
-    border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
   }
 
   &:focus-visible {
     outline-offset: -2px;
-  }
-}
-
-.api {
-  display: flex;
-  align-items: center;
-
-  > button:not(.option) {
-    margin-inline: var(--space-4) var(--space-12);
   }
 }
 
@@ -81,33 +79,8 @@
   font-weight: 500;
 }
 
-.note,
-.used {
+.note {
   font-size: var(--text-meta);
   color: var(--fg-3);
-}
-
-.note {
   overflow-wrap: anywhere;
-}
-
-.used {
-  flex: none;
-  color: var(--fg-2);
-}
-
-/* Stays at the end of the window while the list it answers for goes on below. */
-.question {
-  position: sticky;
-  bottom: calc(-1 * var(--pane-end));
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-10) var(--space-12) var(--space-10) var(--space-16);
-  background: var(--raised);
-  transition: opacity var(--dur-fast) var(--ease-out);
-
-  @starting-style {
-    opacity: 0;
-  }
 }

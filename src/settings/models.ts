@@ -24,29 +24,43 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
     }, POLL_MS);
     return () => clearInterval(timer);
   });
+  async function change(act: () => Promise<void>, failure: string) {
+    if (busy()) return;
+    setBusy(true);
+    try {
+      await act();
+      await reading.reload();
+    } catch {
+      toast.error(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
   return {
     purpose,
     source,
     reading,
     busy,
-    async choose(id: string) {
-      if (busy()) return;
-      setBusy(true);
-      try {
-        await (id === API
-          ? source().chooseLanguageApi(purpose)
-          : source().chooseLanguageModel(purpose, id));
-        await reading.reload();
-      } catch {
-        toast.error("설정을 저장하지 못했어요.");
-      } finally {
-        setBusy(false);
-      }
-    },
+    choose: (id: string) =>
+      change(
+        () =>
+          id === API
+            ? source().chooseLanguageApi(purpose)
+            : source().chooseLanguageModel(purpose, id),
+        "설정을 저장하지 못했어요.",
+      ),
+    download: (id: string) =>
+      change(
+        () => source().downloadLanguageModel(purpose, id),
+        "모델 다운로드를 시작하지 못했어요.",
+      ),
+    /** Cancels a download or deletes an installed model. */
+    remove: (id: string) =>
+      change(() => source().removeLanguageModel(purpose, id), "모델을 삭제하지 못했어요."),
   };
 }
 
-/** The chosen model's ID, or [`API`]. */
+/** The ID of the model in use, or [`API`]. */
 export const chosenOf = ({ api, selected }: LanguageModels) =>
   api?.selected ? API : (selected ?? undefined);
 

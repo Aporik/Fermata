@@ -1,11 +1,12 @@
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
+import { createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
 import type { LanguageModel, LanguageModels } from "../desktop/bindings";
 import { modelNeeds } from "../downloads/describe";
 import { ModelProgress } from "../downloads/transcripts";
 import { modelSize } from "../import/format";
 import { Button, IconButton } from "../ui/components/button";
+import { confirm } from "../ui/components/dialog";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
@@ -15,10 +16,7 @@ import { API, chosenOf, type Models } from "./models";
 import styles from "./model-list.module.css";
 import { type ControlId, SettingsContext } from "./target";
 
-/**
- * One purpose's models as radios. A change can fetch gigabytes and the arrow keys move a radio, so
- * a choice waits for `바꾸기`.
- */
+/** One purpose's models. The radio picks one that is here, and the button brings it or deletes it. */
 export function ModelList(props: {
   models: Models;
   label: string;
@@ -47,33 +45,21 @@ export function ModelList(props: {
   );
 }
 
+/** Whether it can be picked. */
+const usable = (model: LanguageModel) => model.state.kind === "installed" && model.lacks === null;
+
 function Choices(props: { models: Models; found: LanguageModels; label: string; id: ControlId }) {
   const settings = useContext(SettingsContext);
-  /** The choice that waits for `바꾸기`. */
-  const [asked, setAsked] = createSignal<string>();
   const chosen = () => chosenOf(props.found);
-  const marked = () => asked() ?? chosen();
-  const change = () => {
-    const id = asked();
-    return id === undefined || id === chosen() ? undefined : id;
-  };
-  const model = (id: string | undefined) => props.found.models.find((model) => model.id === id);
+  /** Marks a choice while it is saved. */
+  const [saving, setSaving] = createSignal<string>();
+  const downloading = () => props.found.models.some(({ state }) => state.kind === "downloading");
   /** The model in use can lack the GPU it was chosen for, and a disabled radio takes no focus. */
   const landing = () => {
-    const id = marked();
-    if (id === API || model(id)?.lacks === null) return id;
-    return props.found.models.find((model) => model.lacks === null)?.id ?? API;
+    if (chosen() === API) return API;
+    const enabled = props.found.models.filter(usable);
+    return (enabled.find(({ id }) => id === chosen()) ?? enabled[0])?.id ?? API;
   };
-  const land = () => document.getElementById(props.id);
-  // The question would lie over the last models of a list longer than the window.
-  createEffect(change, (id) => {
-    if (id !== undefined) land()?.scrollIntoView({ block: "nearest" });
-  });
-  /** Its buttons take the focus with them when the question goes. */
-  function answer() {
-    setAsked(undefined);
-    onFlush(() => land()?.focus());
-  }
   /** Coming back finds the list as it was, or with the new connection chosen. */
   function connect() {
     const opener = document.activeElement;
@@ -84,58 +70,64 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
       saved: props.found.api,
       onLeave(changed) {
         pane?.scrollTo({ top });
-        if (changed) void props.models.reading.reload().then(answer);
+        if (changed)
+          void props.models.reading
+            .reload()
+            .then(() => onFlush(() => document.getElementById(props.id)?.focus()));
         else if (opener instanceof HTMLElement) opener.focus();
       },
     });
   }
-  async function agree(id: string) {
-    if (id === API && !props.found.api?.model) return connect();
+  async function choose(id: string) {
+    setSaving(id);
     await props.models.choose(id);
-    answer();
+    setSaving(undefined);
   }
   return (
     <SettingBox>
       <RadioGroup
         aria-label={props.label}
-        value={marked()}
+        value={saving() ?? chosen() ?? null}
         readOnly={props.models.busy()}
-        onValueChange={(id) => setAsked(id ?? undefined)}
+        onValueChange={(id, details) => {
+          if (id === API && !props.found.api?.model) {
+            details.cancel();
+            connect();
+          } else if (id) void choose(id);
+        }}
       >
         <For each={props.found.models} keyed={(model) => model.id}>
           {(model) => (
-            <Choice
-              value={model().id}
-              id={model().id === landing() ? props.id : undefined}
-              disabled={model().lacks !== null}
-              // The old model works until the new one is here.
-              used={
-                model().id !== marked() &&
-                (props.found.download ? model().installed : model().id === chosen())
-              }
-              name={
-                <>
-                  {model().name}
-                  <Show when={model().recommended}>
-                    <StatusChip status="recommended" />
-                  </Show>
-                </>
-              }
-              note={modelNeeds(model())}
-            >
-              <Show when={model().id === chosen() && props.found.download}>
-                {(download) => (
-                  <ModelProgress retrying={download().retrying} percent={download().percent} />
-                )}
-              </Show>
-            </Choice>
+            <div class={styles.row}>
+              <Choice
+                value={model().id}
+                id={model().id === landing() ? props.id : undefined}
+                disabled={!usable(model())}
+                lacking={model().lacks !== null}
+                name={
+                  <>
+                    {model().name}
+                    <Show when={model().recommended}>
+                      <StatusChip status="recommended" />
+                    </Show>
+                  </>
+                }
+                note={modelNeeds(model())}
+              >
+                <Show when={downloadOf(model())}>
+                  {(download) => (
+                    <ModelProgress retrying={download().retrying} percent={download().percent} />
+                  )}
+                </Show>
+              </Choice>
+              <FileButton models={props.models} model={model()} waits={downloading()} />
+            </div>
           )}
         </For>
-        <div class={styles.api}>
+        <div class={styles.row}>
           <Choice
             value={API}
             id={landing() === API ? props.id : undefined}
-            used={chosen() === API && marked() !== API}
             name="API"
             note={
               <Show when={props.found.api} fallback="OpenAI 호환 서버">
@@ -148,23 +140,51 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
           </Show>
         </div>
       </RadioGroup>
-      <Show when={change()}>
-        {(id) => (
-          <div class={styles.question} role="group" aria-label="모델 바꾸기">
-            <Question
-              model={model(id())}
-              installed={props.found.models.filter((model) => model.installed)}
-            />
-            <Button size="sm" variant="outline" disabled={props.models.busy()} onClick={answer}>
-              취소
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => agree(id())}>
-              바꾸기
-            </Button>
-          </div>
-        )}
-      </Show>
     </SettingBox>
+  );
+}
+
+const downloadOf = ({ state }: LanguageModel) => (state.kind === "downloading" ? state : undefined);
+
+const fileActions = {
+  absent: { label: "다운로드", icon: "download", variant: "secondary" },
+  downloading: { label: "취소", icon: undefined, variant: "secondary" },
+  installed: { label: "삭제", icon: undefined, variant: "ghost" },
+} as const;
+
+/** One button through every state, so it keeps the focus. */
+function FileButton(props: {
+  models: Models;
+  model: LanguageModel;
+  /** A model of the same purpose downloads, and only one does at a time. */
+  waits: boolean;
+}) {
+  const action = () => fileActions[props.model.state.kind];
+  async function act() {
+    const { id, name, size, state } = props.model;
+    if (state.kind === "absent") return props.models.download(id);
+    if (state.kind === "installed") {
+      const agreed = await confirm({
+        title: `${name} 모델을 삭제할까요?`,
+        description: `${modelSize(size)}를 다시 다운로드해야 쓸 수 있어요.`,
+        confirmLabel: "삭제",
+        danger: true,
+      });
+      if (!agreed) return;
+    }
+    await props.models.remove(id);
+  }
+  return (
+    <Button
+      size="sm"
+      variant={action().variant}
+      icon={action().icon}
+      aria-label={`${props.model.name} ${action().label}`}
+      disabled={props.model.state.kind === "absent" && (props.waits || props.model.lacks !== null)}
+      onClick={() => void act()}
+    >
+      {action().label}
+    </Button>
   );
 }
 
@@ -172,14 +192,20 @@ function Choice(props: {
   value: string;
   id?: string;
   disabled?: boolean;
-  /** In use while another choice is marked. The mark says it otherwise. */
-  used: boolean;
+  /** This PC cannot run it, whether it is here or not. */
+  lacking?: boolean;
   name: JSX.Element;
   note: JSX.Element;
   children?: JSX.Element;
 }) {
   return (
-    <Radio class={styles.option} id={props.id} value={props.value} disabled={props.disabled}>
+    <Radio
+      class={styles.option}
+      data-lacking={props.lacking ? "" : undefined}
+      id={props.id}
+      value={props.value}
+      disabled={props.disabled}
+    >
       <span class={styles.dot}>
         <RadioIndicator />
       </span>
@@ -188,37 +214,7 @@ function Choice(props: {
         <span class={styles.note}>{props.note}</span>
         {props.children}
       </span>
-      <Show when={props.used}>
-        <span class={styles.used}>사용 중</span>
-      </Show>
     </Radio>
-  );
-}
-
-/** What the change costs, before it is made. A model that is here already costs nothing. */
-function Question(props: {
-  /** `undefined` for the API. */
-  model?: LanguageModel;
-  /** What a new model replaces, once it is here. */
-  installed: LanguageModel[];
-}) {
-  const cost = () => {
-    const model = props.model;
-    if (!model) return "이 PC 대신 API로 처리해요.";
-    if (model.installed) return undefined;
-    const size = modelSize(model.size);
-    const replaced = props.installed.map(({ name }) => name).join(", ");
-    return replaced
-      ? `${size}를 새로 다운로드하고, 끝나면 ${replaced} 파일은 지워요.`
-      : `${size}를 새로 다운로드해요.`;
-  };
-  return (
-    <div class={styles.words} role="status">
-      <span class={styles.name}>
-        {props.model ? `${props.model.name} 모델로` : "API로"} 바꿀까요?
-      </span>
-      <Show when={cost()}>{(cost) => <span class={styles.note}>{cost()}</span>}</Show>
-    </div>
   );
 }
 

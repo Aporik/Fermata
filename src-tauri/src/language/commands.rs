@@ -240,7 +240,7 @@ pub async fn summarize(
     model: State<'_, Arc<ModelChoice>>,
 ) -> Result<(), String> {
     blocking(opened, move |library| enqueue(&library, item, regenerate)).await?;
-    model.request();
+    model.ask();
     Ok(())
 }
 
