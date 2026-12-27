@@ -14,7 +14,7 @@ interface Category {
 export const categories: Record<CategoryId, Category> = {
   general: { label: "일반", icon: "settings", Pane: GeneralPane },
   account: { label: "YouTube 계정", icon: "youtube", Pane: AccountPane },
-  collection: { label: "수집과 처리", icon: "analysis", Pane: CollectionPane },
-  tools: { label: "도구와 모델", icon: "tools", Pane: ToolsPane },
+  collection: { label: "수집과 분석", icon: "analysis", Pane: CollectionPane },
+  tools: { label: "도구", icon: "tools", Pane: ToolsPane },
   trash: { label: "휴지통", icon: "trash", Pane: TrashPane },
 };

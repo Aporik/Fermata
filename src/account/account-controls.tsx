@@ -137,7 +137,6 @@ function SignInButtons(props: { account: Account }) {
         id={SIGN_IN}
         size="sm"
         variant="primary"
-        icon="key"
         disabled={others(props.account, "signIn")}
         onClick={() => props.account.signIn()}
       >
