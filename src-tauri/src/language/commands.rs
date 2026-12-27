@@ -240,7 +240,7 @@ pub async fn summarize(
     model: State<'_, Arc<ModelChoice>>,
 ) -> Result<(), String> {
     blocking(opened, move |library| enqueue(&library, item, regenerate)).await?;
-    model.request();
+    model.ask();
     Ok(())
 }
 
@@ -287,10 +287,11 @@ pub async fn summary_jobs(
     let waiting = if model.ready() {
         SummaryStage::Queued
     } else {
+        // Without a download on its way, the run waits as it does after a failed one.
         let download = model.download();
         SummaryStage::Model {
-            retrying: download.retrying,
-            percent: download.percent,
+            retrying: download.as_ref().is_none_or(|download| download.retrying),
+            percent: download.and_then(|download| download.percent),
         }
     };
     blocking(opened, move |library| {

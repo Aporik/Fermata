@@ -39,8 +39,13 @@ export function bytes(size: number) {
   return size.toFixed(unit ? 1 : 0) + " " + units[unit];
 }
 
+const gigabytes = (size: number) => (size / 1e9).toFixed(2);
+
 /** A model's download, as precise as the pages that offer it. */
-export const modelSize = (size: number) => (size / 1e9).toFixed(2) + " GB";
+export const modelSize = (size: number) => gigabytes(size) + " GB";
+
+/** How much of a model's download arrived, in the unit of `modelSize`. */
+export const modelReceived = (size: number, percent: number) => gigabytes((size * percent) / 100);
 
 const two = (n: number) => String(n).padStart(2, "0");
 const units = {

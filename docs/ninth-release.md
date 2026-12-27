@@ -234,7 +234,7 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 - Chat that is still recorded has no index. Its lines are byte places in the file, so read it with `translatedLiveChat` and name them in `wantChat` as `live`. Its events carry a null index.
 - Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
 - At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
-- Settings calls `languageModels`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model that names what it `lacks`.
+- Settings calls `languageModels`, `downloadLanguageModel`, `cancelLanguageModel`, `removeLanguageModel`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model that names what it `lacks`.
 
 ## P64 · Translation rules and cache
 

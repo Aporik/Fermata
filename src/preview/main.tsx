@@ -66,6 +66,7 @@ function Preview() {
       downloadsFixture({
         blocked: states.has("blocked"),
         modelsFail: states.has("models-fail"),
+        modelsComing: states.has("models-coming"),
         gpuLost: states.has("gpu-lost"),
       }),
     delay,

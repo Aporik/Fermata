@@ -121,16 +121,13 @@ impl Stopped {
 }
 
 impl ModelChoice {
-    /// Continues what an earlier launch left unfinished, where the purpose always needs it.
+    /// Continues the downloads of an earlier launch, where the purpose always needs them.
     #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
     pub(crate) fn start(models: &Path, purpose: &'static Purpose, api: Arc<Api>) -> Self {
         Self::with(purpose, Models::new(models, purpose), api)
     }
 
     pub(super) fn with(purpose: &'static Purpose, local: Models, api: Arc<Api>) -> Self {
-        if api.chosen(purpose) {
-            local.rest();
-        }
         if purpose.resumes {
             local.resume();
         }
@@ -144,17 +141,21 @@ impl ModelChoice {
 
     /// Can take as long as the device list on the first call.
     pub(crate) fn overview(&self) -> (Overview<'_>, Option<View>) {
-        let local = if self.purpose.resumes {
-            self.local.current()
-        } else {
-            self.local.overview()
-        };
-        (local, self.api.view(self.purpose))
+        (self.local.overview(), self.api.view(self.purpose))
     }
 
     /// Asks for the local model that runs need. A service needs none.
     pub(crate) fn request(&self) {
-        self.local.request();
+        if !self.through_api() {
+            self.local.request();
+        }
+    }
+
+    /// Asks for it for the person, also after they removed the last one.
+    pub(crate) fn ask(&self) {
+        if !self.through_api() {
+            self.local.ask();
+        }
     }
 
     /// Translates through the service, which has to be the choice.
@@ -248,29 +249,23 @@ impl ModelChoice {
         self.ready()
     }
 
-    /// How the local model's download goes.
-    pub(crate) fn download(&self) -> Download {
+    /// How the local model's download goes. `None` once the person removed the last model.
+    pub(crate) fn download(&self) -> Option<Download> {
         self.local.download()
     }
 
+    /// Fails for a model that is not installed.
     pub(crate) fn choose_local(&self, id: &str) -> Result<()> {
         let _held = lock(&self.switch);
         self.local.choose(id)?;
-        if let Err(error) = self.api.choose(self.purpose, false) {
-            self.local.rest();
-            return Err(error.into());
-        }
+        self.api.choose(self.purpose, false)?;
         Ok(())
     }
 
     /// `false` without a checked connection.
     pub(crate) fn choose_api(&self) -> io::Result<bool> {
         let _held = lock(&self.switch);
-        let chosen = self.api.choose(self.purpose, true)?;
-        if chosen {
-            self.local.rest();
-        }
-        Ok(chosen)
+        self.api.choose(self.purpose, true)
     }
 
     /// Checks a connection, then keeps and uses it. Returns the service's models and what is
@@ -286,9 +281,7 @@ impl ModelChoice {
         let problem = match checked.result {
             Ok(proven) => {
                 let _held = lock(&self.switch);
-                if self.api.keep(proven)? {
-                    self.local.rest();
-                }
+                self.api.keep(proven)?;
                 None
             }
             Err(problem) => Some(problem),

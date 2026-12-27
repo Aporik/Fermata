@@ -44,6 +44,7 @@ const states: Record<string, TranslationState> = {
   model: { state: "model", percent: 42, size: model },
   preparing: { state: "preparing" },
   download: { state: "stopped", reason: { kind: "download" } },
+  removed: { state: "stopped", reason: { kind: "removed" } },
   start: { state: "stopped", reason: { kind: "start" } },
   memory: { state: "stopped", reason: { kind: "memory" } },
   gpu: { state: "stopped", reason: { kind: "gpu" } },

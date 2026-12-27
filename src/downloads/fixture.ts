@@ -35,7 +35,7 @@ const models = {
       lacks: 8e9,
     },
   ],
-} satisfies Record<ModelPurpose, Omit<LanguageModel, "installed">[]>;
+} satisfies Record<ModelPurpose, Omit<LanguageModel, "state">[]>;
 
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(
@@ -44,6 +44,8 @@ export function downloadsFixture(
     blocked?: boolean;
     /** Models that can only be read again. */
     modelsFail?: boolean;
+    /** The summary models stand at each step of a download. */
+    modelsComing?: boolean;
     /** The translation model was chosen on another GPU. */
     gpuLost?: boolean;
   } = {},
@@ -97,12 +99,40 @@ export function downloadsFixture(
   let automatic = true;
   let transcribing = true;
   let summarizing = true;
-  const chosen = {
-    summary: { selected: "e4b", here: "e4b", chosen: 0, api: false },
+  interface OnThisPc {
+    used: string | undefined;
+    api: boolean;
+    /** When the download of each model started. One that is over is installed. */
+    started: Map<string, number>;
+  }
+  const onThisPc: Record<ModelPurpose, OnThisPc> = {
+    summary: {
+      used: "e4b",
+      api: false,
+      started: new Map([
+        ["e2b", Date.now()],
+        ["e4b", 0],
+      ]),
+    },
     translation: show.gpuLost
-      ? { selected: "large", here: "large", chosen: 0, api: false }
-      : { selected: "small", here: "small", chosen: 0, api: false },
+      ? { used: "large", api: false, started: new Map([["large", 0]]) }
+      : { used: "small", api: false, started: new Map([["small", 0]]) },
   };
+  const arrived = (started: number) => Math.floor((Date.now() - started) / 300);
+  const steps = new Map<string, LanguageModel["state"]>([
+    ["e2b", { kind: "downloading", retrying: false, percent: 16 }],
+    ["e4b", { kind: "downloading", retrying: false, percent: null }],
+    ["12b", { kind: "downloading", retrying: true, percent: null }],
+  ]);
+  function stateOf(purpose: ModelPurpose, id: string): LanguageModel["state"] {
+    if (show.modelsComing && purpose === "summary") return steps.get(id) ?? { kind: "absent" };
+    const started = onThisPc[purpose].started.get(id);
+    if (started === undefined) return { kind: "absent" };
+    const percent = arrived(started);
+    return percent < 100
+      ? { kind: "downloading", retrying: false, percent }
+      : { kind: "installed" };
+  }
   let api: {
     address: string;
     keyed: boolean;
@@ -212,31 +242,43 @@ export function downloadsFixture(
     },
     languageModels: async (purpose) => {
       if (show.modelsFail && modelReads++ < 2) throw new Error("os error 5 (os error 5)");
-      const model = chosen[purpose];
-      const percent = Math.floor((Date.now() - model.chosen) / 300);
-      if (percent >= 100 && !model.api) model.here = model.selected;
+      const here = onThisPc[purpose];
+      const found = models[purpose].map((entry) => ({
+        ...entry,
+        state: stateOf(purpose, entry.id),
+      }));
+      here.used ??= found.find(({ state }) => state.kind === "installed")?.id;
       return {
-        models: models[purpose].map((entry) => ({
-          ...entry,
-          installed: entry.id === model.here,
-        })),
-        selected: model.api ? null : model.selected,
-        download: percent < 100 && !model.api ? { retrying: false, percent } : null,
+        models: found,
+        selected:
+          here.api || !found.some(({ id, state }) => id === here.used && state.kind === "installed")
+            ? null
+            : (here.used ?? null),
         api: api && {
           address: api.address,
           keyed: api.keyed,
-          used: chosen.summary.api || chosen.translation.api,
+          used: onThisPc.summary.api || onThisPc.translation.api,
           model: api.names[purpose] ?? null,
-          selected: model.api,
+          selected: here.api,
         },
       };
     },
+    downloadLanguageModel: async (purpose, id) => {
+      onThisPc[purpose].started.set(id, Date.now());
+    },
+    cancelLanguageModel: async (purpose, id) => {
+      if (stateOf(purpose, id).kind === "downloading") onThisPc[purpose].started.delete(id);
+    },
+    removeLanguageModel: async (purpose, id) => {
+      const here = onThisPc[purpose];
+      here.started.delete(id);
+      if (here.used === id) here.used = undefined;
+    },
     chooseLanguageModel: async (purpose, id) => {
-      const { here } = chosen[purpose];
-      chosen[purpose] = { selected: id, here, chosen: here === id ? 0 : Date.now(), api: false };
+      Object.assign(onThisPc[purpose], { used: id, api: false });
     },
     chooseLanguageApi: async (purpose) => {
-      chosen[purpose].api = true;
+      onThisPc[purpose].api = true;
     },
     // Refuses the key `wrong` and names that are not in its list.
     connectLanguageApi: async (purpose, address, key, name) => {
@@ -248,7 +290,7 @@ export function downloadsFixture(
       if (!served.includes(name)) return { problem: "model", models: served };
       const keyed = key !== null || (api?.keyed ?? false);
       api = { address, keyed, names: { ...api?.names, [purpose]: name } };
-      chosen[purpose].api = true;
+      onThisPc[purpose].api = true;
       return { problem: null, models: served };
     },
     stopApiCheck: async () => {

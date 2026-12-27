@@ -1030,21 +1030,27 @@ fn a_refused_search_for_the_host_s_name_saves_nothing() {
 }
 
 #[test]
-fn a_model_chosen_in_place_of_a_service_is_downloaded() {
+fn a_removed_model_comes_back_only_when_the_person_asks() {
     let f = Fixture::new("line");
-    fs::remove_dir_all(f.dir.path().join("models/translation")).unwrap();
-    let mut f = f;
-    f.launch();
-    let service = service(|_| None);
-    f.connect(&service, None);
+    let folder = f.dir.path().join("models/translation/small-1");
     f.run(|| {
         f.read(0, 1);
         f.turns(&[0]);
-        f.translator.choice.choose_local("small").unwrap();
+        f.translator.choice.local.remove("small").unwrap();
         f.translator.follow();
-        until("the attempt", || f.state() == "stopped download");
+        // The server lets go of the file first.
+        until("the stop", || {
+            f.state() == "stopped removed" && !folder.exists()
+        });
+        f.read(1, 2);
+        f.translator.follow();
+        pause(300);
+        assert!(!folder.exists() && f.state() == "stopped removed");
+        f.translator.retry().unwrap();
+        until("the attempt", || folder.join("checked").exists());
+        until("the failure", || f.state() == "stopped download");
     });
-    assert_eq!(f.server.events(), "");
+    assert_eq!(f.starts(), ["vulkan"]);
 }
 
 /// Captions on the page in which `host` introduces themselves.

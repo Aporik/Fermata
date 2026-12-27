@@ -1,50 +1,44 @@
+.row {
+  display: flex;
+  align-items: center;
+
+  /* The box rounds its corners, and the focus ring follows them. */
+  &:first-child {
+    border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
+  }
+
+  &:last-child {
+    border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+  }
+
+  &:has(> .option:hover:not([data-disabled], [data-readonly])) {
+    background: var(--hover);
+  }
+}
+
 .option {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--space-12);
-  width: 100%;
   min-width: 0;
   min-height: 58px;
   padding: 9px var(--space-16);
   text-align: start;
+  border-radius: inherit;
   cursor: pointer;
-  /* The height of the question. */
-  scroll-margin-bottom: var(--space-64);
-
-  &:hover:not([data-disabled], [data-readonly]) {
-    background: var(--hover);
-  }
 
   &:is([data-disabled], [data-readonly]) {
     cursor: default;
   }
 
-  &[data-disabled] > * {
+  &[data-disabled] > .dot,
+  &[data-lacking] > .words {
     opacity: 0.5;
-  }
-
-  /* The box rounds its corners, and the focus ring follows them. */
-  &:first-child {
-    border-start-start-radius: calc(var(--radius-panel) - 1px);
-    border-start-end-radius: calc(var(--radius-panel) - 1px);
-  }
-
-  .api > & {
-    border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
   }
 
   &:focus-visible {
     outline-offset: -2px;
-  }
-}
-
-.api {
-  display: flex;
-  align-items: center;
-
-  > button:not(.option) {
-    margin-inline: var(--space-4) var(--space-12);
   }
 }
 
@@ -67,10 +61,6 @@
   flex: 1;
   gap: 1px;
   min-width: 0;
-
-  > [role="progressbar"] {
-    margin-top: var(--space-6);
-  }
 }
 
 .name {
@@ -81,33 +71,75 @@
   font-weight: 500;
 }
 
-.note,
-.used {
-  font-size: var(--text-meta);
-  color: var(--fg-3);
-}
-
 .note {
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
   overflow-wrap: anywhere;
 }
 
-.used {
-  flex: none;
+.received {
+  font-weight: 500;
   color: var(--fg-2);
 }
 
-/* Stays at the end of the window while the list it answers for goes on below. */
-.question {
-  position: sticky;
-  bottom: calc(-1 * var(--pane-end));
+.failed {
   display: flex;
   align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-10) var(--space-12) var(--space-10) var(--space-16);
-  background: var(--raised);
-  transition: opacity var(--dur-fast) var(--ease-out);
+  gap: var(--space-4);
+  color: var(--tone-fg);
 
-  @starting-style {
-    opacity: 0;
+  > [data-icon] {
+    flex: none;
+    color: var(--tone);
+  }
+}
+
+.action {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  margin-inline: var(--space-4) var(--space-12);
+}
+
+/* Stands outside the button's plate, so a hover fills the middle. */
+.ring {
+  position: absolute;
+  inset: -3px;
+  pointer-events: none;
+
+  > svg {
+    display: block;
+    /* A circle starts at 3 o'clock. */
+    rotate: -90deg;
+    fill: none;
+    stroke: var(--active);
+    stroke-width: 2.25;
+  }
+}
+
+.arc {
+  stroke: var(--primary);
+  stroke-dasharray: var(--share) 100;
+  stroke-linecap: round;
+  transform-origin: center;
+  transition: stroke-dasharray var(--spring-snap);
+
+  &[data-indeterminate] {
+    animation: spin var(--spin);
+  }
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc[data-indeterminate] {
+    stroke-dasharray: none;
+    opacity: 0.4;
+    animation: none;
   }
 }

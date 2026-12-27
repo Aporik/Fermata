@@ -6,12 +6,12 @@ use fermata_core::summaries;
 use fermata_core::translation::Translator;
 use serde_json::Value;
 
-/// What a model is for. This PC uses one of its models at a time.
+/// What a model is for. This PC can have several of its models, and runs use one of them.
 pub(crate) struct Purpose {
     /// The folder of its models. Fermata owns everything in it.
     pub folder: &'static str,
     pub asset: MusicAsset,
-    /// An unfinished download continues at launch and in Settings. Otherwise it waits until
+    /// An unfinished download continues at launch. Otherwise it waits until Settings opens or
     /// something asks for the model again.
     pub resumes: bool,
     /// What a connection check asks, with the schema of the answer or null for plain text.

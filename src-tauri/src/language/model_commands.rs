@@ -7,6 +7,7 @@ use tauri::State;
 
 use super::api::ApiProblem;
 use super::choice::ModelChoice;
+use super::models::{Download, Presence};
 use super::translator::Translator;
 use crate::media::{error, run_blocking};
 
@@ -22,9 +23,8 @@ pub enum ModelPurpose {
 #[derive(Serialize, Type)]
 pub struct LanguageModels {
     models: Vec<LanguageModel>,
-    /// The person's choice, else the recommended one. Null while the API is chosen.
+    /// The installed model that runs use. Null while the API is chosen or none is installed.
     selected: Option<String>,
-    download: Option<ModelDownload>,
     /// The last connection that answered.
     api: Option<ApiConnection>,
 }
@@ -54,41 +54,54 @@ pub struct LanguageModel {
     #[specta(type = u32)]
     memory: u64,
     recommended: bool,
-    /// Its file is here, so choosing it downloads nothing.
-    installed: bool,
+    state: ModelState,
     /// The GPU's own memory it needs and this PC lacks, in bytes. Null where it runs.
     #[specta(type = Option<u32>)]
     lacks: Option<u64>,
 }
 
-/// The selected model is on its way.
 #[derive(Serialize, Type)]
-pub struct ModelDownload {
-    retrying: bool,
-    /// Null before the transfer and while the file is checked.
-    percent: Option<u8>,
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ModelState {
+    Absent,
+    Downloading {
+        retrying: bool,
+        /// Null before the transfer and while the file is checked.
+        percent: Option<u8>,
+    },
+    Installed,
+}
+
+impl From<Presence> for ModelState {
+    fn from(presence: Presence) -> Self {
+        match presence {
+            Presence::Absent => Self::Absent,
+            Presence::Downloading(Download { retrying, percent }) => {
+                Self::Downloading { retrying, percent }
+            }
+            Presence::Installed => Self::Installed,
+        }
+    }
 }
 
 fn models(choice: &ModelChoice) -> LanguageModels {
     let (overview, api) = choice.overview();
     let local = api.as_ref().is_none_or(|api| !api.chosen);
     LanguageModels {
-        models: (overview.models.iter())
-            .map(|entry| LanguageModel {
+        models: (overview.models.into_iter())
+            .map(|(entry, presence)| LanguageModel {
                 id: entry.id.into(),
                 name: entry.name.into(),
                 size: entry.pin.size,
                 memory: entry.memory,
                 recommended: entry == overview.recommended,
-                installed: overview.installed.contains(&entry),
+                state: presence.into(),
                 lacks: entry.lacks(overview.pc),
             })
             .collect(),
-        selected: local.then(|| overview.wanted.id.into()),
-        download: overview.download.map(|download| ModelDownload {
-            retrying: download.retrying,
-            percent: download.percent,
-        }),
+        selected: (overview.installed)
+            .filter(|_| local)
+            .map(|entry| entry.id.into()),
         api: api.map(|api| ApiConnection {
             address: api.address,
             keyed: api.keyed,
@@ -143,7 +156,43 @@ pub async fn language_models(
     choices.with(purpose, |choice| Ok(models(choice))).await
 }
 
-/// Uses the model on this PC from now on.
+/// Downloads the model, or tries again now.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_language_model(
+    purpose: ModelPurpose,
+    id: String,
+    choices: State<'_, Choices>,
+) -> Result<(), String> {
+    let fetch = move |choice: &ModelChoice| choice.local.fetch(&id).map_err(error);
+    choices.with(purpose, fetch).await
+}
+
+/// Cancels the model's download. One that has finished by then stays installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_language_model(
+    purpose: ModelPurpose,
+    id: String,
+    choices: State<'_, Choices>,
+) -> Result<(), String> {
+    let cancel = move |choice: &ModelChoice| choice.local.cancel(&id).map_err(error);
+    choices.with(purpose, cancel).await
+}
+
+/// Deletes the model's file.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_language_model(
+    purpose: ModelPurpose,
+    id: String,
+    choices: State<'_, Choices>,
+) -> Result<(), String> {
+    let remove = move |choice: &ModelChoice| choice.local.remove(&id).map_err(error);
+    choices.with(purpose, remove).await
+}
+
+/// Uses the model, which has to be installed, from now on.
 #[tauri::command]
 #[specta::specta]
 pub async fn choose_language_model(
