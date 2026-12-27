@@ -1,11 +1,6 @@
-.problem {
-  margin-bottom: var(--space-12);
-}
-
 .foot {
   display: flex;
   justify-content: end;
-  margin-top: var(--space-10);
 }
 
 .version {

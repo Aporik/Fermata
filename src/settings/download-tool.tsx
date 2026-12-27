@@ -3,14 +3,13 @@ import type { UpdateFailure, YtDlpChannel, YtDlpStatus } from "../desktop/bindin
 import { Button } from "../ui/components/button";
 import { Failed } from "../ui/components/failed";
 import { Segmented } from "../ui/components/segmented";
-import { SettingBox, SettingRow } from "../ui/components/setting-row";
+import { SettingBox, SettingGroup, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
 import { StatusChip } from "../ui/components/status";
 import { Read } from "../ui/components/read";
 import { formatWhen } from "../ui/format";
 import styles from "./panes.module.css";
-import type { SettingsState } from "./state";
 import type { ControlId } from "./target";
 import type { YtDlp } from "./yt-dlp";
 
@@ -40,38 +39,33 @@ export function failureOf(status: YtDlpStatus): string | undefined {
 }
 
 /** The yt-dlp that saves run, with its updates. */
-export function EnginePane(props: { state: SettingsState }) {
+export function DownloadTool(props: { ytDlp: YtDlp }) {
   return (
-    <>
-      <Show when={props.state.ytDlp.problem()}>
+    <SettingGroup title="다운로드 도구">
+      <Show when={props.ytDlp.problem()}>
         {(message) => (
           <Failed
             title="요청을 처리하지 못했어요"
             error={message()}
-            onDismiss={() => props.state.ytDlp.dismiss()}
+            onDismiss={() => props.ytDlp.dismiss()}
           />
         )}
       </Show>
       <Read
-        from={props.state.ytDlp.reading}
+        from={props.ytDlp.reading}
         failure="다운로드 도구 상태를 읽지 못했어요"
         loading={<ToolSkeleton />}
       >
-        {(status) => <ToolRows ytDlp={props.state.ytDlp} status={status()} />}
+        {(status) => <ToolRows ytDlp={props.ytDlp} status={status()} />}
       </Read>
-      <Show when={props.state.ytDlp.status()?.current?.downloaded}>
+      <Show when={props.ytDlp.status()?.current?.downloaded}>
         <div class={styles.foot}>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="link"
-            onClick={() => props.state.ytDlp.openRelease()}
-          >
+          <Button size="sm" variant="ghost" icon="link" onClick={() => props.ytDlp.openRelease()}>
             릴리스와 라이선스
           </Button>
         </div>
       </Show>
-    </>
+    </SettingGroup>
   );
 }
 

@@ -1,9 +1,9 @@
 import type { JSX } from "@solidjs/web";
 import type { IconName } from "../ui/components/icon";
 import type { Reading } from "../ui/reading";
-import { EnginePane, failureOf } from "./engine-pane";
+import { failureOf } from "./download-tool";
 import { lacksMemory, type Models } from "./models";
-import { AccountPane, AnalysisPane, GeneralPane, TranslationPane } from "./panes";
+import { AccountPane, CollectionPane, GeneralPane, ToolsPane } from "./panes";
 import { problemWords } from "./problems";
 import type { SettingsState } from "./state";
 import type { CategoryId } from "./target";
@@ -37,26 +37,17 @@ export const categories: Record<CategoryId, Category> = {
     trouble: ({ account }) => troubleIn(account.reading),
     Pane: AccountPane,
   },
-  analysis: {
-    label: "분석과 요약",
-    icon: "fileText",
-    trouble: ({ summary }) => modelTrouble(summary),
-    Pane: AnalysisPane,
-  },
-  translation: {
-    label: "번역",
-    icon: "translate",
-    trouble: ({ translation }) => modelTrouble(translation),
-    Pane: TranslationPane,
-  },
-  engine: {
-    label: "다운로드 도구",
-    icon: "download",
-    trouble: ({ ytDlp }) =>
+  collection: { label: "수집과 처리", icon: "analysis", Pane: CollectionPane },
+  tools: {
+    label: "도구와 모델",
+    icon: "tools",
+    trouble: ({ ytDlp, summary, translation }) =>
       troubleIn(ytDlp.reading, (status) =>
         !status.checking && failureOf(status) ? "확인 실패" : undefined,
-      ),
-    Pane: EnginePane,
+      ) ??
+      modelTrouble(summary) ??
+      modelTrouble(translation),
+    Pane: ToolsPane,
   },
   trash: {
     label: "휴지통",

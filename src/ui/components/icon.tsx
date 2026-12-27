@@ -9,6 +9,7 @@ import calendar from "remixicon/icons/Business/calendar-schedule-line.svg?raw";
 import talk from "remixicon/icons/Communication/chat-smile-2-line.svg?raw";
 import multiview from "remixicon/icons/Design/layout-grid-line.svg?raw";
 import panelRight from "remixicon/icons/Design/layout-right-line.svg?raw";
+import tools from "remixicon/icons/Design/tools-line.svg?raw";
 import edit from "remixicon/icons/Design/edit-line.svg?raw";
 import clip from "remixicon/icons/Design/scissors-cut-line.svg?raw";
 import maximize from "remixicon/icons/Design/square-line.svg?raw";
@@ -182,6 +183,7 @@ export const icons = {
   talk,
   translate,
   takeOut,
+  tools,
   trash,
   unlink,
   volume,
