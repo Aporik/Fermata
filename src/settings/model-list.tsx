@@ -133,7 +133,13 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
         >
           <Show when={props.found.api}>
             <span class={styles.action}>
-              <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon="edit"
+                label="API 연결 수정"
+                onClick={connect}
+              />
             </span>
           </Show>
         </RadioRow>
@@ -181,14 +187,14 @@ function Ring(props: { name: string; download: Download }) {
       aria-valuetext={props.download.retrying ? "다시 시도 대기 중" : undefined}
       aria-busy={spins() ? "true" : undefined}
     >
-      <svg viewBox="0 0 34 34" aria-hidden="true">
-        <circle cx="17" cy="17" r="15.875" />
+      <svg viewBox="0 0 28 28" aria-hidden="true">
+        <circle cx="14" cy="14" r="13" />
         <Show when={!props.download.retrying}>
           <circle
             class={styles.arc}
-            cx="17"
-            cy="17"
-            r="15.875"
+            cx="14"
+            cy="14"
+            r="13"
             pathLength="100"
             data-indeterminate={spins() ? "" : undefined}
             style={{ "--share": props.download.percent ?? 25 }}
@@ -240,6 +246,7 @@ function FileButton(props: {
     <span class={styles.action}>
       <IconButton
         size="sm"
+        variant="secondary"
         icon={action().icon}
         label={`${props.model.name} ${action().label}`}
         hint={action().label}
