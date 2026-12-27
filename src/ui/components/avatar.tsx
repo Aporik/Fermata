@@ -1,6 +1,7 @@
 import { Avatar as AvatarRoot, AvatarFallback, AvatarImage } from "@ui-sdk/solid/avatar";
 import { Show } from "solid-js";
 import styles from "./avatar.module.css";
+import { Icon, type IconName } from "./icon";
 
 type Size = "xs" | "sm" | "md" | "lg" | "xl";
 
@@ -20,8 +21,16 @@ export function Avatar(props: { name: string; image?: string; size: Size }) {
 }
 
 /** Holds the place of an `Avatar`. */
-export function AvatarPlace(props: { size: Size }) {
-  return <span class={[styles.avatar, styles.place]} data-size={props.size} aria-hidden="true" />;
+export function AvatarPlace(props: {
+  size: Size;
+  /** Stands for whoever is not known, where none is about to load. */
+  icon?: IconName;
+}) {
+  return (
+    <span class={[styles.avatar, styles.place]} data-size={props.size} aria-hidden="true">
+      <Show when={props.icon}>{(icon) => <Icon name={icon()} size="var(--place-icon)" />}</Show>
+    </span>
+  );
 }
 
 function hue(name: string) {
