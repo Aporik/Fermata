@@ -371,7 +371,6 @@ fn a_removed_model_stays_for_the_run_that_holds_it() {
     let first = f.models.open(&Cancel::default()).unwrap().unwrap();
     let second = f.models.open(&Cancel::default()).unwrap().unwrap();
     f.models.remove("small.gguf").unwrap();
-    // It counts as gone at once, and another one takes its place.
     assert_eq!(f.presence("small.gguf"), Presence::Absent);
     assert_eq!(f.installed(), Some("large.gguf"));
     assert_eq!(f.choice().unwrap(), "large.gguf");
@@ -381,7 +380,6 @@ fn a_removed_model_stays_for_the_run_that_holds_it() {
     drop(first);
     f.step();
     assert!(second.gguf.exists());
-    // A download takes the removal back.
     f.requests();
     f.models.fetch("small.gguf").unwrap();
     assert_eq!(f.presence("small.gguf"), Presence::Installed);
@@ -415,7 +413,7 @@ fn a_cancelled_download_stops_and_deletes_what_came() {
     lock(&f.served).paused = true;
     f.models.fetch("large.gguf").unwrap();
     f.until_half("large.gguf");
-    f.models.remove("large.gguf").unwrap();
+    f.models.cancel("large.gguf").unwrap();
     assert_eq!(f.presence("large.gguf"), Presence::Absent);
     lock(&f.served).paused = false;
     until("the cleanup", || f.folders().is_empty());
@@ -428,6 +426,18 @@ fn a_cancelled_download_stops_and_deletes_what_came() {
     f.models.ask();
     until("small", || f.installed() == Some("small.gguf"));
     assert_eq!(f.requests(), [("small.gguf".into(), 0)]);
+}
+
+#[test]
+fn a_cancel_after_the_download_is_done_keeps_the_model() {
+    let f = Fixture::new(1000, WEAK);
+    f.ask_and_step();
+    f.models.cancel("small.gguf").unwrap();
+    assert_eq!(f.presence("small.gguf"), Presence::Installed);
+    assert_eq!(f.installed(), Some("small.gguf"));
+    assert_eq!(f.choice().unwrap(), "small.gguf");
+    f.models.remove("small.gguf").unwrap();
+    assert_eq!(f.presence("small.gguf"), Presence::Absent);
 }
 
 #[test]
@@ -465,19 +475,21 @@ fn a_launch_deletes_a_cancelled_download_instead_of_resuming_it() {
     f.models.fetch("large.gguf").unwrap();
     f.until_half("large.gguf");
     let held = f.hold(f.part("large.gguf"));
-    f.models.remove("large.gguf").unwrap();
+    f.models.cancel("large.gguf").unwrap();
     f.stop();
     f.requests();
     // A launch that cannot delete it yet does not resume it either.
     f.relaunch(WEAK);
-    f.models.resume();
     assert_eq!(f.step(), Some(asset::RETRY));
     assert_eq!(f.presence("large.gguf"), Presence::Absent);
     assert_eq!(f.folders(), ["large.gguf-1"]);
+    f.models.resume();
     drop(held);
-    f.relaunch(WEAK);
-    assert!(f.folders().is_empty());
-    assert_eq!((f.step(), f.requests()), (None, vec![]));
+    // Wakes the worker as the end of its wait would.
+    let shared = &f.models.shared;
+    shared.notify(&mut lock(&shared.state));
+    until("the cleanup", || f.folders().is_empty());
+    assert_eq!(f.requests(), []);
 }
 
 #[test]
@@ -805,7 +817,6 @@ fn a_damaged_choice_comes_back_into_use_after_its_repair() {
     f.set(Fault::Offline);
     fs::write(f.folder("large.gguf").join("large.gguf"), vec![0; 1001]).unwrap();
     assert!(f.models.open(&Cancel::default()).is_err());
-    // Another one stands in for it meanwhile.
     assert_eq!(f.installed(), Some("small.gguf"));
     let stand_in = f.models.open(&Cancel::default()).unwrap().unwrap();
     assert_eq!(stand_in.id, "small.gguf");

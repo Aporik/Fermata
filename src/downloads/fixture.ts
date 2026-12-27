@@ -266,6 +266,9 @@ export function downloadsFixture(
     downloadLanguageModel: async (purpose, id) => {
       onThisPc[purpose].started.set(id, Date.now());
     },
+    cancelLanguageModel: async (purpose, id) => {
+      if (stateOf(purpose, id).kind === "downloading") onThisPc[purpose].started.delete(id);
+    },
     removeLanguageModel: async (purpose, id) => {
       const here = onThisPc[purpose];
       here.started.delete(id);

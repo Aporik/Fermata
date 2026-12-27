@@ -59,7 +59,7 @@ export function createModels(purpose: ModelPurpose, source: () => DownloadsSourc
         "모델 다운로드를 시작하지 못했어요.",
       ),
     cancel: (id: string) =>
-      change(() => source().removeLanguageModel(purpose, id), "모델 다운로드를 취소하지 못했어요."),
+      change(() => source().cancelLanguageModel(purpose, id), "모델 다운로드를 취소하지 못했어요."),
     remove: (id: string) =>
       change(() => source().removeLanguageModel(purpose, id), "모델을 삭제하지 못했어요."),
   };

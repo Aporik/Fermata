@@ -162,9 +162,9 @@ impl Models {
         }
     }
 
-    /// Continues unfinished downloads, without asking for a first model.
+    /// Continues unfinished downloads and deletions, without asking for a first model.
     pub(crate) fn resume(&self) {
-        if self.shared.pending().is_some() {
+        if self.shared.pending().is_some() || self.shared.has_removed() {
             self.work();
         }
     }
@@ -239,12 +239,24 @@ impl Models {
         Ok(())
     }
 
-    /// Cancels the download of `id` or deletes its file. What a run holds goes when the run ends.
+    /// Cancels the download of `id`. One that has finished by then stays installed.
+    pub(crate) fn cancel(&self, id: &str) -> Result<()> {
+        self.remove_if(id, Shared::is_pending)
+    }
+
+    /// Deletes the file of `id`, finished or not. What a run holds goes when the run ends.
     pub(crate) fn remove(&self, id: &str) -> Result<()> {
+        self.remove_if(id, |_, _| true)
+    }
+
+    fn remove_if(&self, id: &str, applies: impl FnOnce(&Shared, &Entry) -> bool) -> Result<()> {
         let shared = &self.shared;
         let entry = shared.purpose.find(id).ok_or("unknown model")?;
         {
             let mut state = lock(&shared.state);
+            if !applies(shared, entry) {
+                return Ok(());
+            }
             let folder = shared.folder(entry);
             if folder.is_dir() {
                 fs::write(folder.join(REMOVED), "")?;
@@ -404,13 +416,21 @@ impl Shared {
         self.folder(entry).join(REMOVED).is_file()
     }
 
-    fn is_here(&self, entry: &Entry) -> bool {
-        self.has(entry) && !self.is_removed(entry)
+    fn has_removed(&self) -> bool {
+        (self.purpose.models.iter()).any(|entry| self.is_removed(entry))
     }
 
-    /// Whether its download was asked for and is not done.
+    /// Whether it is here or on its way.
+    fn is_wanted(&self, entry: &Entry) -> bool {
+        self.folder(entry).is_dir() && !self.is_removed(entry)
+    }
+
+    fn is_here(&self, entry: &Entry) -> bool {
+        self.is_wanted(entry) && self.has(entry)
+    }
+
     fn is_pending(&self, entry: &Entry) -> bool {
-        self.folder(entry).is_dir() && !self.has(entry) && !self.is_removed(entry)
+        self.is_wanted(entry) && !self.has(entry)
     }
 
     fn pending(&self) -> Option<&'static Entry> {
@@ -468,8 +488,7 @@ impl Shared {
 
     /// Replaces a choice that is neither here nor on its way with a model that is here, if any.
     fn settle(&self, state: &mut State) {
-        let stays = |entry| self.is_here(entry) || self.is_pending(entry);
-        if state.choice.is_some_and(stays) {
+        if state.choice.is_some_and(|entry| self.is_wanted(entry)) {
             return;
         }
         let next = self.find(state);
@@ -480,7 +499,6 @@ impl Shared {
         }
     }
 
-    /// Deletes the models that the catalog no longer names.
     fn tidy(&self) {
         let names: Vec<_> = (self.purpose.models.iter()).map(Entry::folder).collect();
         for found in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
@@ -499,7 +517,6 @@ impl Shared {
                 && !state.held.contains(&entry)
                 && state.fetching != Some(entry)
             {
-                // The marker stays with what could not be deleted.
                 let _ = self.discard(entry);
             }
         }
@@ -573,7 +590,7 @@ impl Shared {
             }
             self.sweep(&state);
         }
-        if (self.purpose.models.iter()).any(|entry| self.is_removed(entry)) {
+        if self.has_removed() {
             waits.push(asset::RETRY);
         }
         waits.into_iter().min()

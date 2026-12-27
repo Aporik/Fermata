@@ -225,7 +225,9 @@ export const commands = {
 	languageModels: (purpose: ModelPurpose) => __TAURI_INVOKE<LanguageModels>("language_models", { purpose }),
 	/**  Downloads the model, or tries again now. */
 	downloadLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("download_language_model", { purpose, id }),
-	/**  Cancels the model's download or deletes its file. */
+	/**  Cancels the model's download. One that has finished by then stays installed. */
+	cancelLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("cancel_language_model", { purpose, id }),
+	/**  Deletes the model's file. */
 	removeLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("remove_language_model", { purpose, id }),
 	/**  Uses the model, which has to be installed, from now on. */
 	chooseLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("choose_language_model", { purpose, id }),

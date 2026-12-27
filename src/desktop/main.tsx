@@ -313,6 +313,7 @@ const downloads: DownloadsSource = {
   setAutomaticSummary: done(commands.setAutomaticSummary),
   languageModels: commands.languageModels,
   downloadLanguageModel: done(commands.downloadLanguageModel),
+  cancelLanguageModel: done(commands.cancelLanguageModel),
   removeLanguageModel: done(commands.removeLanguageModel),
   chooseLanguageModel: done(commands.chooseLanguageModel),
   chooseLanguageApi: done(commands.chooseLanguageApi),

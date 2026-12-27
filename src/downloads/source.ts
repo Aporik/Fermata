@@ -43,7 +43,9 @@ export interface DownloadsSource {
   languageModels(purpose: ModelPurpose): Promise<LanguageModels>;
   /** Downloads the model, or tries again now. */
   downloadLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
-  /** Cancels the model's download or deletes its file. */
+  /** Cancels the model's download. One that has finished by then stays installed. */
+  cancelLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  /** Deletes the model's file. */
   removeLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
   /** Uses the model, which has to be installed, from now on. */
   chooseLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;

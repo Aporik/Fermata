@@ -168,7 +168,19 @@ pub async fn download_language_model(
     choices.with(purpose, fetch).await
 }
 
-/// Cancels the model's download or deletes its file.
+/// Cancels the model's download. One that has finished by then stays installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_language_model(
+    purpose: ModelPurpose,
+    id: String,
+    choices: State<'_, Choices>,
+) -> Result<(), String> {
+    let cancel = move |choice: &ModelChoice| choice.local.cancel(&id).map_err(error);
+    choices.with(purpose, cancel).await
+}
+
+/// Deletes the model's file.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_language_model(

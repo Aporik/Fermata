@@ -65,6 +65,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             language::commands::set_automatic_summary,
             language::model_commands::language_models,
             language::model_commands::download_language_model,
+            language::model_commands::cancel_language_model,
             language::model_commands::remove_language_model,
             language::model_commands::choose_language_model,
             language::model_commands::choose_language_api,
