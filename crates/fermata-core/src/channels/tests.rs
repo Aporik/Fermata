@@ -389,6 +389,31 @@ fn image_requests_reject_other_origins() {
 }
 
 #[test]
+fn account_photos_come_from_the_hosts_of_profile_pictures() {
+    // The space makes an address that no request can be sent to.
+    let refused = |fetched: Result<_, String>| fetched.unwrap_err() == "Unsupported image URL";
+    for url in [
+        "https://yt3.ggpht.com/a b",
+        "https://yt4.ggpht.com/a b",
+        "https://yt3.googleusercontent.com/a b",
+        "https://lh3.googleusercontent.com/a b",
+    ] {
+        assert!(!refused(fetch_account_photo(url)), "{url}");
+    }
+    for url in [
+        "http://lh3.googleusercontent.com/a",
+        "https://lh3.googleusercontent.com.evil.test/a",
+        "https://yt4.ggpht.com@evil.test/a",
+        "https://photos.invalid/a",
+    ] {
+        assert!(refused(fetch_account_photo(url)), "{url}");
+    }
+    assert!(refused(fetch_youtube_image(
+        "https://lh3.googleusercontent.com/a"
+    )));
+}
+
+#[test]
 fn image_type_comes_from_the_content() {
     assert_eq!(detect_image_mime(b"\xff\xd8\xff"), Some("image/jpeg"));
     assert_eq!(detect_image_mime(b"\x89PNG"), Some("image/png"));

@@ -163,7 +163,10 @@ pub async fn find_youtube_channels(
 ) -> Result<Vec<ChannelLookupDto>, String> {
     blocking(opened, move |library| {
         let found = channels::find_channels(&input, &mut HttpLookup::default()).map_err(error)?;
-        let avatars = avatars(found.iter().map(|channel| channel.avatar_url.as_deref()));
+        let avatars = avatars(
+            found.iter().map(|channel| channel.avatar_url.as_deref()),
+            channels::fetch_youtube_image,
+        );
         let archive = lock(&library.archive);
         let workspace = lock(&library.workspace);
         Ok(found
@@ -184,13 +187,16 @@ pub async fn find_youtube_channels(
 
 /// The picture at each address as a `data:` URL, fetched side by side without cookies. `None` where
 /// there is none or it could not be fetched.
-pub(crate) fn avatars<'a>(urls: impl Iterator<Item = Option<&'a str>>) -> Vec<Option<String>> {
-    let fetch = |url: Option<&str>| {
-        let (bytes, mime) = channels::fetch_youtube_image(url?).ok()?;
+pub(crate) fn avatars<'a>(
+    urls: impl Iterator<Item = Option<&'a str>>,
+    fetch: fn(&str) -> Result<(Vec<u8>, &'static str), String>,
+) -> Vec<Option<String>> {
+    let picture = |url: Option<&str>| {
+        let (bytes, mime) = fetch(url?).ok()?;
         Some(avatar_data_url(&bytes, mime))
     };
     thread::scope(|scope| {
-        let fetches: Vec<_> = urls.map(|url| scope.spawn(move || fetch(url))).collect();
+        let fetches: Vec<_> = urls.map(|url| scope.spawn(move || picture(url))).collect();
         fetches
             .into_iter()
             .map(|fetch| fetch.join().ok().flatten())

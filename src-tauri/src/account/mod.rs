@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use fermata_core::channels::fetch_account_photo;
 use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
 use fermata_core::youtube::Backoff;
@@ -169,7 +170,7 @@ impl Account {
                 .filter(|url| !kept.contains_key(*url))
                 .collect()
         };
-        let fetched = avatars(missing.iter().copied().map(Some));
+        let fetched = avatars(missing.iter().copied().map(Some), fetch_account_photo);
         let mut kept = lock(&self.photos);
         kept.extend(
             (missing.into_iter().zip(fetched))

@@ -7,6 +7,7 @@ use sha1::{Digest, Sha1};
 
 use super::{Answer, Jar};
 use crate::youtube::http::{BROWSE, CLIENT, CLIENT_VERSION};
+use crate::youtube::with_scheme;
 
 const ORIGIN: &str = "https://www.youtube.com";
 const ACCOUNT_MENU: &str =
@@ -134,7 +135,7 @@ fn channel(item: &Value) -> Option<Channel> {
         .flatten()
         .max_by_key(|photo| photo["width"].as_u64())
         .and_then(|photo| photo["url"].as_str())
-        .map(str::to_owned);
+        .map(with_scheme);
     let mut tokens = Vec::new();
     collect("supportedTokens", item, &mut tokens);
     let token = |kind: &str, field: &str| {
@@ -328,7 +329,11 @@ mod tests {
                         ]},
                         "isSelected":true
                     }},
-                    {"accountItem":{"accountName":{"simpleText":"Two"}}}
+                    {"accountItem":{"accountName":{"simpleText":"Two"}}},
+                    {"accountItem":{
+                        "accountName":{"simpleText":"Three"},
+                        "accountPhoto":{"thumbnails":[{"url":"//photos.invalid/three=s88"}]}
+                    }}
                 ]}"#,
             )),
             sent: RefCell::default(),
@@ -349,6 +354,7 @@ mod tests {
             [
                 ("One", Some("@one"), Some("https://photos.invalid/one=s108")),
                 ("Two", None, None),
+                ("Three", None, Some("https://photos.invalid/three=s88")),
             ]
         );
         let debug = format!("{found:?}");

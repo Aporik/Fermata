@@ -9,7 +9,7 @@ mod tests;
 pub mod url;
 
 pub use home::{Airing, Home, HomeItem, HomeList, airings, home, home_list};
-pub use image::{detect_image_mime, fetch_youtube_image, url_cache_key};
+pub use image::{detect_image_mime, fetch_account_photo, fetch_youtube_image, url_cache_key};
 pub use infos::read_infos;
 pub use lookup::{
     HttpLookup, LookupError, LookupRequest, LookupTransport, ResolvedChannel, find_channels,
