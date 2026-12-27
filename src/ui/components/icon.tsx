@@ -65,7 +65,7 @@ import refresh from "remixicon/icons/System/refresh-line.svg?raw";
 import reset from "remixicon/icons/System/reset-left-line.svg?raw";
 import search from "remixicon/icons/System/search-line.svg?raw";
 import settings from "remixicon/icons/System/settings-3-line.svg?raw";
-import members from "remixicon/icons/System/star-s-fill.svg?raw";
+import members from "./icons/members.svg?raw";
 import unmaximize from "remixicon/icons/System/checkbox-multiple-blank-line.svg?raw";
 import minimize from "remixicon/icons/System/subtract-line.svg?raw";
 import waiting from "remixicon/icons/System/time-line.svg?raw";

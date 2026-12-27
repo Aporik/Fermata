@@ -631,7 +631,7 @@ function PostRow(props: { post: LibraryPost; query: string }) {
             <Marked text={props.post.channelName} needle={props.query} />
           </a>
           <Show when={props.post.audience === "members"}>
-            <span class={styles.postTag}>
+            <span class={styles.postTag} data-tone="success">
               <Icon name="members" size={14} />
               회원 전용
             </span>

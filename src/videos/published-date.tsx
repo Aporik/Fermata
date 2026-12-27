@@ -3,6 +3,7 @@ import { createMemo, Show, useContext } from "solid-js";
 import { formatPublished } from "../channels/date";
 import type { ItemId, Published } from "../desktop/bindings";
 import { Icon, type IconName } from "../ui/components/icon";
+import type { Tone } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
 import styles from "./published-date.module.css";
 import { Videos } from "./video-actions";
@@ -54,9 +55,9 @@ export function SavedMark(props: { saved: boolean }) {
 }
 
 /** A fact with its icon, in the line of details below a title. */
-export function IconFact(props: { icon: IconName; children: JSX.Element }) {
+export function IconFact(props: { icon: IconName; tone?: Tone; children: JSX.Element }) {
   return (
-    <span class={styles.fact}>
+    <span class={styles.fact} data-tone={props.tone}>
       <Icon name={props.icon} size={13} />
       {props.children}
     </span>
@@ -67,7 +68,9 @@ export function IconFact(props: { icon: IconName; children: JSX.Element }) {
 export function MembersMark(props: { members: boolean }) {
   return (
     <Show when={props.members}>
-      <IconFact icon="members">회원 전용</IconFact>
+      <IconFact icon="members" tone="success">
+        회원 전용
+      </IconFact>
     </Show>
   );
 }

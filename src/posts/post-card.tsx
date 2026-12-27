@@ -81,7 +81,7 @@ export function PostCard(props: { post: PostDto; author: Author; source: PostsSo
         <div class={styles.head}>
           <span class={styles.name}>{props.author.name}</span>
           <Show when={props.post.members}>
-            <span class={styles.members}>
+            <span class={styles.members} data-tone="success">
               <Icon name="members" size={14} />
               회원 전용
             </span>
