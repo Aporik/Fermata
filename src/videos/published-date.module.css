@@ -19,4 +19,12 @@
     vertical-align: -2px;
     margin-inline-end: var(--space-4);
   }
+
+  &[data-tone] {
+    color: var(--tone-fg);
+
+    > [data-icon] {
+      color: var(--tone);
+    }
+  }
 }

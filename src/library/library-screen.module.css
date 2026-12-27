@@ -126,6 +126,14 @@
   gap: var(--space-4);
   font-size: var(--text-xs);
   color: var(--fg-3);
+
+  &[data-tone] {
+    color: var(--tone-fg);
+
+    > [data-icon] {
+      color: var(--tone);
+    }
+  }
 }
 
 .postText {
