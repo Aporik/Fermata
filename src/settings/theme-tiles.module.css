@@ -6,6 +6,7 @@
 }
 
 .tile {
+  container-type: inline-size;
   display: grid;
   justify-items: center;
   gap: var(--space-8);
@@ -24,7 +25,8 @@
   display: block;
   overflow: hidden;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  /* 16 by 10 in whole pixels, which the rows below start on. */
+  height: round(62.5cqi, 1px);
   border-radius: var(--radius-lg);
   box-shadow: 0 0 0 1px var(--border);
   outline: 2px solid transparent;
@@ -42,6 +44,7 @@
 
 .label {
   font-size: var(--text-control);
+  line-height: 20px;
   font-weight: 500;
   color: var(--fg-2);
 
