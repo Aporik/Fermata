@@ -1,6 +1,6 @@
 import { Match, Show, Switch } from "solid-js";
 import type { UpdateFailure, YtDlpChannel, YtDlpStatus } from "../desktop/bindings";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Failed } from "../ui/components/failed";
 import { Segmented } from "../ui/components/segmented";
 import { SettingBox, SettingGroup, SettingRow } from "../ui/components/setting-row";
@@ -58,33 +58,32 @@ export function DownloadTool(props: { ytDlp: YtDlp }) {
       >
         {(status) => <ToolRows ytDlp={props.ytDlp} status={status()} />}
       </Read>
-      <Show when={props.ytDlp.status()?.current?.downloaded}>
-        <div class={styles.foot}>
-          <Button size="sm" variant="ghost" icon="link" onClick={() => props.ytDlp.openRelease()}>
-            릴리스와 라이선스
-          </Button>
-        </div>
-      </Show>
     </SettingGroup>
   );
 }
 
 function ToolRows(props: { ytDlp: YtDlp; status: YtDlpStatus }) {
-  const quiet = () => {
-    const { current, checking, lastCheck } = props.status;
-    return current !== null && !checking && !lastCheck;
-  };
   const missing = () => props.status.current === null;
   return (
     <SettingBox>
       <SettingRow
-        name={
-          <>
-            yt-dlp <span class={styles.version}>{props.status.current?.version}</span>
-          </>
+        name="yt-dlp"
+        note={
+          <span class={styles.facts}>
+            <Show when={props.status.current}>{(current) => <span>{current().version}</span>}</Show>
+            <ToolNote status={props.status} />
+          </span>
         }
-        note={quiet() ? undefined : <ToolNote status={props.status} />}
       >
+        <Show when={props.status.current?.downloaded}>
+          <IconButton
+            size="sm"
+            variant="secondary"
+            icon="external"
+            label="릴리스와 라이선스"
+            onClick={() => props.ytDlp.openRelease()}
+          />
+        </Show>
         <Button
           id={TOOL}
           size="sm"
@@ -118,7 +117,7 @@ function ToolNote(props: { status: YtDlpStatus }) {
           when={failureOf(props.status)}
           fallback={
             <Show when={props.status.lastCheck}>
-              {(check) => <>마지막 확인 {formatWhen(check().at)}</>}
+              {(check) => <span>마지막 확인 {formatWhen(check().at)}</span>}
             </Show>
           }
         >
@@ -130,10 +129,8 @@ function ToolNote(props: { status: YtDlpStatus }) {
         <StatusChip status="collecting" label="확인하는 중" />
       </Match>
       <Match when={!props.status.current}>
-        <span class={styles.outcome}>
-          <StatusChip status="fileMissing" />
-          <span>· {failureOf(props.status) ?? "영상을 다운로드하지 못해요"}</span>
-        </span>
+        <StatusChip status="fileMissing" />
+        <span>{failureOf(props.status) ?? "영상을 다운로드하지 못해요"}</span>
       </Match>
     </Switch>
   );
@@ -143,7 +140,7 @@ function ToolSkeleton() {
   return (
     <div class={skeleton.place} role="status" aria-label="다운로드 도구 상태 불러오는 중">
       <SettingBox>
-        <SettingRow name={<Bar width="180px" />} note={<Bar width="220px" />} />
+        <SettingRow name={<Bar width="60px" />} note={<Bar width="220px" />} />
         <SettingRow name={<Bar width="90px" />} />
       </SettingBox>
     </div>

@@ -1,16 +1,12 @@
-.foot {
-  display: flex;
-  justify-content: end;
-}
-
-.version {
-  font-variant-numeric: tabular-nums;
-}
-
-.outcome {
+.facts {
   display: flex;
   flex-wrap: wrap;
-  column-gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+
+  > :not(:first-child)::before {
+    content: "·";
+    margin-inline: var(--space-4);
+  }
 }
 
 .tools {
