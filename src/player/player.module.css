@@ -236,26 +236,6 @@
   align-items: center;
 }
 
-/* A broadcast's still, full bar in the same capsule as the seek bar. */
-.edge {
-  display: flex;
-  align-items: center;
-  height: 20px;
-  padding-inline: var(--space-10);
-  border-radius: var(--radius-full);
-  background: var(--media-control);
-  backdrop-filter: var(--media-badge-blur);
-  box-shadow: var(--shadow-media-control);
-
-  &::before {
-    content: "";
-    flex: 1;
-    height: 4px;
-    border-radius: var(--radius-full);
-    background: var(--media-fg);
-  }
-}
-
 /* How much chat each part of the bar has, rising smoothly off the seek capsule. */
 .activity {
   position: absolute;
