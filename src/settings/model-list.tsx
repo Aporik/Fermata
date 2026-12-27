@@ -149,14 +149,13 @@ type Download = Extract<LanguageModel["state"], { kind: "downloading" }>;
 const downloadOf = ({ state }: LanguageModel) => (state.kind === "downloading" ? state : undefined);
 
 function DownloadNote(props: { size: number; download: Download }) {
-  const share = () => (props.download.percent === null ? "" : ` · ${props.download.percent}%`);
   return (
     <Show
       when={!props.download.retrying}
       fallback={
         <span class={styles.failed} data-tone="warning">
           <Icon name="refresh" size={14} />
-          <span>다운로드하지 못했어요 · 잠시 후 다시 시도해요{share()}</span>
+          <span>다운로드하지 못했어요 · 잠시 후 다시 시도해요</span>
         </span>
       }
     >
@@ -164,7 +163,7 @@ function DownloadNote(props: { size: number; download: Download }) {
         <span class={styles.received}>
           {modelReceived(props.size, props.download.percent ?? 0)}
         </span>
-        {` / ${modelSize(props.size)}${share()}`}
+        {` / ${modelSize(props.size)} · ${props.download.percent}%`}
       </Show>
     </Show>
   );
@@ -172,7 +171,6 @@ function DownloadNote(props: { size: number; download: Download }) {
 
 /** Circles the button of a download. The app does not tell a wait from a check of the file. */
 function Ring(props: { name: string; download: Download }) {
-  const value = () => (props.download.retrying ? null : props.download.percent);
   const spins = () => !props.download.retrying && props.download.percent === null;
   return (
     <span
@@ -181,7 +179,7 @@ function Ring(props: { name: string; download: Download }) {
       aria-label={`${props.name} 다운로드`}
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={value() ?? undefined}
+      aria-valuenow={props.download.percent ?? undefined}
       aria-valuetext={props.download.retrying ? "다시 시도 대기 중" : undefined}
       aria-busy={spins() ? "true" : undefined}
     >
@@ -195,7 +193,7 @@ function Ring(props: { name: string; download: Download }) {
             r="15.875"
             pathLength="100"
             data-indeterminate={spins() ? "" : undefined}
-            style={{ "--share": value() ?? 25 }}
+            style={{ "--share": props.download.percent ?? 25 }}
           />
         </Show>
       </svg>
@@ -217,6 +215,17 @@ function FileButton(props: {
   waits: boolean;
 }) {
   const action = () => fileActions[props.model.state.kind];
+  const [acting, setActing] = createSignal(false);
+  /** The pressed button stays enabled, as a disabled one loses the focus. */
+  const disabled = () =>
+    props.model.state.kind === "absent" &&
+    (props.waits || props.model.lacks !== null || (props.models.busy() && !acting()));
+  async function press() {
+    if (acting()) return;
+    setActing(true);
+    await act();
+    setActing(false);
+  }
   async function act() {
     const { id, name, size, state } = props.model;
     if (state.kind === "absent") return props.models.download(id);
@@ -234,11 +243,10 @@ function FileButton(props: {
       <IconButton
         size="sm"
         icon={action().icon}
-        label={action().label}
-        disabled={
-          props.model.state.kind === "absent" && (props.waits || props.model.lacks !== null)
-        }
-        onClick={() => void act()}
+        label={`${props.model.name} ${action().label}`}
+        hint={action().label}
+        disabled={disabled()}
+        onClick={() => void press()}
       />
       <Show when={downloadOf(props.model)}>
         {(download) => <Ring name={props.model.name} download={download()} />}
