@@ -1,5 +1,4 @@
-import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/solid/radio";
-import type { JSX } from "@solidjs/web";
+import { RadioGroup } from "@ui-sdk/solid/radio";
 import { createSignal, For, onFlush, Repeat, Show, useContext } from "solid-js";
 import type { LanguageModel, LanguageModels } from "../desktop/bindings";
 import { modelNeeds } from "../downloads/describe";
@@ -7,6 +6,7 @@ import { modelReceived, modelSize } from "../import/format";
 import { IconButton } from "../ui/components/button";
 import { confirm } from "../ui/components/dialog";
 import { Icon } from "../ui/components/icon";
+import { RadioRow } from "../ui/components/radio-row";
 import { SettingBox, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
@@ -98,47 +98,45 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
       >
         <For each={props.found.models} keyed={(model) => model.id}>
           {(model) => (
-            <div class={styles.row}>
-              <Choice
-                value={model().id}
-                id={model().id === landing() ? props.id : undefined}
-                disabled={!usable(model())}
-                lacking={model().lacks !== null}
-                name={
-                  <>
-                    {model().name}
-                    <Show when={model().recommended}>
-                      <StatusChip status="recommended" />
-                    </Show>
-                  </>
-                }
-                note={
-                  <Show when={downloadOf(model())} fallback={modelNeeds(model())}>
-                    {(download) => <DownloadNote size={model().size} download={download()} />}
+            <RadioRow
+              value={model().id}
+              id={model().id === landing() ? props.id : undefined}
+              disabled={!usable(model())}
+              dimmed={model().lacks !== null}
+              name={
+                <>
+                  {model().name}
+                  <Show when={model().recommended}>
+                    <StatusChip status="recommended" />
                   </Show>
-                }
-              />
+                </>
+              }
+              note={
+                <Show when={downloadOf(model())} fallback={modelNeeds(model())}>
+                  {(download) => <DownloadNote size={model().size} download={download()} />}
+                </Show>
+              }
+            >
               <FileButton models={props.models} model={model()} waits={downloading()} />
-            </div>
+            </RadioRow>
           )}
         </For>
-        <div class={styles.row}>
-          <Choice
-            value={API}
-            id={landing() === API ? props.id : undefined}
-            name="API"
-            note={
-              <Show when={props.found.api} fallback="OpenAI 호환 서버">
-                {(api) => <>{[api().model, host(api().address)].filter(Boolean).join(" · ")}</>}
-              </Show>
-            }
-          />
+        <RadioRow
+          value={API}
+          id={landing() === API ? props.id : undefined}
+          name="API"
+          note={
+            <Show when={props.found.api} fallback="OpenAI 호환 서버">
+              {(api) => <>{[api().model, host(api().address)].filter(Boolean).join(" · ")}</>}
+            </Show>
+          }
+        >
           <Show when={props.found.api}>
             <span class={styles.action}>
               <IconButton size="sm" icon="edit" label="API 연결 수정" onClick={connect} />
             </span>
           </Show>
-        </div>
+        </RadioRow>
       </RadioGroup>
     </SettingBox>
   );
@@ -252,34 +250,6 @@ function FileButton(props: {
         {(download) => <Ring name={props.model.name} download={download()} />}
       </Show>
     </span>
-  );
-}
-
-function Choice(props: {
-  value: string;
-  id?: string;
-  disabled?: boolean;
-  /** This PC cannot run it, whether it is here or not. */
-  lacking?: boolean;
-  name: JSX.Element;
-  note: JSX.Element;
-}) {
-  return (
-    <Radio
-      class={styles.option}
-      data-lacking={props.lacking ? "" : undefined}
-      id={props.id}
-      value={props.value}
-      disabled={props.disabled}
-    >
-      <span class={styles.dot}>
-        <RadioIndicator />
-      </span>
-      <span class={styles.words}>
-        <span class={styles.name}>{props.name}</span>
-        <span class={styles.note}>{props.note}</span>
-      </span>
-    </Radio>
   );
 }
 
