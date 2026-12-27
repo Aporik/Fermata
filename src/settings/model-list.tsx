@@ -61,18 +61,22 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     return (enabled.find(({ id }) => id === chosen()) ?? enabled[0])?.id ?? API;
   };
   /** Coming back finds the list as it was, or with the new connection chosen. */
-  function connect() {
+  async function connect() {
     const opener = document.activeElement;
     const pane = opener?.closest("[role='tabpanel']");
     const top = pane?.scrollTop;
+    const from = settings.target();
+    // The page keeps the connection it opens with, which the other list may be changing.
+    await props.models.settled();
+    if (settings.target() !== from) return;
     settings.connectApi({
       models: props.models,
       saved: props.found.api,
       onLeave(changed) {
         pane?.scrollTo({ top });
         if (changed)
-          void props.models.reading
-            .reload()
+          void props.models
+            .refresh()
             .then(() => onFlush(() => document.getElementById(props.id)?.focus()));
         else if (opener instanceof HTMLElement) opener.focus();
       },
@@ -92,7 +96,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
         onValueChange={(id, details) => {
           if (id === API && !props.found.api?.model) {
             details.cancel();
-            connect();
+            void connect();
           } else if (id) void choose(id);
         }}
       >
@@ -138,7 +142,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
                 variant="secondary"
                 icon="edit"
                 label="API 연결 수정"
-                onClick={connect}
+                onClick={() => void connect()}
               />
             </span>
           </Show>
