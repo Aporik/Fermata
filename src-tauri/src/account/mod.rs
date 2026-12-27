@@ -5,6 +5,7 @@ mod session;
 mod store;
 mod webview;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use fermata_core::diagnostics::{App, Event};
 use fermata_core::queue;
 use fermata_core::youtube::Backoff;
 use fermata_core::youtube::account::{
-    Account as SaveAccount, Answer, Innertube, Jar, MAX_FILE, Session,
+    Account as SaveAccount, Answer, Channel, Innertube, Jar, MAX_FILE, Session,
 };
 use fermata_core::youtube::catalog::Http;
 use fermata_core::youtube::catalog::members::SignedIn;
@@ -28,6 +29,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::background::Background;
+use crate::channels::avatars;
 use crate::diagnostics;
 use crate::live::Recorder;
 use crate::media::{lock, run_blocking};
@@ -43,6 +45,8 @@ const SIGN_IN: &str = "youtube-sign-in";
 pub struct Account {
     pub owner: Owner<webview::Profile, Http>,
     listeners: Arc<Mutex<Vec<Events<AccountDto>>>>,
+    /// The channels' profile photos as `data:` URLs, by address. Never written to disk.
+    photos: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone, Copy, Serialize, Type)]
@@ -70,11 +74,14 @@ pub struct AccountDto {
     source: Option<AccountSourceDto>,
 }
 
-/// A channel the account can act as. Its name is shown only in the account screen.
+/// A channel the account can act as. What names it is shown only in the account screen.
 #[derive(Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct YoutubeChannelDto {
     name: String,
+    handle: Option<String>,
+    /// A `data:` URL.
+    photo: Option<String>,
     /// `None` for the Google account's own channel.
     page_id: Option<String>,
     selected: bool,
@@ -152,6 +159,26 @@ impl Account {
         let (status, source) = self.owner.snapshot();
         dto(status, source)
     }
+
+    /// The profile photo of each channel. `None` where it has none or it could not be fetched.
+    fn photos(&self, channels: &[Channel]) -> Vec<Option<String>> {
+        let missing: Vec<&str> = {
+            let kept = lock(&self.photos);
+            (channels.iter())
+                .filter_map(|channel| channel.photo.as_deref())
+                .filter(|url| !kept.contains_key(*url))
+                .collect()
+        };
+        let fetched = avatars(missing.iter().copied().map(Some));
+        let mut kept = lock(&self.photos);
+        kept.extend(
+            (missing.into_iter().zip(fetched))
+                .filter_map(|(url, photo)| Some((url.to_owned(), photo?))),
+        );
+        (channels.iter())
+            .map(|channel| kept.get(channel.photo.as_deref()?).cloned())
+            .collect()
+    }
 }
 
 fn dto(status: Status, source: Option<SourceKind>) -> AccountDto {
@@ -192,7 +219,11 @@ pub fn start(app: &AppHandle, folder: PathBuf) -> Arc<Account> {
             }
         }),
     );
-    let account = Arc::new(Account { owner, listeners });
+    let account = Arc::new(Account {
+        owner,
+        listeners,
+        photos: Mutex::default(),
+    });
     app.manage(Arc::clone(&account));
     let worker = Arc::clone(&account);
     thread::spawn(move || {
@@ -329,7 +360,12 @@ pub async fn import_cookie_file(
 #[specta::specta]
 pub async fn sign_out(account: State<'_, Arc<Account>>) -> Result<(), String> {
     let account = Arc::clone(&account);
-    run_blocking(move || account.owner.sign_out()).await?
+    run_blocking(move || {
+        account.owner.sign_out()?;
+        lock(&account.photos).clear();
+        Ok(())
+    })
+    .await?
 }
 
 /// Refreshes the session and asks YouTube whether it still works.
@@ -352,19 +388,20 @@ pub async fn list_youtube_channels(
 ) -> Result<Vec<YoutubeChannelDto>, String> {
     let account = Arc::clone(&account);
     run_blocking(move || {
-        account
-            .owner
-            .channels()
-            .ok_or_else(|| "YouTube did not list the channels. Try again".to_owned())
-            .map(|list| {
-                list.into_iter()
-                    .map(|channel| YoutubeChannelDto {
-                        name: channel.name,
-                        page_id: channel.page_id,
-                        selected: channel.selected,
-                    })
-                    .collect()
+        let channels =
+            (account.owner.channels()).ok_or("YouTube did not list the channels. Try again")?;
+        let photos = account.photos(&channels);
+        Ok(channels
+            .into_iter()
+            .zip(photos)
+            .map(|(channel, photo)| YoutubeChannelDto {
+                name: channel.name,
+                handle: channel.handle,
+                photo,
+                page_id: channel.page_id,
+                selected: channel.selected,
             })
+            .collect())
     })
     .await?
 }

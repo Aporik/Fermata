@@ -3190,9 +3190,12 @@ export type WatchModes = {
 	chat: ChatMode,
 };
 
-/**  A channel the account can act as. Its name is shown only in the account screen. */
+/**  A channel the account can act as. What names it is shown only in the account screen. */
 export type YoutubeChannelDto = {
 	name: string,
+	handle: string | null,
+	/**  A `data:` URL. */
+	photo: string | null,
 	/**  `None` for the Google account's own channel. */
 	pageId: string | null,
 	selected: boolean,

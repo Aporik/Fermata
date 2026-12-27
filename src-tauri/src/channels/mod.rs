@@ -11,7 +11,6 @@ use std::thread;
 use fermata_core::archive::{Archive, ChannelId, SourceId};
 use fermata_core::channels::{
     self, ChannelDetail, ChannelError, ChannelSummary, Home, HomeItem, HomeList, HttpLookup,
-    ResolvedChannel,
 };
 use fermata_core::index::{SourceName, Workspace};
 use serde::{Deserialize, Serialize};
@@ -164,7 +163,7 @@ pub async fn find_youtube_channels(
 ) -> Result<Vec<ChannelLookupDto>, String> {
     blocking(opened, move |library| {
         let found = channels::find_channels(&input, &mut HttpLookup::default()).map_err(error)?;
-        let avatars = avatars(&found);
+        let avatars = avatars(found.iter().map(|channel| channel.avatar_url.as_deref()));
         let archive = lock(&library.archive);
         let workspace = lock(&library.workspace);
         Ok(found
@@ -183,17 +182,15 @@ pub async fn find_youtube_channels(
     .await
 }
 
-/// The picture of each channel, fetched side by side.
-fn avatars(found: &[ResolvedChannel]) -> Vec<Option<String>> {
-    let fetch = |channel: &ResolvedChannel| {
-        let (bytes, mime) = channels::fetch_youtube_image(channel.avatar_url.as_deref()?).ok()?;
+/// The picture at each address as a `data:` URL, fetched side by side without cookies. `None` where
+/// there is none or it could not be fetched.
+pub(crate) fn avatars<'a>(urls: impl Iterator<Item = Option<&'a str>>) -> Vec<Option<String>> {
+    let fetch = |url: Option<&str>| {
+        let (bytes, mime) = channels::fetch_youtube_image(url?).ok()?;
         Some(avatar_data_url(&bytes, mime))
     };
     thread::scope(|scope| {
-        let fetches: Vec<_> = found
-            .iter()
-            .map(|channel| scope.spawn(move || fetch(channel)))
-            .collect();
+        let fetches: Vec<_> = urls.map(|url| scope.spawn(move || fetch(url))).collect();
         fetches
             .into_iter()
             .map(|fetch| fetch.join().ok().flatten())
