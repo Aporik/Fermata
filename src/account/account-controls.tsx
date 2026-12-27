@@ -1,17 +1,6 @@
 import { RadioGroup } from "@ui-sdk/solid/radio";
 import type { JSX } from "@solidjs/web";
-import {
-  createMemo,
-  createSignal,
-  Errored,
-  For,
-  Loading,
-  Match,
-  refresh,
-  Repeat,
-  Show,
-  Switch,
-} from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, refresh, Repeat, Show } from "solid-js";
 import type {
   AccountDto,
   AccountSourceDto,
@@ -27,20 +16,19 @@ import { Read } from "../ui/components/read";
 import { SettingBox, SettingGroup, SettingRow } from "../ui/components/setting-row";
 import { Bar } from "../ui/components/skeleton";
 import skeleton from "../ui/components/skeleton.module.css";
-import { type Status, StatusChip } from "../ui/components/status";
 import type { Account, AccountTask } from "./account";
 import styles from "./account-controls.module.css";
 
-const chips: Record<AccountStatusDto, Status> = {
-  signedOut: "signedOut",
-  signedIn: "signedIn",
-  expired: "signInExpired",
-  unknown: "unchecked",
+const titles: Record<AccountStatusDto, string> = {
+  signedOut: "로그인하지 않았어요",
+  signedIn: "로그인했어요",
+  expired: "로그인이 만료됐어요",
+  unknown: "로그인을 아직 확인하지 못했어요",
 };
 
 const sources: Record<AccountSourceDto, string> = {
   profile: "앱에서 로그인",
-  file: "쿠키 파일",
+  file: "쿠키 파일로 로그인",
 };
 
 /** Stands for the Google account's own channel, which has no page ID. Brand page IDs are digits. */
@@ -97,13 +85,17 @@ function ProfileCard(props: {
   picture: JSX.Element;
   children: JSX.Element;
   actions?: JSX.Element;
+  /** Gives the actions a line of their own under the words. */
+  below?: boolean;
 }) {
   return (
     <div class={styles.card}>
       {props.picture}
       <div class={styles.words}>{props.children}</div>
       <Show when={props.actions}>
-        <div class={styles.actions}>{props.actions}</div>
+        <div class={styles.actions} data-below={props.below ? "" : undefined}>
+          {props.actions}
+        </div>
       </Show>
     </div>
   );
@@ -122,7 +114,6 @@ function SessionButtons(props: { account: Account }) {
       </Button>
       <Button
         size="sm"
-        variant="ghost"
         disabled={others(props.account, "signOut")}
         onClick={() => void props.account.signOut()}
       >
@@ -132,60 +123,74 @@ function SessionButtons(props: { account: Account }) {
   );
 }
 
+function SignInButtons(props: { account: Account }) {
+  return (
+    <div class={styles.signIn}>
+      <Button
+        size="sm"
+        disabled={others(props.account, "importFile")}
+        onClick={() => props.account.importFile()}
+      >
+        쿠키 파일 가져오기
+      </Button>
+      <Button
+        id={SIGN_IN}
+        size="sm"
+        variant="primary"
+        icon="key"
+        disabled={others(props.account, "signIn")}
+        onClick={() => props.account.signIn()}
+      >
+        앱에서 로그인
+      </Button>
+    </div>
+  );
+}
+
 /** Nobody is known to be signed in: signed out, expired, or not checked yet. */
 function NoProfile(props: { account: Account; current: AccountDto; waiting?: number }) {
-  const signedOut = () => props.current.status === "signedOut";
+  const status = () => props.current.status;
   return (
     <SettingBox>
       <ProfileCard
         picture={<AvatarPlace size="lg" icon="youtube" />}
+        below={status() === "expired"}
         actions={
-          <Show
-            when={props.current.status !== "unknown"}
-            fallback={<SessionButtons account={props.account} />}
-          >
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={others(props.account, "importFile")}
-              onClick={() => props.account.importFile()}
-            >
-              쿠키 파일 가져오기
-            </Button>
-            <Button
-              id={SIGN_IN}
-              size="sm"
-              variant="primary"
-              icon="key"
-              disabled={others(props.account, "signIn")}
-              onClick={() => props.account.signIn()}
-            >
-              앱에서 로그인
-            </Button>
-          </Show>
+          <>
+            <Show when={status() !== "signedOut"}>
+              <SessionButtons account={props.account} />
+            </Show>
+            <Show when={status() !== "unknown"}>
+              <SignInButtons account={props.account} />
+            </Show>
+          </>
         }
       >
-        <StatusChip
-          status={signedOut() && props.waiting ? "signInNeeded" : chips[props.current.status]}
-        />
+        <span class={styles.name}>
+          {status() === "signedOut" && props.waiting ? "로그인이 필요해요" : titles[status()]}
+        </span>
         <Show when={props.waiting}>
           <span class={styles.note}>영상 {props.waiting}개를 다운로드하지 못하고 있어요.</span>
         </Show>
-        <Switch>
-          <Match when={props.account.running() === "signIn"}>
-            <span class={styles.note}>열린 창에서 로그인하세요.</span>
-          </Match>
-          <Match when={signedOut() && !props.waiting}>
-            <span class={styles.note}>멤버십과 연령 제한 영상에 필요해요.</span>
-          </Match>
-        </Switch>
+        <Show when={props.account.running() === "signIn"}>
+          <span class={styles.note}>열린 창에서 로그인하세요.</span>
+        </Show>
       </ProfileCard>
-      <Show when={props.current.status === "expired"}>
-        <SettingRow name="로그인 상태">
-          <SessionButtons account={props.account} />
-        </SettingRow>
-      </Show>
     </SettingBox>
+  );
+}
+
+/** Who is signed in, or only that someone is while the channel is not known. */
+function Identity(props: { channel?: YoutubeChannelDto; source: AccountSourceDto | null }) {
+  const note = () =>
+    [props.channel?.handle, props.source && sources[props.source]].filter(Boolean).join(" · ");
+  return (
+    <>
+      <span class={styles.name}>{props.channel?.name ?? titles.signedIn}</span>
+      <Show when={note()}>
+        <span class={styles.note}>{note()}</span>
+      </Show>
+    </>
   );
 }
 
@@ -209,7 +214,7 @@ function SignedIn(props: { account: Account; current: AccountDto }) {
           }
           actions={<SessionButtons account={props.account} />}
         >
-          <Errored fallback={null}>
+          <Errored fallback={<Identity source={props.current.source} />}>
             <Loading
               fallback={
                 <>
@@ -217,29 +222,14 @@ function SignedIn(props: { account: Account; current: AccountDto }) {
                     <Bar width="140px" />
                   </span>
                   <span class={[styles.note, skeleton.place]}>
-                    <Bar width="90px" />
+                    <Bar width="180px" />
                   </span>
                 </>
               }
             >
-              <Show when={selected()}>
-                {(channel) => (
-                  <>
-                    <span class={styles.name}>{channel().name}</span>
-                    <Show when={channel().handle}>
-                      {(handle) => <span class={styles.note}>{handle()}</span>}
-                    </Show>
-                  </>
-                )}
-              </Show>
+              <Identity channel={selected()} source={props.current.source} />
             </Loading>
           </Errored>
-          <span class={styles.status}>
-            <StatusChip status={chips[props.current.status]} />
-            <Show when={props.current.source}>
-              {(source) => <span class={styles.note}>{sources[source()]}</span>}
-            </Show>
-          </span>
         </ProfileCard>
       </SettingBox>
       <div class={styles.profiles}>
