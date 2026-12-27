@@ -5,6 +5,8 @@
   border-radius: var(--panel-radius, var(--radius-panel));
   background: var(--raised);
   box-shadow: inset 0 0 0 1px var(--border);
+  /* The usual glass would sink into the panel, so popups in it take the lighter glass. */
+  --float-bg: var(--float-pop);
 
   &[data-framed] {
     border-radius: 0;
@@ -76,8 +78,6 @@
   display: flex;
   gap: var(--space-6);
   max-width: calc(100% - 22px);
-  /* Popups open from a glass control, so they take over its lighter glass. */
-  --float-bg: var(--float-pop);
 
   &[data-wide] {
     left: 11px;
