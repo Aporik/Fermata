@@ -697,7 +697,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** Keeps the person's pick where the next page reads it. */
   function keepPick(tab: PanelTab | undefined) {
     const list = untrack(queue);
-    lastPick = list && { run: list.run, item: props.item, tab, tabs: lastPick?.tabs };
+    const tabs = lastPick?.run === list?.run ? lastPick?.tabs : undefined;
+    lastPick = list && { run: list.run, item: props.item, tab, tabs };
   }
   /** The tab the person picked, here or as `lastPick` hands on. */
   const [chosenTab, setChosenTab] = createSignal(
