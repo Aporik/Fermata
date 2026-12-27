@@ -4,11 +4,13 @@
 
   /* The box rounds its corners, and the focus ring follows them. */
   &:first-child {
-    border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
+    border-start-start-radius: calc(var(--radius-panel) - 1px);
+    border-start-end-radius: calc(var(--radius-panel) - 1px);
   }
 
   &:last-child {
-    border-radius: 0 0 calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px);
+    border-end-start-radius: calc(var(--radius-panel) - 1px);
+    border-end-end-radius: calc(var(--radius-panel) - 1px);
   }
 
   &:has(> .option:hover:not([data-disabled], [data-readonly])) {

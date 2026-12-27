@@ -88,7 +88,7 @@ function ProfileCard(props: {
   actions?: JSX.Element;
 }) {
   return (
-    <div class={styles.card}>
+    <div class={styles.card} data-setting-row="">
       {props.picture}
       <div class={styles.words}>{props.children}</div>
       <Show when={props.actions}>
@@ -301,9 +301,12 @@ function Profiles(props: {
   };
   async function choose(value: string) {
     setSaving(value);
-    await props.account.choose(value === OWN ? null : value);
-    await props.onChosen();
-    setSaving(undefined);
+    try {
+      await props.account.choose(value === OWN ? null : value);
+      await props.onChosen();
+    } finally {
+      setSaving(undefined);
+    }
   }
   return (
     <RadioGroup
