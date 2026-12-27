@@ -10,7 +10,8 @@ use std::thread;
 
 use fermata_core::archive::{Archive, ChannelId, SourceId};
 use fermata_core::channels::{
-    self, ChannelDetail, ChannelError, ChannelSummary, Home, HomeItem, HomeList, HttpLookup,
+    self, ChannelDetail, ChannelError, ChannelSummary, FetchedImage, Home, HomeItem, HomeList,
+    HttpLookup,
 };
 use fermata_core::index::{SourceName, Workspace};
 use serde::{Deserialize, Serialize};
@@ -189,7 +190,7 @@ pub async fn find_youtube_channels(
 /// there is none or it could not be fetched.
 pub(crate) fn avatars<'a>(
     urls: impl Iterator<Item = Option<&'a str>>,
-    fetch: fn(&str) -> Result<(Vec<u8>, &'static str), String>,
+    fetch: fn(&str) -> Result<FetchedImage, String>,
 ) -> Vec<Option<String>> {
     let picture = |url: Option<&str>| {
         let (bytes, mime) = fetch(url?).ok()?;

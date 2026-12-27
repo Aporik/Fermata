@@ -15,10 +15,10 @@ static IMAGES: LazyLock<Agent> = LazyLock::new(|| {
 });
 
 /// An image's bytes and MIME type.
-type Image = (Vec<u8>, &'static str);
+pub type FetchedImage = (Vec<u8>, &'static str);
 
 /// Fetches a thumbnail or a channel's avatar.
-pub fn fetch_youtube_image(url: &str) -> Result<Image, String> {
+pub fn fetch_youtube_image(url: &str) -> Result<FetchedImage, String> {
     fetch(
         url,
         &[
@@ -30,11 +30,11 @@ pub fn fetch_youtube_image(url: &str) -> Result<Image, String> {
 }
 
 /// Fetches a profile photo that the account switcher lists.
-pub fn fetch_account_photo(url: &str) -> Result<Image, String> {
+pub fn fetch_account_photo(url: &str) -> Result<FetchedImage, String> {
     fetch(url, &HOSTS)
 }
 
-fn fetch(url: &str, hosts: &[&str]) -> Result<Image, String> {
+fn fetch(url: &str, hosts: &[&str]) -> Result<FetchedImage, String> {
     if !hosts.iter().any(|host| url.starts_with(host)) {
         return Err("Unsupported image URL".into());
     }
