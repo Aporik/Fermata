@@ -1,10 +1,10 @@
 //! The yt-dlp that saves run: a verified download from yt-dlp's releases, or the bundled copy.
 //!
 //! Downloads live in `tools/yt-dlp/<tag>/yt-dlp.exe` beside the Workspaces, and `active.json`
-//! there records the channel, the active tag, and the previous one. Each save resolves its yt-dlp
-//! when it starts and holds it until it ends, so an update never touches a running save, and a
-//! tag's folder is deleted only once no save holds it. While a recording runs, no check runs at
-//! all: one that comes due waits until the last recording ends.
+//! there records the channel and the active tag. Each save resolves its yt-dlp when it starts and
+//! holds it until it ends, so an update never touches a running save, and a tag's folder is deleted
+//! only once no save holds it. While a recording runs, no check runs at all: one that comes due
+//! waits until the last recording ends.
 
 mod release;
 mod signature;
@@ -32,7 +32,7 @@ use crate::diagnostics;
 use crate::media::{lock, run_blocking, shell};
 use fermata_core::diagnostics::{Event, Tool, ToolOutcome};
 use release::{EXE, Error, Releases, storage};
-pub use release::{Repo, Tag, UpdateFailure};
+pub use release::{Tag, UpdateFailure, YtDlpChannel};
 
 /// Development builds run the bundled programs from this folder when it is set.
 const TOOLS_VARIABLE: &str = "FERMATA_TOOLS";
@@ -69,30 +69,10 @@ pub fn bundled_folder() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Where yt-dlp comes from. `bundled` never updates.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum YtDlpChannel {
-    #[default]
-    Nightly,
-    Stable,
-    Bundled,
-}
-
-impl YtDlpChannel {
-    fn repo(self) -> Option<Repo> {
-        match self {
-            Self::Nightly => Some(Repo::Nightly),
-            Self::Stable => Some(Repo::Stable),
-            Self::Bundled => None,
-        }
-    }
-}
-
 /// A downloaded release.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Install {
-    pub repo: Repo,
+    pub repo: YtDlpChannel,
     pub tag: Tag,
 }
 
@@ -102,9 +82,6 @@ pub struct Install {
 struct Record {
     channel: YtDlpChannel,
     active: Option<Install>,
-    previous: Option<Install>,
-    /// The tag that the person rolled back from. Only a check that they start installs it again.
-    skipped: Option<Tag>,
 }
 
 /// The yt-dlp that one save runs. The save holds it until it ends.
@@ -128,8 +105,8 @@ pub struct YtDlp {
     bundled: Option<PathBuf>,
     releases: Releases,
     probe: Probe,
-    /// Held through each check, rollback, channel change, and `--version` probe, so they run
-    /// one at a time and cleanup never removes a folder one of them is using.
+    /// Held through each check, channel change, and `--version` probe, so they run one at a time
+    /// and cleanup never removes a folder one of them is using.
     serial: Mutex<()>,
     state: Mutex<ToolState>,
     holds: Mutex<Holds>,
@@ -182,8 +159,6 @@ pub struct YtDlpStatus {
     channel: YtDlpChannel,
     /// What the next save runs. `None` when even the bundled copy is missing.
     current: Option<YtDlpCurrent>,
-    /// The tag that a rollback returns to.
-    previous: Option<String>,
     checking: bool,
     last_check: Option<YtDlpCheck>,
 }
@@ -308,8 +283,8 @@ impl YtDlp {
         }
     }
 
-    /// The yt-dlp for a save that starts now: the active download, else the previous one, else
-    /// the bundled copy. `None` when none of them is there.
+    /// The yt-dlp for a save that starts now: the active download, else the bundled copy. `None`
+    /// when neither is there.
     pub fn resolve(&self) -> Option<Arc<Resolved>> {
         let mut state = lock(&self.state);
         let resolved = Arc::new(self.pick(&state.record)?);
@@ -334,15 +309,13 @@ impl YtDlp {
     }
 
     fn pick(&self, record: &Record) -> Option<Resolved> {
-        if record.channel != YtDlpChannel::Bundled {
-            for install in [&record.active, &record.previous].into_iter().flatten() {
-                let path = self.exe(&install.tag);
-                if path.is_file() {
-                    return Some(Resolved {
-                        path,
-                        install: Some(install.clone()),
-                    });
-                }
+        if let Some(install) = &record.active {
+            let path = self.exe(&install.tag);
+            if path.is_file() {
+                return Some(Resolved {
+                    path,
+                    install: Some(install.clone()),
+                });
             }
         }
         self.bundled.clone().map(|path| Resolved {
@@ -376,8 +349,8 @@ impl YtDlp {
     }
 
     /// Installs the newest release of the channel when it differs from the active one. An
-    /// automatic check skips the tag that the person rolled back from. Does nothing when a
-    /// check started at or after `requested`, and waits for the last [`Hold`] to drop.
+    /// automatic check does nothing when a check started at or after `requested`. Waits for the
+    /// last [`Hold`] to drop.
     pub fn check(&self, manual: bool, requested: Instant) {
         let _serial = lock(&self.serial);
         if self.writer.is_none() {
@@ -390,20 +363,17 @@ impl YtDlp {
                 return;
             }
         }
-        let repo = {
+        let channel = {
             let mut state = lock(&self.state);
-            let Some(repo) = state.record.channel.repo() else {
-                return;
-            };
             if !manual && state.started.is_some_and(|started| started >= requested) {
                 return;
             }
             state.started = Some(Instant::now());
             state.checking = true;
-            repo
+            state.record.channel
         };
         self.emit();
-        let outcome = match self.update(repo, manual) {
+        let outcome = match self.update(channel, manual) {
             Ok(None) => YtDlpOutcome::UpToDate,
             Ok(Some(tag)) => YtDlpOutcome::Updated {
                 tag: tag.to_string(),
@@ -423,21 +393,21 @@ impl YtDlp {
         diagnostics::emit(Event::Tool(match &outcome {
             YtDlpOutcome::UpToDate => Tool::Check {
                 manual,
-                channel: name(repo),
+                channel: name(channel),
                 outcome: ToolOutcome::UpToDate,
                 tag: active(),
                 failure: None,
             },
             YtDlpOutcome::Updated { tag } => Tool::Check {
                 manual,
-                channel: name(repo),
+                channel: name(channel),
                 outcome: ToolOutcome::Updated,
                 tag: Some(tag.clone()),
                 failure: None,
             },
             YtDlpOutcome::Failed { failure, .. } => Tool::Check {
                 manual,
-                channel: name(repo),
+                channel: name(channel),
                 outcome: ToolOutcome::Failed,
                 tag: active(),
                 failure: Some(name(failure)),
@@ -457,23 +427,20 @@ impl YtDlp {
     }
 
     /// Returns the tag it installed, or `None` when nothing changed.
-    fn update(&self, repo: Repo, manual: bool) -> Result<Option<Tag>, Error> {
-        let tag = self.releases.latest(repo)?;
+    fn update(&self, channel: YtDlpChannel, manual: bool) -> Result<Option<Tag>, Error> {
+        let tag = self.releases.latest(channel)?;
         let install = Install {
-            repo,
+            repo: channel,
             tag: tag.clone(),
         };
-        let record = lock(&self.state).record.clone();
-        let current = record.active.as_ref() == Some(&install);
+        let current = lock(&self.state).record.active.as_ref() == Some(&install);
         // A check the person starts hashes and runs the active copy again, which replaces a
         // damaged one.
-        if !manual
-            && ((current && self.exe(&tag).is_file()) || record.skipped.as_ref() == Some(&tag))
-        {
+        if !manual && current && self.exe(&tag).is_file() {
             return Ok(None);
         }
-        let expected = self.releases.checksum(repo, &tag)?;
-        self.place(repo, &tag, &expected)?;
+        let expected = self.releases.checksum(channel, &tag)?;
+        self.place(channel, &tag, &expected)?;
         let printed = self
             .version(&self.exe(&tag), tag.as_str())
             .map_err(|error| Error::new(UpdateFailure::Version, error))?;
@@ -487,23 +454,17 @@ impl YtDlp {
             return Ok(None);
         }
         let mut state = lock(&self.state);
-        let mut record = state.record.clone();
-        let replaced = record.active.replace(install);
-        // A vanished active copy keeps the previous one, which saves run meanwhile.
-        if replaced
-            .as_ref()
-            .is_some_and(|old| self.exe(&old.tag).is_file())
-        {
-            record.previous = replaced;
-        }
-        record.skipped = None;
+        let record = Record {
+            active: Some(install),
+            ..state.record.clone()
+        };
         self.commit(&mut state, record)?;
         Ok(Some(tag))
     }
 
     /// Puts a `yt-dlp.exe` that matches `expected` in the tag's folder, under a temporary name
     /// until it matches.
-    fn place(&self, repo: Repo, tag: &Tag, expected: &[u8; 32]) -> Result<(), Error> {
+    fn place(&self, channel: YtDlpChannel, tag: &Tag, expected: &[u8; 32]) -> Result<(), Error> {
         let exe = self.exe(tag);
         if release::sha256(&exe).is_ok_and(|hash| hash == *expected) {
             return Ok(());
@@ -513,7 +474,7 @@ impl YtDlp {
         let part = folder.join(format!("{EXE}.part"));
         let placed = self
             .releases
-            .download(repo, tag, expected, &part)
+            .download(channel, tag, expected, &part)
             .and_then(|()| fs::rename(&part, &exe).map_err(storage(&exe)));
         if placed.is_err() {
             let _ = fs::remove_file(&part);
@@ -533,38 +494,6 @@ impl YtDlp {
         let version = (self.probe)(exe, &temp);
         let _ = fs::remove_dir_all(&temp);
         version
-    }
-
-    /// Makes the tag that the previous update replaced active again. Automatic checks then
-    /// skip the tag it replaces.
-    pub fn roll_back(&self) -> Result<(), String> {
-        let _serial = lock(&self.serial);
-        self.writable()?;
-        let mut state = lock(&self.state);
-        let record = &state.record;
-        let (Some(active), Some(previous)) = (record.active.clone(), record.previous.clone())
-        else {
-            return Err("there is no earlier yt-dlp to roll back to".into());
-        };
-        if !self.exe(&previous.tag).is_file() {
-            return Err(format!("yt-dlp {} is no longer there", previous.tag));
-        }
-        let rollback = Tool::Rollback {
-            from: active.tag.to_string(),
-            to: previous.tag.to_string(),
-        };
-        let record = Record {
-            channel: record.channel,
-            skipped: Some(active.tag.clone()),
-            active: Some(previous),
-            previous: Some(active),
-        };
-        self.commit(&mut state, record)
-            .map_err(|error| error.detail)?;
-        drop(state);
-        diagnostics::emit(Event::Tool(rollback));
-        self.emit();
-        Ok(())
     }
 
     /// Switches the channel. The next check installs that channel's newest release.
@@ -614,17 +543,15 @@ impl YtDlp {
         Ok(())
     }
 
-    /// Removes every folder except the active and previous tags and those a save holds. Runs
-    /// only while `serial` is held, so no install is under way.
+    /// Removes every folder except the active tag and those a save holds. Runs only while
+    /// `serial` is held, so no install is under way.
     fn collect(&self, state: &mut ToolState) {
         if self.writer.is_none() {
             return;
         }
         state.handed.retain(|handed| handed.strong_count() > 0);
         let held = state.handed.iter().filter_map(Weak::upgrade);
-        let kept: HashSet<String> = [state.record.active.clone(), state.record.previous.clone()]
-            .into_iter()
-            .flatten()
+        let kept: HashSet<String> = (state.record.active.clone().into_iter())
             .chain(held.filter_map(|resolved| resolved.install.clone()))
             .map(|install| install.tag.to_string())
             .chain([TEMP.to_owned()])
@@ -661,12 +588,6 @@ impl YtDlp {
         YtDlpStatus {
             channel: state.record.channel,
             current,
-            previous: state
-                .record
-                .previous
-                .as_ref()
-                .filter(|previous| self.exe(&previous.tag).is_file())
-                .map(|previous| previous.tag.to_string()),
             checking: state.checking,
             last_check: state.last.clone(),
         }
@@ -692,7 +613,7 @@ pub async fn yt_dlp_status(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus, S
     run_blocking(move || tool.status()).await
 }
 
-/// Checks for a newer release now and installs it, even one that the person rolled back from.
+/// Checks for a newer release now and installs it.
 #[tauri::command]
 #[specta::specta]
 pub async fn check_yt_dlp(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus, String> {
@@ -715,17 +636,6 @@ pub async fn set_yt_dlp_channel(
     run_blocking(move || {
         tool.set_channel(channel)?;
         tool.check(true, Instant::now());
-        Ok(tool.status())
-    })
-    .await?
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn roll_back_yt_dlp(tool: State<'_, Arc<YtDlp>>) -> Result<YtDlpStatus, String> {
-    let tool = tool.inner().clone();
-    run_blocking(move || {
-        tool.roll_back()?;
         Ok(tool.status())
     })
     .await?

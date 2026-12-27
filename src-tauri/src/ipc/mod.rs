@@ -176,7 +176,6 @@ pub fn builder() -> Builder<tauri::Wry> {
             tools::yt_dlp_status,
             tools::check_yt_dlp,
             tools::set_yt_dlp_channel,
-            tools::roll_back_yt_dlp,
             tools::open_yt_dlp_release,
             tools::subscribe_yt_dlp_events,
             diagnostics::open_log_folder,

@@ -311,15 +311,12 @@ fn a_running_save_keeps_its_yt_dlp_through_updates() {
     // The save that started on the first tag still runs it, and new saves run the newest.
     assert_eq!(probe(&held.path, fixture.dir.path()).unwrap(), "2026.12.1");
     assert_eq!(fixture.running(), "2026.12.3");
-    assert_eq!(
-        fixture.folders(),
-        ["2026.12.1", "2026.12.2", "2026.12.3", RECORD]
-    );
+    assert_eq!(fixture.folders(), ["2026.12.1", "2026.12.3", RECORD]);
 
     drop(held);
     fixture.server.publish(NIGHTLY, "2026.12.4", "2026.12.4");
     fixture.check(false);
-    assert_eq!(fixture.folders(), ["2026.12.3", "2026.12.4", RECORD]);
+    assert_eq!(fixture.folders(), ["2026.12.4", RECORD]);
 }
 
 #[test]
@@ -346,42 +343,16 @@ fn a_recording_holds_updates_back_until_it_ends() {
 }
 
 #[test]
-fn a_rollback_holds_until_the_person_checks_or_a_newer_tag_arrives() {
-    let fixture = Fixture::new();
-    for tag in ["2026.12.1", "2026.12.2"] {
-        fixture.server.publish(NIGHTLY, tag, tag);
-        fixture.check(false);
-    }
-    fixture.tool.roll_back().unwrap();
-    assert_eq!(fixture.running(), "2026.12.1");
-    assert_eq!(fixture.tool.status().previous.as_deref(), Some("2026.12.2"));
-    assert!(matches!(fixture.check(false), YtDlpOutcome::UpToDate));
-    assert_eq!(fixture.running(), "2026.12.1");
-
-    assert!(matches!(fixture.check(true), YtDlpOutcome::Updated { .. }));
-    assert_eq!(fixture.running(), "2026.12.2");
-
-    fixture.tool.roll_back().unwrap();
-    fixture.server.publish(NIGHTLY, "2026.12.3", "2026.12.3");
-    assert!(matches!(fixture.check(false), YtDlpOutcome::Updated { .. }));
-    assert_eq!(fixture.running(), "2026.12.3");
-}
-
-#[test]
 fn a_restart_keeps_the_record_and_falls_back_when_files_vanish() {
     let fixture = Fixture::new();
-    for tag in ["2026.12.1", "2026.12.2"] {
-        fixture.server.publish(NIGHTLY, tag, tag);
-        fixture.check(false);
-    }
+    fixture.server.publish(NIGHTLY, "2026.12.1", "2026.12.1");
+    fixture.check(false);
     fixture.tool.set_channel(YtDlpChannel::Stable).unwrap();
     let fixture = fixture.restart();
     assert_eq!(fixture.tool.status().channel, YtDlpChannel::Stable);
-    assert_eq!(fixture.running(), "2026.12.2");
+    assert_eq!(fixture.running(), "2026.12.1");
 
     // Antivirus can quarantine a download at any time.
-    fs::remove_file(fixture.dir.path().join("yt-dlp/2026.12.2").join(EXE)).unwrap();
-    assert_eq!(fixture.running(), "2026.12.1");
     fs::remove_file(fixture.dir.path().join("yt-dlp/2026.12.1").join(EXE)).unwrap();
     assert_eq!(fixture.running(), "2026.12.12");
 
@@ -392,27 +363,20 @@ fn a_restart_keeps_the_record_and_falls_back_when_files_vanish() {
 }
 
 #[test]
-fn a_vanished_or_damaged_copy_keeps_saves_running() {
+fn a_check_replaces_a_vanished_or_damaged_copy() {
     let fixture = Fixture::new();
-    for tag in ["2026.12.1", "2026.12.2"] {
-        fixture.server.publish(NIGHTLY, tag, tag);
-        fixture.check(false);
-    }
-    // An update after the active copy vanished keeps the previous one, which saves ran.
-    fs::remove_file(fixture.dir.path().join("yt-dlp/2026.12.2").join(EXE)).unwrap();
-    fixture.server.publish(NIGHTLY, "2026.12.3", "2026.12.3");
+    fixture.server.publish(NIGHTLY, "2026.12.1", "2026.12.1");
     fixture.check(false);
-    assert_eq!(fixture.tool.status().previous.as_deref(), Some("2026.12.1"));
-    assert_eq!(fixture.folders(), ["2026.12.1", "2026.12.3", RECORD]);
+    let exe = fixture.dir.path().join("yt-dlp/2026.12.1").join(EXE);
 
-    // A check the person starts replaces a damaged active copy.
-    fs::write(
-        fixture.dir.path().join("yt-dlp/2026.12.3").join(EXE),
-        "damaged",
-    )
-    .unwrap();
+    fs::remove_file(&exe).unwrap();
+    fixture.check(false);
+    assert_eq!(fixture.running(), "2026.12.1");
+
+    // Only a check the person starts looks inside the active copy.
+    fs::write(&exe, "damaged").unwrap();
     assert!(matches!(fixture.check(true), YtDlpOutcome::UpToDate));
-    assert_eq!(fixture.running(), "2026.12.3");
+    assert_eq!(fixture.running(), "2026.12.1");
 }
 
 #[test]
@@ -431,30 +395,29 @@ fn a_second_process_only_resolves() {
     second.check(true, Instant::now());
     assert!(second.status().last_check.is_none());
     assert!(second.set_channel(YtDlpChannel::Stable).is_err());
-    assert!(second.roll_back().is_err());
     assert_eq!(fixture.folders(), ["2026.12.1", RECORD]);
     assert_eq!(fixture.record().channel, YtDlpChannel::Nightly);
 }
 
 #[test]
-fn channels_pick_their_repository_and_bundled_never_checks() {
+fn a_channel_switch_keeps_the_active_copy_until_the_new_one_installs() {
     let fixture = Fixture::new();
-    fixture.server.publish(STABLE, "2026.12.13", "2026.12.13");
+    fixture
+        .server
+        .publish(NIGHTLY, "2026.12.14.235905", "2026.12.14.235905");
+    fixture.check(false);
     fixture.tool.set_channel(YtDlpChannel::Stable).unwrap();
+    assert_eq!(
+        failed(&fixture.check(true)),
+        Some(UpdateFailure::Network),
+        "no stable release is there"
+    );
+    assert_eq!(fixture.running(), "2026.12.14.235905");
+
+    fixture.server.publish(STABLE, "2026.12.13", "2026.12.13");
     assert!(matches!(fixture.check(false), YtDlpOutcome::Updated { .. }));
     assert_eq!(fixture.running(), "2026.12.13");
-
-    fixture.tool.set_channel(YtDlpChannel::Bundled).unwrap();
-    fixture.server.publish(STABLE, "2026.12.14", "2026.12.14");
-    fixture.tool.check(true, Instant::now());
-    assert_eq!(fixture.running(), "2026.12.12");
-    assert!(
-        fixture
-            .tool
-            .status()
-            .current
-            .is_some_and(|current| !current.downloaded)
-    );
+    assert_eq!(fixture.folders(), ["2026.12.13", RECORD]);
 }
 
 #[test]
@@ -490,8 +453,8 @@ fn an_outdated_save_retries_only_with_a_different_yt_dlp() {
     assert_eq!(probe(&newer.path, fixture.dir.path()).unwrap(), "2026.12.1");
 }
 
-/// Updates from GitHub into a temporary folder: the newest nightly, then stable, then a rollback
-/// to the nightly and a switch to the bundled copy. Each step runs the real `--version`.
+/// Updates from GitHub into a temporary folder: the newest nightly, then stable. Each step runs
+/// the real `--version`.
 #[test]
 #[ignore = "downloads two yt-dlp releases from GitHub"]
 fn live_update_from_github() {
@@ -513,7 +476,7 @@ fn live_update_from_github() {
         println!("runs {version} from {}", resolved.path.display());
         version
     };
-    let bundled = running();
+    running();
     for channel in [YtDlpChannel::Nightly, YtDlpChannel::Stable] {
         let started = Instant::now();
         tool.set_channel(channel).unwrap();
@@ -525,13 +488,6 @@ fn live_update_from_github() {
         println!("{channel:?}: installed {tag} in {:.1?}", started.elapsed());
         assert_eq!(running(), tag);
     }
-    let stable = running();
-    tool.roll_back().unwrap();
-    let nightly = running();
-    assert_ne!(nightly, stable);
-    assert_eq!(nightly.split('.').count(), 4, "{nightly}");
-    tool.set_channel(YtDlpChannel::Bundled).unwrap();
-    assert_eq!(running(), bundled);
     println!(
         "{}",
         String::from_utf8(fs::read(dir.path().join("yt-dlp").join(RECORD)).unwrap()).unwrap()

@@ -54,9 +54,7 @@ export const categories: Record<CategoryId, Category> = {
     icon: "download",
     trouble: ({ ytDlp }) =>
       troubleIn(ytDlp.reading, (status) =>
-        !status.checking && status.channel !== "bundled" && failureOf(status)
-          ? "확인 실패"
-          : undefined,
+        !status.checking && failureOf(status) ? "확인 실패" : undefined,
       ),
     Pane: EnginePane,
   },

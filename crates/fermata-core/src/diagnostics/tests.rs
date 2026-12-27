@@ -273,10 +273,6 @@ fn samples() -> Vec<Event> {
             tag: Some("2026.12.14".into()),
             failure: Some("signature".into()),
         }),
-        Event::Tool(Tool::Rollback {
-            from: "2026.12.14".into(),
-            to: "2026.12.12".into(),
-        }),
         Event::Tool(Tool::Channel {
             channel: "stable".into(),
         }),
@@ -556,7 +552,6 @@ fn shape(event: &Event) -> &'static str {
         Event::Account(_) => "account",
         Event::Tool(tool) => match tool {
             Tool::Check { .. } => "tool.check",
-            Tool::Rollback { .. } => "tool.rollback",
             Tool::Channel { .. } => "tool.channel",
         },
         Event::Notify(_) => "notify",

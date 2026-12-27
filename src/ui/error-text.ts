@@ -198,8 +198,6 @@ export const said: [string, string][] = [
   ["analysis already queued", queued],
   ["transcript already queued", queued],
   ["summary already queued", queued],
-  ["there is no earlier yt-dlp to roll back to", "되돌릴 이전 버전이 없어요."],
-  ["yt-dlp {} is no longer there", "이전 버전의 파일이 없어 되돌릴 수 없어요."],
   [
     "another Fermata window manages yt-dlp, or its record could not be read",
     "다른 Fermata가 다운로드 도구를 관리하고 있어요. 그 창을 닫고 다시 시작하세요.",

@@ -73,13 +73,7 @@ function Preview() {
   );
   const ytDlpSource = slow(
     ytDlpFixture(
-      states.has("tool-missing")
-        ? "missing"
-        : states.has("tool-failed")
-          ? "failed"
-          : states.has("tool-bundled")
-            ? "bundled"
-            : "updated",
+      states.has("tool-missing") ? "missing" : states.has("tool-failed") ? "failed" : "updated",
     ),
     delay,
   );
