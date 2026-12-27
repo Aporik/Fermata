@@ -69,10 +69,12 @@
   align-items: center;
   gap: var(--space-2) var(--space-8);
   font-weight: 500;
+  line-height: 22px;
 }
 
 .note {
   font-size: var(--text-meta);
+  line-height: 19px;
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);
   overflow-wrap: anywhere;

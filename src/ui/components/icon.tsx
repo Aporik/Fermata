@@ -60,6 +60,7 @@ import external from "remixicon/icons/System/external-link-line.svg?raw";
 import filter from "remixicon/icons/System/filter-3-line.svg?raw";
 import info from "remixicon/icons/System/information-line.svg?raw";
 import loading from "remixicon/icons/System/loader-4-line.svg?raw";
+import signOut from "remixicon/icons/System/logout-box-r-line.svg?raw";
 import moreVertical from "remixicon/icons/System/more-2-fill.svg?raw";
 import more from "remixicon/icons/System/more-fill.svg?raw";
 import refresh from "remixicon/icons/System/refresh-line.svg?raw";
@@ -174,6 +175,7 @@ export const icons = {
   select,
   settings,
   show,
+  signOut,
   shuffle,
   speed,
   star,

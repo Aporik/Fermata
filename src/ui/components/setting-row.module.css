@@ -11,6 +11,7 @@
 
 .title {
   font-size: var(--text-section);
+  line-height: 23px;
   font-weight: 600;
 }
 
@@ -21,6 +22,7 @@
   border-radius: var(--radius-panel);
 }
 
+/* Its lines and its padding are whole pixels, so every row starts on one. */
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -53,10 +55,12 @@
   align-items: center;
   gap: var(--space-2) var(--space-8);
   font-weight: 500;
+  line-height: 22px;
 }
 
 .note {
   font-size: var(--text-meta);
+  line-height: 19px;
   color: var(--fg-3);
 }
 

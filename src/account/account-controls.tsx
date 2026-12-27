@@ -9,8 +9,9 @@ import type {
 } from "../desktop/bindings";
 import type { ControlId } from "../settings/target";
 import { Avatar, AvatarPlace } from "../ui/components/avatar";
-import { Button } from "../ui/components/button";
+import { Button, IconButton } from "../ui/components/button";
 import { Failed } from "../ui/components/failed";
+import { Menu, MenuItem } from "../ui/components/menu";
 import { RadioRow } from "../ui/components/radio-row";
 import { Read } from "../ui/components/read";
 import { SettingBox, SettingGroup, SettingRow } from "../ui/components/setting-row";
@@ -85,17 +86,13 @@ function ProfileCard(props: {
   picture: JSX.Element;
   children: JSX.Element;
   actions?: JSX.Element;
-  /** Gives the actions a line of their own under the words. */
-  below?: boolean;
 }) {
   return (
     <div class={styles.card}>
       {props.picture}
       <div class={styles.words}>{props.children}</div>
       <Show when={props.actions}>
-        <div class={styles.actions} data-below={props.below ? "" : undefined}>
-          {props.actions}
-        </div>
+        <div class={styles.actions}>{props.actions}</div>
       </Show>
     </div>
   );
@@ -123,9 +120,31 @@ function SessionButtons(props: { account: Account }) {
   );
 }
 
+function SignOutMenu(props: { account: Account }) {
+  return (
+    <Menu
+      align="end"
+      trigger={(trigger) => (
+        <IconButton
+          {...trigger}
+          icon="more"
+          label="더 보기"
+          size="sm"
+          variant="secondary"
+          disabled={others(props.account, "signOut")}
+        />
+      )}
+    >
+      <MenuItem icon="signOut" onSelect={() => void props.account.signOut()}>
+        로그아웃
+      </MenuItem>
+    </Menu>
+  );
+}
+
 function SignInButtons(props: { account: Account }) {
   return (
-    <div class={styles.signIn}>
+    <>
       <Button
         size="sm"
         disabled={others(props.account, "importFile")}
@@ -142,7 +161,7 @@ function SignInButtons(props: { account: Account }) {
       >
         앱에서 로그인
       </Button>
-    </div>
+    </>
   );
 }
 
@@ -153,16 +172,14 @@ function NoProfile(props: { account: Account; current: AccountDto; waiting?: num
     <SettingBox>
       <ProfileCard
         picture={<AvatarPlace size="lg" icon="youtube" />}
-        below={status() === "expired"}
         actions={
-          <>
-            <Show when={status() !== "signedOut"}>
-              <SessionButtons account={props.account} />
+          <Show when={status() !== "unknown"} fallback={<SessionButtons account={props.account} />}>
+            {/* The app never checks an expired sign-in again, so only signing out is left. */}
+            <Show when={status() === "expired"}>
+              <SignOutMenu account={props.account} />
             </Show>
-            <Show when={status() !== "unknown"}>
-              <SignInButtons account={props.account} />
-            </Show>
-          </>
+            <SignInButtons account={props.account} />
+          </Show>
         }
       >
         <span class={styles.name}>
