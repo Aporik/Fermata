@@ -152,6 +152,8 @@ export function Player(props: {
   estimated?: boolean;
   /** The factor that turns a loud item down, at most 1. Every file of a program shares it. */
   gain?: number;
+  /** An online broadcast does not air yet, and its waiting room shows. */
+  onWaitingRoom?: () => void;
   onError: () => void;
   /**
    * Keeps a PNG of the picture at `seconds`. Called as the frame is taken, before the PNG is
@@ -368,6 +370,7 @@ export function Player(props: {
       props.onPlaying?.(now);
     },
     onEnded: end,
+    onWaitingRoom: () => props.onWaitingRoom?.(),
     onError: () => props.onError(),
   };
 

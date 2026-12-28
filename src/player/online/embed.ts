@@ -32,8 +32,7 @@ export class Embed implements Engine {
   readonly #clock: Reported;
   /** Airs now, so playing after a pause goes to the live edge. */
   #live: boolean;
-  /** Shows the waiting room of a broadcast that does not air yet, which never plays. */
-  #upcoming = false;
+  #inWaitingRoom = false;
   #start: number;
   /** Commands sent before the embed answered, in order. */
   #waiting: { func: string; args: unknown[] }[] = [];
@@ -186,7 +185,7 @@ export class Embed implements Engine {
   /** Fails an embed that does not answer, or that answered and does not play while asked to. */
   #watch() {
     clearTimeout(this.#deadline);
-    if (this.#ready && (this.#started || !this.#playing || this.#upcoming)) return;
+    if (this.#ready && (this.#started || !this.#playing || this.#inWaitingRoom)) return;
     this.#deadline = setTimeout(
       () => this.#fail(),
       this.#ready ? PLAYS_WITHIN_MS : READY_WITHIN_MS,
@@ -312,12 +311,12 @@ export class Embed implements Engine {
     if (!("title" in data) || typeof data.title !== "string" || !data.title) return;
     if ("isLive" in data && typeof data.isLive === "boolean") this.#live = data.isLive;
     // YouTube calls a waiting room live too, but only an airing broadcast has a stream.
-    const upcoming = this.#live && "isManifestless" in data && data.isManifestless === false;
-    if (upcoming !== this.#upcoming) {
-      this.#upcoming = upcoming;
-      if (this.#ready) this.#watch();
-    }
+    const waits = this.#live && "isManifestless" in data && data.isManifestless === false;
+    const changed = waits !== this.#inWaitingRoom;
+    this.#inWaitingRoom = waits;
+    if (changed && this.#ready) this.#watch();
     this.#events.onVideo?.({ title: data.title, live: this.#live });
+    if (changed && waits) this.#events.onWaitingRoom?.();
   }
 
   #end() {

@@ -15,7 +15,6 @@ registerHooks({
 });
 const { Embed } = await import("./embed.ts");
 
-// The page around the embed, whose test process is its own.
 const page = new EventTarget();
 const contentWindow = { postMessage() {} };
 globalThis.location = { origin: "http://tauri.localhost" };
@@ -26,16 +25,16 @@ globalThis.removeEventListener = page.removeEventListener.bind(page);
 const UNSTARTED = -1;
 const PLAYING = 1;
 
-/** An embed that answered, with `errors` counting its failures. */
 function answered(t) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const found = { errors: 0 };
+  const found = { errors: 0, waitingRooms: 0 };
   const embed = new Embed({ append() {} }, "", "video", 0, {
     onPlaying() {},
     onTime() {},
     onLength() {},
     onEnded() {},
     onRate() {},
+    onWaitingRoom: () => found.waitingRooms++,
     onError: () => found.errors++,
   });
   t.after(() => embed.dispose());
@@ -48,7 +47,6 @@ function answered(t) {
       }),
     );
   send("onReady", null);
-  /** What YouTube reports of a broadcast, which has a stream only once it airs. */
   found.broadcast = (airs, playerState) =>
     send("infoDelivery", {
       playerState,
@@ -61,8 +59,10 @@ function answered(t) {
 test("a waiting room stays until its broadcast plays", (t) => {
   const embed = answered(t);
   embed.broadcast(false, UNSTARTED);
+  embed.broadcast(false, UNSTARTED);
   t.mock.timers.tick(60 * 60_000);
   assert.equal(embed.errors, 0);
+  assert.equal(embed.waitingRooms, 1);
 
   embed.broadcast(true, PLAYING);
   t.mock.timers.tick(60_000);
@@ -96,4 +96,5 @@ test("a video that does not play fails", (t) => {
   });
   t.mock.timers.tick(15_000);
   assert.equal(embed.errors, 1);
+  assert.equal(embed.waitingRooms, 0);
 });

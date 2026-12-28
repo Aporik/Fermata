@@ -22,6 +22,8 @@ export interface EngineEvents {
   onScrubbed?: (picture: HTMLVideoElement, seconds: number) => void;
   /** The media played to its end. */
   onEnded: () => void;
+  /** The media is a broadcast that does not air yet. */
+  onWaitingRoom?: () => void;
   /** The media cannot play. */
   onError: () => void;
 }
