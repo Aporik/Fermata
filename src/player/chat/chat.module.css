@@ -3,13 +3,6 @@
   overflow: clip;
 }
 
-/* The first rows go around the button that floats over the top. */
-.clear {
-  float: right;
-  width: 36px;
-  height: 34px;
-}
-
 .chat {
   font-size: var(--text-section);
   overflow-wrap: anywhere;
