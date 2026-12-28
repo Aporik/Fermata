@@ -154,7 +154,6 @@ fn ran(poll: monitor::Poll, page: Option<Page>) -> Ran {
         requests: 1,
         backoff_until: None,
         page,
-        found: Vec::new(),
     }
 }
 
@@ -481,6 +480,7 @@ fn a_read_for_the_start_of_a_stream_logs_as_a_probe_of_that_stream_by_what_its_p
             due: at("2026-12-01T00:00:00Z"),
             took: Duration::from_millis(120),
             status: Some(status),
+            dropped: false,
             backoff_until: None,
         };
         let events = capture(|| super::asked(&asked, &stream, None, monitor::Mode::Tray, start));

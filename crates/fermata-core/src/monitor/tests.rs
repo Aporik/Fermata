@@ -373,11 +373,12 @@ impl Harness {
             {
                 self.listed.push((ran.requests, ran.backoff_until));
             }
-            if let Some(ran) = next.ran.filter(|ran| !ran.found.is_empty()) {
-                let recent = lock(&self.workspace)
-                    .source_recent_at(ran.task.source().unwrap())
-                    .unwrap();
-                self.found.push((ran.found, recent == Some(self.now)));
+            if !next.found.is_empty() {
+                let recent = next.ran.and_then(|ran| {
+                    let source = ran.task.source().unwrap();
+                    lock(&self.workspace).source_recent_at(source).unwrap()
+                });
+                self.found.push((next.found, recent == Some(self.now)));
             }
             match next.wake {
                 Some(at) => self.now = self.now.max(at),
@@ -2105,4 +2106,222 @@ fn disabling_posts_condition_mid_sweep_stops_pagination() {
         .unwrap();
     harness.run(harness.now + hours(2));
     assert_eq!(harness.sent(0, "posts-next"), 0);
+}
+
+/// The watch page of a room, scheduled at `start` in Unix seconds.
+fn room_page(start: Option<&str>) -> String {
+    let mut player = json!({
+        "playabilityStatus": {"status": "LIVE_STREAM_OFFLINE"},
+        "videoDetails": {"isUpcoming": true, "isLiveContent": true},
+    });
+    if let Some(start) = start {
+        player["playabilityStatus"]["liveStreamability"] = json!({"liveStreamabilityRenderer": {"offlineSlate": {
+            "liveStreamOfflineSlateRenderer": {"scheduledStartTime": start},
+        }}});
+    }
+    crate::live::probe::tests::page(&player)
+}
+
+/// The watch page of an upload.
+fn upload_page() -> String {
+    crate::live::probe::tests::page(&json!({
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"isLiveContent": false},
+    }))
+}
+
+impl Harness {
+    /// A subscribed channel after its first scan, whose one rule saves everything.
+    fn saving() -> Self {
+        use crate::rules::{Action, Condition, Rule, RuleId};
+
+        let mut harness = Self::new(subscribed_channel());
+        harness.run(start() + hours(1));
+        let mut rules = [Rule {
+            id: RuleId(0),
+            condition: Condition::default(),
+            action: Action::Save(crate::youtube::download::Quality::Best),
+        }];
+        let channel = harness.channel();
+        (lock(&harness.workspace).set_rules(channel, &mut rules)).unwrap();
+        harness.found.clear();
+        harness
+    }
+
+    fn channel(&self) -> ChannelId {
+        let subscribed = lock(&self.workspace).subscribed_channels().unwrap();
+        *subscribed.first().unwrap()
+    }
+
+    fn save_of(&self, video: &str, purpose: crate::queue::Purpose) -> Option<Job> {
+        lock(&self.workspace)
+            .job(self.item(video), purpose)
+            .unwrap()
+    }
+
+    fn announced(&self) -> Vec<ItemId> {
+        let found = self.found.iter().flat_map(|(items, _)| items);
+        found.copied().collect()
+    }
+
+    /// Whether Home, the channel's page, search, and what rules would save each list `video`.
+    fn lists(&self, video: &str) -> [bool; 4] {
+        use crate::library::{LibraryQuery, search};
+
+        let (item, channel) = (self.item(video), self.channel());
+        let archive = lock(&self.archive);
+        let workspace = lock(&self.workspace);
+        let home = channels::home(&archive, &workspace).unwrap();
+        let page = channels::channel_detail(&archive, &workspace, channel).unwrap();
+        let found = search(&workspace, &LibraryQuery::new("")).unwrap();
+        let condition = crate::rules::Condition::default();
+        let preview = crate::rules::preview(&archive, &workspace, channel, &condition).unwrap();
+        [
+            (home.new.iter().chain(&home.airing)).any(|row| row.item.id == item),
+            page.items.iter().any(|row| row.id == item),
+            found.items.iter().any(|row| row.id == item),
+            preview.matched.contains(&item),
+        ]
+    }
+}
+
+#[test]
+fn an_empty_waiting_room_shows_and_is_saved_only_once_it_airs() {
+    use crate::queue::Purpose;
+
+    let mut harness = Harness::saving();
+    for (video, page) in [
+        ("room", room_page(None)),
+        ("planned", room_page(Some("1893474000"))),
+        ("upload", upload_page()),
+    ] {
+        (harness.youtube.feed).insert(0, (video, "2030-01-01T01:01:00Z"));
+        harness.youtube.watch.insert(video.into(), page);
+    }
+    harness.run(start() + hours(3));
+
+    assert_eq!(harness.watch_reads().len(), 3);
+    assert_eq!(harness.lists("room"), [false; 4]);
+    assert_eq!(harness.save_of("room", Purpose::Media), None);
+    for video in ["planned", "upload"] {
+        assert_eq!(harness.lists(video), [true; 4], "{video}");
+        assert!(harness.save_of(video, Purpose::Media).is_some(), "{video}");
+    }
+    let mut announced = harness.announced();
+    announced.sort();
+    let mut shown = ["planned", "upload"].map(|video| harness.item(video));
+    shown.sort();
+    assert_eq!(announced, shown);
+
+    harness.found.clear();
+    (harness.youtube.live).insert(0, ("room", "LIVE", "12 watching"));
+    harness.run(start() + hours(4));
+    assert_eq!(harness.lists("room"), [true; 4]);
+    assert_eq!(harness.announced(), [harness.item("room")]);
+    assert!(harness.save_of("room", Purpose::Record).is_some());
+    assert_eq!(harness.save_of("room", Purpose::Media), None);
+}
+
+#[test]
+fn an_item_whose_page_cannot_be_read_shows_until_a_later_read_says_it_is_an_empty_room() {
+    use crate::queue::Purpose;
+
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:01:00Z"));
+    harness.run(start() + hours(1) + SignedDuration::from_mins(20));
+    assert_eq!(harness.lists("room"), [true; 4]);
+    assert_eq!(harness.announced(), [harness.item("room")]);
+    assert!(harness.save_of("room", Purpose::Media).is_some());
+
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [false; 4]);
+    assert_eq!(harness.save_of("room", Purpose::Media), None);
+    assert_eq!(harness.dated, [harness.channel()]);
+    let reads = harness.watch_reads().len();
+    harness.run(start() + hours(4));
+    assert_eq!(harness.watch_reads().len(), reads);
+}
+
+#[test]
+fn new_items_wait_at_most_10_minutes_for_their_pages() {
+    let mut harness = Harness::saving();
+    let uploads: Vec<&'static str> = (0..14)
+        .map(|n| &*Box::leak(format!("upload{n}").into_boxed_str()))
+        .collect();
+    for upload in &uploads {
+        (harness.youtube.feed).insert(0, (upload, "2030-01-01T01:01:00Z"));
+        (harness.youtube.watch).insert((*upload).into(), upload_page());
+    }
+    // Other requests take every slot of the pacer.
+    let polled = harness.now;
+    while harness.found.is_empty() {
+        harness.monitor.pacer.lock().claim(harness.now);
+        harness.run(harness.now + SignedDuration::from_secs(1));
+        assert!(harness.now - polled < SignedDuration::from_mins(30));
+    }
+    assert!(harness.watch_reads().is_empty());
+    let newest_first: Vec<_> = (uploads.iter().rev())
+        .map(|upload| harness.item(upload))
+        .collect();
+    assert_eq!(harness.announced(), newest_first);
+}
+
+#[test]
+fn a_gap_in_the_feed_announces_at_once_and_reads_only_the_pages_that_no_tab_tells() {
+    let mut harness = Harness::saving();
+    harness.youtube.feed = vec![
+        ("room", "2030-01-01T01:02:00Z"),
+        ("upload", "2030-01-01T01:01:00Z"),
+    ];
+    harness.youtube.videos.insert(0, ("upload", "1 minute ago"));
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    harness.run(start() + hours(1) + SignedDuration::from_mins(20));
+    let found = ["room", "upload"].map(|video| harness.item(video));
+    assert_eq!(harness.announced(), found);
+    assert!(harness.watch_reads().is_empty());
+
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [false; 4]);
+    assert_eq!(harness.lists("upload"), [true; 4]);
+    assert_eq!(harness.announced(), found);
+}
+
+#[test]
+fn new_items_show_at_once_while_youtube_limits_requests() {
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("upload", "2030-01-01T01:01:00Z"));
+    lock(&harness.backoff).throttled(harness.now);
+    let limited = lock(&harness.backoff).until(harness.now).unwrap();
+    harness.run(limited.min(start() + hours(1) + SignedDuration::from_mins(20)));
+    assert_eq!(harness.announced(), [harness.item("upload")]);
+    assert!(harness.watch_reads().is_empty());
+}
+
+#[test]
+fn an_empty_room_shows_again_once_the_person_saves_it_or_unfollows_its_channel() {
+    use crate::youtube::download::Quality;
+
+    for unfollows in [false, true] {
+        let mut harness = Harness::saving();
+        (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:01:00Z"));
+        (harness.youtube.watch).insert("room".into(), room_page(None));
+        harness.run(start() + hours(2));
+        assert_eq!(harness.lists("room"), [false; 4]);
+        let (room, channel) = (harness.item("room"), harness.channel());
+        {
+            let archive = lock(&harness.archive);
+            let mut workspace = lock(&harness.workspace);
+            if unfollows {
+                channels::remove_channel(&archive, &mut workspace, channel).unwrap();
+            } else {
+                crate::rules::save(&archive, &mut workspace, room, Quality::Best, harness.now)
+                    .unwrap();
+            }
+            let page = channels::channel_detail(&archive, &workspace, channel).unwrap();
+            assert!(page.items.iter().any(|row| row.id == room), "{unfollows}");
+        }
+        harness.run(start() + hours(3));
+        assert!(lock(&harness.workspace).empty_rooms().unwrap().is_empty());
+    }
 }

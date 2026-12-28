@@ -3,8 +3,8 @@
 //! [`Schedule`] is a pure state machine over the time it is given, so tests drive it with a
 //! fake clock. One request runs per [`Task`]. Each [`Context`] backs off on its own. Feed polls
 //! have their own pacer, and the InnerTube pacer spaces every other task by the mode's spacing,
-//! including reads of the watch pages of ended streams for promotion, and of streams on air for
-//! their start.
+//! including reads of the watch pages of ended streams for promotion, of streams on air for their
+//! start, and of new items that may be empty waiting rooms.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -29,7 +29,7 @@ const SWEEP_RETRY: SignedDuration = SignedDuration::from_hours(1);
 /// polls are due.
 const SWEEP_SHARE: i32 = 10;
 /// A stream's start that a watch page did not give is asked for again after this.
-const START_RETRY: SignedDuration = SignedDuration::from_mins(15);
+pub(super) const START_RETRY: SignedDuration = SignedDuration::from_mins(15);
 /// A recent sweep that came due while Fermata was closed waits this long after launch, so the
 /// catch-up polls go first.
 const OVERDUE_RECENT: SignedDuration = SignedDuration::from_mins(10);
@@ -109,7 +109,8 @@ pub enum Task {
         /// The YouTube video ID.
         video: String,
     },
-    /// The watch page of a stream on air whose start is unknown.
+    /// The watch page of a stream on air whose start is unknown, or of a new item that may be an
+    /// empty waiting room.
     Start {
         item: ItemId,
         /// The YouTube video ID.
@@ -310,8 +311,8 @@ pub struct Schedule {
     feed_ready: Option<Timestamp>,
     /// Watch pages to read, by item: the video and when.
     probes: BTreeMap<ItemId, (String, Timestamp)>,
-    /// Streams on air whose start is unknown, by item: the video and when to ask. `None` once a page
-    /// said that there is none.
+    /// Streams on air whose start is unknown and new items that may be empty waiting rooms, by item:
+    /// the video and when to ask. `None` once a page answered.
     starts: BTreeMap<ItemId, (String, Option<Timestamp>)>,
 }
 
@@ -449,15 +450,11 @@ impl Schedule {
             .collect();
     }
 
-    /// Asks for the start of exactly these streams, a new one from `now`.
-    pub fn set_starts(
-        &mut self,
-        streams: impl IntoIterator<Item = (ItemId, String)>,
-        now: Timestamp,
-    ) {
+    /// Asks the watch pages of exactly these streams and items, a new one from its time.
+    pub fn set_starts(&mut self, streams: impl IntoIterator<Item = (ItemId, String, Timestamp)>) {
         self.starts = (streams.into_iter())
-            .map(|(item, video)| {
-                let at = self.starts.get(&item).map_or(Some(now), |(_, at)| *at);
+            .map(|(item, video, first)| {
+                let at = self.starts.get(&item).map_or(Some(first), |(_, at)| *at);
                 (item, (video, at))
             })
             .collect();

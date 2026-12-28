@@ -4,10 +4,11 @@
 //! sweep, or one page of a signed-in members listing. Every listing goes through the catalog,
 //! which saves the items and records each one's
 //! [`Class`](crate::discovery::Class) in the Workspace. Each step first lets [`rules::apply`]
-//! queue the items that the last steps found new, and record waiting saves that a Live tab lists. [`Ran::found`] batches new items for one
+//! queue the items that the last steps found new, and record waiting saves that a Live tab lists. [`Stepped::found`] batches new items for one
 //! notification per poll or sweep. The same pacer reads ended streams' watch pages for
 //! [`promotion`], which decides what each read calls for, and once the watch page of each stream on
-//! air that no recording asks for its start.
+//! air that no recording asks for its start, and of each new item that only a feed listed, which may
+//! be an empty waiting room.
 
 mod schedule;
 
@@ -17,11 +18,12 @@ use std::mem;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::index::posts::PostsSchedule;
+use crate::index::rooms::Emptied;
 use crate::live::{self, BroadcastTime, Status, Unknown, probe};
 use crate::lock;
 use crate::promotion::{self, Probe};
@@ -36,6 +38,9 @@ use crate::youtube::posts::http::ImageError;
 use crate::youtube::{Backoff, Pacer};
 
 pub use schedule::{Blocked, Context, Mode, Next, Outcome, Poll, Schedule, Sweep, Task};
+
+/// The longest that new items wait for their watch pages before they are announced and saved.
+const HOLD: SignedDuration = SignedDuration::from_mins(10);
 
 /// What one [`Monitor::step`] did.
 #[derive(Debug)]
@@ -52,8 +57,12 @@ pub struct Stepped {
     pub probed: Option<Probed>,
     /// The watch page this step read for a stream's start.
     pub asked: Option<Asked>,
-    /// The channel of an item whose date or broadcast state a watch page changed.
+    /// The channel of an item whose date, broadcast state, or place in the lists a watch page
+    /// changed.
     pub dated: Option<ChannelId>,
+    /// Items that became new, to announce together: a poll's, a whole sweep's once it ends, or those
+    /// that waited for their watch pages.
+    pub found: Vec<ItemId>,
 }
 
 impl Stepped {
@@ -67,11 +76,13 @@ impl Stepped {
             probed: None,
             asked: None,
             dated: None,
+            found: Vec::new(),
         }
     }
 }
 
-/// One read of the watch page of a stream on air, for its start.
+/// One read of the watch page of a stream on air, for its start, or of a new item that may be an
+/// empty waiting room.
 #[derive(Debug)]
 pub struct Asked {
     pub item: ItemId,
@@ -79,6 +90,8 @@ pub struct Asked {
     pub took: Duration,
     /// What the page said. `None` when it could not be read.
     pub status: Option<Status>,
+    /// The item is an empty waiting room, and the save that a rule had queued for it is gone.
+    pub dropped: bool,
     pub backoff_until: Option<Timestamp>,
 }
 
@@ -111,8 +124,6 @@ pub struct Ran {
     /// What the response added. `None` when it failed, when the channel has no members feed, or
     /// when a members listing was skipped.
     pub page: Option<Page>,
-    /// Items that became new, to announce together: a poll's, or a whole sweep's once it ends.
-    pub found: Vec<ItemId>,
 }
 
 impl Ran {
@@ -139,6 +150,10 @@ pub struct Monitor {
     /// Items that sweeps and members listings made new since the last one ended. One that stops
     /// without ending leaves its items for the next one to announce.
     found: Vec<ItemId>,
+    /// Items that wait for their watch pages, to announce together once none waits any more.
+    held: Vec<ItemId>,
+    /// Since when some item has waited for its watch page.
+    held_since: Option<Timestamp>,
     /// The RSS context's backoff. Only polls read feeds in the background.
     rss: Backoff,
     /// The InnerTube pacer, which live probes share.
@@ -159,6 +174,8 @@ impl Monitor {
             posts_members_sweep: None,
             gaps: HashMap::new(),
             found: Vec::new(),
+            held: Vec::new(),
+            held_since: None,
             rss: Backoff::default(),
             pacer,
         }
@@ -222,6 +239,21 @@ impl Monitor {
             innertube: lock(backoff).until(now),
             signed_in: !signed.ready(now),
         };
+        match self.tell(blocked.innertube.is_some(), now, workspace) {
+            Ok(found) if found.is_empty() => {}
+            Ok(found) => {
+                return Stepped {
+                    found,
+                    ..Stepped::waited(Some(now))
+                };
+            }
+            Err(error) => {
+                return Stepped {
+                    error: Some(error),
+                    ..Stepped::waited(Some(now + self.schedule.mode().spacing()))
+                };
+            }
+        }
         let next = {
             let mut pacer = self.pacer.lock();
             self.schedule.set_ready(pacer.for_monitor(now));
@@ -332,16 +364,23 @@ impl Monitor {
         };
         drop(innertube);
         self.finished(&task, outcome, now);
-        let (page, error) = match result {
+        let (page, mut error) = match result {
             Ok((_, page)) => (page, None),
             Err(error) => (None, Some(error)),
         };
+        if let (Task::Poll { .. }, Some(page)) = (&task, &page)
+            && let Err(failed) = self.doubt(page, outcome == Outcome::Gap, workspace)
+        {
+            error = Some(failed);
+        }
         let new = page
             .as_ref()
             .map(|page| page.new.as_slice())
             .unwrap_or_default();
         let found = match task {
-            Task::Poll { .. } | Task::Probe { .. } | Task::Start { .. } => new.to_vec(),
+            Task::Poll { .. } | Task::Probe { .. } | Task::Start { .. } => (new.iter().copied())
+                .filter(|item| !self.held.contains(item))
+                .collect(),
             Task::Sweep { .. } | Task::Members { .. } => {
                 self.found.extend_from_slice(new);
                 // A limited sweep resumes after the backoff, like one with more pages. A limited
@@ -364,8 +403,8 @@ impl Monitor {
                 requests,
                 backoff_until,
                 page,
-                found,
             }),
+            found,
             ..Stepped::waited(Some(now))
         }
     }
@@ -442,7 +481,8 @@ impl Monitor {
         }
     }
 
-    /// Reads the watch page of a stream on air for its start.
+    /// Reads the watch page of a stream on air for its start, or of a new item that only a feed
+    /// listed to tell whether it is an empty waiting room.
     #[expect(clippy::too_many_arguments, reason = "one per context and lock")]
     fn ask_start(
         &mut self,
@@ -459,8 +499,15 @@ impl Monitor {
         let (read, took, backoff_until) = read_page(video, now, transport, backoff, |html| {
             Ok(probe::status(html))
         });
+        let mut dropped = false;
         let kept: Result<_, Error> = (|| {
-            let status = read?;
+            let status = match read {
+                Ok(status) => status,
+                Err(error) => {
+                    lock(workspace).release_room(item)?;
+                    return Err(error);
+                }
+            };
             let time = status.broadcast_time();
             let mut dated = note(archive, workspace, item, time)?;
             // A Station stays on air, so its listing stays right.
@@ -469,7 +516,25 @@ impl Monitor {
                 lock(workspace).broadcast_ended(item)?;
                 dated = owner(archive, item);
             }
-            let answered = matches!(time, Some(BroadcastTime::Started(_)))
+            let room = lock(workspace).is_unread_room(item)?;
+            if room {
+                let emptied = if status == (Status::Upcoming { scheduled: None }) {
+                    lock(workspace).empty_room(item)?
+                } else {
+                    Emptied::Kept
+                };
+                match emptied {
+                    Emptied::Hidden { dropped: save } => {
+                        dropped = save;
+                        dated = owner(archive, item);
+                    }
+                    Emptied::Kept => {
+                        lock(workspace).show_room(item)?;
+                    }
+                }
+            }
+            let answered = room
+                || matches!(time, Some(BroadcastTime::Started(_)))
                 || status.is_final()
                 // Asking signed out again gives the same answer.
                 || status == Status::Unknown(Unknown::SignIn);
@@ -490,10 +555,50 @@ impl Monitor {
                 due,
                 took,
                 status,
+                dropped,
                 backoff_until,
             }),
             ..Stepped::waited(Some(now))
         }
+    }
+
+    /// Has the watch page read of each item that a feed poll found and that may be an empty waiting
+    /// room. A gap in the feed starts a sweep, whose tabs tell most of them without a request, so
+    /// the items of that poll do not wait.
+    fn doubt(&mut self, page: &Page, gap: bool, workspace: &Mutex<Workspace>) -> Result<(), Error> {
+        let mut workspace = lock(workspace);
+        for &item in &page.unsure {
+            workspace.add_room(item, !gap)?;
+        }
+        if !gap {
+            self.held.extend(&page.unsure);
+        }
+        Ok(())
+    }
+
+    /// The items to announce that waited for their watch pages, once none waits any more. An item
+    /// stops waiting for a page that YouTube's limits hold back, or that took [`HOLD`].
+    fn tell(
+        &mut self,
+        limited: bool,
+        now: Timestamp,
+        workspace: &Mutex<Workspace>,
+    ) -> Result<Vec<ItemId>, Error> {
+        let mut workspace = lock(workspace);
+        if workspace.held_rooms()?.is_empty() {
+            self.held_since = None;
+        } else if !limited && *self.held_since.get_or_insert(now) + HOLD > now {
+            return Ok(Vec::new());
+        } else {
+            workspace.release_rooms()?;
+        }
+        if self.held.is_empty() {
+            return Ok(Vec::new());
+        }
+        let empty = workspace.empty_rooms()?;
+        let mut found = mem::take(&mut self.held);
+        found.retain(|item| !empty.contains(item));
+        Ok(found)
     }
 
     /// Records the outcome, and keeps the next page only while its sweep stays current.
@@ -580,9 +685,19 @@ impl Monitor {
             .filter_map(|found| {
                 let record = &archive.catalog().items.get(&found.item)?.record;
                 let video = record.youtube_source()?.id.clone();
-                record.started().is_none().then_some((found.item, video))
+                record
+                    .started()
+                    .is_none()
+                    .then_some((found.item, video, now))
             });
-        self.schedule.set_starts(starts, now);
+        let held = workspace.held_rooms()?.into_iter().map(|item| (item, now));
+        let later = now + schedule::START_RETRY;
+        let unread = (workspace.unread_rooms()?.into_iter()).map(|item| (item, later));
+        let rooms = held.chain(unread).filter_map(|(item, first)| {
+            let record = &archive.catalog().items.get(&item)?.record;
+            Some((item, record.youtube_source()?.id.clone(), first))
+        });
+        self.schedule.set_starts(starts.chain(rooms));
         Ok(())
     }
 

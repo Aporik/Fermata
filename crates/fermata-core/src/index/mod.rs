@@ -30,6 +30,7 @@ mod promotions;
 #[cfg(test)]
 mod rebuild_tests;
 mod records;
+pub(crate) mod rooms;
 mod rules;
 mod scanned_folders;
 mod screenshots;
@@ -71,7 +72,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 37;
+const SCHEMA_VERSION: i64 = 38;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -290,6 +291,9 @@ impl Workspace {
         }
         if version < 37 {
             tx.execute_batch(channel_playlists::SCHEMA)?;
+        }
+        if version < 38 {
+            tx.execute_batch(rooms::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

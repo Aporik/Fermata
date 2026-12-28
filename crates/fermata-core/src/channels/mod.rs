@@ -310,11 +310,12 @@ pub fn channel_detail(
     id: ChannelId,
 ) -> Result<ChannelDetail, ChannelError> {
     let record = channel(archive, id)?;
+    let rooms = workspace.empty_rooms()?;
     let mut entries: Vec<_> = archive
         .catalog()
         .items
         .values()
-        .filter(|e| e.owner == id)
+        .filter(|e| e.owner == id && !rooms.contains(&e.record.id()))
         .collect();
     let ids: Vec<_> = entries.iter().map(|entry| entry.record.id()).collect();
     // Reading by ID costs more for each item, so it only pays for a small part of the library.

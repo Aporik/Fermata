@@ -303,6 +303,7 @@ pub fn save(
     now: Timestamp,
 ) -> Result<Saving> {
     workspace.atomically(|workspace| {
+        workspace.show_room(item)?;
         let record = workspace.job(item, Purpose::Record)?;
         let recording = record.as_ref().is_some_and(|job| job.state.is_open());
         if !recording && promotion::gets_media(workspace, item)? {
@@ -369,10 +370,12 @@ pub fn preview(
         return crate::youtube::playlists::preview(archive, workspace, condition);
     }
     let listings = Listings::index(record);
+    let rooms = workspace.empty_rooms()?;
     let mut entries: Vec<&ItemEntry> = catalog
         .items
         .values()
         .filter(|entry| entry.owner == channel && !catalog.is_hidden(entry.record.id()))
+        .filter(|entry| !rooms.contains(&entry.record.id()))
         .filter(|entry| condition.check(&entry.record, listings.get(&entry.record)) == Match::Yes)
         .collect();
     let dates = workspace.dates()?;
