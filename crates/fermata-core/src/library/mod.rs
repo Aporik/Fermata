@@ -249,6 +249,7 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
     let posts_index = workspace.posts()?;
     let playlists_index = workspace.playlists()?;
     let work = workspace.user_work()?;
+    let rooms = workspace.empty_rooms()?;
     let narrowed = query.tag.as_deref().map(fold);
     let scope = &query.scope;
     let folded = fold(&scope.text);
@@ -288,6 +289,9 @@ pub fn search(workspace: &Workspace, query: &LibraryQuery) -> index::Result<Libr
             continue;
         };
         let id = entry.record.id();
+        if rooms.contains(&id) {
+            continue;
+        }
         let title = LazyCell::new(|| lower(&entry.record.title));
         let by_id = (entry.record.source()).is_some_and(|source| source.id == video);
         // The words that only a tag can still hold.

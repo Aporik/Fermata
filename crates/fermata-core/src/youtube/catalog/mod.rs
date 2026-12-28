@@ -199,6 +199,8 @@ pub struct Page {
     pub videos: Vec<String>,
     /// Items that this response made [`New`](crate::discovery::Class::New), in listed order.
     pub new: Vec<ItemId>,
+    /// Those of `new` that may be empty waiting rooms, since only a feed listed them.
+    pub unsure: Vec<ItemId>,
     /// Items of a subscription that this response listed first, or whose class or broadcast
     /// state it changed, in listed order.
     pub sightings: Vec<Sighted>,
@@ -731,6 +733,8 @@ fn note(
     {
         workspace.note_schedule(item, at)?;
     }
+    let shows = aired || tabs && seen.broadcast.is_some();
+    let revealed = shows && workspace.show_room(item)?;
     // A stream that airs or is scheduled has no date, and would count as old in a listing that
     // does not show its state. The Live tab classifies it.
     if let Some(listing) = listing
@@ -743,8 +747,12 @@ fn note(
             seen: seen.seen,
         };
         let recorded = workspace.record_discovery(listing, item, &sighting)?;
-        if recorded.became_new() {
+        if recorded.became_new() || revealed {
             page.new.push(item);
+            if !shows && seen.marks == Seen::default() {
+                workspace.add_room(item)?;
+                page.unsure.push(item);
+            }
         }
         if recorded.changed() {
             page.sightings.push(Sighted {

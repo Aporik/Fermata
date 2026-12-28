@@ -121,6 +121,11 @@ impl Workspace {
             "UPDATE discoveries SET pending = 0 WHERE channel = ?1",
             [&channel],
         )?;
+        self.db.execute(
+            "UPDATE waiting_rooms SET state = 'unread'
+             WHERE item IN (SELECT item FROM discoveries WHERE channel = ?1)",
+            [&channel],
+        )?;
         for source in sources {
             self.clear_posts_one_time(source)?;
         }
@@ -221,10 +226,11 @@ impl Workspace {
         self.followed_discoveries("broadcast IS NOT NULL", [])
     }
 
-    /// [`Self::airing_discoveries`], and those that are [`Class::New`].
+    /// [`Self::airing_discoveries`], and those that are [`Class::New`] and no empty waiting room.
     pub(crate) fn new_and_airing_discoveries(&self) -> Result<Vec<Discovery>> {
         self.followed_discoveries(
-            "(broadcast IS NOT NULL OR class = ?1)",
+            "(broadcast IS NOT NULL OR class = ?1
+                AND item NOT IN (SELECT item FROM waiting_rooms WHERE state = 'empty'))",
             [Class::New.as_str()],
         )
     }

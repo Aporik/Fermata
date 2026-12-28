@@ -794,3 +794,53 @@ fn a_job_that_fails_halfway_leaves_no_row() {
     assert_eq!(w.job(item, Purpose::Chat).unwrap(), Some(job.clone()));
     assert_eq!(w.jobs_in(&[State::Waiting]).unwrap(), [job]);
 }
+
+#[test]
+fn schema_37_has_the_page_read_of_each_new_item_that_only_a_feed_listed() {
+    use crate::archive::Published;
+    use crate::discovery::{Listing, Sighting};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workspace.db");
+    let mut w = Workspace::open(&path).unwrap();
+    let mut archive = Archive::create(dir.path().join("archive")).unwrap();
+    archive.reindex(&mut w).unwrap();
+    let at = Timestamp::UNIX_EPOCH;
+    let [followed, removed] = ["Followed", "Removed"].map(|name| {
+        let channel = Channel::new(name, vec![]);
+        let _saved = archive.create_channel(&channel, &mut w).unwrap();
+        channel.id()
+    });
+    w.subscribe(followed, at).unwrap();
+    let mut list = |channel, after: i64, duration: Option<u32>| {
+        let mut item = Item::new("Video", None);
+        item.duration = duration;
+        let _saved = (archive.create_item(channel, &item, None, &[], &mut w)).unwrap();
+        let listing = Listing {
+            channel,
+            subscribed: at,
+            scanned: true,
+        };
+        let published = at + jiff::SignedDuration::from_secs(after);
+        let sighting = Sighting {
+            published: Some(Published::Exact { at: published }),
+            broadcast: None,
+            aired: false,
+            seen: at,
+        };
+        w.record_discovery(&listing, item.id(), &sighting).unwrap();
+        item.id()
+    };
+    let unsure = list(followed, 1, None);
+    list(followed, 1, Some(60));
+    list(followed, -1, None);
+    list(removed, 1, None);
+    w.db.execute_batch("DROP TABLE waiting_rooms; PRAGMA user_version=37;")
+        .unwrap();
+    drop(w);
+
+    let w = Workspace::open(&path).unwrap();
+    assert_eq!(w.unread_rooms().unwrap(), [unsure].into());
+    assert!(w.held_rooms().unwrap().is_empty());
+    assert!(w.empty_rooms().unwrap().is_empty());
+}

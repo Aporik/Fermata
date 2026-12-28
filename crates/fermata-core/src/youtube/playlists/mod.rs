@@ -70,6 +70,7 @@ pub(crate) fn preview(
         matched: vec![],
         queueable: vec![],
     };
+    let rooms = workspace.empty_rooms()?;
     let mut seen = HashSet::new();
     for source in &condition.playlists {
         if let Some(playlist) = current(archive, &SourceId::youtube(source)) {
@@ -82,7 +83,7 @@ pub(crate) fn preview(
                         result.unregistered += 1;
                         continue;
                     };
-                    if archive.catalog().is_hidden(id) {
+                    if archive.catalog().is_hidden(id) || rooms.contains(&id) {
                         continue;
                     }
                     result.matched.push(id);

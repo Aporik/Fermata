@@ -8,11 +8,14 @@ use crate::archive::{ChannelId, ItemId};
 use crate::rules::{Batch, BatchId, Rule, RuleId};
 
 impl Workspace {
-    /// New items that wait for their channel's rules, oldest first.
+    /// New items that wait for their channel's rules, oldest first, without those that may be or are
+    /// empty waiting rooms.
     pub(crate) fn pending_discoveries(&self) -> Result<Vec<ItemId>> {
-        let mut statement = self
-            .db
-            .prepare("SELECT item FROM discoveries WHERE pending ORDER BY first_seen, item")?;
+        let mut statement = self.db.prepare(
+            "SELECT item FROM discoveries WHERE pending
+                     AND item NOT IN (SELECT item FROM waiting_rooms WHERE state <> 'unread')
+                 ORDER BY first_seen, item",
+        )?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         rows.map(|row| Ok(row?.parse()?)).collect()
     }

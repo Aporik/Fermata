@@ -52,7 +52,6 @@ pub fn listed(
         requests,
         backoff_until,
         page,
-        found: Vec::new(),
     };
     polled(&ran, error, monitor::Mode::Foreground, start);
 }
@@ -78,7 +77,6 @@ pub fn skipped_feed(
         requests: 1,
         backoff_until: None,
         page: None,
-        found: Vec::new(),
     };
     polled(&ran, Some(error), monitor::Mode::Foreground, start);
 }
@@ -226,7 +224,8 @@ pub fn probed(probed: &Probed, error: Option<&Error>, start: Timestamp) {
     }));
 }
 
-/// Logs one read of the watch page of a stream on air that started at `start`.
+/// Logs one read, which started at `start`, of the watch page of a stream on air or of a new item
+/// that may be an empty waiting room.
 pub fn asked(
     asked: &Asked,
     stream: &Stream,

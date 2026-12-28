@@ -409,6 +409,12 @@ impl Background {
             {
                 diagnostics::asked(asked, &stream, stepped.error.as_ref(), mode, now);
             }
+            if let Some(asked) = stepped.asked.as_ref().filter(|asked| asked.dropped) {
+                downloads.dropped(vec![asked.item]);
+            }
+            if !stepped.found.is_empty() {
+                notice::announce(app, &lock(&library.archive), &stepped.found);
+            }
             if let Some(channel_id) = stepped.dated {
                 runtime.emit(ScanEventDto::Discovered { channel_id });
             }
@@ -430,9 +436,6 @@ impl Background {
                 ) {
                     // Wake the job runner in case a post left a pending image to retry.
                     self.wake();
-                }
-                if !ran.found.is_empty() {
-                    notice::announce(app, &lock(&library.archive), &ran.found);
                 }
                 // A listing that only changed a stream's state or schedule changes its card.
                 if (ran.page.as_ref()).is_some_and(|page| {
@@ -689,7 +692,6 @@ mod tests {
             requests: 1,
             backoff_until: None,
             page,
-            found: Vec::new(),
         };
         Stepped {
             wake: None,
@@ -699,6 +701,7 @@ mod tests {
             probed: None,
             asked: None,
             dated: None,
+            found: Vec::new(),
         }
     }
 
