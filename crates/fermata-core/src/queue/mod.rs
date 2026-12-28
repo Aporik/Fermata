@@ -714,8 +714,9 @@ pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> R
 }
 
 /// Queues the recording that a rule wants of `item`, due now, in place of a media save that gave
-/// up before the stream started. `None` when the item already has a recording job or any other
-/// media save: [`record_instead`] turns a waiting one, and the person may have cancelled it.
+/// up before the stream started, or beside the open one of a batch, which keeps its saves. `None`
+/// when the item already has a recording job or any other media save: [`record_instead`] turns a
+/// waiting one, and the person may have cancelled it.
 pub(crate) fn record_new(
     workspace: &mut Workspace,
     item: ItemId,
@@ -727,8 +728,9 @@ pub(crate) fn record_new(
         return Ok(None);
     }
     match workspace.job(item, Purpose::Media)? {
-        Some(save) if save.state != State::Ended => return Ok(None),
-        Some(save) => workspace.delete_job(save.id)?,
+        Some(save) if save.state == State::Ended => workspace.delete_job(save.id)?,
+        Some(save) if save.state.is_open() && matches!(save.origin, Origin::Batch(_)) => {}
+        Some(_) => return Ok(None),
         None => {}
     }
     let mut record = fresh(item, Purpose::Record, quality, origin, now);

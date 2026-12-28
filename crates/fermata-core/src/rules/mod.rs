@@ -2,7 +2,8 @@
 //! `Downloads` row of the roadmap holds the decisions.
 //!
 //! An item that becomes [`Class::New`](crate::discovery::Class::New) waits for [`apply`], which the
-//! monitor calls on every step. The first rule of the item's channel that matches decides it, once.
+//! monitor calls on every step. The first rule of the item's channel that matches decides it, once,
+//! and once more when its broadcast starts.
 //! A batch freezes its matching items when it starts and queues them all in one Workspace
 //! transaction, so a restart resumes it through the queue alone.
 

@@ -701,12 +701,14 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
 #[test]
 fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
     use crate::queue::{self, Failure, Origin, Purpose, State};
-    use crate::rules::{Action, Condition, Rule, RuleId};
+    use crate::rules::{Action, BatchId, Condition, Rule, RuleId};
     use crate::youtube::download::Quality;
 
     // The feed lists a waiting room without a schedule, and no tab does until it airs.
     let mut harness = Harness::new(FakeYoutube {
-        feed: vec![("old room", "2029-12-20T00:00:00Z")],
+        feed: ["old room", "batched", "aired"]
+            .map(|room| (room, "2029-12-20T00:00:00Z"))
+            .to_vec(),
         live: vec![
             ("on air", "LIVE", "120 watching"),
             ("planned", "Upcoming", "Scheduled for 1/1/30, 3:00 AM"),
@@ -750,11 +752,16 @@ fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
         let mut given_up = job(&harness, "given up", Purpose::Media).unwrap();
         given_up.state = State::Ended;
         given_up.failure = Some(Failure::NotReady);
-        let [cancelled, hidden] = ["cancelled", "hidden"].map(|video| harness.item(video));
+        let [cancelled, hidden, batched, aired] =
+            ["cancelled", "hidden", "batched", "aired"].map(|video| harness.item(video));
         let mut archive = lock(&harness.archive);
         let mut workspace = lock(&harness.workspace);
         workspace.put_job(&mut given_up).unwrap();
         queue::cancel(&mut workspace, cancelled, Purpose::Media).unwrap();
+        let (quality, origin) = (Quality::Best, Origin::Batch(BatchId(1)));
+        let (now, media) = (harness.now, Purpose::Media);
+        queue::enqueue(&mut workspace, batched, media, quality, origin, now).unwrap();
+        archive.keep_started(aired, now, &mut workspace).unwrap();
         let _saved = archive
             .edit_user_work(hidden, harness.now, &mut workspace, |work| {
                 work.hidden = true;
@@ -768,6 +775,8 @@ fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
         ("planned", "LIVE", "120 watching"),
         // YouTube can list a stream as live after it ended.
         ("over", "LIVE", "120 watching"),
+        ("aired", "LIVE", "120 watching"),
+        ("batched", "LIVE", "120 watching"),
         ("old room", "LIVE", "120 watching"),
         ("given up", "LIVE", "120 watching"),
         ("cancelled", "LIVE", "120 watching"),
@@ -775,7 +784,7 @@ fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
     ];
     harness.run(start() + hours(4));
 
-    for video in ["planned", "old room", "given up", "hidden"] {
+    for video in ["planned", "old room", "given up", "hidden", "batched"] {
         let record = job(&harness, video, Purpose::Record).expect(video);
         assert_eq!(record.origin, Origin::Rule(rules[0].id), "{video}");
         assert_eq!(record.state, State::Waiting, "{video}");
@@ -783,15 +792,20 @@ fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
         let held = record.is_held(&lock(&harness.workspace).hidden().unwrap());
         assert_eq!(held, video == "hidden", "{video}");
     }
-    for video in ["on air", "over", "cancelled"] {
+    for video in ["on air", "over", "aired", "cancelled"] {
         assert_eq!(job(&harness, video, Purpose::Record), None, "{video}");
     }
+    // The recording replaces the save that gave up, and a batch keeps its own.
+    assert_eq!(job(&harness, "given up", Purpose::Media), None);
+    let batched = job(&harness, "batched", Purpose::Media).unwrap();
+    assert_eq!(batched.state, State::Waiting);
     assert_eq!(harness.class("on air"), Some(Class::Baseline));
     assert_eq!(harness.class("over"), Some(Class::Baseline));
+    assert_eq!(harness.class("aired"), Some(Class::Baseline));
     // Each is announced once, and those that were new before are not announced again.
     let mut found: Vec<_> = harness.found.iter().flat_map(|(items, _)| items).collect();
     found.sort();
-    let mut started = ["planned", "old room"].map(|video| harness.item(video));
+    let mut started = ["planned", "old room", "batched"].map(|video| harness.item(video));
     started.sort();
     assert_eq!(found, started.iter().collect::<Vec<_>>());
 }
