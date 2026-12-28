@@ -414,6 +414,7 @@ impl Library {
         let sighting = Sighting {
             published: None,
             broadcast: Some(broadcast),
+            aired: false,
             seen: after(0),
         };
         self.workspace

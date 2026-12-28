@@ -317,6 +317,7 @@ mod tests {
             let sighting = Sighting {
                 published: None,
                 broadcast: Some(broadcast),
+                aired: false,
                 seen: at("12T00:00:00"),
             };
             self.workspace

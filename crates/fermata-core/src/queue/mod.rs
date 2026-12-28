@@ -713,6 +713,31 @@ pub fn record_instead(workspace: &mut Workspace, job: &Job, now: Timestamp) -> R
     Ok(Some(record))
 }
 
+/// Queues the recording that a rule wants of `item`, due now, in place of a media save that gave
+/// up before the stream started, or beside the open one of a batch, which keeps its saves. `None`
+/// when the item already has a recording job or any other media save: [`record_instead`] turns a
+/// waiting one, and the person may have cancelled it.
+pub(crate) fn record_new(
+    workspace: &mut Workspace,
+    item: ItemId,
+    quality: Quality,
+    origin: Origin,
+    now: Timestamp,
+) -> Result<Option<Job>> {
+    if workspace.job(item, Purpose::Record)?.is_some() {
+        return Ok(None);
+    }
+    match workspace.job(item, Purpose::Media)? {
+        Some(save) if save.state == State::Ended => workspace.delete_job(save.id)?,
+        Some(save) if save.state.is_open() && matches!(save.origin, Origin::Batch(_)) => {}
+        Some(_) => return Ok(None),
+        None => {}
+    }
+    let mut record = fresh(item, Purpose::Record, quality, origin, now);
+    workspace.put_job(&mut record)?;
+    Ok(Some(record))
+}
+
 /// Queues a recording of the item of `job`, a media save, with the same quality and origin, due
 /// now, or finds its open one. As in [`enqueue`], only a save by hand records an item again whose
 /// recording ended. `None` leaves the item to `job`.

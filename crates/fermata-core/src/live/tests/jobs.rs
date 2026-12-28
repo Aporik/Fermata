@@ -439,6 +439,7 @@ impl Fixture {
         let sighting = Sighting {
             published: None,
             broadcast: Some(Some(broadcast)),
+            aired: false,
             seen: now(),
         };
         workspace

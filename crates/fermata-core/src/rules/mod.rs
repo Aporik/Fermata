@@ -2,7 +2,8 @@
 //! `Downloads` row of the roadmap holds the decisions.
 //!
 //! An item that becomes [`Class::New`](crate::discovery::Class::New) waits for [`apply`], which the
-//! monitor calls on every step. The first rule of the item's channel that matches decides it, once.
+//! monitor calls on every step. The first rule of the item's channel that matches decides it, once,
+//! and once more when its broadcast starts.
 //! A batch freezes its matching items when it starts and queues them all in one Workspace
 //! transaction, so a restart resumes it through the queue alone.
 
@@ -203,9 +204,9 @@ pub fn first_match<'a>(
     Some(None)
 }
 
-/// Decides every new item that waits for its channel's rules, and queues the ones whose first
-/// matching rule saves them. Also turns each waiting media save, of any origin, of an item that a
-/// Live tab now lists as airing into a recording. Returns the jobs it queued or turned.
+/// Decides every new or starting item that waits for its channel's rules, and queues the ones whose
+/// first matching rule saves them. Also turns each waiting media save, of any origin, of an item
+/// that a Live tab now lists as airing into a recording. Returns the jobs it queued or turned.
 pub fn apply(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Result<Vec<Job>> {
     workspace.atomically(|workspace| decide(archive, workspace, now))
 }
@@ -244,9 +245,13 @@ fn decide(archive: &Archive, workspace: &mut Workspace, now: Timestamp) -> Resul
             let origin = Origin::Rule(*id);
             let live_tab = listed.iter().any(|(_, tab)| *tab == Tab::Live);
             let purpose = Purpose::save(workspace, item, live_tab)?;
-            let job = queue::enqueue(workspace, item, purpose, *quality, origin, now)?;
-            if job.origin == Origin::Rule(*id) && job.state == State::Waiting {
-                queued.push(job);
+            if purpose == Purpose::Record {
+                queued.extend(queue::record_new(workspace, item, *quality, origin, now)?);
+            } else {
+                let job = queue::enqueue(workspace, item, purpose, *quality, origin, now)?;
+                if job.origin == origin && job.state == State::Waiting {
+                    queued.push(job);
+                }
             }
         }
         workspace.settle_discovery(item)?;
