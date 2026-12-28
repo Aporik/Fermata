@@ -79,7 +79,6 @@ export function ChatView(props: {
       <Show when={props.ready} fallback={<ChatSkeleton />}>
         <Show when={props.messages.length > 0} fallback={props.empty}>
           <div class={styles.view}>
-            <div class={styles.clear} />
             <ul ref={(element) => (rows = element)} class={styles.chat}>
               <For each={props.messages} keyed={(message) => `${message.line}/${message.id}`}>
                 {(message) => (
