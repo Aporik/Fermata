@@ -257,6 +257,7 @@ function Song(props: {
           steps={props.steps}
           gain={props.gain}
           onEnded={finished}
+          onWaitingRoom={props.onError}
           onError={props.onError}
           onPosition={props.onPosition}
           onLength={props.onLength}

@@ -73,6 +73,7 @@ import {
   playlist,
   recheck,
   skip,
+  skipIfOther,
   stuck,
   switchTo,
 } from "./playlist/playlist";
@@ -613,8 +614,8 @@ function Watch(props: Props & { onUnread: () => void }) {
   }
 
   /** Returns whether the list plays another video now. */
-  function skipOn() {
-    const moved = skip(props.turn);
+  function skipOn(move = skip) {
+    const moved = move(props.turn);
     if (moved) toast.error("재생하지 못해 건너뛰었어요.");
     return moved;
   }
@@ -892,6 +893,9 @@ function Watch(props: Props & { onUnread: () => void }) {
                   onEnded={() => {
                     if (airing()) return;
                     if (!playingAlone) finish(props.turn);
+                  }}
+                  onWaitingRoom={() => {
+                    if (!airing() && !queue()?.picked) skipOn(skipIfOther);
                   }}
                   onError={() => {
                     const video = onlineVideo();

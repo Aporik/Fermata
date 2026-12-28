@@ -308,6 +308,15 @@ export function skip(turn: number): boolean {
   return current.turn !== turn;
 }
 
+/** Skips the play `turn` as `skip` does, but leaves it playing when nothing else can play. */
+export function skipIfOther(turn: number): boolean {
+  if (current?.turn !== turn || !listed(current)) return false;
+  const next = skipped(current, turn);
+  if (next.turn === turn) return false;
+  update(next);
+  return true;
+}
+
 /** The play `turn` has something new to play, so what stopped it no longer counts. */
 export function recheck(turn: number) {
   if (current?.turn !== turn || !stuck(current)) return;

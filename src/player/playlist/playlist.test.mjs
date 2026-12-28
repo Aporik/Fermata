@@ -477,6 +477,20 @@ test("a list whose every occurrence failed stays on the last until it can play a
   flush();
 });
 
+test("a list leaves a waiting room for another video, and stays in the last one", () => {
+  playlist.follow(() => context([entry("a"), entry("b")], "playlist"), 0);
+  playlist.arrive(watch("a"));
+  assert.equal(playlist.skipIfOther(turnNow()), true);
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  assert.equal(playlist.skipIfOther(turnNow()), false);
+  flush();
+  assert.equal(playing(playlist.playlist()), "b");
+  assert.equal(stuck(playlist.playlist()), false);
+  playlist.arrive(undefined);
+  flush();
+});
+
 function turnNow() {
   flush();
   return playlist.playlist().turn;
