@@ -2133,9 +2133,13 @@ fn upload_page() -> String {
 impl Harness {
     /// A subscribed channel after its first scan, whose one rule saves everything.
     fn saving() -> Self {
+        Self::saving_from(subscribed_channel())
+    }
+
+    fn saving_from(youtube: FakeYoutube) -> Self {
         use crate::rules::{Action, Condition, Rule, RuleId};
 
-        let mut harness = Self::new(subscribed_channel());
+        let mut harness = Self::new(youtube);
         harness.run(start() + hours(1));
         let mut rules = [Rule {
             id: RuleId(0),
@@ -2254,13 +2258,19 @@ fn new_items_wait_at_most_10_minutes_for_their_pages() {
         (harness.youtube.watch).insert((*upload).into(), upload_page());
     }
     // Other requests take every slot of the pacer.
-    let polled = harness.now;
+    let mut since = None;
     while harness.found.is_empty() {
         harness.monitor.pacer.lock().claim(harness.now);
         harness.run(harness.now + SignedDuration::from_secs(1));
-        assert!(harness.now - polled < SignedDuration::from_mins(30));
+        if harness.class("upload0").is_some() {
+            since.get_or_insert(harness.now);
+        }
+        assert!(harness.now < start() + hours(2));
     }
     assert!(harness.watch_reads().is_empty());
+    let held = harness.now - since.unwrap();
+    let (least, most) = (SignedDuration::from_mins(9), SignedDuration::from_mins(11));
+    assert!(least < held && held < most, "{held}");
     let newest_first: Vec<_> = (uploads.iter().rev())
         .map(|upload| harness.item(upload))
         .collect();
@@ -2299,6 +2309,100 @@ fn new_items_show_at_once_while_youtube_limits_requests() {
 }
 
 #[test]
+fn an_empty_room_shows_again_once_a_listing_gives_its_length() {
+    use crate::queue::Purpose;
+
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:01:00Z"));
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [false; 4]);
+    (harness.youtube.live).insert(0, ("room", "1:00:00", "Streamed 1 hour ago"));
+    harness.run(start() + hours(3));
+    assert_eq!(harness.lists("room"), [true; 4]);
+    assert_eq!(harness.announced(), [harness.item("room")]);
+    assert!(harness.save_of("room", Purpose::Media).is_some());
+}
+
+#[test]
+fn an_empty_room_of_a_channel_whose_live_tab_is_empty_is_recorded_once_it_airs() {
+    use crate::queue::Purpose;
+
+    let mut harness = Harness::saving_from(FakeYoutube {
+        live: Vec::new(),
+        ..subscribed_channel()
+    });
+    (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:01:00Z"));
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [false; 4]);
+    (harness.youtube.live).push(("room", "LIVE", "12 watching"));
+    harness.run(harness.now + SignedDuration::from_mins(10));
+    assert!(harness.save_of("room", Purpose::Record).is_some());
+}
+
+#[test]
+fn a_room_that_a_scan_by_hand_found_is_hidden_too() {
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:00:30Z"));
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    let source = SourceId::youtube("UCfakefakefakefakefake00");
+    let mut scan = Some(Scan::with_mode(
+        harness.channel(),
+        &source,
+        ScanMode::Recent,
+    ));
+    while let Some(next) = scan {
+        let transport = &mut harness.youtube;
+        let (archive, workspace) = (&harness.archive, &harness.workspace);
+        (_, scan) = super::page(next, harness.now, transport, archive, workspace).unwrap();
+    }
+    assert_eq!(harness.class("room"), Some(Class::New));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [false; 4]);
+}
+
+#[test]
+fn an_item_that_waits_for_its_page_is_announced_after_a_relaunch() {
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("upload", "2030-01-01T01:01:00Z"));
+    (harness.youtube.watch).insert("upload".into(), upload_page());
+    while harness.class("upload").is_none() {
+        harness.run(harness.now + SignedDuration::from_secs(1));
+    }
+    assert!(harness.watch_reads().is_empty());
+    assert_eq!(harness.announced(), []);
+    harness.monitor = Monitor::new(Mode::Foreground);
+    harness.run(start() + hours(2));
+    assert_eq!(harness.announced(), [harness.item("upload")]);
+}
+
+#[test]
+fn a_room_that_the_person_saves_before_its_page_is_read_stays() {
+    use crate::queue::{Origin, Purpose};
+    use crate::youtube::download::Quality;
+
+    // The first read fails, so the room shows and can be saved.
+    let mut harness = Harness::saving();
+    (harness.youtube.feed).insert(0, ("room", "2030-01-01T01:01:00Z"));
+    harness.run(start() + hours(1) + SignedDuration::from_mins(20));
+    crate::queue::enqueue(
+        &mut lock(&harness.workspace),
+        harness.item("room"),
+        Purpose::Media,
+        Quality::Best,
+        Origin::User,
+        harness.now,
+    )
+    .unwrap();
+    (harness.youtube.watch).insert("room".into(), room_page(None));
+    harness.run(start() + hours(2));
+    assert_eq!(harness.lists("room"), [true; 4]);
+    let save = harness.save_of("room", Purpose::Media).unwrap();
+    assert_eq!(save.origin, Origin::User);
+}
+
+#[test]
 fn an_empty_room_shows_again_once_the_person_saves_it_or_unfollows_its_channel() {
     use crate::youtube::download::Quality;
 
@@ -2323,5 +2427,19 @@ fn an_empty_room_shows_again_once_the_person_saves_it_or_unfollows_its_channel()
         }
         harness.run(start() + hours(3));
         assert!(lock(&harness.workspace).empty_rooms().unwrap().is_empty());
+        if unfollows {
+            // Followed again, its page is read again.
+            channels::register_youtube_channel(
+                &mut lock(&harness.archive),
+                &mut lock(&harness.workspace),
+                SourceId::youtube("UCfakefakefakefakefake00"),
+                "Fake",
+                start() + hours(3),
+            )
+            .unwrap();
+            harness.now = start() + hours(3);
+            harness.run(start() + hours(4));
+            assert_eq!(harness.lists("room"), [false; 4]);
+        }
     }
 }

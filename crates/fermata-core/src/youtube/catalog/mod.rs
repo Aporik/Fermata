@@ -750,6 +750,7 @@ fn note(
         if recorded.became_new() || revealed {
             page.new.push(item);
             if !shows && seen.marks == Seen::default() {
+                workspace.add_room(item)?;
                 page.unsure.push(item);
             }
         }

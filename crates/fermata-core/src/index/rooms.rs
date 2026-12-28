@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::OptionalExtension;
 
 use super::{Result, Workspace};
 use crate::archive::ItemId;
@@ -47,11 +47,11 @@ impl Room {
     }
 }
 
-/// What [`Workspace::empty_room`] did.
+/// What a read of an item's watch page came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Emptied {
-    /// The person or a batch asked for it, so it stays in the lists.
-    Kept,
+pub(crate) enum Settled {
+    /// It is no empty room, or the person or a batch has an open save of it.
+    Shown,
     Hidden {
         /// The save that a rule queued left the queue.
         dropped: bool,
@@ -59,12 +59,29 @@ pub(crate) enum Emptied {
 }
 
 impl Workspace {
-    /// Has the page of `item` read. `holds` makes its rules and its notification wait for that.
-    pub(crate) fn add_room(&mut self, item: ItemId, holds: bool) -> Result<()> {
-        let state = if holds { Room::Held } else { Room::Unread };
+    /// Has the page of `item` read later.
+    pub(crate) fn add_room(&mut self, item: ItemId) -> Result<()> {
         self.db.execute(
             "INSERT INTO waiting_rooms (item, state) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-            [&item.to_string(), state.as_str()],
+            [&item.to_string(), Room::Unread.as_str()],
+        )?;
+        Ok(())
+    }
+
+    /// Makes the rules and the notification of `item` wait until its page was read.
+    pub(crate) fn hold_room(&mut self, item: ItemId) -> Result<()> {
+        self.turn_room(item, Room::Unread, Room::Held)
+    }
+
+    /// Lets the rules and the notification of `item` go on before its page was read.
+    pub(crate) fn release_room(&mut self, item: ItemId) -> Result<()> {
+        self.turn_room(item, Room::Held, Room::Unread)
+    }
+
+    fn turn_room(&mut self, item: ItemId, from: Room, to: Room) -> Result<()> {
+        self.db.execute(
+            "UPDATE waiting_rooms SET state = ?3 WHERE item = ?1 AND state = ?2",
+            [&item.to_string(), from.as_str(), to.as_str()],
         )?;
         Ok(())
     }
@@ -82,16 +99,16 @@ impl Workspace {
         self.rooms(Room::Empty)
     }
 
+    /// Those of subscribed channels, since nothing keeps up the others.
     fn rooms(&self, state: Room) -> Result<HashSet<ItemId>> {
-        let mut statement =
-            (self.db).prepare_cached("SELECT item FROM waiting_rooms WHERE state = ?1")?;
+        let mut statement = self.db.prepare_cached(
+            "SELECT waiting_rooms.item FROM waiting_rooms
+             JOIN discoveries ON discoveries.item = waiting_rooms.item
+             JOIN subscriptions ON subscriptions.channel = discoveries.channel
+             WHERE state = ?1",
+        )?;
         let rows = statement.query_map([state.as_str()], |row| row.get::<_, String>(0))?;
         rows.map(|item| Ok(item?.parse()?)).collect()
-    }
-
-    /// Whether `item` waits for a read of its page.
-    pub(crate) fn is_unread_room(&self, item: ItemId) -> Result<bool> {
-        Ok((self.room(item)?).is_some_and(|state| state != Room::Empty.as_str()))
     }
 
     fn room(&self, item: ItemId) -> Result<Option<String>> {
@@ -100,28 +117,6 @@ impl Workspace {
             .prepare_cached("SELECT state FROM waiting_rooms WHERE item = ?1")?
             .query_row([item.to_string()], |row| row.get(0))
             .optional()?)
-    }
-
-    /// Lets the rules and the notification of each held item go on before its page was read.
-    pub(crate) fn release_rooms(&mut self) -> Result<()> {
-        self.db.execute(
-            "UPDATE waiting_rooms SET state = ?2 WHERE state = ?1",
-            [Room::Held.as_str(), Room::Unread.as_str()],
-        )?;
-        Ok(())
-    }
-
-    /// [`Self::release_rooms`] for `item` alone.
-    pub(crate) fn release_room(&mut self, item: ItemId) -> Result<()> {
-        self.db.execute(
-            "UPDATE waiting_rooms SET state = ?3 WHERE item = ?1 AND state = ?2",
-            [
-                &item.to_string(),
-                Room::Held.as_str(),
-                Room::Unread.as_str(),
-            ],
-        )?;
-        Ok(())
     }
 
     /// Shows `item` like any other from now on. Returns whether no list showed it.
@@ -137,18 +132,23 @@ impl Workspace {
         Ok(state == Room::Empty.as_str())
     }
 
-    /// Hides `item`, whose page said that it is an empty room. Its rules wait until it shows again,
-    /// and what one queued before is dropped.
-    pub(crate) fn empty_room(&mut self, item: ItemId) -> Result<Emptied> {
+    /// Settles `item` by its page, where `empty` says that it is an upcoming stream without a
+    /// schedule. The rules of a hidden item wait until it shows again, and what one queued before is
+    /// dropped. `None` when `item` waited for no page.
+    pub(crate) fn settle_room(&mut self, item: ItemId, empty: bool) -> Result<Option<Settled>> {
         self.atomically(|workspace| {
+            if (workspace.room(item)?).is_none_or(|state| state == Room::Empty.as_str()) {
+                return Ok(None);
+            }
             let save = workspace.job(item, Purpose::Media)?;
             let record = workspace.job(item, Purpose::Record)?;
-            let asked = [&save, &record].into_iter().flatten().any(|job| {
+            let wanted = [&save, &record].into_iter().flatten().any(|job| {
                 job.state == State::Running
                     || job.state.is_open() && !matches!(job.origin, Origin::Rule(_))
             });
-            if asked {
-                return Ok(Emptied::Kept);
+            if !empty || wanted {
+                workspace.show_room(item)?;
+                return Ok(Some(Settled::Shown));
             }
             let queued = save.filter(|save| {
                 matches!(save.origin, Origin::Rule(_)) && save.state != State::Cancelled
@@ -158,15 +158,15 @@ impl Workspace {
             }
             workspace.db.execute(
                 "UPDATE waiting_rooms SET state = ?2 WHERE item = ?1",
-                params![item.to_string(), Room::Empty.as_str()],
+                [&item.to_string(), Room::Empty.as_str()],
             )?;
             workspace.db.execute(
                 "UPDATE discoveries SET pending = 1 WHERE item = ?1",
                 [item.to_string()],
             )?;
-            Ok(Emptied::Hidden {
+            Ok(Some(Settled::Hidden {
                 dropped: queued.is_some(),
-            })
+            }))
         })
     }
 }

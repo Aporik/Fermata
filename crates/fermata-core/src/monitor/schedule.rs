@@ -280,7 +280,7 @@ struct PostsWatch {
 #[derive(Clone, Debug)]
 struct Watch {
     channel: ChannelId,
-    /// The Live tab listed something on the last scan.
+    /// The Live tab listed something on the last scan, or an empty waiting room may air there.
     live_tab: bool,
     last_full: Option<Timestamp>,
     last_recent: Option<Timestamp>,

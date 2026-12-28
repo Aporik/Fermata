@@ -122,7 +122,7 @@ impl Workspace {
             [&channel],
         )?;
         self.db.execute(
-            "DELETE FROM waiting_rooms
+            "UPDATE waiting_rooms SET state = 'unread'
              WHERE item IN (SELECT item FROM discoveries WHERE channel = ?1)",
             [&channel],
         )?;

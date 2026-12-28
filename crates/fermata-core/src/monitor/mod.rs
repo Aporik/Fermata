@@ -23,7 +23,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::archive::{Archive, ChannelId, ItemId, SourceId, Tab};
 use crate::index::Workspace;
 use crate::index::posts::PostsSchedule;
-use crate::index::rooms::Emptied;
+use crate::index::rooms::Settled;
 use crate::live::{self, BroadcastTime, Status, Unknown, probe};
 use crate::lock;
 use crate::promotion::{self, Probe};
@@ -368,10 +368,16 @@ impl Monitor {
             Ok((_, page)) => (page, None),
             Err(error) => (None, Some(error)),
         };
+        // A gap in the feed starts a sweep, whose tabs tell most of its items from empty waiting
+        // rooms without a request, so those do not wait for their pages.
         if let (Task::Poll { .. }, Some(page)) = (&task, &page)
-            && let Err(failed) = self.doubt(page, outcome == Outcome::Gap, workspace)
+            && outcome != Outcome::Gap
         {
-            error = Some(failed);
+            let mut workspace = lock(workspace);
+            match (page.unsure.iter()).try_for_each(|item| workspace.hold_room(*item)) {
+                Ok(()) => self.held.extend(&page.unsure),
+                Err(failed) => error = Some(failed.into()),
+            }
         }
         let new = page
             .as_ref()
@@ -516,24 +522,13 @@ impl Monitor {
                 lock(workspace).broadcast_ended(item)?;
                 dated = owner(archive, item);
             }
-            let room = lock(workspace).is_unread_room(item)?;
-            if room {
-                let emptied = if status == (Status::Upcoming { scheduled: None }) {
-                    lock(workspace).empty_room(item)?
-                } else {
-                    Emptied::Kept
-                };
-                match emptied {
-                    Emptied::Hidden { dropped: save } => {
-                        dropped = save;
-                        dated = owner(archive, item);
-                    }
-                    Emptied::Kept => {
-                        lock(workspace).show_room(item)?;
-                    }
-                }
+            let empty = status == (Status::Upcoming { scheduled: None });
+            let settled = lock(workspace).settle_room(item, empty)?;
+            if let Some(Settled::Hidden { dropped: save }) = settled {
+                dropped = save;
+                dated = owner(archive, item);
             }
-            let answered = room
+            let answered = settled.is_some()
                 || matches!(time, Some(BroadcastTime::Started(_)))
                 || status.is_final()
                 // Asking signed out again gives the same answer.
@@ -562,20 +557,6 @@ impl Monitor {
         }
     }
 
-    /// Has the watch page read of each item that a feed poll found and that may be an empty waiting
-    /// room. A gap in the feed starts a sweep, whose tabs tell most of them without a request, so
-    /// the items of that poll do not wait.
-    fn doubt(&mut self, page: &Page, gap: bool, workspace: &Mutex<Workspace>) -> Result<(), Error> {
-        let mut workspace = lock(workspace);
-        for &item in &page.unsure {
-            workspace.add_room(item, !gap)?;
-        }
-        if !gap {
-            self.held.extend(&page.unsure);
-        }
-        Ok(())
-    }
-
     /// The items to announce that waited for their watch pages, once none waits any more. An item
     /// stops waiting for a page that YouTube's limits hold back, or that took [`HOLD`].
     fn tell(
@@ -585,12 +566,21 @@ impl Monitor {
         workspace: &Mutex<Workspace>,
     ) -> Result<Vec<ItemId>, Error> {
         let mut workspace = lock(workspace);
-        if workspace.held_rooms()?.is_empty() {
+        let waiting = workspace.held_rooms()?;
+        // After a relaunch only the Workspace knows what waits.
+        for item in &waiting {
+            if !self.held.contains(item) {
+                self.held.push(*item);
+            }
+        }
+        if waiting.is_empty() {
             self.held_since = None;
         } else if !limited && *self.held_since.get_or_insert(now) + HOLD > now {
             return Ok(Vec::new());
         } else {
-            workspace.release_rooms()?;
+            for item in waiting {
+                workspace.release_room(item)?;
+            }
         }
         if self.held.is_empty() {
             return Ok(Vec::new());
@@ -640,13 +630,18 @@ impl Monitor {
     ) -> Result<(), Error> {
         let _read = workspace.read()?;
         let mut watched = HashSet::new();
+        let rooms: HashSet<_> = (workspace.empty_rooms()?.iter())
+            .filter_map(|item| Some(archive.catalog().items.get(item)?.owner))
+            .collect();
         for id in workspace.subscribed_channels()? {
             let Some(entry) = archive.catalog().channels.get(&id) else {
                 continue;
             };
             let channel_rules = workspace.rules(id)?;
             for source in entry.record.sources() {
-                let live_tab = !entry.record.order(source, Tab::Live).is_empty();
+                // Only the Live tab tells that an empty waiting room airs.
+                let live_tab =
+                    rooms.contains(&id) || !entry.record.order(source, Tab::Live).is_empty();
                 let last_full = workspace.source_scanned_at(source)?;
                 let last_recent = workspace.source_recent_at(source)?;
                 self.schedule
