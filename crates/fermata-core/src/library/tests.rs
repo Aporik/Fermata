@@ -1076,6 +1076,7 @@ fn only_what_is_listed_as_live_is_on_air() {
         let sighting = Sighting {
             published: None,
             broadcast: Some(broadcast),
+            aired: false,
             seen: at,
         };
         fixture

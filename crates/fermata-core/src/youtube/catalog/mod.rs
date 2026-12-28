@@ -657,6 +657,8 @@ struct Listed<'a> {
     title: String,
     /// The page counts it as created or updated.
     counted: bool,
+    /// See [`Sighting::aired`].
+    aired: bool,
     seen: &'a Observation,
 }
 
@@ -674,6 +676,7 @@ fn save_item<'a>(
         batch.create_item(&item)?;
         return Ok(Some(Listed {
             item: item.id(),
+            aired: aired(&item),
             title: item.title,
             counted: true,
             seen,
@@ -692,10 +695,15 @@ fn save_item<'a>(
     }
     Ok(Some(Listed {
         item,
+        aired: aired(&candidate),
         title: candidate.title,
         counted,
         seen,
     }))
+}
+
+fn aired(item: &Item) -> bool {
+    item.started().is_some() || item.duration.is_some()
 }
 
 /// Records what the listing told of an item beside its record.
@@ -710,6 +718,7 @@ fn note(
         item,
         title,
         counted,
+        aired,
         seen,
     } = listed;
     if workspace.note_marks(item, seen.marks)? && !counted {
@@ -730,6 +739,7 @@ fn note(
         let sighting = Sighting {
             published: seen.published.clone(),
             broadcast: tabs.then_some(seen.broadcast),
+            aired,
             seen: seen.seen,
         };
         let recorded = workspace.record_discovery(listing, item, &sighting)?;

@@ -275,6 +275,7 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
         broadcast: Some(Some(Broadcast::Upcoming {
             scheduled: Some(scheduled),
         })),
+        aired: false,
         seen: start(),
     };
     lock(&queue.workspace)
@@ -285,6 +286,7 @@ fn not_ready_waits_for_the_scheduled_start_then_checks_hourly_for_7_days() {
     // The stream starts, so the listing no longer names a scheduled start.
     let live = Sighting {
         broadcast: Some(Some(Broadcast::Live)),
+        aired: false,
         seen: scheduled,
         ..sighting
     };

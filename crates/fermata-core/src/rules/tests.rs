@@ -79,6 +79,7 @@ impl Fixture {
                 at: start() + SignedDuration::from_mins(1),
             }),
             broadcast: None,
+            aired: false,
             seen: start() + SignedDuration::from_mins(2),
         };
         self.workspace
@@ -352,6 +353,7 @@ fn a_waiting_save_becomes_a_recording_once_a_live_tab_lists_it_airing() {
     let upcoming = Sighting {
         published: None,
         broadcast: Some(Some(Broadcast::Upcoming { scheduled: None })),
+        aired: false,
         seen: start() + SignedDuration::from_mins(3),
     };
     // The batch's item was listed before the first full scan ended, so no rule decides it.
@@ -412,6 +414,7 @@ fn a_missed_recording_of_a_rule_stays_a_save_while_a_live_tab_still_lists_it() {
     let live = Sighting {
         published: None,
         broadcast: Some(Some(Broadcast::Live)),
+        aired: false,
         seen: start() + SignedDuration::from_mins(3),
     };
     (fixture.workspace)
@@ -454,6 +457,7 @@ fn a_cancel_finds_the_save_whichever_side_of_its_turn_into_a_recording() {
     let live = Sighting {
         published: None,
         broadcast: Some(Some(Broadcast::Live)),
+        aired: false,
         seen: start() + SignedDuration::from_mins(3),
     };
     for item in [early, late] {

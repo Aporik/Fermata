@@ -128,8 +128,8 @@ impl Workspace {
     }
 
     /// Records one sighting of `item`. Its class follows [`discovery::class`], and its broadcast
-    /// state follows the last listing that shows one. An item that becomes new waits
-    /// for [`crate::rules::apply`].
+    /// state follows the last listing that shows one. An item that becomes new or starts
+    /// to air waits for [`crate::rules::apply`].
     pub(crate) fn record_discovery(
         &mut self,
         listing: &Listing,
@@ -149,7 +149,7 @@ impl Workspace {
                 Ok::<_, Error>((parse_class(&class)?, parse_broadcast(broadcast)?))
             })
             .transpose()?;
-        let class = discovery::class(listing, sighting, before.map(|(class, _)| class));
+        let class = discovery::class(listing, sighting, before);
         let recorded = Recorded {
             before,
             class,
@@ -162,7 +162,7 @@ impl Workspace {
         if !recorded.changed() {
             return Ok(recorded);
         }
-        let pending = recorded.became_new();
+        let pending = recorded.became_new() || discovery::starts(listing, sighting, before);
         self.db.execute(
             "INSERT INTO discoveries (item, channel, class, first_seen, broadcast, pending)
              VALUES (?1, ?2, ?3, ?4, ?5, ?7)

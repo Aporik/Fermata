@@ -699,6 +699,104 @@ fn a_rule_registered_during_the_first_scan_runs_one_new_item_once() {
 }
 
 #[test]
+fn a_broadcast_that_starts_is_recorded_however_long_ago_its_item_was_listed() {
+    use crate::queue::{self, Failure, Origin, Purpose, State};
+    use crate::rules::{Action, Condition, Rule, RuleId};
+    use crate::youtube::download::Quality;
+
+    // The feed lists a waiting room without a schedule, and no tab does until it airs.
+    let mut harness = Harness::new(FakeYoutube {
+        feed: vec![("old room", "2029-12-20T00:00:00Z")],
+        live: vec![
+            ("on air", "LIVE", "120 watching"),
+            ("planned", "Upcoming", "Scheduled for 1/1/30, 3:00 AM"),
+            ("over", "1:00:00", "Streamed 2 days ago"),
+        ],
+        ..subscribed_channel()
+    });
+    let channel = *lock(&harness.workspace)
+        .subscribed_channels()
+        .unwrap()
+        .first()
+        .unwrap();
+    let mut rules = vec![Rule {
+        id: RuleId(0),
+        condition: Condition::default(),
+        action: Action::Save(Quality::Best),
+    }];
+    lock(&harness.workspace)
+        .set_rules(channel, &mut rules)
+        .unwrap();
+    harness.run(start() + hours(1));
+    for room in ["given up", "cancelled", "hidden"] {
+        harness
+            .youtube
+            .feed
+            .insert(0, (room, "2030-01-01T01:01:00Z"));
+    }
+    harness.run(start() + hours(2));
+
+    let job = |harness: &Harness, video: &str, purpose| {
+        lock(&harness.workspace)
+            .job(harness.item(video), purpose)
+            .unwrap()
+    };
+    for video in ["old room", "on air", "planned", "over"] {
+        assert_eq!(harness.class(video), Some(Class::Baseline), "{video}");
+        assert_eq!(job(&harness, video, Purpose::Media), None, "{video}");
+    }
+    {
+        // The save that waited for the stream ran out of its 7 days.
+        let mut given_up = job(&harness, "given up", Purpose::Media).unwrap();
+        given_up.state = State::Ended;
+        given_up.failure = Some(Failure::NotReady);
+        let [cancelled, hidden] = ["cancelled", "hidden"].map(|video| harness.item(video));
+        let mut archive = lock(&harness.archive);
+        let mut workspace = lock(&harness.workspace);
+        workspace.put_job(&mut given_up).unwrap();
+        queue::cancel(&mut workspace, cancelled, Purpose::Media).unwrap();
+        let _saved = archive
+            .edit_user_work(hidden, harness.now, &mut workspace, |work| {
+                work.hidden = true;
+            })
+            .unwrap();
+    }
+
+    harness.found.clear();
+    harness.youtube.live = vec![
+        ("on air", "LIVE", "120 watching"),
+        ("planned", "LIVE", "120 watching"),
+        // YouTube can list a stream as live after it ended.
+        ("over", "LIVE", "120 watching"),
+        ("old room", "LIVE", "120 watching"),
+        ("given up", "LIVE", "120 watching"),
+        ("cancelled", "LIVE", "120 watching"),
+        ("hidden", "LIVE", "120 watching"),
+    ];
+    harness.run(start() + hours(4));
+
+    for video in ["planned", "old room", "given up", "hidden"] {
+        let record = job(&harness, video, Purpose::Record).expect(video);
+        assert_eq!(record.origin, Origin::Rule(rules[0].id), "{video}");
+        assert_eq!(record.state, State::Waiting, "{video}");
+        assert_eq!(harness.class(video), Some(Class::New), "{video}");
+        let held = record.is_held(&lock(&harness.workspace).hidden().unwrap());
+        assert_eq!(held, video == "hidden", "{video}");
+    }
+    for video in ["on air", "over", "cancelled"] {
+        assert_eq!(job(&harness, video, Purpose::Record), None, "{video}");
+    }
+    assert_eq!(harness.class("on air"), Some(Class::Baseline));
+    assert_eq!(harness.class("over"), Some(Class::Baseline));
+    // Each is announced once, and those that were new before are not announced again.
+    let mut found: Vec<_> = harness.found.iter().flat_map(|(items, _)| items).collect();
+    found.sort();
+    let mut started = ["planned", "old room"].map(|video| harness.item(video));
+    started.sort();
+    assert_eq!(found, started.iter().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_step_that_queues_a_job_returns_before_it_sends_a_request() {
     use crate::queue::Purpose;
     use crate::rules::{Action, Condition, Rule, RuleId};

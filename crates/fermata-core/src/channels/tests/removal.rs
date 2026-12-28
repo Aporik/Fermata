@@ -54,6 +54,7 @@ impl Fixture {
         let sighting = Sighting {
             published: Some(Published::Exact { at: published }),
             broadcast: Some(Some(Broadcast::Live)),
+            aired: false,
             seen: published,
         };
         (self.workspace)

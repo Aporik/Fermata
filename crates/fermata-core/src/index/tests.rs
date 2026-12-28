@@ -521,6 +521,7 @@ fn schema_30_keeps_its_discoveries_and_finds_the_new_and_airing_ones() {
         let sighting = Sighting {
             published: None,
             broadcast,
+            aired: false,
             seen: at,
         };
         for changed in [true, false] {

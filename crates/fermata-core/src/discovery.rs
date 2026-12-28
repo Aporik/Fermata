@@ -50,19 +50,40 @@ pub struct Sighting {
     pub published: Option<Published>,
     /// `None` when the listing cannot show broadcast state, as the feed cannot.
     pub broadcast: Option<Option<Broadcast>>,
+    /// The item's record holds an actual start or a duration, so a listing that shows it live
+    /// lags behind its end.
+    pub aired: bool,
     pub seen: Timestamp,
 }
 
-/// The class an item has after `sighting`, given the class it had before, if any.
-pub fn class(listing: &Listing, sighting: &Sighting, previous: Option<Class>) -> Class {
+/// Whether `sighting` is the first to show an item on air that was listed before. A stream that
+/// already aired during the source's first full scan did not start after the subscription.
+pub fn starts(
+    listing: &Listing,
+    sighting: &Sighting,
+    before: Option<(Class, Option<Broadcast>)>,
+) -> bool {
+    listing.scanned
+        && !sighting.aired
+        && sighting.broadcast == Some(Some(Broadcast::Live))
+        && before.is_some_and(|(_, broadcast)| broadcast != Some(Broadcast::Live))
+}
+
+/// The class an item has after `sighting`, given the class and broadcast state it had before, if
+/// any.
+pub fn class(
+    listing: &Listing,
+    sighting: &Sighting,
+    before: Option<(Class, Option<Broadcast>)>,
+) -> Class {
     let exact_after = matches!(
         &sighting.published,
         Some(Published::Exact { at }) if *at > listing.subscribed
     );
-    if exact_after {
+    if exact_after || starts(listing, sighting, before) {
         return Class::New;
     }
-    if let Some(previous) = previous {
+    if let Some((previous, _)) = before {
         return previous;
     }
     if !listing.scanned {
@@ -135,6 +156,7 @@ mod tests {
         Sighting {
             published,
             broadcast,
+            aired: false,
             seen: at("12T00:00:00"),
         }
     }
@@ -156,10 +178,13 @@ mod tests {
         assert_eq!(class(&listing(false), &during, None), Class::New);
         // The feed proves a baseline item new later, and nothing makes it old again.
         assert_eq!(
-            class(&listing(true), &during, Some(Class::Baseline)),
+            class(&listing(true), &during, Some((Class::Baseline, None))),
             Class::New
         );
-        assert_eq!(class(&listing(true), &old, Some(Class::New)), Class::New);
+        assert_eq!(
+            class(&listing(true), &old, Some((Class::New, None))),
+            Class::New
+        );
     }
 
     #[test]
@@ -192,7 +217,32 @@ mod tests {
         });
         assert_eq!(class(&scanned, &sighting(unknown, None), None), Class::Seen);
         // A late discovery alone never makes an item new.
-        let seen_again = sighting(None, Some(Some(Broadcast::Live)));
-        assert_eq!(class(&scanned, &seen_again, Some(Class::Seen)), Class::Seen);
+        let seen_again = sighting(None, upcoming);
+        assert_eq!(
+            class(&scanned, &seen_again, Some((Class::Seen, None))),
+            Class::Seen
+        );
+    }
+
+    #[test]
+    fn a_listed_item_is_new_once_its_broadcast_starts_after_the_first_scan() {
+        let live = sighting(None, Some(Some(Broadcast::Live)));
+        let upcoming = Some(Broadcast::Upcoming { scheduled: None });
+        for before in [Class::Baseline, Class::Seen] {
+            for broadcast in [None, upcoming] {
+                let before = Some((before, broadcast));
+                assert_eq!(class(&listing(true), &live, before), Class::New);
+            }
+            // It was on air before, or has aired already.
+            let on_air = Some((before, Some(Broadcast::Live)));
+            assert_eq!(class(&listing(true), &live, on_air), before);
+            let aired = Sighting {
+                aired: true,
+                ..live.clone()
+            };
+            assert_eq!(class(&listing(true), &aired, Some((before, None))), before);
+        }
+        let first_scan = class(&listing(false), &live, Some((Class::Baseline, None)));
+        assert_eq!(first_scan, Class::Baseline);
     }
 }
