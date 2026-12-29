@@ -1,5 +1,5 @@
 import type { YtDlpChannel, YtDlpStatus } from "../desktop/bindings";
-import type { YtDlpSource } from "./source";
+import type { SystemSource, YtDlpSource } from "./source";
 
 const nightly = "2026.12.14.235905";
 
@@ -7,6 +7,18 @@ const failed: YtDlpStatus["lastCheck"] = {
   at: new Date().toISOString(),
   outcome: { kind: "failed", failure: "network", detail: "dns error" },
 };
+
+/** The preview has no log folder. */
+export function systemFixture(): SystemSource {
+  let autostart = true;
+  return {
+    autostart: async () => autostart,
+    setAutostart: async (on) => {
+      autostart = on;
+    },
+    openLogs: async () => {},
+  };
+}
 
 /** How the preview's yt-dlp starts. */
 const starts = {

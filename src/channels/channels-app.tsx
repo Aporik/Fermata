@@ -39,7 +39,7 @@ import type { LibrarySource } from "../library/source";
 import type { MemorySource } from "../memory/source";
 import { createProblems, problemWords } from "../settings/problems";
 import { SETTINGS_ENTRY, SettingsWindow } from "../settings/settings-window";
-import type { YtDlpSource } from "../settings/source";
+import type { SystemSource, YtDlpSource } from "../settings/source";
 import { createSettings, type Settings, SettingsContext } from "../settings/target";
 import { createYtDlp } from "../settings/yt-dlp";
 import { CollectionScreen } from "../organize/collection-screen";
@@ -97,8 +97,7 @@ export function ChannelsApp(props: {
   account: AccountSource;
   organize: OrganizeSource;
   translation: TranslationSource;
-  /** Opens the folder of the diagnostic log. */
-  openLogs: () => Promise<void>;
+  system: SystemSource;
   initialChannel?: ChannelId;
 }) {
   const connection = useContext(ArchiveConnected);
@@ -639,7 +638,7 @@ export function ChannelsApp(props: {
           settings.close();
           location.hash = "import";
         }}
-        openLogs={props.openLogs}
+        system={props.system}
       />
     </ItemActions>
   );

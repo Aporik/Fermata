@@ -16,6 +16,7 @@ use specta::Type;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::autostart::Autostart;
 use crate::background::Background;
 use crate::media::{
     ARCHIVE_VARIABLE, Library, Opened, check_root, lock, open_archive, run_blocking,
@@ -181,6 +182,15 @@ impl Home {
             .parent()
             .unwrap_or(&self.workspaces)
             .join("logs")
+    }
+
+    /// The file that says that Fermata does not start with Windows.
+    #[cfg_attr(test, expect(dead_code, reason = "only the app calls it"))]
+    pub fn autostart_off(&self) -> PathBuf {
+        self.workspaces
+            .parent()
+            .unwrap_or(&self.workspaces)
+            .join("autostart-off")
     }
 
     /// Holds the YouTube account of this install, beside the Workspaces and never in an Archive.
@@ -415,6 +425,10 @@ impl Launcher {
 fn manage(app: &AppHandle, library: Library) {
     let library = Arc::new(library);
     app.manage::<Opened>(Ok(library.clone()));
+    // Not before the person has an Archive, since there is nothing to do in the tray without one.
+    if let Err(error) = app.state::<Autostart>().refresh() {
+        eprintln!("autostart: {error}");
+    }
     Background::start(app, library);
 }
 

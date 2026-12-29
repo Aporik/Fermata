@@ -2,6 +2,7 @@ import type { Account } from "../account/account";
 import type { DownloadsSource } from "../downloads/source";
 import type { Models } from "./models";
 import type { Problem } from "./problems";
+import type { SystemSource } from "./source";
 import type { Trash } from "./trash";
 import type { YtDlp } from "./yt-dlp";
 
@@ -14,7 +15,7 @@ export interface SettingsApp {
   /** An import runs or waits for a decision. */
   importing: boolean;
   onImport: () => void;
-  openLogs: () => Promise<void>;
+  system: SystemSource;
 }
 
 /** What the categories show, with what is read only while Settings is open. */

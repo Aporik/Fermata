@@ -35,9 +35,18 @@ export function GeneralPane(props: { state: SettingsState }) {
           />
         </SettingBox>
       </SettingGroup>
+      <SettingGroup title="시스템">
+        <SettingBox>
+          <SavedSwitchRow
+            name="Windows 시작 시 자동 실행"
+            read={() => props.state.system.autostart()}
+            save={(on) => props.state.system.setAutostart(on)}
+          />
+        </SettingBox>
+      </SettingGroup>
       <SettingGroup title="문제 해결">
         <SettingBox>
-          <LogsRow openLogs={props.state.openLogs} />
+          <LogsRow openLogs={() => props.state.system.openLogs()} />
         </SettingBox>
       </SettingGroup>
     </>

@@ -2,6 +2,7 @@
 
 mod account;
 mod asset;
+mod autostart;
 mod background;
 mod channels;
 mod chat;
@@ -43,12 +44,22 @@ fn main() {
     use fermata_core::youtube::catalog::members::SignedIn;
     use tauri::Manager;
 
+    let background_launch = std::env::args_os().any(|arg| arg == autostart::BACKGROUND);
+    let mut context = tauri::generate_context!();
+    if background_launch {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+        }
+    }
     let builder = tauri::Builder::default();
     // Every checkout shares the identifier, and development runs several checkouts at once.
     #[cfg(not(debug_assertions))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        tray::show(app)
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        if !args.iter().any(|arg| arg == autostart::BACKGROUND) {
+            tray::show(app);
+        }
     }));
+    let mut restarting = false;
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -56,7 +67,7 @@ fn main() {
         .plugin(embed_frame::plugin())
         .register_asynchronous_uri_scheme_protocol("thumb", channels::thumbnail::handle)
         .register_asynchronous_uri_scheme_protocol(media::stream::SCHEME, media::stream::handle)
-        .setup(|app| {
+        .setup(move |app| {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());
             music::start(home.music_folder());
@@ -90,6 +101,9 @@ fn main() {
             let signed_in = Arc::new(SignedIn::new(account.clone()));
             let background = Arc::new(background::Background::default());
             let (_, anonymous) = background.innertube();
+            if background_launch {
+                background.set_mode(fermata_core::monitor::Mode::Tray);
+            }
             app.manage(background.clone());
             let recorder = Arc::new(live::Recorder::default());
             app.manage(recorder.clone());
@@ -105,6 +119,7 @@ fn main() {
             app.manage(Arc::new(youtube::download::Downloads::new(
                 recorder, account, signed_in, anonymous,
             )));
+            app.manage(autostart::Autostart::new(home.autostart_off()));
             app.manage(workspace::Launcher::new(home));
             app.manage(Arc::new(quit::Quit::default()));
             app.manage(library::turns::Searches::default());
@@ -114,9 +129,12 @@ fn main() {
         })
         .on_window_event(tray::on_window_event)
         .invoke_handler(ipc::builder().invoke_handler())
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build Fermata")
-        .run(|app, event| {
+        .run(move |app, event| {
+            if let tauri::RunEvent::ExitRequested { code, .. } = &event {
+                restarting = *code == Some(tauri::RESTART_EXIT_CODE);
+            }
             if !matches!(event, tauri::RunEvent::Exit) {
                 return;
             }
@@ -154,5 +172,13 @@ fn main() {
             }
             diagnostics::emit(Event::App(App::Quit));
             diagnostics::flush();
+            if restarting {
+                // Tauri would repeat the arguments. The person restarts from the window, which
+                // has to show again.
+                let mut env = app.env();
+                env.args_os.retain(|arg| arg != autostart::BACKGROUND);
+                app.cleanup_before_exit();
+                tauri::process::restart(&env);
+            }
         });
 }

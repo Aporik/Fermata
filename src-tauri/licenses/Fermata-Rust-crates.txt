@@ -4049,6 +4049,7 @@ Used by:
   windows-numerics 0.101.0
   windows-numerics 0.3.1
   windows-reference 0.101.0
+  windows-registry 0.6.1
   windows-result 0.101.0
   windows-result 0.4.1
   windows-strings 0.101.0

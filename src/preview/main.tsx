@@ -13,7 +13,7 @@ import { organizeFixture } from "../organize/fixture";
 import { transcriptFixture } from "../player/transcripts/fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { translationFixture } from "../player/translation/fixture";
-import { ytDlpFixture } from "../settings/fixture";
+import { systemFixture, ytDlpFixture } from "../settings/fixture";
 import { FirstRun } from "../onboarding/first-run";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { Empty } from "../ui/components/empty";
@@ -121,8 +121,7 @@ function Preview() {
     memoryFixture({ organize, player: (found ?? channelFixtures.channels()).channels.player }),
     delay,
   );
-  // The preview has no log folder.
-  const openLogs = () => Promise.resolve();
+  const system = slow(systemFixture(), delay);
   if (fixture)
     return (
       <>
@@ -137,7 +136,7 @@ function Preview() {
           organize={organize}
           memory={memory}
           translation={translation}
-          openLogs={openLogs}
+          system={system}
         />
         <ConfirmDialog />
         <ToastHost />
@@ -165,7 +164,7 @@ function Preview() {
             organize={organize}
             memory={memory}
             translation={translation}
-            openLogs={openLogs}
+            system={system}
           />
         </FirstRun>
         <ConfirmDialog />
@@ -202,7 +201,7 @@ function Preview() {
           organize={lists}
           memory={memory}
           translation={translation}
-          openLogs={openLogs}
+          system={system}
         />
         <ConfirmDialog />
         <ToastHost />

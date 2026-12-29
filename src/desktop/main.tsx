@@ -13,7 +13,7 @@ import type { ArchiveSource } from "../onboarding/source";
 import type { OrganizeSource } from "../organize/source";
 import { lengthOf } from "../player/setlists/source";
 import type { TranslationSource } from "../player/translation/source";
-import type { YtDlpSource } from "../settings/source";
+import type { SystemSource, YtDlpSource } from "../settings/source";
 import { ConfirmDialog } from "../ui/components/dialog";
 import { ToastHost } from "../ui/components/toast";
 import { type FrameSource, WindowFrame } from "../ui/layout/window-frame";
@@ -404,6 +404,12 @@ const account: AccountSource = {
   choose: done(commands.chooseYoutubeChannel),
 };
 
+const system: SystemSource = {
+  autostart: commands.autostart,
+  setAutostart: done(commands.setAutostart),
+  openLogs: done(commands.openLogFolder),
+};
+
 const frame: FrameSource = {
   minimize: commands.minimizeWindow,
   toggleMaximize: commands.toggleMaximizeWindow,
@@ -425,7 +431,7 @@ mount(() => (
         memory={memory}
         ytDlpSource={ytDlpSource}
         live={live}
-        openLogs={done(commands.openLogFolder)}
+        system={system}
         account={account}
         organize={organize}
         translation={translation}
