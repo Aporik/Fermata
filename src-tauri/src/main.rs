@@ -101,10 +101,10 @@ fn main() {
             let signed_in = Arc::new(SignedIn::new(account.clone()));
             let background = Arc::new(background::Background::default());
             let (_, anonymous) = background.innertube();
-            if background_launch {
-                background.set_mode(fermata_core::monitor::Mode::Tray);
-            }
             app.manage(background.clone());
+            if background_launch {
+                tray::start_hidden(app.handle());
+            }
             let recorder = Arc::new(live::Recorder::default());
             app.manage(recorder.clone());
             let supervisor = recorder.clone();
