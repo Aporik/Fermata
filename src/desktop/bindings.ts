@@ -587,6 +587,8 @@ export const commands = {
 	subscribeYtDlpEvents: (onEvent: Channel<YtDlpStatus>) => __TAURI_INVOKE<null>("subscribe_yt_dlp_events", { onEvent }),
 	/**  Opens the folder of the open Archive's log, or of every log before an Archive opens. */
 	openLogFolder: () => __TAURI_INVOKE<null>("open_log_folder"),
+	autostart: () => __TAURI_INVOKE<boolean>("autostart"),
+	setAutostart: (on: boolean) => __TAURI_INVOKE<null>("set_autostart", { on }),
 	minimizeWindow: () => __TAURI_INVOKE<null>("minimize_window"),
 	toggleMaximizeWindow: () => __TAURI_INVOKE<null>("toggle_maximize_window"),
 	/**  Asks the window to close, which hides the app's own one to the tray. */

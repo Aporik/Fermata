@@ -1,5 +1,14 @@
 import type { YtDlpChannel, YtDlpStatus } from "../desktop/bindings";
 
+/** What Fermata does with the PC it runs on. */
+export interface SystemSource {
+  /** Whether Fermata starts in the tray when the person signs in to Windows. */
+  autostart(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<void>;
+  /** Opens the folder of the diagnostic log. */
+  openLogs(): Promise<void>;
+}
+
 /** The yt-dlp that saves run, and its updates. */
 export interface YtDlpSource {
   status(): Promise<YtDlpStatus>;

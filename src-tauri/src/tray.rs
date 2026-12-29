@@ -148,8 +148,22 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// Whether the person asked for the window in this run.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Leaves the window hidden at launch, unless a second launch asked for it meanwhile. One can come
+/// before the window exists, while the first waits for WebView2.
+pub fn start_hidden(app: &AppHandle) {
+    if ASKED.load(Ordering::Relaxed) {
+        show(app);
+    } else {
+        set_mode(app, Mode::Tray);
+    }
+}
+
 /// Shows the window, such as when the person launches Fermata again while it runs in the tray.
 pub fn show(app: &AppHandle) {
+    ASKED.store(true, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
