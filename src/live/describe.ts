@@ -90,18 +90,13 @@ export const joinFacts = (facts: readonly string[]) =>
 export const describeDelay = (delay: number | null) =>
   delay !== null && delay > 0 ? `방송 시작 ${span(delay)} 뒤 녹화 시작` : undefined;
 
-/** One short line for a video card. */
+/** One short line about a recording. */
 export function describeRecording(state: RecordingStateDto): string {
   switch (state.state) {
     case "waiting":
       return "라이브 시작을 기다려요";
-    case "recording": {
-      const facts: string[] = [];
-      const late = describeDelay(state.delay);
-      if (late) facts.push(late);
-      if (state.gaps.length) facts.push(`빠진 구간 ${state.gaps.length}곳`);
-      return joinFacts(facts) || "녹화 중";
-    }
+    case "recording":
+      return "녹화 중";
     case "finalizing":
       return "녹화 정리 중";
     case "ended": {
@@ -126,8 +121,25 @@ export function describeRecording(state: RecordingStateDto): string {
   }
 }
 
-/** The broadcast ranges no part holds, for a tooltip. */
+/** What the status of a recording leaves out, for a tooltip. */
 export function recordingDetail(state: RecordingStateDto) {
-  if (state.state !== "recording" || !state.gaps.length) return undefined;
-  return `빠진 방송 구간 ${state.gaps.map(describeGap).join(", ")}`;
+  switch (state.state) {
+    case "recording": {
+      const late = describeDelay(state.delay);
+      const gaps =
+        state.gaps.length > 0 && `빠진 방송 구간 ${state.gaps.map(describeGap).join(", ")}`;
+      return [late, gaps].filter(Boolean).join(" · ") || undefined;
+    }
+    case "ended":
+    case "missed":
+      return describeRecording(state);
+    case "waiting":
+    case "finalizing":
+    case "cancelled":
+      return undefined;
+    default: {
+      const _exhaustive: never = state;
+      return _exhaustive;
+    }
+  }
 }

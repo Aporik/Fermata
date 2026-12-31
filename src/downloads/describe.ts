@@ -9,7 +9,7 @@ import { bytes, modelSize } from "../import/format";
 import { knownCause } from "../ui/error-text";
 import { formatWhen } from "../ui/format";
 
-export const parts: Record<PartDto, string> = {
+const parts: Record<PartDto, string> = {
   video: "영상",
   audio: "오디오",
   captions: "자막",
@@ -62,10 +62,6 @@ export function causeOf(reason: FailureReason, detail = "") {
   return (reason === "storage" && knownCause(detail)) || failures[reason].cause;
 }
 
-function megabytes(bytes: number) {
-  return `${(bytes / 1_000_000).toFixed(1)} MB`;
-}
-
 /** The size of a model, and the memory it uses or the GPU that this PC would need for it. */
 export function modelNeeds({ size, memory, lacks }: LanguageModel) {
   const needs =
@@ -104,13 +100,6 @@ export function promotionLabel(promotion: OpenPromotion): string {
   }
 }
 
-export function describePromotion(promotion: OpenPromotion) {
-  const label = promotionLabel(promotion);
-  return promotion.state === "saving" && promotion.status.state === "downloading"
-    ? label + " · " + describe(promotion.status)
-    : label;
-}
-
 /** Why a save waits for a sign-in. */
 const blockedCause = (reason: FailureReason) =>
   reason === "signInRequired" ? "로그인해야 볼 수 있는 영상이에요" : causeOf(reason);
@@ -120,7 +109,7 @@ export function describeRetry(at: string | null) {
   return at && Date.parse(at) > Date.now() ? `${formatWhen(at)}에 다시 시도` : "재시도 대기 중";
 }
 
-/** One short line for a video card. */
+/** One short line about a save. */
 export function describe(status: DownloadStatusDto): string {
   switch (status.state) {
     case "queued":
@@ -131,10 +120,8 @@ export function describe(status: DownloadStatusDto): string {
       return `${causeOf(status.reason, status.detail)} · ${describeRetry(status.at)}`;
     case "preparing":
       return "다운로드 준비 중";
-    case "downloading": {
-      const share = received(status);
-      return `${parts[status.part]} ${share === null ? megabytes(status.received) : share + "%"}`;
-    }
+    case "downloading":
+      return parts[status.part] + " 다운로드 중";
     case "processing":
       return "파일 처리 중";
     case "publishing":

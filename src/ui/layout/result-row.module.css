@@ -1,5 +1,6 @@
 .row {
   position: relative;
+  isolation: isolate;
   display: flex;
   gap: var(--space-16);
   padding: var(--space-8);
@@ -15,6 +16,9 @@
 }
 
 .thumbnail {
+  /* Above the link that covers the row, for the tooltip of a badge. The rest lets a press through. */
+  z-index: 1;
+  pointer-events: none;
   flex: none;
   width: clamp(128px, 24%, 208px);
 }

@@ -22,7 +22,6 @@ import {
   causeOf,
   describe,
   describeRetry,
-  parts,
   promotionLabel,
   received,
   type OpenPromotion,
@@ -384,7 +383,7 @@ export function downloadStep(
         stop: cancel,
       };
     case "downloading":
-      return working(`${parts[status.part]} 다운로드 중`, transferMeter(status));
+      return working(describe(status), transferMeter(status));
     case "chat":
       return working(describe(status), clockMeter("chat", status.reached, status.length));
     case "preparing":

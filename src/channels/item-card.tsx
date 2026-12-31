@@ -1,13 +1,12 @@
-import { Match, Show, Switch, useContext, type ComponentProps } from "solid-js";
-import type { ChannelId, ChannelItemView, DownloadStatusDto } from "../desktop/bindings";
-import { describe } from "../downloads/describe";
+import { Show, useContext, type ComponentProps } from "solid-js";
+import type { ChannelId, ChannelItemView } from "../desktop/bindings";
 import type { Downloads } from "../downloads/downloads";
-import { itemStep } from "../downloads/step";
+import { itemBadge } from "../downloads/step";
 import type { Live } from "../live/live";
 import { broadcastPlay, channelPlay } from "../player/playlist/entries";
 import { playHref } from "../player/playlist/playlist";
 import { shortHref } from "../shorts/channel-shorts";
-import { statuses, type Status } from "../ui/components/status";
+import type { Status, StatusBadge } from "../ui/components/status";
 import { formatClock } from "../ui/format";
 import { VideoCard } from "../ui/layout/video-card";
 import { HiddenMark, MembersMark, PublishedDate, SavedMark } from "../videos/published-date";
@@ -25,7 +24,7 @@ export function ItemCard(props: {
   onWatch?: () => void;
   /** Names the owner, for lists that mix channels. */
   channel?: { id: ChannelId; name: string };
-  /** Takes the place of the item's own state. */
+  /** Takes the place of the item's own state, and keeps what the tooltip says about that. */
   status?: Status;
   /** Takes the place of the length. */
   badge?: string;
@@ -38,20 +37,11 @@ export function ItemCard(props: {
 }) {
   const videos = useContext(Videos);
   const hidden = () => videos.hidden.has(props.item.id);
-  const step = () => itemStep(props.downloads, props.live, props.item.id);
-  /** The state, where it says more than its badge. */
-  const said = () => {
-    const current = step();
-    if (!current || current.status === "recordWaiting") return undefined;
-    return current.label === statuses[current.status].label ? undefined : current;
-  };
-  // The chat replay runs after the save ended, so it leaves the card saved.
-  const chat = () => props.downloads.chat(props.item.id);
   const recording = () => props.live.recording(props.item.id);
-  const status = (): Status | undefined => {
-    if (props.status) return props.status;
-    const current = step();
-    if (current) return current.status;
+  const status = (): Status | StatusBadge | undefined => {
+    const badge = itemBadge(props.downloads, props.live, props.item.id);
+    if (props.status) return { status: props.status, detail: badge?.detail };
+    if (badge) return badge;
     if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
     return props.item.missingMedia ? "fileMissing" : undefined;
   };
@@ -102,30 +92,6 @@ export function ItemCard(props: {
           </>
         )
       }
-      detail={
-        said() || chat() ? (
-          <Switch>
-            <Match when={said()}>
-              {(current) => (
-                <span role="status" title={current().detail}>
-                  {current().label}
-                </span>
-              )}
-            </Match>
-            <Match when={chat()}>
-              {(current) => (
-                <span role="status" title={failureDetail(current())}>
-                  {describe(current())}
-                </span>
-              )}
-            </Match>
-          </Switch>
-        ) : undefined
-      }
     />
   );
-}
-
-function failureDetail(status: DownloadStatusDto) {
-  return status.state === "failed" ? status.detail : undefined;
 }

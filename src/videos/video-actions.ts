@@ -1,7 +1,7 @@
 import { createContext } from "solid-js";
 import type { ChannelItemView, ItemId, LibraryItem, Playable } from "../desktop/bindings";
 import type { Downloads } from "../downloads/downloads";
-import { itemStep } from "../downloads/step";
+import { itemBadge } from "../downloads/step";
 import type { Live } from "../live/live";
 import type { Status } from "../ui/components/status";
 import type { Deletion } from "./deletion";
@@ -58,8 +58,8 @@ export function playableVideo(id: ItemId, playable: Playable): Video {
  * has a mark beside its date instead.
  */
 export function videoStatus(videos: VideoActions, video: Pick<Video, "id" | "media">) {
-  const step = itemStep(videos.downloads, videos.live, video.id);
-  if (step) return step.status;
+  const badge = itemBadge(videos.downloads, videos.live, video.id);
+  if (badge) return badge;
   return video.media === "fileMissing" ? ("fileMissing" satisfies Status) : undefined;
 }
 

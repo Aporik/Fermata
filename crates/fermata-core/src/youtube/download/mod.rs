@@ -50,7 +50,7 @@ use crate::youtube::chat;
 
 pub use remote::{Remote, RemoteAnswer, RemoteCaptions};
 use spool::Spool;
-use ytdlp::{Event, Fetch, Line, Programs, STEM};
+use ytdlp::{Event, Fetch, Line, Pair, Programs, STEM};
 pub use ytdlp::{Part, version as yt_dlp_version};
 
 /// How often a running save checks for cancellation.
@@ -1019,7 +1019,9 @@ impl Downloader {
         }
         let fetch = Fetch::Automatic(&track);
         let work = (staged.work.as_path(), staged.temp.as_path());
-        match self.attempt(yt_dlp, "", fetch, work, session, cancel, report) {
+        // The media is there already, so its captions show as a part of what follows it.
+        let mut report = |_: &Status| report(&Status::Processing);
+        match self.attempt(yt_dlp, "", fetch, work, session, cancel, &mut report) {
             Ok(None) => Ok(None),
             Ok(Some(fetched)) => Ok(Some(missed.or(fetched.missed))),
             Err(DownloadError::YtDlp { message, .. }) => Ok(Some(missed.or(Some(message)))),
@@ -1121,6 +1123,7 @@ impl Downloader {
         let mut formats = None;
         let mut live = false;
         let mut not_ready = false;
+        let mut pair = None;
         let mut reported: Option<(Part, Instant)> = None;
         loop {
             if cancel.is_cancelled() {
@@ -1134,6 +1137,10 @@ impl Downloader {
                         received,
                         size,
                     }) => {
+                        let (part, received, size) = match &mut pair {
+                            Some(pair) => Pair::count(pair, part, received, size),
+                            None => (part, received, size),
+                        };
                         let now = Instant::now();
                         if reported.is_none_or(|(last, at)| {
                             last != part || now.duration_since(at) >= REPORT_EVERY
@@ -1146,6 +1153,7 @@ impl Downloader {
                             });
                         }
                     }
+                    Some(Line::Pair(both)) => pair = Some(both),
                     Some(Line::Processing) => report(&Status::Processing),
                     Some(Line::Done(ids)) => formats = Some(ids),
                     Some(Line::Live) => live = true,

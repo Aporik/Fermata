@@ -56,6 +56,9 @@ const save = (captions = true) => {
   if (!value("--sub-langs").split(",").includes("-live_chat")) write("media.live_chat.json", "{}\n");
   if (args.includes("--write-info-json")) info([]);
   if (skip) return;
+  // yt-dlp knows both sizes only of formats that it merges.
+  if (format.includes("+") && args.some((arg) => arg.startsWith("before_dl:fermata-sizes ")))
+    console.log("fermata-sizes 1024 1024");
   progress("avc1", "none");
   progress("none", "opus");
   console.log("fermata-postprocess started Merger");
@@ -88,6 +91,7 @@ if (args.includes("--load-info-json")) {
     // `--ignore-errors` leaves the track out with a warning.
     console.error("WARNING: Unable to download video subtitles for 'en-orig': HTTP Error 429: Too Many Requests");
   } else {
+    progress("NA", "NA");
     write("automatic.en-orig.srv3", source.scenario === "auto-empty" ? "" : "<timedtext>auto</timedtext>");
   }
 } else switch (scenario) {
@@ -353,6 +357,15 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
         states.iter().any(|state| state == "Processing"),
         "{states:?}"
     );
+    let first = states.iter().find(|state| state.starts_with("Downloading"));
+    assert_eq!(
+        first.map(String::as_str),
+        Some("Downloading { part: Video, received: 512, size: Some(2048) }")
+    );
+    assert!(
+        !states.iter().any(|state| state.contains("part: Audio")),
+        "{states:?}"
+    );
     assert_eq!(
         states.last(),
         Some(&format!(
@@ -486,6 +499,11 @@ fn original_automatic_captions_stay_separate_and_retries_keep_one_copy() {
     let states = f.save("auto", f.media(Quality::Best), &Cancel::default());
     assert!(
         states.last().unwrap().contains("missed: None"),
+        "{states:?}"
+    );
+    // Captions that follow the media never look like a part that starts over.
+    assert!(
+        !states.iter().any(|state| state.contains("Captions")),
         "{states:?}"
     );
     assert_eq!(f.runs(), 2);

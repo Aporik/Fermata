@@ -1,17 +1,14 @@
 import type { DownloadStatusDto, ItemId, RecordingStateDto } from "../desktop/bindings";
-import { describeRecording, isOpen, recordingDetail, recordingStatus } from "../live/describe";
+import { isOpen, recordingDetail, recordingStatus } from "../live/describe";
 import type { Live } from "../live/live";
-import type { Status } from "../ui/components/status";
-import { describe, describePromotion, type OpenPromotion } from "./describe";
+import type { StatusBadge } from "../ui/components/status";
+import { promotionBadge, saveBadge } from "./badge";
+import type { OpenPromotion } from "./describe";
 import type { Downloads } from "./downloads";
 
-/** What saving an item does now, as its card, Watch and Downloads all show it. */
-export type Step = {
-  from: "recording" | "promotion" | "save";
-  status: Status;
-  label: string;
-  /** More about the state, for a tooltip. */
-  detail?: string;
+/** What saving an item does now, as its card, its rows and Watch show it. */
+export type Step = StatusBadge & {
+  from: Speaker["from"];
   /** What stopping an open recording is called. */
   cancel?: { label: string; disabled: boolean };
 };
@@ -49,10 +46,14 @@ export function stepOf(states: SaveStates): Step | undefined {
       return undefined;
     case "recording":
       return recordingStep(speaker.state);
-    case "promotion":
-      return promotionStep(speaker.state);
-    case "save":
-      return saveStep(speaker.state);
+    case "promotion": {
+      const badge = promotionBadge(speaker.state);
+      return badge && { from: "promotion", ...badge };
+    }
+    case "save": {
+      const badge = saveBadge(speaker.state);
+      return badge && { from: "save", ...badge };
+    }
     default: {
       const _exhaustive: never = speaker;
       return _exhaustive;
@@ -73,16 +74,20 @@ export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
   return stepOf(saveStates(downloads, live, item));
 }
 
+/**
+ * What the badge of `item` says about saving it. The chat replay runs after the save ended, so it
+ * speaks last.
+ */
+export function itemBadge(downloads: Downloads, live: Live, item: ItemId): StatusBadge | undefined {
+  const step = itemStep(downloads, live, item);
+  if (step) return step;
+  const chat = downloads.chat(item);
+  return chat && saveBadge(chat, "채팅");
+}
+
 /** Whether a promotion saves or compares a version now. */
 export const isPromoting = ({ state }: OpenPromotion) =>
   state !== "waiting" && state !== "replayFailed";
-
-function promotionStep(promotion: OpenPromotion): Step {
-  const label = describePromotion(promotion);
-  if (promotion.state === "replayFailed")
-    return { from: "promotion", status: "failed", label, detail: promotion.error ?? undefined };
-  return { from: "promotion", status: isPromoting(promotion) ? "downloading" : "queued", label };
-}
 
 function isWorking({ state }: DownloadStatusDto) {
   return state !== "queued" && state !== "retrying" && state !== "blocked" && state !== "failed";
@@ -100,15 +105,7 @@ function recordingStep(recording: RecordingStateDto): Step | undefined {
   return {
     from: "recording",
     status,
-    label: describeRecording(recording),
     detail: recordingDetail(recording),
     cancel: isOpen(recording) ? stopRecording(recording) : undefined,
   };
-}
-
-function saveStep(save: DownloadStatusDto): Step {
-  const label = describe(save);
-  if (save.state === "failed")
-    return { from: "save", status: "failed", label, detail: save.detail };
-  return { from: "save", status: isWorking(save) ? "downloading" : "queued", label };
 }
