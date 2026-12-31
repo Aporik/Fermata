@@ -111,6 +111,7 @@
 
 .status {
   inset: 6px auto auto 6px;
+  max-width: calc(100% - 12px);
   padding-inline: 5px 7px;
 
   /* The badge is dark in both themes, so its icon uses the dark tone. */
@@ -127,6 +128,17 @@
       color: inherit;
     }
   }
+
+  /* The rest of the picture lets a press through to the link of its card. */
+  &[data-detail] {
+    pointer-events: auto;
+  }
+}
+
+.label {
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
 }
 
 .corner {

@@ -1,5 +1,6 @@
 .card {
   position: relative;
+  isolation: isolate;
   min-width: 0;
 
   /* A plate under the pointer and under a chosen card. It reaches into the gap, so the card keeps
@@ -72,6 +73,9 @@
 
 .thumbnail {
   position: relative;
+  /* Above the link that covers the card, for the tooltip of a badge. The rest lets a press through. */
+  z-index: 1;
+  pointer-events: none;
   /* Springs back when a hold or a selection lets it go. */
   transition: scale var(--spring-pop);
 }

@@ -42,7 +42,7 @@ import { Select } from "../ui/components/select";
 import { SettingBox, SettingRow, SwitchRow } from "../ui/components/setting-row";
 import { Slider } from "../ui/components/slider";
 import { SuggestField } from "../ui/components/suggest-field";
-import { StatusChip, statuses, type Status } from "../ui/components/status";
+import { StatusChip, statuses, type Status, type StatusBadge } from "../ui/components/status";
 import { Switch } from "../ui/components/switch";
 import { Thumbnail } from "../ui/components/thumbnail";
 import { TimeField } from "../ui/components/time-field";
@@ -67,6 +67,22 @@ const tabs = [
   { value: "chat", label: "채팅" },
   { value: "songs", label: "세트리스트" },
   { value: "memo", label: "메모" },
+];
+
+/** What a download shows, in its order, and what stops it. */
+const badges: StatusBadge[] = [
+  { status: "queued" },
+  { status: "downloading", label: "준비 중", progress: null },
+  { status: "downloading", label: "38%", progress: 38 },
+  { status: "downloading", label: "마무리 중", progress: null },
+  { status: "downloading", label: "채팅 62%", icon: "comment" },
+  {
+    status: "queued",
+    label: "재시도 대기",
+    detail: "YouTube가 요청을 제한했어요 · 재시도 대기 중",
+  },
+  { status: "signInNeeded", detail: "로그인해야 볼 수 있는 영상이에요" },
+  { status: "failed", detail: "아카이브에 저장하지 못했어요" },
 ];
 
 /** The last one fails to load. */
@@ -492,7 +508,9 @@ export function Gallery() {
       <Group title="썸네일과 프로필">
         <div class={styles.thumbnails}>
           <Thumbnail image={artwork(1)} badge="42:18" watched={0.4} />
-          <Thumbnail badge="1:10:05" status="downloading" />
+          <For each={badges}>
+            {(badge) => <Thumbnail image={artwork(1)} badge="1:10:05" status={badge} />}
+          </For>
           <Thumbnail image={artwork(2)} status="fileMissing" badge="3:20" />
           <Thumbnail image={artwork(3)} status="live" badge="녹화 중" />
           <Thumbnail shape="row" image={artwork(4)} />

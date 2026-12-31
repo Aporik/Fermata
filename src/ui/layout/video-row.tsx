@@ -4,7 +4,7 @@ import { Icon } from "../components/icon";
 import { ContextMenu } from "../components/menu";
 import { Bar } from "../components/skeleton";
 import skeleton from "../components/skeleton.module.css";
-import type { Status } from "../components/status";
+import type { Status, StatusBadge } from "../components/status";
 import { Thumbnail } from "../components/thumbnail";
 import styles from "./video-row.module.css";
 import { followsHere } from "./link";
@@ -18,7 +18,7 @@ export function VideoRow(props: {
   /** One element per fact. */
   meta: JSX.Element;
   image?: string;
-  status?: Status;
+  status?: Status | StatusBadge;
   badge?: JSX.Element;
   /** Watched part, from 0 to 1. */
   watched?: number;

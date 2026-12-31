@@ -34,6 +34,22 @@ export const statuses = {
 
 export type Status = keyof typeof statuses;
 
+/** What the badge over a picture says. */
+export interface StatusBadge {
+  status: Status;
+  /** Takes the place of the status's own label. */
+  label?: string;
+  /** Takes the place of the status's own icon. */
+  icon?: IconName;
+  /**
+   * Draws how far a download is around its icon, from 0 to 100. `null` while the amount of work is
+   * unknown.
+   */
+  progress?: number | null;
+  /** Why it is so, for a tooltip. */
+  detail?: string;
+}
+
 export function StatusChip(props: {
   status: Status;
   count?: number;

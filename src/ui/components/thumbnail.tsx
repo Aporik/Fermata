@@ -1,9 +1,12 @@
 import type { JSX } from "@solidjs/web";
 import { onCleanup, Show } from "solid-js";
 import { createImageRecovery } from "../image-recovery";
+import { followLink } from "../layout/link";
 import { Icon, type IconName } from "./icon";
-import { statuses, type Status } from "./status";
+import { ProgressRing } from "./progress-ring";
+import { statuses, type Status, type StatusBadge } from "./status";
 import styles from "./thumbnail.module.css";
+import { Tooltip } from "./tooltip";
 
 /** `fill` takes the height of its wrapper too. */
 type Shape = "card" | "row" | "compact" | "hero" | "short" | "fill";
@@ -28,7 +31,8 @@ export function Thumbnail(props: {
   place?: boolean;
   /** The picture is a Short's, which a wide frame shows whole over its own blur. */
   upright?: boolean;
-  status?: Status;
+  /** Top corner. */
+  status?: Status | StatusBadge;
   /** Bottom corner, such as the duration. */
   badge?: JSX.Element;
   /** Watched part, from 0 to 1. */
@@ -64,17 +68,8 @@ export function Thumbnail(props: {
           </>
         )}
       </Show>
-      <Show when={props.status && statuses[props.status]}>
-        {(status) => (
-          <span
-            class={[styles.badge, styles.status]}
-            data-tone={status().tone}
-            data-solid={props.status === "live" ? "" : undefined}
-          >
-            <Icon name={status().icon} size={13} />
-            {status().label}
-          </span>
-        )}
+      <Show when={typeof props.status === "string" ? { status: props.status } : props.status}>
+        {(badge) => <Badge {...badge()} />}
       </Show>
       <Show when={props.badge}>
         {(badge) => <span class={[styles.badge, styles.corner]}>{badge()}</span>}
@@ -87,6 +82,37 @@ export function Thumbnail(props: {
         )}
       </Show>
     </div>
+  );
+}
+
+function Badge(props: StatusBadge) {
+  const own = () => statuses[props.status];
+  const label = () => props.label ?? own().label;
+  return (
+    <Tooltip
+      label={props.detail ?? ""}
+      disabled={!props.detail}
+      render={(trigger) => (
+        <span
+          {...trigger}
+          class={[styles.badge, styles.status]}
+          role="status"
+          aria-label={props.detail ? `${label()}, ${props.detail}` : label()}
+          data-tone={own().tone}
+          data-solid={props.status === "live" ? "" : undefined}
+          data-detail={props.detail ? "" : undefined}
+          onClick={followLink}
+        >
+          <Show
+            when={props.progress !== undefined}
+            fallback={<Icon name={props.icon ?? own().icon} size={13} />}
+          >
+            <ProgressRing value={props.progress ?? null} />
+          </Show>
+          <span class={styles.label}>{label()}</span>
+        </span>
+      )}
+    />
   );
 }
 

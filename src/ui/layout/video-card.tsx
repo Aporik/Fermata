@@ -16,7 +16,7 @@ export function VideoCard(
     rename?: Rename;
     /** One element per fact. */
     meta?: JSX.Element;
-    /** A line under the facts, such as the state of a save or a recording. */
+    /** A line under the facts, such as the video that a clip is from. */
     detail?: JSX.Element;
     href?: string;
     /** Runs as the link is followed, before the route changes. */

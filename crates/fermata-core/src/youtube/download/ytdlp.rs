@@ -36,6 +36,12 @@ const PROGRESS: &str = "download:fermata-progress %(progress.status)s \
 const POSTPROCESS: &str =
     "postprocess:fermata-postprocess %(progress.status)s %(progress.postprocessor)s";
 
+/// One line before the first file of a video and its sound that are merged: the bytes of each,
+/// estimated where YouTube tells none. HLS formats have only a bitrate, in kbit/s.
+const SIZES: &str = "before_dl:fermata-sizes \
+    %(requested_formats.0.filesize,requested_formats.0.filesize_approx,requested_formats.0.tbr*duration*125)s \
+    %(requested_formats.1.filesize,requested_formats.1.filesize_approx,requested_formats.1.tbr*duration*125)s";
+
 /// How long `--version` may take. The Windows build unpacks itself first.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -234,6 +240,7 @@ impl Programs {
                     .args(merge)
                     .args(["--remux-video", container])
                     .arg("--write-info-json")
+                    .args(["--print", SIZES])
                     .args(["--print", "after_move:fermata-done %(format_id)s"]);
             }
             Fetch::Analysis => {
@@ -352,10 +359,44 @@ pub fn version(yt_dlp: &Path, temp: &Path) -> io::Result<String> {
 /// What a running save is receiving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Video, or video with sound.
+    /// Video with its sound, or the video alone where the size of either is unknown.
     Video,
     Audio,
     Captions,
+}
+
+/// The bytes of a video and of the sound merged into it, which come one after the other and count
+/// as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pair {
+    video: u64,
+    audio: u64,
+}
+
+impl Pair {
+    /// Takes what one file received, and says what both did. The size that the file reports is
+    /// closer than the one told before it.
+    pub(super) fn count(
+        &mut self,
+        part: Part,
+        received: u64,
+        size: Option<u64>,
+    ) -> (Part, u64, Option<u64>) {
+        let (slot, before) = match part {
+            Part::Video => (&mut self.video, 0),
+            Part::Audio => {
+                let video = self.video;
+                (&mut self.audio, video)
+            }
+            Part::Captions => return (part, received, size),
+        };
+        *slot = size.unwrap_or(*slot).max(received);
+        (
+            Part::Video,
+            before + received,
+            Some(self.video + self.audio),
+        )
+    }
 }
 
 /// A line of yt-dlp's output that a save acts on.
@@ -366,6 +407,8 @@ pub(super) enum Line {
         received: u64,
         size: Option<u64>,
     },
+    /// A video and its sound follow.
+    Pair(Pair),
     /// yt-dlp started merging or converting the downloaded files.
     Processing,
     /// The format IDs joined by `+`. Every file is complete and in its final place.
@@ -388,6 +431,13 @@ impl Line {
             "fermata-postprocess" => {
                 (rest.split(' ').next() == Some("started")).then_some(Self::Processing)
             }
+            "fermata-sizes" => {
+                let (video, audio) = rest.split_once(' ')?;
+                Some(Self::Pair(Pair {
+                    video: bytes(video)?,
+                    audio: bytes(audio)?,
+                }))
+            }
             "fermata-progress" => {
                 let fields: Vec<&str> = rest.split(' ').collect();
                 let [_, received, total, estimate, vcodec, acodec] = fields[..] else {
@@ -395,7 +445,8 @@ impl Line {
                 };
                 let part = if codec(vcodec) {
                     Part::Video
-                } else if codec(acodec) {
+                } else if codec(acodec) || (vcodec, acodec) == ("none", "NA") {
+                    // yt-dlp does not know the codec of YouTube's HLS sound.
                     Part::Audio
                 } else {
                     Part::Captions
@@ -742,6 +793,13 @@ mod tests {
             }
         );
         assert!(matches!(
+            parse("fermata-progress downloading 10 20 NA none NA"),
+            Line::Progress {
+                part: Part::Audio,
+                ..
+            }
+        ));
+        assert!(matches!(
             parse("fermata-progress downloading 10 20 NA NA NA"),
             Line::Progress {
                 part: Part::Captions,
@@ -768,6 +826,37 @@ mod tests {
         }
         assert_eq!(Line::parse("[download] 5.0% of 9.98MiB"), None);
         assert_eq!(Line::parse("fermata-progress downloading 1"), None);
+    }
+
+    #[test]
+    fn a_video_and_its_sound_count_as_one() {
+        assert_eq!(Line::parse("fermata-sizes NA NA"), None);
+        assert_eq!(Line::parse("fermata-sizes 900 NA"), None);
+        let Some(Line::Pair(mut pair)) = Line::parse("fermata-sizes 900 100.5\r") else {
+            panic!("both sizes are known");
+        };
+        let mut count = |part, received, size| pair.count(part, received, size);
+        assert_eq!(
+            count(Part::Captions, 5, Some(10)),
+            (Part::Captions, 5, Some(10))
+        );
+        assert_eq!(
+            count(Part::Video, 450, None),
+            (Part::Video, 450, Some(1000))
+        );
+        // The video turned out larger than yt-dlp estimated.
+        assert_eq!(
+            count(Part::Video, 1100, Some(1100)),
+            (Part::Video, 1100, Some(1200))
+        );
+        assert_eq!(
+            count(Part::Audio, 50, Some(200)),
+            (Part::Video, 1150, Some(1300))
+        );
+        assert_eq!(
+            count(Part::Audio, 200, Some(200)),
+            (Part::Video, 1300, Some(1300))
+        );
     }
 
     #[test]

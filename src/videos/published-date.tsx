@@ -5,23 +5,9 @@ import type { ItemId, Published } from "../desktop/bindings";
 import { Icon, type IconName } from "../ui/components/icon";
 import type { Tone } from "../ui/components/status";
 import { Tooltip } from "../ui/components/tooltip";
+import { followLink } from "../ui/layout/link";
 import styles from "./published-date.module.css";
 import { Videos } from "./video-actions";
-
-/**
- * The date lies above the link that covers its card or row, so a click on it goes to that link,
- * with the keys held for it.
- */
-function followLink(event: MouseEvent & { currentTarget: HTMLElement }) {
-  const date = event.currentTarget;
-  const below = document
-    .elementsFromPoint(event.clientX, event.clientY)
-    .find((element) => !date.contains(element));
-  const link = below?.closest("a, button");
-  if (!link || link.contains(date)) return;
-  event.stopPropagation();
-  link.dispatchEvent(new MouseEvent("click", event));
-}
 
 /** A date in short. The tooltip has the time, or how the date was estimated. */
 export function PublishedDate(props: { published: Published | null; timed?: boolean }) {

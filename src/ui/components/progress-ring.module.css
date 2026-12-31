@@ -1,0 +1,33 @@
+.ring {
+  display: block;
+  flex: none;
+  color: var(--tone);
+}
+
+.track,
+.done {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+}
+
+.track {
+  opacity: 0.32;
+}
+
+/* Starts at the top. */
+.done {
+  rotate: -90deg;
+  transform-origin: center;
+  transition: stroke-dasharray var(--spring-snap);
+
+  &[data-indeterminate] {
+    animation: turn var(--spin);
+  }
+}
+
+@keyframes turn {
+  to {
+    rotate: 270deg;
+  }
+}

@@ -220,15 +220,13 @@ export function workFixture(asked: string | null) {
     else list.set(item, status);
     emit({ item, chat, status });
   }
-  /** Video, then sound, then the files, then the chat of a broadcast. */
+  /** The video with its sound, then the files, then the chat of a broadcast. */
   function advance(item: ItemId, status: DownloadStatusDto) {
     if (status.state === "preparing")
       report(item, false, { state: "downloading", part: "video", received: 0, size: 2.4e7 });
     else if (status.state === "downloading" && status.size) {
       const received = status.received + 4_100_000;
       if (received < status.size) report(item, false, { ...status, received });
-      else if (status.part === "video")
-        report(item, false, { ...status, part: "audio", received: 0, size: status.size / 20 });
       else report(item, false, { state: "processing" });
     } else if (status.state === "processing") report(item, false, { state: "publishing" });
     else if (status.state === "publishing") {
