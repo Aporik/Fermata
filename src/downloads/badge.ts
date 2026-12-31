@@ -24,9 +24,13 @@ export function saveBadge(status: DownloadStatusDto, what?: What): StatusBadge |
     case "retrying":
       return { status: "queued", label: named("재시도 대기"), detail: describe(status) };
     case "blocked":
+      if (status.reason === "expired")
+        return { status: "signInExpired", label: named("로그인 만료"), detail: describe(status) };
       return {
-        status: status.reason === "expired" ? "signInExpired" : "signInNeeded",
-        detail: describe(status),
+        status: "signInNeeded",
+        label: named("로그인 필요"),
+        // The video itself may be saved and play.
+        detail: what === "채팅" ? "로그인해야 채팅을 다운로드할 수 있어요" : describe(status),
       };
     case "preparing":
       return working("준비 중");
@@ -63,7 +67,7 @@ export function promotionBadge(promotion: OpenPromotion): StatusBadge | undefine
     case "waiting":
       return { status: "queued", label: promotionLabel(promotion) };
     case "replayFailed":
-      return { status: "failed", label: "다시보기 실패" };
+      return { status: "failed", label: "다시보기 실패", detail: promotion.error ?? undefined };
     case "saving":
       return saveBadge(promotion.status, promotion.version === "post_live" ? "다시보기" : "VOD");
     case "comparing":

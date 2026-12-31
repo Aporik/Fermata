@@ -39,11 +39,11 @@ export function ItemCard(props: {
   const hidden = () => videos.hidden.has(props.item.id);
   const recording = () => props.live.recording(props.item.id);
   const status = (): Status | StatusBadge | undefined => {
-    const badge = itemBadge(props.downloads, props.live, props.item.id);
+    const { id, airing, missingMedia } = props.item;
+    const badge = itemBadge(props.downloads, props.live, id, missingMedia && !airing);
     if (props.status) return { status: props.status, detail: badge?.detail };
     if (badge) return badge;
-    if (props.item.airing) return props.item.airing === "live" ? "live" : "scheduled";
-    return props.item.missingMedia ? "fileMissing" : undefined;
+    return airing ? (airing === "live" ? "live" : "scheduled") : undefined;
   };
   const broadcast = () => broadcastPlay(props.item, recording());
   const href = () => {

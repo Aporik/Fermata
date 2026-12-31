@@ -75,12 +75,18 @@ export function itemStep(downloads: Downloads, live: Live, item: ItemId) {
 }
 
 /**
- * What the badge of `item` says about saving it. The chat replay runs after the save ended, so it
- * speaks last.
+ * What the badge of `item` says about its file. The chat replay runs after the save ended, so it
+ * speaks last, also after a file that is `missing`.
  */
-export function itemBadge(downloads: Downloads, live: Live, item: ItemId): StatusBadge | undefined {
+export function itemBadge(
+  downloads: Downloads,
+  live: Live,
+  item: ItemId,
+  missing: boolean,
+): StatusBadge | undefined {
   const step = itemStep(downloads, live, item);
   if (step) return step;
+  if (missing) return { status: "fileMissing" };
   const chat = downloads.chat(item);
   return chat && saveBadge(chat, "채팅");
 }

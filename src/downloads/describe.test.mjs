@@ -15,7 +15,7 @@ registerHooks({
 });
 const { modelNeeds } = await import("./describe.ts");
 const { saveBadge } = await import("./badge.ts");
-const { stepOf } = await import("./step.ts");
+const { itemBadge, stepOf } = await import("./step.ts");
 
 const labels = (statuses, what) => statuses.map((status) => saveBadge(status, what)?.label);
 
@@ -81,6 +81,21 @@ test("a chat replay names itself, and one that is not there did not fail", () =>
   );
 });
 
+test("a chat never hides a missing file or says that a saved video needs a sign-in", () => {
+  const chat = { state: "blocked", reason: "signInRequired", detail: "" };
+  const badge = (missing, save) =>
+    itemBadge(
+      { chat: () => chat, promotion: () => undefined, status: () => save },
+      { recording: () => undefined },
+      "1",
+      missing,
+    );
+  assert.equal(badge(false).label, "채팅 로그인 필요");
+  assert.equal(badge(false).detail, "로그인해야 채팅을 다운로드할 수 있어요");
+  assert.equal(badge(true).status, "fileMissing");
+  assert.equal(badge(true, { state: "queued" }).status, "queued");
+});
+
 test("a promotion names the version that it saves", () => {
   const badge = (version, status) => stepOf({ promotion: { state: "saving", version, status } });
   assert.equal(badge("vod", { state: "preparing" }).label, "VOD 준비 중");
@@ -127,7 +142,10 @@ test("one step follows a save from the press through its recording to the replay
   const waits = stepOf({ recording: undefined, promotion: { state: "waiting" } });
   assert.deepEqual([waits.status, waits.label], ["queued", "다시보기 대기 중"]);
   const gaveUp = stepOf({ promotion: { state: "replayFailed", error: "HTTP Error 503" } });
-  assert.deepEqual([gaveUp.status, gaveUp.label], ["failed", "다시보기 실패"]);
+  assert.deepEqual(
+    [gaveUp.status, gaveUp.label, gaveUp.detail],
+    ["failed", "다시보기 실패", "HTTP Error 503"],
+  );
   const replay = stepOf({ promotion: saving });
   assert.deepEqual([replay.status, replay.label], ["downloading", "다시보기 25%"]);
   assert.equal(stepOf({}), undefined);

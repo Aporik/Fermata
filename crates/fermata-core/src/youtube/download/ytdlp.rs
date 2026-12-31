@@ -37,10 +37,10 @@ const POSTPROCESS: &str =
     "postprocess:fermata-postprocess %(progress.status)s %(progress.postprocessor)s";
 
 /// One line before the first file of a video and its sound that are merged: the bytes of each,
-/// which yt-dlp estimates where YouTube tells none.
+/// estimated where YouTube tells none. HLS formats have only a bitrate, in kbit/s.
 const SIZES: &str = "before_dl:fermata-sizes \
-    %(requested_formats.0.filesize,requested_formats.0.filesize_approx)s \
-    %(requested_formats.1.filesize,requested_formats.1.filesize_approx)s";
+    %(requested_formats.0.filesize,requested_formats.0.filesize_approx,requested_formats.0.tbr*duration*125)s \
+    %(requested_formats.1.filesize,requested_formats.1.filesize_approx,requested_formats.1.tbr*duration*125)s";
 
 /// How long `--version` may take. The Windows build unpacks itself first.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
@@ -445,7 +445,8 @@ impl Line {
                 };
                 let part = if codec(vcodec) {
                     Part::Video
-                } else if codec(acodec) {
+                } else if codec(acodec) || (vcodec, acodec) == ("none", "NA") {
+                    // yt-dlp does not know the codec of YouTube's HLS sound.
                     Part::Audio
                 } else {
                     Part::Captions
@@ -791,6 +792,13 @@ mod tests {
                 size: Some(500_000),
             }
         );
+        assert!(matches!(
+            parse("fermata-progress downloading 10 20 NA none NA"),
+            Line::Progress {
+                part: Part::Audio,
+                ..
+            }
+        ));
         assert!(matches!(
             parse("fermata-progress downloading 10 20 NA NA NA"),
             Line::Progress {

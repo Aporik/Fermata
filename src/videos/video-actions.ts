@@ -3,7 +3,6 @@ import type { ChannelItemView, ItemId, LibraryItem, Playable } from "../desktop/
 import type { Downloads } from "../downloads/downloads";
 import { itemBadge } from "../downloads/step";
 import type { Live } from "../live/live";
-import type { Status } from "../ui/components/status";
 import type { Deletion } from "./deletion";
 import type { Hidden } from "./hidden";
 
@@ -58,9 +57,7 @@ export function playableVideo(id: ItemId, playable: Playable): Video {
  * has a mark beside its date instead.
  */
 export function videoStatus(videos: VideoActions, video: Pick<Video, "id" | "media">) {
-  const badge = itemBadge(videos.downloads, videos.live, video.id);
-  if (badge) return badge;
-  return video.media === "fileMissing" ? ("fileMissing" satisfies Status) : undefined;
+  return itemBadge(videos.downloads, videos.live, video.id, video.media === "fileMissing");
 }
 
 /** The part a thumbnail shows as watched, from 0 to 1. */
