@@ -41,39 +41,41 @@ export function Thumbnail(props: {
   const icon = () => <Icon name={props.icon ?? "film"} size={missing[props.shape ?? "card"]} />;
   return (
     <div class={styles.thumbnail} data-shape={props.shape ?? "card"}>
-      <Show
-        when={props.image}
-        fallback={
-          <Show when={!props.place}>
-            <span class={styles.missing}>{icon()}</span>
-          </Show>
-        }
-      >
-        {(image) => (
-          <>
-            <Show
-              when={props.upright && props.shape !== "short"}
-              fallback={<Picture src={image()} />}
-            >
-              <span class={styles.blur}>
+      <div class={styles.picture}>
+        <Show
+          when={props.image}
+          fallback={
+            <Show when={!props.place}>
+              <span class={styles.missing}>{icon()}</span>
+            </Show>
+          }
+        >
+          {(image) => (
+            <>
+              <Show
+                when={props.upright && props.shape !== "short"}
+                fallback={<Picture src={image()} />}
+              >
+                <span class={styles.blur}>
+                  <span class={styles.upright}>
+                    <Picture src={image()} />
+                  </span>
+                </span>
                 <span class={styles.upright}>
                   <Picture src={image()} />
                 </span>
-              </span>
-              <span class={styles.upright}>
-                <Picture src={image()} />
-              </span>
-            </Show>
-            <span class={[styles.missing, styles.broken]}>{icon()}</span>
-          </>
-        )}
-      </Show>
-      <Show when={typeof props.status === "string" ? { status: props.status } : props.status}>
-        {(badge) => <Badge {...badge()} />}
-      </Show>
-      <Show when={props.badge}>
-        {(badge) => <span class={[styles.badge, styles.corner]}>{badge()}</span>}
-      </Show>
+              </Show>
+              <span class={[styles.missing, styles.broken]}>{icon()}</span>
+            </>
+          )}
+        </Show>
+        <Show when={typeof props.status === "string" ? { status: props.status } : props.status}>
+          {(badge) => <Badge {...badge()} />}
+        </Show>
+        <Show when={props.badge}>
+          {(badge) => <span class={[styles.badge, styles.corner]}>{badge()}</span>}
+        </Show>
+      </div>
       <Show when={props.watched}>
         {(watched) => (
           <span class={styles.watched}>

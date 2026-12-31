@@ -1,20 +1,21 @@
 .thumbnail {
-  position: relative;
-  overflow: hidden;
+  --corner: var(--radius-thumb);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
   aspect-ratio: 16 / 9;
-  border-radius: var(--radius-thumb);
-  background: var(--active);
 
   &[data-shape="row"] {
-    border-radius: var(--radius-lg);
+    --corner: var(--radius-lg);
   }
 
   &[data-shape="compact"] {
-    border-radius: var(--radius-md);
+    --corner: var(--radius-md);
   }
 
   &:is([data-shape="hero"], [data-shape="short"]) {
-    border-radius: var(--radius-panel);
+    --corner: var(--radius-panel);
   }
 
   &[data-shape="short"] {
@@ -25,6 +26,15 @@
     height: 100%;
     aspect-ratio: auto;
   }
+}
+
+.picture {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
+  border-radius: var(--corner);
+  background: var(--active);
 
   & img {
     width: 100%;
@@ -62,7 +72,7 @@
 .broken {
   display: none;
 
-  .thumbnail:has(img[data-broken]) > & {
+  .picture:has(img[data-broken]) > & {
     display: grid;
   }
 }
@@ -145,19 +155,18 @@
   inset: auto 6px 6px auto;
 }
 
+/* Under the picture, not on it, so it shows as well beside any picture. */
 .watched {
-  position: absolute;
-  inset: auto 0 0;
-  height: 5px;
-  padding-block: 1px;
-  /* A dark edge holds the white part apart from a light picture above and a light page below. */
-  background:
-    linear-gradient(var(--media-track), var(--media-track)) content-box,
-    var(--media-plate);
+  flex: none;
+  overflow: hidden;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--line-track);
 
   > span {
     display: block;
     height: 100%;
-    background: var(--media-fg);
+    border-radius: inherit;
+    background: var(--primary);
   }
 }

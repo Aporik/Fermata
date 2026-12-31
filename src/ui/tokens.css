@@ -77,6 +77,8 @@
   --hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 6%));
   --active: light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 8%));
   --press: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 11%));
+  /* The part of a thin line that is not filled yet. */
+  --line-track: light-dark(rgb(0 0 0 / 14%), rgb(255 255 255 / 20%));
   --primary: light-dark(#1f1f22, #f9fafb);
   --primary-fg: light-dark(#fafafa, #151517);
   --accent: light-dark(oklch(0.3 0.008 260), oklch(0.93 0.004 260));
