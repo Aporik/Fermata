@@ -39,7 +39,6 @@ export function createModels(source: () => DownloadsSource) {
     setWaiting((count) => count - 1);
   }
   return {
-    source,
     reading,
     busy: () => waiting() > 0,
     /** Reads again, once the changes made so far are done. */

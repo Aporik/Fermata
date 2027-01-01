@@ -119,7 +119,7 @@ export function ToolsPane(props: { state: SettingsState }) {
     <>
       <DownloadTool ytDlp={props.state.ytDlp} />
       <SettingGroup title="번역 모델">
-        <ModelList id="setting-translation-model" models={props.state.models} label="번역 모델" />
+        <ModelList models={props.state.models} />
       </SettingGroup>
     </>
   );

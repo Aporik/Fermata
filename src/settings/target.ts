@@ -1,7 +1,6 @@
 import { createContext, createSignal, onFlush } from "solid-js";
 import type { ApiConnection } from "../desktop/bindings";
 import { POPUP } from "../ui/components/popups";
-import type { Models } from "./models";
 
 export const categoryIds = ["general", "account", "collection", "tools", "trash"] as const;
 export type CategoryId = (typeof categoryIds)[number];
@@ -25,7 +24,6 @@ export interface SettingsTarget {
 
 /** Entering or changing the API connection. */
 export interface ApiConnecting {
-  models: Models;
   saved: ApiConnection | null;
   /** Asks whether to delete the connection, over what is typed. */
   forgetting: boolean;

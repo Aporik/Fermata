@@ -158,6 +158,7 @@ function Categories(
               <Show when={props.settings.target().api}>
                 {(api) => (
                   <ApiPage
+                    source={props.downloads}
                     page={api()}
                     onForget={() => props.settings.askToForgetApi()}
                     onBack={() => void props.settings.back()}

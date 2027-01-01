@@ -16,19 +16,17 @@ import { API, chosenOf, type Models } from "./models";
 import styles from "./model-list.module.css";
 import { type ControlId, SettingsContext } from "./target";
 
+/** The radio that takes the focus: the chosen one, or the first where it cannot be. */
+const MODEL: ControlId = "setting-translation-model";
+
 /** The models that translate. The radio picks one that is here, and the button brings it or deletes it. */
-export function ModelList(props: {
-  models: Models;
-  label: string;
-  /** Names the radio that takes the focus: the chosen one, or the first where it cannot be. */
-  id: ControlId;
-}) {
+export function ModelList(props: { models: Models }) {
   return (
     <Read
       from={props.models.reading}
-      failure={`${props.label}을 읽지 못했어요`}
+      failure="번역 모델을 읽지 못했어요"
       loading={
-        <div class={skeleton.place} role="status" aria-label={`${props.label} 불러오는 중`}>
+        <div class={skeleton.place} role="status" aria-label="번역 모델 불러오는 중">
           <SettingBox>
             {/* The app's own models and `API`. */}
             <Repeat count={3}>
@@ -38,9 +36,7 @@ export function ModelList(props: {
         </div>
       }
     >
-      {(found) => (
-        <Choices models={props.models} found={found()} label={props.label} id={props.id} />
-      )}
+      {(found) => <Choices models={props.models} found={found()} />}
     </Read>
   );
 }
@@ -48,7 +44,7 @@ export function ModelList(props: {
 /** Whether it can be picked. */
 const usable = (model: LanguageModel) => model.state.kind === "installed" && model.lacks === null;
 
-function Choices(props: { models: Models; found: LanguageModels; label: string; id: ControlId }) {
+function Choices(props: { models: Models; found: LanguageModels }) {
   const settings = useContext(SettingsContext);
   const chosen = () => chosenOf(props.found);
   /** Marks a choice while it is saved. */
@@ -70,14 +66,13 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     await props.models.settled();
     if (settings.target() !== from) return;
     settings.connectApi({
-      models: props.models,
       saved: props.found.api,
       onLeave(changed) {
         pane?.scrollTo({ top });
         if (changed)
           void props.models
             .refresh()
-            .then(() => onFlush(() => document.getElementById(props.id)?.focus()));
+            .then(() => onFlush(() => document.getElementById(MODEL)?.focus()));
         else if (opener instanceof HTMLElement) opener.focus();
       },
     });
@@ -90,7 +85,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
   return (
     <SettingBox>
       <RadioGroup
-        aria-label={props.label}
+        aria-label="번역 모델"
         value={saving() ?? chosen() ?? null}
         readOnly={props.models.busy()}
         onValueChange={(id, details) => {
@@ -104,7 +99,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
           {(model) => (
             <RadioRow
               value={model().id}
-              id={model().id === landing() ? props.id : undefined}
+              id={model().id === landing() ? MODEL : undefined}
               disabled={!usable(model())}
               dimmed={model().lacks !== null}
               name={
@@ -127,7 +122,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
         </For>
         <RadioRow
           value={API}
-          id={landing() === API ? props.id : undefined}
+          id={landing() === API ? MODEL : undefined}
           name="API"
           note={
             <Show when={props.found.api} fallback="OpenAI 호환 서버">

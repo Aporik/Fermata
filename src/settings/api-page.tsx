@@ -9,6 +9,7 @@ import {
   untrack,
 } from "solid-js";
 import type { ApiProblem } from "../desktop/bindings";
+import type { DownloadsSource } from "../downloads/source";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Field } from "../ui/components/field";
@@ -34,13 +35,14 @@ const places: Partial<Record<ApiProblem, Place>> = {
  * check and drops what was typed.
  */
 export function ApiPage(props: {
+  source: DownloadsSource;
   page: ApiConnecting;
   onForget: () => void;
   onBack: () => void;
   onSaved: () => void;
 }) {
   // One page serves one opening, and the connection is the one it opened with.
-  const { models, saved } = untrack(() => props.page);
+  const { saved } = untrack(() => props.page);
   const title = createUniqueId();
   const about = createUniqueId();
   const [address, setAddress] = createSignal(saved?.address ?? "");
@@ -59,11 +61,7 @@ export function ApiPage(props: {
   // Leaving Settings closes the page too.
   onSettled(() => () => {
     closed = true;
-    if (waiting)
-      void models
-        .source()
-        .stopApiCheck()
-        .catch(() => {});
+    if (waiting) void props.source.stopApiCheck().catch(() => {});
   });
   // What was pressed goes away with its step, so the next step takes the focus.
   createEffect(
@@ -83,9 +81,11 @@ export function ApiPage(props: {
     setChecking(true);
     setFailure(undefined);
     try {
-      const { problem, models: offered } = await models
-        .source()
-        .connectLanguageApi(address().trim(), key().trim() || null, model().trim());
+      const { problem, models: offered } = await props.source.connectLanguageApi(
+        address().trim(),
+        key().trim() || null,
+        model().trim(),
+      );
       if (closed) return;
       if (!problem) return props.onSaved();
       setNames(offered);
@@ -106,7 +106,7 @@ export function ApiPage(props: {
 
   async function forget() {
     try {
-      await models.source().forgetApi();
+      await props.source.forgetApi();
       props.onSaved();
     } catch {
       toast.error("API 연결을 지우지 못했어요.");
