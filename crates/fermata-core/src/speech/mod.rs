@@ -7,6 +7,7 @@ mod text;
 
 use crate::captions::file::Cue;
 use crate::import::Cancel;
+use crate::{pcm, process::bundled};
 pub use chunks::{Block, block, count, is_length};
 pub(crate) use chunks::{chunks_within, nominal_end};
 use mel::{BANDS, Mel};
@@ -131,6 +132,24 @@ impl<M: Model> Recognizer<M> {
         }
         greedy(&mut self.model, &frames, cancel)
     }
+}
+
+/// Decodes block `index` of `file`, which is `length` seconds long, and cuts it. It ends soon
+/// after `cancelled` holds.
+pub fn decode_block(
+    tools: &Path,
+    file: &Path,
+    length: f64,
+    index: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<Block, Error> {
+    let ffmpeg = bundled(tools, "ffmpeg").ok_or(Error::Decode)?;
+    Block::cut(index, length, |seconds| {
+        pcm::span(&ffmpeg, file, RATE, seconds, cancelled).map_err(|error| match error {
+            pcm::DecodeError::Stopped => Error::Cancelled,
+            pcm::DecodeError::Failed(_) => Error::Decode,
+        })
+    })
 }
 
 fn greedy(model: &mut impl Model, frames: &[Frame], cancel: &Cancel) -> Result<Vec<Token>, Error> {

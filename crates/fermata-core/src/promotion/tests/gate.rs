@@ -1,5 +1,5 @@
-//! When a live item is ready for analysis, and the gate between the analysis lane and a
-//! promotion's plan, in both orders.
+//! When a live item is ready for analysis, and the gate between analyses and a promotion's
+//! plan, in both orders.
 
 use std::fs;
 use std::sync::mpsc;
@@ -272,6 +272,48 @@ fn analysis_waits_while_a_plan_of_its_item_applies() {
 }
 
 #[test]
+fn a_plan_waits_for_every_analysis_of_its_item() {
+    let gate = Gate::default();
+    let show = item("show");
+    let first = gate.analyze(show, || true).unwrap();
+    let second = gate.analyze(show, || true).unwrap();
+    thread::scope(|scope| {
+        let (sent, applied) = mpsc::channel();
+        let gate = &gate;
+        scope.spawn(move || {
+            let applying = gate.apply(show, &Cancel::default());
+            sent.send(applying.is_some()).unwrap();
+        });
+        drop(first);
+        assert!(
+            applied.recv_timeout(GRACE).is_err(),
+            "applied during analysis"
+        );
+        drop(second);
+        assert_eq!(applied.recv_timeout(Duration::from_secs(10)), Ok(true));
+    });
+}
+
+#[test]
+fn analyses_that_overlap_without_a_pause_give_way_to_a_plan() {
+    let gate = Gate::default();
+    let show = item("show");
+    let mut analyzing = gate.analyze(show, || true).unwrap();
+    thread::scope(|scope| {
+        let plan = scope.spawn(|| gate.apply(show, &Cancel::default()).is_some());
+        // The next one begins before the last one ends, so the item is never free by itself.
+        while let Some(next) = gate.analyze(show, || true) {
+            analyzing = next;
+            thread::yield_now();
+        }
+        assert!(!plan.is_finished());
+        drop(analyzing);
+        assert!(plan.join().unwrap());
+    });
+    assert!(gate.analyze(show, || true).is_some());
+}
+
+#[test]
 fn cancelling_a_waiting_plan_leaves_it_unapplied() {
     let gate = Gate::default();
     let show = item("show");
@@ -283,4 +325,6 @@ fn cancelling_a_waiting_plan_leaves_it_unapplied() {
         cancel.cancel();
         assert!(!waiting.join().unwrap());
     });
+    // It claims the item no longer.
+    assert!(gate.analyze(show, || true).is_some());
 }
