@@ -9,9 +9,10 @@ use crate::archive::{
 /// An item whose video ended at [`start`] and was saved 1 hour later, as `edit` leaves it, and the
 /// queue that asks for its captions.
 struct Asks {
-    queue: Queue,
     archive: Archive,
     save: Job,
+    /// Last, so the Archive lets go of its lock before the folder goes.
+    queue: Queue,
 }
 
 impl Asks {
