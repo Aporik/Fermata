@@ -1,9 +1,13 @@
 //! Later asks for the automatic captions that a save did not find.
 
 use super::*;
-use crate::archive::{Attachment, Channel, Published, SourceId};
+use crate::MediaKind;
+use crate::archive::{
+    Attachment, AttachmentKind, Channel, Download, Item, Origin as Source, Published, SourceId,
+};
 
-/// An item whose video ended at [`start`], as `edit` leaves it, and the queue that asks for it.
+/// An item whose video ended at [`start`] and was saved 1 hour later, as `edit` leaves it, and the
+/// queue that asks for its captions.
 struct Asks {
     queue: Queue,
     archive: Archive,
@@ -20,9 +24,29 @@ impl Asks {
         let mut workspace = lock(&queue.workspace);
         let _ = (archive.create_channel(&channel, &mut workspace)).unwrap();
         let _ = (archive.create_item(channel.id(), &item, None, &[], &mut workspace)).unwrap();
+        let media = (archive.stage_media(MediaKind::Audio, Source::Download)).unwrap();
+        std::fs::write(media.path(), "media").unwrap();
+        let download = Download {
+            version: media.version().id,
+            formats: "251".into(),
+            size: 5,
+            sha256: "0".repeat(64),
+            at: start() + hours(1),
+        };
+        let _ = archive
+            .add_download(
+                item.id(),
+                &media,
+                &download,
+                None,
+                &[],
+                &mut workspace,
+                |_| {},
+            )
+            .unwrap();
         drop(workspace);
         Self {
-            save: media(item.id()),
+            save: super::media(item.id()),
             archive,
             queue,
         }
@@ -46,6 +70,20 @@ impl Asks {
         (lock(&self.queue.workspace).job(self.save.item, Purpose::Attachments))
             .unwrap()
             .unwrap()
+    }
+
+    /// Ends a save now that missed an attachment.
+    fn missed(&self) -> Job {
+        retry_alone(
+            &mut lock(&self.queue.workspace),
+            &self.save,
+            Purpose::Attachments,
+            failed(FailureReason::MissingAttachments),
+            Context::Anonymous,
+            &self.queue.account,
+            self.queue.now,
+        )
+        .unwrap()
     }
 
     /// How long after the end each ask ran.
@@ -133,63 +171,62 @@ fn a_failed_ask_keeps_the_points_still_ahead() {
 }
 
 #[test]
-fn a_round_that_spent_its_retries_leaves_the_points_ahead_and_a_video_that_has_gone_none() {
-    let spent = |failure, reason| {
+fn spent_retries_keep_the_points_still_ahead_and_a_refusal_ends_them() {
+    for (reason, points) in [
+        (FailureReason::MissingAttachments, &[3, 24, 48][..]),
+        (FailureReason::Outdated, &[3, 24, 48]),
+        // Signed in, and not a member.
+        (FailureReason::SignInRequired, &[3]),
+        (FailureReason::MissingTool, &[3]),
+    ] {
         let mut asks = Asks::broadcast();
+        (asks.queue.account.signed_in).store(true, Ordering::Relaxed);
         asks.saved(hours(0)).unwrap();
+        // The first ask is its round's last attempt.
         let mut ask = Job {
             attempts: OTHER_ATTEMPTS - 1,
-            failure: Some(failure),
-            first_failure: Some(start()),
             ..asks.job()
         };
         lock(&asks.queue.workspace).put_job(&mut ask).unwrap();
-        asks.queue.run(start() + hours(3), |_| failed(reason));
-        asks.job()
-    };
-    let job = spent(Failure::Other, FailureReason::MissingAttachments);
-    assert_eq!(
-        (job.state, job.at, job.attempts, job.round),
-        (State::Waiting, Some(start() + hours(24)), 0, 2)
-    );
-    let job = spent(Failure::Other, FailureReason::ChatOff);
-    assert_eq!(job.state, State::Ended);
+        let mut first = true;
+        asks.queue.run(start() + hours(200), |_| {
+            if std::mem::take(&mut first) {
+                failed(reason)
+            } else {
+                Outcome::Done
+            }
+        });
+        let points: Vec<_> = points.iter().copied().map(hours).collect();
+        assert_eq!(asks.ran(), points, "{reason:?}");
+    }
+}
 
+#[test]
+fn an_ask_that_is_due_brings_a_missed_attachment_at_once() {
     let mut asks = Asks::broadcast();
     asks.saved(hours(0)).unwrap();
-    (asks.queue).run(start() + hours(200), |_| failed(FailureReason::Unavailable));
-    assert_eq!(asks.ran(), [3, 4, 27, 75].map(hours));
-    assert_eq!(asks.job().state, State::Ended);
+    asks.queue.now = start() + hours(4);
+    asks.missed();
+    asks.queue.run(start() + hours(200), |_| Outcome::Done);
+    assert_eq!(asks.ran(), [4, 24, 48].map(hours));
 }
 
 #[test]
 fn a_missed_attachment_retries_before_a_planned_ask_and_leads_back_to_it() {
     let mut asks = Asks::broadcast();
     asks.saved(hours(0)).unwrap();
-    let retry = |asks: &Asks| {
-        let (workspace, now) = (&mut lock(&asks.queue.workspace), asks.queue.now);
-        retry_alone(
-            workspace,
-            &asks.save,
-            Purpose::Attachments,
-            failed(FailureReason::MissingAttachments),
-            Context::Anonymous,
-            &asks.queue.account,
-            now,
-        )
-        .unwrap()
-    };
-    let job = retry(&asks);
+    let job = asks.missed();
     assert!(job.at.unwrap() < start() + SignedDuration::from_mins(10));
     // A retry that waits stays as it is, for another miss and for an ask.
-    assert_eq!(retry(&asks), job);
-    assert_eq!(asks.saved(hours(0)), Some(job));
+    assert_eq!(asks.missed(), job);
+    assert_eq!(asks.saved(hours(0)), None);
+    assert_eq!(asks.job(), job);
     asks.queue.run(start() + hours(200), |_| Outcome::Done);
     assert_eq!(asks.ran()[1..], [3, 24, 48].map(hours));
 }
 
 #[test]
-fn the_end_is_the_uploads_publication_or_when_the_recording_ended() {
+fn the_end_is_the_uploads_publication_or_when_the_recording_ended_or_the_save() {
     let first = Some(start() + hours(3));
     let at = |mut asks: Asks| asks.saved(hours(0)).and_then(|ask| ask.at);
     let upload = Asks::new(|item| {
@@ -208,4 +245,15 @@ fn the_end_is_the_uploads_publication_or_when_the_recording_ended() {
     let progress = Progress::new(recorded.save.item, "video".into(), start(), start());
     (lock(&recorded.queue.workspace).put_promotion(&progress)).unwrap();
     assert_eq!(at(recorded), first);
+
+    // Without an end, the save's time stands in, not when the broadcast was published.
+    let from_save = Some(start() + hours(4));
+    assert_eq!(at(Asks::new(|_| {})), from_save);
+    let unknown = Asks::new(|item| {
+        item.keep_started(start() - hours(5));
+        item.published = Some(Published::Exact {
+            at: start() - hours(5),
+        });
+    });
+    assert_eq!(at(unknown), from_save);
 }

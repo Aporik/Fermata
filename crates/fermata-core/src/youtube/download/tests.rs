@@ -378,10 +378,7 @@ fn a_save_adds_a_version_its_download_and_new_sidecars() {
             "{:?}",
             Status::Done {
                 item: fixture.item,
-                saved: Saved {
-                    uncaptioned: true,
-                    ..Saved::default()
-                },
+                saved: Saved::default(),
             }
         )),
         "{states:?}"
@@ -628,107 +625,36 @@ fn a_thumbnail_that_fell_back_to_a_smaller_one_is_not_missed() {
 }
 
 #[test]
-fn a_download_or_a_vod_says_when_youtube_lists_no_automatic_captions() {
-    for (scenario, stage, uncaptioned) in [
-        ("save", None, true),
-        ("auto", None, false),
-        // A track that it lists and misses retries instead.
-        ("auto-warned", None, false),
-        ("save", Some(Stage::Vod), true),
-        ("auto", Some(Stage::Vod), false),
-        ("save", Some(Stage::PostLive), false),
-    ] {
+fn later_asks_bring_the_automatic_captions_once_youtube_serves_them() {
+    // YouTube lists no track at first, or lists one and serves an empty file.
+    for (scenario, ended) in [("broadcast", 1_700_000_630), ("auto-empty", 1_700_000_000)] {
         let mut fixture = Fixture::new();
-        let quality = Quality::Best;
-        let job = match stage {
-            None => fixture.media(quality),
-            Some(stage) => {
-                let _ = lock(&fixture.archive)
-                    .update_item(
-                        fixture.item,
-                        None,
-                        &[],
-                        &mut lock(&fixture.workspace),
-                        |item| item.live = Some(archive::Live::Provisional),
-                    )
-                    .unwrap();
-                Job::Live {
-                    yt_dlp: fixture.yt_dlp.clone(),
-                    quality,
-                    stage,
-                }
-            }
+        let ended = Timestamp::from_second(ended).unwrap();
+        let after = |hours| ended + SignedDuration::from_hours(hours);
+        save_by_hand(&mut fixture, scenario, ended);
+        let saved = fixture.record();
+        {
+            let workspace = &mut lock(&fixture.workspace);
+            let save = workspace.job(fixture.item, Purpose::Media).unwrap();
+            queue::ask_captions(workspace, &save.unwrap(), queue::Context::Anonymous, ended)
+                .unwrap();
+        }
+        let planned = |fixture: &Fixture| {
+            let workspace = lock(&fixture.workspace);
+            let job = workspace.job(fixture.item, Purpose::Attachments).unwrap();
+            job.unwrap().at
         };
-        let states = fixture.save(scenario, job, &Cancel::default());
-        let last = states.last().unwrap();
-        assert!(
-            last.contains(&format!("uncaptioned: {uncaptioned}")),
-            "{scenario} {stage:?}: {last}"
-        );
+        assert_eq!(planned(&fixture), Some(after(3)), "{scenario}");
+        run_due(&mut fixture, scenario, after(3));
+        assert_eq!(kinds(&fixture.record()), kinds(&saved), "{scenario}");
+        assert_eq!(planned(&fixture), Some(after(24)), "{scenario}");
+        run_due(&mut fixture, "auto", after(24));
+        let captions = AttachmentKind::AutomaticCaptions("en".into());
+        let added = ("automatic_captions.en.srv3".to_owned(), captions);
+        assert!(kinds(&fixture.record()).contains(&added), "{scenario}");
+        assert_eq!(kinds(&fixture.record()).len(), kinds(&saved).len() + 1);
+        assert_eq!(planned(&fixture), None, "{scenario}");
     }
-}
-
-#[test]
-fn later_asks_bring_the_automatic_captions_once_youtube_lists_them() {
-    let mut fixture = Fixture::new();
-    fixture.save(
-        "broadcast",
-        fixture.media(Quality::Best),
-        &Cancel::default(),
-    );
-    let saved = fixture.record();
-    let ended = saved.started().unwrap() + SignedDuration::from_secs(30);
-    let after = |hours| ended + SignedDuration::from_hours(hours);
-    queue_by_hand(&fixture, Purpose::Media, ended);
-    let ask = {
-        let workspace = &mut lock(&fixture.workspace);
-        let save = workspace
-            .job(fixture.item, Purpose::Media)
-            .unwrap()
-            .unwrap();
-        workspace.delete_job(save.id).unwrap();
-        queue::ask_captions(workspace, &save, queue::Context::Anonymous, ended).unwrap()
-    };
-    assert_eq!(ask.and_then(|ask| ask.at), Some(after(3)));
-    let planned = |fixture: &Fixture| {
-        let workspace = lock(&fixture.workspace);
-        let job = workspace.job(fixture.item, Purpose::Attachments).unwrap();
-        job.unwrap().at
-    };
-    run_due(&mut fixture, "broadcast", after(3));
-    assert_eq!(kinds(&fixture.record()), kinds(&saved));
-    assert_eq!(planned(&fixture), Some(after(24)));
-    run_due(&mut fixture, "auto", after(24));
-    let captions = AttachmentKind::AutomaticCaptions("en".into());
-    let added = ("automatic_captions.en.srv3".to_owned(), captions);
-    assert!(kinds(&fixture.record()).contains(&added));
-    assert_eq!(kinds(&fixture.record()).len(), kinds(&saved).len() + 1);
-    assert_eq!(planned(&fixture), None);
-}
-
-#[test]
-fn an_item_without_a_known_end_is_asked_for_from_its_save() {
-    let mut fixture = Fixture::new();
-    fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
-    let _ = lock(&fixture.archive)
-        .update_item(
-            fixture.item,
-            None,
-            &[],
-            &mut lock(&fixture.workspace),
-            |item| item.published = None,
-        )
-        .unwrap();
-    let saved = fixture.record().downloads()[0].at;
-    queue_by_hand(&fixture, Purpose::Media, saved);
-    let workspace = &mut lock(&fixture.workspace);
-    let save = workspace
-        .job(fixture.item, Purpose::Media)
-        .unwrap()
-        .unwrap();
-    let ask = queue::ask_captions(workspace, &save, queue::Context::Anonymous, saved).unwrap();
-    let first = saved + SignedDuration::from_hours(3);
-    assert_eq!(ask.and_then(|ask| ask.at), Some(first));
 }
 
 #[test]
@@ -1015,7 +941,6 @@ fn a_broadcast_save_ends_with_its_media_and_leaves_chat_to_its_own_job() {
             item: fixture.item,
             saved: Saved {
                 missed: None,
-                uncaptioned: true,
                 chat: true,
             },
         }

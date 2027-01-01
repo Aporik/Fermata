@@ -143,8 +143,6 @@ enum Media {
     Saved {
         /// info.json lists a chat replay.
         chat: bool,
-        /// info.json lists no automatic captions in the spoken language.
-        uncaptioned: bool,
         /// yt-dlp's warning about a caption or thumbnail that it left out.
         missed: Option<String>,
     },
@@ -157,9 +155,6 @@ pub struct Saved {
     pub missed: Option<String>,
     /// The saved media's info.json lists a chat replay to fetch next.
     pub chat: bool,
-    /// The info.json of an ordinary download or a VOD lists no automatic captions in the spoken
-    /// language, which YouTube often adds hours after a stream.
-    pub uncaptioned: bool,
 }
 
 /// What one run of yt-dlp left in its folder.
@@ -480,15 +475,9 @@ impl Downloader {
             )? {
                 Media::Cancelled => None,
                 // Promotion queues a live item's chat once the watch page lists the replay.
-                Media::Saved {
-                    chat,
-                    uncaptioned,
-                    missed,
-                } => Some(Saved {
+                Media::Saved { chat, missed } => Some(Saved {
                     missed,
                     chat: chat && live.is_none(),
-                    // The VOD's save follows the replay's and asks again.
-                    uncaptioned: uncaptioned && live != Some(Stage::PostLive),
                 }),
             },
         )
@@ -552,7 +541,6 @@ impl Downloader {
         let Info {
             fields: info,
             chat,
-            uncaptioned,
             started,
         } = keep_private(&staged.work.join(INFO))?;
         stage_sidecars(archive, id, &mut staged, cancel)?;
@@ -596,11 +584,7 @@ impl Downloader {
                 },
             )
             .map_err(DownloadError::Archive)?;
-        Ok(Media::Saved {
-            chat,
-            uncaptioned,
-            missed,
-        })
+        Ok(Media::Saved { chat, missed })
     }
 
     /// Saves the captions again, keeping only those that differ from the item's attachments, and
@@ -1219,8 +1203,6 @@ struct Info {
     fields: Fields,
     /// It lists a chat replay.
     chat: bool,
-    /// It lists no automatic captions in the spoken language.
-    uncaptioned: bool,
     /// The broadcast's actual start.
     started: Option<Timestamp>,
 }
@@ -1239,7 +1221,6 @@ fn keep_private(path: &Path) -> Result<Info, DownloadError> {
     Ok(Info {
         fields: metadata::info_json(&bytes),
         chat: info::lists_chat(&bytes),
-        uncaptioned: info::original(&bytes).is_none(),
         started: info::started(&bytes),
     })
 }
