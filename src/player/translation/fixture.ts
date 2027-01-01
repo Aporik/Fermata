@@ -19,6 +19,8 @@ const korean: Record<string, string> = {
   "今日は配信の前に近所のカフェへ行ってきたので そこで食べた新しいケーキの話からゆっくり始めたいと思います。":
     "오늘은 방송 전에 근처 카페에 다녀와서, 거기서 먹은 새 케이크 이야기부터 천천히 시작하려고 해요.",
   "コメントもたくさんありがとうございます。": "댓글도 많이 남겨 주셔서 고마워요.",
+  "はい、それでは練習を始めますね。": "네, 그럼 연습을 시작할게요.",
+  "まずはゆっくり指を温めましょう。": "우선 천천히 손가락을 풀어 볼까요.",
 };
 
 const chatKorean: Record<string, string> = {
@@ -113,7 +115,7 @@ export function translationFixture(options: {
         });
         from += rows.length;
       }
-      return { revision: `${item}-preview`, cues, sentences };
+      return { revision: `${item}-${cues.length}`, cues, sentences };
     },
     wantCaptions: async () => {},
     chat: async (item, index, from, to) => {

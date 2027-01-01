@@ -12,6 +12,8 @@ export function createPlayerCaptions(options: {
   clock: () => Clock;
   /** The version that plays alone, in its own seconds. */
   alone: () => VersionId | null;
+  /** Grows whenever the same media may have more of them. */
+  made?: () => number;
 }) {
   const translation = useContext(TranslationContext);
   const korean = createMemo(() => isKorean(translation.captionMode()));
@@ -21,6 +23,7 @@ export function createPlayerCaptions(options: {
       clock: options.clock(),
       alone: options.alone(),
       korean: korean(),
+      made: options.made?.(),
     }),
     {
       captions: (item, clock, alone) => options.source().captions(item, clock, alone),

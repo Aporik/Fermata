@@ -64,5 +64,5 @@ export interface DownloadsSource {
   subscribePromotions(listener: (event: PromotionDto) => void): Promise<void>;
 }
 
-/** What the menus of videos and the singing dialog read and start analyses with. */
+/** What the menus of videos, the singing dialog and the captions of Watch read and start work with. */
 export const DownloadsSourceContext = createContext<DownloadsSource>();

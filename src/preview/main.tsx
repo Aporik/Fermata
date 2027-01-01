@@ -10,7 +10,7 @@ import { liveFixture } from "../live/fixture";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { memoryFixture } from "../memory/fixture";
 import { organizeFixture } from "../organize/fixture";
-import { captionsFixture } from "../player/captions/fixture";
+import { recognitionFixture } from "../player/captions/fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { translationFixture } from "../player/translation/fixture";
 import { systemFixture, ytDlpFixture } from "../settings/fixture";
@@ -57,6 +57,10 @@ mount(() => (
 function Preview() {
   if (variant === "components") return <Gallery />;
   const found = channelFixtures[variant]?.();
+  // Such as `?recognition=stopped&captions=original#play/1`, with the model of `&speech=absent` and
+  // the next ask of `&ask=tomorrow`.
+  const speech = recognitionFixture(search.get("recognition"), search.get("ask"));
+  if (found) Object.assign(found.channels.player, speech);
   const fixture = found && slow(found, delay);
   // JSX reads a prop each time, so a fixture made inline would differ between reads.
   // Such as `?variant=downloads&scene=failure#downloads`.
@@ -113,7 +117,7 @@ function Preview() {
   );
   // Such as `?variant=channels&captions=both&translation=memory#play/5`.
   const translation = translationFixture({
-    cues: captionsFixture,
+    cues: speech.captions,
     messages: chatFixture(),
     state: search.get("translation"),
     captions: search.get("captions"),

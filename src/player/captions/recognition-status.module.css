@@ -1,0 +1,27 @@
+.status {
+  composes: status from "../translation/status.module.css";
+
+  /* Nothing follows that it would be set apart from. */
+  &:last-child {
+    margin-bottom: 0;
+    padding-bottom: var(--space-6);
+    border-bottom: 0;
+  }
+}
+
+.progress {
+  composes: progress from "../translation/status.module.css";
+}
+
+.note {
+  /* Wraps in the width that the rest of the page has, so that it moves no edge. */
+  width: 0;
+  min-width: 100%;
+  font-size: var(--text-xs);
+  color: var(--fg-3);
+}
+
+.source {
+  composes: note;
+  padding: var(--space-6) var(--space-10);
+}

@@ -23,6 +23,14 @@ import { NameForm } from "./name-form";
 import { SwitchControl } from "./switch";
 
 /**
+ * Places the open popover for its new size. The library does so a frame late unless something else
+ * moved, and one above its anchor would leave it for that frame.
+ */
+export function followSize() {
+  window.visualViewport?.dispatchEvent(new Event("scroll"));
+}
+
+/**
  * Holds one page at a time. To open another page, change `title` and the children, and pass
  * `onBack`. Going back returns the focus to the `PopoverItem` labeled like the page it leaves.
  * `title` also names the page. Another page is there at once, as a submenu is.
@@ -53,13 +61,10 @@ export function Popover(props: {
   let body: HTMLElement | undefined;
   const look = () => (props.onBack ? "heading" : (props.titleLook ?? "caption"));
 
-  // The library follows a new size a frame late unless something else moved. This wakes it when
-  // the page changes, so a popover above its anchor never leaves it.
   createEffect(
     () => props.title,
     (title, before) => {
-      if (before !== undefined && title !== before)
-        window.visualViewport?.dispatchEvent(new Event("scroll"));
+      if (before !== undefined && title !== before) followSize();
     },
   );
 
