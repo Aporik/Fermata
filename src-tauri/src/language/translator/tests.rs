@@ -1160,6 +1160,37 @@ fn another_spoken_language_changes_the_search() {
 }
 
 #[test]
+fn a_publisher_s_captions_change_the_search_beside_automatic_ones() {
+    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
+    let captions = |host: &str| srt(&[(1., 3., &format!("{host}です。"))]);
+    let subtitles = |language: &str| AttachmentKind::Subtitles(Some(language.into()));
+    let finds = |host: &str| {
+        assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", host));
+    };
+    // These tell the spoken language, which the fixture's captions are not in.
+    let automatic = AttachmentKind::AutomaticCaptions("en".into());
+    f.update(
+        &[("automatic.en.srt", automatic, &captions("海音"))],
+        |_| {},
+    );
+    finds("海音");
+    let publisher = ("subtitles.en.srt", subtitles("en"), &*captions("海空"));
+    f.update(&[publisher], |_| {});
+    finds("海空");
+
+    // A folder in place of one file leaves the Archive without a stamp of the item's captions.
+    let folder = f.folder();
+    fs::remove_file(folder.join("automatic.en.srt")).unwrap();
+    fs::create_dir(folder.join("automatic.en.srt")).unwrap();
+    f.update(&[("subtitles.fr.srt", subtitles("fr"), "")], |_| {});
+    let stamps = lock(&f.library.archive).catalog().captions.clone();
+    assert_eq!(stamps.get(&f.item), None);
+    finds("海空");
+    fs::write(folder.join("subtitles.en.srt"), captions("海の音")).unwrap();
+    finds("海の音");
+}
+
+#[test]
 fn another_clock_or_length_changes_the_search() {
     let talk = [(1., 3., "空音です。"), (60., 63., "海音です。")];
     let f = Fixture::on("line", "small", &talk);
