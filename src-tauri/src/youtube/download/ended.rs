@@ -105,7 +105,7 @@ fn settle(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use fermata_core::archive::{self, Archive, Channel, Item, ItemId};
     use fermata_core::queue::{Account, Origin};
     use fermata_core::rules::{BatchId, RuleId};
@@ -115,7 +115,7 @@ mod tests {
 
     use super::*;
 
-    struct SignedOut;
+    pub(in super::super) struct SignedOut;
 
     impl Account for SignedOut {
         fn signed_in(&self) -> bool {

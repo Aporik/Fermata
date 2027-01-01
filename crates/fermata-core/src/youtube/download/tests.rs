@@ -49,7 +49,12 @@ const progress = (vcodec, acodec) =>
 const hold = () => setInterval(() => {}, 1000);
 const skip = args.includes("--skip-download");
 const save = (captions = true) => {
-  write("media.webp", "thumbnail");
+  if (args.includes("--write-thumbnail")) {
+    if (scenario === "no-thumbnail" && !skip)
+      console.error("WARNING: Unable to download video thumbnail 44: HTTP Error 404: Not Found");
+    // The streamer changes it after the save.
+    else write("media.webp", skip ? "changed thumbnail" : "thumbnail");
+  }
   if (captions) write("media.en.srv3", "<timedtext/>");
   write("media.ja.srv3", "");
   // Top chat, which a save must not ask for.
@@ -119,6 +124,7 @@ if (args.includes("--load-info-json")) {
     }
     break;
   case "save":
+  case "no-thumbnail":
   case "broadcast":
     save();
     break;
@@ -619,6 +625,60 @@ fn a_thumbnail_that_fell_back_to_a_smaller_one_is_not_missed() {
 }
 
 #[test]
+fn later_asks_bring_the_automatic_captions_once_youtube_serves_them() {
+    // YouTube lists no track at first, or lists one and serves an empty file.
+    for (scenario, ended) in [("broadcast", 1_700_000_630), ("auto-empty", 1_700_000_000)] {
+        let mut fixture = Fixture::new();
+        let ended = Timestamp::from_second(ended).unwrap();
+        let after = |hours| ended + SignedDuration::from_hours(hours);
+        save_by_hand(&mut fixture, scenario, ended);
+        let saved = fixture.record();
+        {
+            let workspace = &mut lock(&fixture.workspace);
+            let save = workspace.job(fixture.item, Purpose::Media).unwrap();
+            queue::ask_captions(workspace, &save.unwrap(), queue::Context::Anonymous, ended)
+                .unwrap();
+        }
+        let planned = |fixture: &Fixture| {
+            let workspace = lock(&fixture.workspace);
+            let job = workspace.job(fixture.item, Purpose::Attachments).unwrap();
+            job.unwrap().at
+        };
+        assert_eq!(planned(&fixture), Some(after(3)), "{scenario}");
+        run_due(&mut fixture, scenario, after(3));
+        assert_eq!(kinds(&fixture.record()), kinds(&saved), "{scenario}");
+        assert_eq!(planned(&fixture), Some(after(24)), "{scenario}");
+        run_due(&mut fixture, "auto", after(24));
+        let captions = AttachmentKind::AutomaticCaptions("en".into());
+        let added = ("automatic_captions.en.srv3".to_owned(), captions);
+        assert!(kinds(&fixture.record()).contains(&added), "{scenario}");
+        assert_eq!(kinds(&fixture.record()).len(), kinds(&saved).len() + 1);
+        assert_eq!(planned(&fixture), None, "{scenario}");
+    }
+}
+
+#[test]
+fn attachments_alone_bring_a_thumbnail_only_to_an_item_without_one() {
+    for (scenario, thumbnail) in [("save", "thumbnail"), ("no-thumbnail", "changed thumbnail")] {
+        let mut fixture = Fixture::new();
+        fixture.save(scenario, fixture.media(Quality::Best), &Cancel::default());
+        for _ in 0..2 {
+            let job = Job::Attachments {
+                yt_dlp: fixture.yt_dlp.clone(),
+            };
+            let states = fixture.save(scenario, job, &Cancel::default());
+            assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+            let item = fixture.record();
+            let thumbnails: Vec<_> = (item.attachments().iter())
+                .filter(|attachment| attachment.kind == AttachmentKind::Thumbnail)
+                .map(|attachment| fs::read(fixture.item_dir().join(&attachment.file)).unwrap())
+                .collect();
+            assert_eq!(thumbnails, [thumbnail.as_bytes()], "{scenario}");
+        }
+    }
+}
+
+#[test]
 fn failures_keep_the_item_and_earlier_versions() {
     let mut fixture = Fixture::new();
     fixture.save("save", fixture.media(Quality::Best), &Cancel::default());
@@ -648,8 +708,8 @@ fn failures_keep_the_item_and_earlier_versions() {
     }
 }
 
-/// Runs the save that is due at `now` through the queue, with yt-dlp in `scenario`. Returns the
-/// item's open media and recording jobs.
+/// Runs the save or attachments job that is due at `now` through the queue, with yt-dlp in
+/// `scenario`. Returns the item's open media and recording jobs.
 fn run_due(
     fixture: &mut Fixture,
     scenario: &str,
@@ -657,6 +717,9 @@ fn run_due(
 ) -> (Option<queue::Job>, Option<queue::Job>) {
     fixture.downloader.url = Some(scenario.to_owned());
     let (item, media) = (fixture.item, fixture.media(Quality::Audio));
+    let attachments = Job::Attachments {
+        yt_dlp: fixture.yt_dlp.clone(),
+    };
     let backoff = Mutex::default();
     queue::run_next(
         &fixture.workspace,
@@ -671,7 +734,10 @@ fn run_due(
                 &fixture.workspace,
                 &SignedOut,
                 item,
-                media,
+                match job.purpose {
+                    Purpose::Attachments => attachments,
+                    _ => media,
+                },
                 &Cancel::default(),
                 |_| {},
             );

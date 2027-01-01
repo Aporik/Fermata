@@ -12,6 +12,7 @@ use fermata_core::MediaKind;
 use fermata_core::archive::ItemId;
 use fermata_core::diagnostics::{ChatReplay, ChatReplayEvent, Event, RunOutcome};
 use fermata_core::import::Cancel;
+use fermata_core::index::Workspace;
 use fermata_core::promotion::{self, Activity, Awaiting, Promoter, SaveError, Saver, Stage};
 use fermata_core::queue::{self, Context, Job, Origin, Outcome, Purpose, State as JobState};
 use fermata_core::rules::{self, Saving};
@@ -21,7 +22,7 @@ use fermata_core::youtube::catalog::members::SignedIn;
 use fermata_core::youtube::chat;
 use fermata_core::youtube::download::{
     ChatStep, DownloadError, Failure as YtDlpFailure, FailureReason, Job as SaveJob, Part, Quality,
-    Status,
+    Saved, Status,
 };
 use jiff::Timestamp;
 use tauri::State;
@@ -36,6 +37,8 @@ use crate::tools::YtDlp;
 
 mod dto;
 mod ended;
+#[cfg(test)]
+mod tests;
 
 use dto::job_status;
 pub use dto::{DownloadEventDto, DownloadStatusDto, PromotionDto, PromotionStateDto, QualityDto};
@@ -273,9 +276,10 @@ impl Downloads {
     /// Runs one attempt of `job`, a save, on a thread that quitting cancels and waits for. `None`
     /// when quitting began first. A save that fails as outdated after a newer yt-dlp arrives
     /// tries once more with it. A media save ends once its version is saved: a caption or
-    /// thumbnail that it left out retries alone, and the chat replay that its info.json lists is
-    /// queued as a chat job in the context the save ended in. Attachments jobs report no states
-    /// and take no person's cancel. Each run starts signed in when the job's context is.
+    /// thumbnail that it left out retries alone, automatic captions are asked for again later, and
+    /// the chat replay that its info.json lists is queued as a chat job in the context the save
+    /// ended in. Attachments jobs report no states and take no person's cancel. Each run starts
+    /// signed in when the job's context is.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,
@@ -300,6 +304,7 @@ impl Downloads {
             matches!(job.origin, Origin::Batch(_)),
         );
         let starts_signed_in = job.context == Context::SignedIn;
+        let promoting = job.clone();
         let token = cancel.clone();
         let tool = yt_dlp.clone();
         let owner = account.clone();
@@ -437,6 +442,14 @@ impl Downloads {
                             with_yt_dlp(&job, cancel)
                         },
                         archive: &running.archive,
+                        vod_saved: &|| {
+                            let workspace = &mut lock(&running.workspace);
+                            let (context, now) = (noted.context(), Timestamp::now());
+                            let ask = queue::ask_captions(workspace, &promoting, context, now);
+                            if let Some(ask) = ask.transpose() {
+                                downloads.queued(ask);
+                            }
+                        },
                     };
                     let report = |activity: Activity| {
                         lock(&downloads.slot).promotion = Some((item, activity.into()));
@@ -477,30 +490,13 @@ impl Downloads {
             Ended::Outcome(outcome) => return Some((outcome, attempt)),
         };
         let outcome = match status {
-            Status::Done { saved, .. } => {
+            Status::Done { mut saved, .. } => {
                 let workspace = &mut lock(&library.workspace);
-                if let Some(missed) = saved.missed {
-                    let failed = Outcome::Failed {
-                        reason: FailureReason::MissingAttachments,
-                        detail: missed,
-                    };
-                    let retry = queue::retry_alone(
-                        workspace,
-                        job,
-                        Purpose::Attachments,
-                        failed,
-                        attempt.context,
-                        account.as_ref(),
-                        Timestamp::now(),
-                    );
-                    self.queued(retry);
-                }
                 // A cancel that arrived as the version was saved still cancels its chat.
-                let cancelled = lock(&self.slot).cancelled.contains(&(item, false));
-                if saved.chat && !cancelled {
-                    let chat =
-                        queue::after_media(workspace, job, attempt.context, Timestamp::now());
-                    self.queued(chat);
+                saved.chat &= !lock(&self.slot).cancelled.contains(&(item, false));
+                let (context, now) = (attempt.context, Timestamp::now());
+                for queued in queue_rest(workspace, job, saved, context, account.as_ref(), now) {
+                    self.queued(queued);
                 }
                 Outcome::Done
             }
@@ -660,6 +656,33 @@ impl Downloads {
     }
 }
 
+/// Queues what `job`, a media save that ended in `context`, leaves to run alone: the attachment it
+/// missed, or else a later ask for automatic captions, which the end of that retry plans too, and
+/// its chat replay. Returns what it queued.
+fn queue_rest(
+    workspace: &mut Workspace,
+    job: &Job,
+    saved: Saved,
+    context: Context,
+    account: &dyn queue::Account,
+    now: Timestamp,
+) -> Vec<queue::Result<Job>> {
+    let attachments = match saved.missed {
+        Some(detail) => {
+            let failed = Outcome::Failed {
+                reason: FailureReason::MissingAttachments,
+                detail,
+            };
+            let purpose = Purpose::Attachments;
+            let retry = queue::retry_alone(workspace, job, purpose, failed, context, account, now);
+            Some(retry)
+        }
+        None => queue::ask_captions(workspace, job, context, now).transpose(),
+    };
+    let chat = (saved.chat).then(|| queue::after_media(workspace, job, context, now));
+    attachments.into_iter().chain(chat).collect()
+}
+
 /// How a save attempt's thread ended.
 enum Ended {
     Saved(Status),
@@ -670,6 +693,8 @@ enum Ended {
 struct LiveSaver<'a> {
     save: &'a dyn Fn(Stage, Quality, &Cancel) -> Status,
     archive: &'a Mutex<fermata_core::archive::Archive>,
+    /// Told at once, since comparing the VOD can take long and the app can quit meanwhile.
+    vod_saved: &'a dyn Fn(),
 }
 
 impl Saver for LiveSaver<'_> {
@@ -681,7 +706,12 @@ impl Saver for LiveSaver<'_> {
             _ => Quality::Best,
         };
         match (self.save)(stage, quality, cancel) {
-            Status::Done { .. } => Ok(true),
+            Status::Done { .. } => {
+                if stage == Stage::Vod {
+                    (self.vod_saved)();
+                }
+                Ok(true)
+            }
             Status::Cancelled => Ok(false),
             Status::Failed(error) => Err(SaveError {
                 reason: error.reason(),

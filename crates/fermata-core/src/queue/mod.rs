@@ -11,9 +11,12 @@
 //! An attempt is spent when a job is claimed, before any request. Failures that the `Retries`
 //! row says spend nothing give the attempt back.
 
+mod captions;
 pub mod setlists;
 #[cfg(test)]
 mod tests;
+
+pub use captions::{ask_captions, planned_ask};
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -133,7 +136,7 @@ impl JobId {
 pub enum Purpose {
     /// The media with its captions and thumbnail. [`after_media`] then queues its chat replay.
     Media,
-    /// Only the captions and thumbnail of an item whose media is saved.
+    /// Only the captions of an item whose media is saved, and its thumbnail when it holds none.
     Attachments,
     /// Only the full chat replay, added beside the item's earlier chat files. Runs through
     /// [`run_chat`], never in the save runner.
@@ -353,6 +356,11 @@ impl Job {
         self.waits_while_hidden() && hidden.contains(&self.item)
     }
 
+    /// Whether the job waits for a time that no failure of it set, as [`ask_captions`] plans.
+    fn is_planned(&self, now: Timestamp) -> bool {
+        self.state == State::Waiting && self.failure.is_none() && self.at.is_some_and(|at| at > now)
+    }
+
     /// Whether [`Self::is_held`] turns on the item alone.
     pub fn waits_while_hidden(&self) -> bool {
         matches!(self.origin, Origin::Rule(_))
@@ -500,7 +508,7 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
 /// Queues `purpose` of `after`'s item to retry alone after `after`'s attempt saved the item
 /// without it, ending in `outcome` in `context`. That attempt counts as the first failed one, so
 /// retries follow the limits of its failure. An open job of the item for `purpose` stays as it
-/// is.
+/// is, except a later ask for captions, which [`ask_captions`] plans again once this job ends.
 pub fn retry_alone(
     workspace: &mut Workspace,
     after: &Job,
@@ -513,7 +521,7 @@ pub fn retry_alone(
     let item = after.item;
     let fresh = || fresh(item, purpose, Quality::Best, after.origin, now);
     let mut job = match workspace.job(item, purpose)? {
-        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) if job.state.is_open() && !job.is_planned(now) => return Ok(job),
         Some(job) => Job {
             id: job.id,
             round: job.round + 1,
@@ -809,7 +817,8 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
     /// A job ran and ended in this state. Call again at once. A media save that would have tried
-    /// again is gone already when the item's promotion gets it the same media.
+    /// again is gone already when the item's promotion gets it the same media, and an attachments
+    /// job may already wait for its next ask.
     Ran(Job),
     /// The media save `save` found its stream live, so the open job `record` records it. The save
     /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
@@ -985,6 +994,9 @@ fn run(
         };
         let Some(record) = record else {
             workspace.put_job(&mut job)?;
+            if job.purpose == Purpose::Attachments {
+                captions::plan_next_ask(workspace, &job, now)?;
+            }
             // A capture that ended during the attempt left the item to its promotion.
             if promotion::gets_media(workspace, job.item)? {
                 drop_save(workspace, job.item)?;
