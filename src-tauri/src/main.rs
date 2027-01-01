@@ -76,6 +76,8 @@ fn main() {
             app.manage(Arc::new(language::translator::Translator::new(choice)));
             app.manage(Arc::new(language::embedder::Embedder::new(&models)));
             app.manage(Arc::new(memory::indexer::MemoryIndexer::default()));
+            let speech = home.music_folder().with_file_name("speech");
+            app.manage(Arc::new(speech::package::Speech::start(speech)));
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {
                 version: app.package_info().version.to_string(),

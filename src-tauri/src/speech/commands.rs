@@ -6,16 +6,22 @@
 #![expect(
     dead_code,
     unused_variables,
-    reason = "nothing recognizes speech yet, so no command has an effect"
+    reason = "nothing recognizes speech yet, so these commands have no effect"
 )]
+
+use std::sync::Arc;
 
 use fermata_core::archive::{ItemId, VersionId};
 use fermata_core::music::On;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri::State;
 use tauri::ipc::Channel;
 
+use super::package::{MEMORY, NAME, SIZE, Speech};
+use crate::asset;
 use crate::language::model_commands::ModelState;
+use crate::media::{error, run_blocking};
 
 /// What this PC has made for the bar that plays, and what it can still make.
 #[derive(Serialize, Type)]
@@ -148,34 +154,48 @@ pub fn subscribe_recognition(listener: Channel<RecognitionEvent>) {
     });
 }
 
+/// Reads or changes what is installed.
+async fn with<T: Send + 'static>(
+    speech: State<'_, Arc<Speech>>,
+    act: impl FnOnce(&Speech) -> asset::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let speech = speech.inner().clone();
+    run_blocking(move || act(&speech).map_err(error)).await?
+}
+
 #[tauri::command]
 #[specta::specta]
-pub async fn speech_model() -> Result<SpeechModel, String> {
+pub async fn speech_model(speech: State<'_, Arc<Speech>>) -> Result<SpeechModel, String> {
+    let presence = with(speech, |speech| Ok(speech.presence())).await?;
     Ok(SpeechModel {
-        name: "Haas-ja v1.5".into(),
-        size: 604_981_901,
-        memory: 1_200_000_000,
-        state: ModelState::Absent,
+        name: NAME.into(),
+        size: SIZE,
+        memory: MEMORY,
+        state: presence.into(),
     })
 }
 
 /// Downloads the model, or tries again now.
 #[tauri::command]
 #[specta::specta]
-pub async fn download_speech_model() -> Result<(), String> {
-    Ok(())
+pub async fn download_speech_model(speech: State<'_, Arc<Speech>>) -> Result<(), String> {
+    with(speech, Speech::download).await
 }
 
 /// Cancels the download. One that has finished by then stays installed.
 #[tauri::command]
 #[specta::specta]
-pub async fn cancel_speech_model() -> Result<(), String> {
-    Ok(())
+pub async fn cancel_speech_model(speech: State<'_, Arc<Speech>>) -> Result<(), String> {
+    with(speech, |speech| {
+        speech.cancel();
+        Ok(())
+    })
+    .await
 }
 
 /// Deletes the model's files. Captions that it made stay.
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_speech_model() -> Result<(), String> {
-    Ok(())
+pub async fn remove_speech_model(speech: State<'_, Arc<Speech>>) -> Result<(), String> {
+    with(speech, Speech::remove).await
 }

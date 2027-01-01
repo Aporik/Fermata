@@ -137,6 +137,16 @@ pub(super) fn checked_copy(
     Ok(())
 }
 
+/// Whether an error of [`package::Spec::verify`] says that a file is there and could not be read,
+/// which tells nothing about its content. [`verify`] and [`checked_copy`] wrap what a read fails
+/// with as the transport does.
+pub(super) fn is_unread(error: &(dyn std::error::Error + 'static)) -> bool {
+    match error.downcast_ref::<io::Error>() {
+        Some(error) => error.kind() != io::ErrorKind::NotFound,
+        None => matches!(error.downcast_ref(), Some(ureq::Error::Io(_))),
+    }
+}
+
 /// Authenticate the compressed bytes before passing them to the decoder.
 pub(super) fn stage(
     input: impl Read,

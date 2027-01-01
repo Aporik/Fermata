@@ -880,6 +880,7 @@ pub enum DetectionFailure {
 pub enum MusicAsset {
     Songdb,
     Detector,
+    Speech,
     Translation,
     Embedding,
 }
