@@ -5,7 +5,8 @@
 //! analyses, derived song lines, and the names and playlists of linked sources survive index
 //! rebuilds. Cached caption cues, and the channel memory built from them, survive while their
 //! stamps do. Saved translations stay until newer ones replace them, and captions fetched for the
-//! memory of an item without any stay while the item does.
+//! memory of an item without any stay while the item does. So do asks for recognition, and the
+//! captions that it made stay while their version is in the item or its trash.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
@@ -30,6 +31,7 @@ pub mod posts;
 mod promotions;
 #[cfg(test)]
 mod rebuild_tests;
+mod recognized;
 mod records;
 pub(crate) mod rooms;
 mod rules;
@@ -66,7 +68,7 @@ use crate::archive::{
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 39;
+const SCHEMA_VERSION: i64 = 40;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -290,6 +292,9 @@ impl Workspace {
             tx.execute_batch(scanned_folders::SCHEMA)?;
             tx.execute_batch(memory::SCHEMA)?;
         }
+        if version < 40 {
+            tx.execute_batch(recognized::SCHEMA)?;
+        }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -476,6 +481,7 @@ impl Workspace {
         prune(&tx, "items", "id", catalog.items.keys())?;
         prune(&tx, "channels", "id", catalog.channels.keys())?;
         memory::rebuild(&tx, catalog)?;
+        recognized::rebuild(&tx, catalog)?;
         infos::rebuild(&tx)?;
         marks::rebuild(&tx)?;
         source_names::rebuild(&tx)?;
