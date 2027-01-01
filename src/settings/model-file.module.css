@@ -1,0 +1,62 @@
+.received {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.failed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--tone-fg);
+
+  > [data-icon] {
+    flex: none;
+    color: var(--tone);
+  }
+}
+
+.button {
+  position: relative;
+  display: inline-flex;
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+
+  > svg {
+    display: block;
+    /* A circle starts at 3 o'clock. */
+    rotate: -90deg;
+    fill: none;
+    stroke: color-mix(in srgb, var(--fg) 14%, transparent);
+    stroke-width: 2;
+  }
+}
+
+.arc {
+  stroke: var(--primary);
+  stroke-dasharray: var(--share) 100;
+  stroke-linecap: round;
+  transform-origin: center;
+  transition: stroke-dasharray var(--spring-snap);
+
+  &[data-indeterminate] {
+    animation: spin var(--spin);
+  }
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc[data-indeterminate] {
+    stroke-dasharray: none;
+    opacity: 0.4;
+    animation: none;
+  }
+}

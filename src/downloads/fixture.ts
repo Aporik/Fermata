@@ -2,6 +2,7 @@ import type {
   DownloadEventDto,
   ItemId,
   LanguageModel,
+  ModelState,
   PartDto,
   SingingJob,
 } from "../desktop/bindings";
@@ -27,6 +28,14 @@ const models: Omit<LanguageModel, "state">[] = [
   },
 ];
 
+/** How the model that recognizes speech can stand. */
+const speechStates: Record<string, ModelState> = {
+  absent: { kind: "absent" },
+  checking: { kind: "downloading", retrying: false, percent: null },
+  downloading: { kind: "downloading", retrying: false, percent: 34 },
+  retrying: { kind: "downloading", retrying: true, percent: null },
+};
+
 /** Pretends to download, then fails, because the preview cannot write an Archive. */
 export function downloadsFixture(
   show: {
@@ -38,6 +47,8 @@ export function downloadsFixture(
     modelsComing?: boolean;
     /** The model was chosen on another GPU. */
     gpuLost?: boolean;
+    /** A name of `speechStates`. Without one the model is installed. */
+    speech?: string | null;
   } = {},
 ): DownloadsSource {
   let modelReads = 0;
@@ -100,6 +111,16 @@ export function downloadsFixture(
     const since = started.get(id);
     if (since === undefined) return { kind: "absent" };
     const percent = Math.floor((Date.now() - since) / 300);
+    return percent < 100
+      ? { kind: "downloading", retrying: false, percent }
+      : { kind: "installed" };
+  }
+  let speech: ModelState | { since: number } = speechStates[show.speech ?? ""] ?? {
+    kind: "installed",
+  };
+  function speechState(): ModelState {
+    if ("kind" in speech) return speech;
+    const percent = Math.floor((Date.now() - speech.since) / 100);
     return percent < 100
       ? { kind: "downloading", retrying: false, percent }
       : { kind: "installed" };
@@ -173,6 +194,21 @@ export function downloadsFixture(
     },
     chooseLanguageApi: async () => {
       throughApi = true;
+    },
+    speechModel: async () => ({
+      name: "Haas-ja v1.5",
+      size: 604_981_901,
+      memory: 1.2e9,
+      state: speechState(),
+    }),
+    downloadSpeechModel: async () => {
+      speech = { since: Date.now() };
+    },
+    cancelSpeechModel: async () => {
+      if (speechState().kind === "downloading") speech = { kind: "absent" };
+    },
+    removeSpeechModel: async () => {
+      speech = { kind: "absent" };
     },
     // Refuses the key `wrong` and names that are not in its list.
     connectLanguageApi: async (address, key, name) => {

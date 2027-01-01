@@ -8,6 +8,7 @@ import type {
   SingingInput,
   PromotionDto,
   SingingJobs,
+  SpeechModel,
   VersionId,
 } from "../desktop/bindings";
 
@@ -35,6 +36,14 @@ export interface DownloadsSource {
   chooseLanguageModel(id: string): Promise<void>;
   /** Uses the saved API connection from now on. */
   chooseLanguageApi(): Promise<void>;
+  /** The one model that recognizes speech. */
+  speechModel(): Promise<SpeechModel>;
+  /** Downloads the model, or tries again now. */
+  downloadSpeechModel(): Promise<void>;
+  /** Cancels the download. One that has finished by then stays installed. */
+  cancelSpeechModel(): Promise<void>;
+  /** Deletes the model's files. Captions that it made stay. */
+  removeSpeechModel(): Promise<void>;
   /** Checks a connection, then saves and uses it. Without a key it uses the saved one. */
   connectLanguageApi(address: string, key: string | null, model: string): Promise<ApiCheck>;
   stopApiCheck(): Promise<void>;

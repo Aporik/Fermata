@@ -14,7 +14,7 @@ import dialog from "../ui/components/dialog.module.css";
 import { Icon } from "../ui/components/icon";
 import { ApiPage } from "./api-page";
 import { categories } from "./categories";
-import { createModels } from "./models";
+import { createModels, createSpeechModels } from "./models";
 import { PaneHead } from "./pane-head";
 import { pointAt } from "./point-at";
 import styles from "./settings-window.module.css";
@@ -117,6 +117,7 @@ function Categories(
 ) {
   const state: SettingsState = merge(props, {
     models: createModels(() => props.downloads),
+    speech: createSpeechModels(() => props.downloads),
     trash: createTrash({
       source: () => props.live,
       onChanged: (restored) => props.onTrashChanged(restored),

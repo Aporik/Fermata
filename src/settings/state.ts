@@ -1,6 +1,6 @@
 import type { Account } from "../account/account";
 import type { DownloadsSource } from "../downloads/source";
-import type { Models } from "./models";
+import type { Models, SpeechModels } from "./models";
 import type { Problem } from "./problems";
 import type { SystemSource } from "./source";
 import type { Trash } from "./trash";
@@ -21,5 +21,6 @@ export interface SettingsApp {
 /** What the categories show, with what is read only while Settings is open. */
 export interface SettingsState extends SettingsApp {
   models: Models;
+  speech: SpeechModels;
   trash: Trash;
 }

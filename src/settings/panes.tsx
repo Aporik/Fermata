@@ -13,6 +13,7 @@ import {
 } from "../ui/components/setting-row";
 import { DownloadTool } from "./download-tool";
 import { ModelList } from "./model-list";
+import { SpeechModelRow } from "./speech-model";
 import type { SettingsState } from "./state";
 import { ThemeTiles } from "./theme-tiles";
 
@@ -120,6 +121,9 @@ export function ToolsPane(props: { state: SettingsState }) {
       <DownloadTool ytDlp={props.state.ytDlp} />
       <SettingGroup title="번역 모델">
         <ModelList models={props.state.models} />
+      </SettingGroup>
+      <SettingGroup title="음성 인식 모델">
+        <SpeechModelRow models={props.state.speech} />
       </SettingGroup>
     </>
   );

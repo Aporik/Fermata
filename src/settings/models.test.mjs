@@ -14,7 +14,8 @@ registerHooks({
     }
   },
 });
-const { API, createModels } = await import("./models.ts");
+const { API, createModels, createSpeechModels } = await import("./models.ts");
+const { toControl } = await import("./target.ts");
 
 /** A PC that translates through its API connection. */
 function pc() {
@@ -72,4 +73,47 @@ test("a change that fails keeps the next one", async () => {
   flush();
   assert.equal(models.reading.value().api.selected, false);
   dispose();
+});
+
+test("the speech model shows each state after the change that leads to it", async () => {
+  let state = { kind: "absent" };
+  const source = {
+    speechModel: async () => ({ name: "speech", size: 1, memory: 1, state }),
+    downloadSpeechModel: async () =>
+      void (state = { kind: "downloading", retrying: false, percent: null }),
+    cancelSpeechModel: async () => void (state = { kind: "absent" }),
+    removeSpeechModel: async () => {
+      throw new Error("in use");
+    },
+  };
+  const { dispose, models } = createRoot((dispose) => ({
+    dispose,
+    models: createSpeechModels(() => source),
+  }));
+  flush();
+  await new Promise(setImmediate);
+  flush();
+  const shown = () => models.reading.value().state.kind;
+  assert.equal(shown(), "absent");
+
+  await models.download();
+  flush();
+  assert.equal(shown(), "downloading");
+  await models.cancel();
+  flush();
+  assert.equal(shown(), "absent");
+
+  state = { kind: "installed" };
+  // A change that fails still shows how the model stands.
+  await models.remove();
+  flush();
+  assert.equal(shown(), "installed");
+  dispose();
+});
+
+test("the way to the speech model opens the category that lists it", () => {
+  assert.deepEqual(toControl("setting-speech-model"), {
+    category: "tools",
+    control: "setting-speech-model",
+  });
 });

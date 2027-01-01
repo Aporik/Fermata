@@ -68,6 +68,8 @@ function Preview() {
         modelsFail: states.has("models-fail"),
         modelsComing: states.has("models-coming"),
         gpuLost: states.has("gpu-lost"),
+        // Such as `?speech=retrying`.
+        speech: search.get("speech"),
       }),
     delay,
   );
