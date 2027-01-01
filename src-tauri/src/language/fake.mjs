@@ -8,9 +8,9 @@ if (args.includes("--list-devices")) {
   console.log("Available devices:");
   if (scenario === "enumerate") Deno.exit(1);
   if (scenario === "turns") record("list");
-  const free = scenario.endsWith("low") ? 2000 : scenario.endsWith("tight") ? 3000 : 8000;
+  const free = scenario === "low" ? 2000 : 8000;
   const card = `Vulkan0: Test (TM) (8192 MiB, ${free} MiB free)`;
-  console.log("  " + (scenario.endsWith("cpu") ? "(none)" : card));
+  console.log("  " + (scenario === "cpu" ? "(none)" : card));
   Deno.exit();
 }
 const device = value("--device");
@@ -63,7 +63,6 @@ Deno.serve(
       });
     }
     const data = await request.json();
-    if (path === "/tokenize") return Response.json({ tokens: [1, 2] });
     if (path === "/v1/embeddings") {
       if (!args.includes("--embedding") || value("--pooling") !== "mean")
         return new Response("", { status: 501 });
@@ -77,7 +76,7 @@ Deno.serve(
       return Response.json({ data: vectors.reverse() });
     }
     // A line to translate, or a name to read.
-    if (path === "/completion" && !data.json_schema) {
+    if (path === "/completion") {
       const text = data.prompt.split("\n\n").pop().replace(/<[^<]*>$/, "");
       record("line " + device + " " + text);
       if (scenario === "line-dead" || (scenario === "line-crash" && device === "Vulkan0"))
@@ -88,50 +87,17 @@ Deno.serve(
         await release();
       }
       if (scenario === "line-long") return new Response("", { status: 400 });
-      if (scenario.startsWith("line-late")) await new Promise((next) => setTimeout(next, 300));
+      if (scenario === "line-malformed") return new Response("{");
       const reads = data.prompt.includes("into English");
       return Response.json({
         stop: true,
         stop_type: "eos",
         truncated: false,
-        tokens_predicted: 8,
         content: reads
           ? "Nice to meet you, I'm Sora."
           : ["번역이에요", ...(text.match(/[0-9]+/g) ?? [])].join(" "),
       });
     }
-    if (path === "/completion" && data.json_schema?.type === "object") {
-      if (scenario === "child-failure") {
-        console.error("private-child", data.prompt);
-        Deno.exit(1);
-      }
-      const overview = "overview" in data.json_schema.properties;
-      record((overview ? "overview " : "segment ") + device);
-      if (scenario === "overview" && overview && device === "Vulkan0") Deno.exit(1);
-      const sentence = { first: 1, last: scenario === "invalid" ? 99 : 1, text: "private-문장" };
-      const reply = overview
-        ? { overview: ["private-가", "private-나"], topics: [{ label: "private-주제", segments: [1] }] }
-        : { sentences: [sentence], keywords: ["private-제목"] };
-      return Response.json({
-        stop: true,
-        stop_type: "eos",
-        truncated: false,
-        tokens_predicted: 8,
-        content: JSON.stringify(reply),
-      });
-    }
-    if (path !== "/completion" || !data.json_schema || data.n_predict !== 32)
-      return new Response("", { status: 400 });
-    record(data.prompt);
-    if (scenario === "merge" && device === "Vulkan0" && data.prompt === "merge2") Deno.exit(1);
-    if (scenario === "hang") await hang();
-    if (scenario === "malformed") return new Response("{");
-    return Response.json({
-      stop: true,
-      stop_type: scenario === "limit" ? "limit" : "eos",
-      truncated: false,
-      tokens_predicted: scenario === "cap" ? 32 : 4,
-      content: scenario === "reject" ? "{" : JSON.stringify(device),
-    });
+    return new Response("", { status: 400 });
   },
 );

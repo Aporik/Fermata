@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use super::*;
 
 mod avatar;
+mod captions;
 mod chat_pictures;
 mod clock;
 mod downloads;
@@ -17,8 +18,6 @@ mod post_order;
 mod records;
 pub(super) mod same_catalog;
 mod staging;
-mod summary;
-mod transcript;
 mod trash;
 mod user;
 
@@ -234,7 +233,7 @@ fn an_interrupted_creation_keeps_other_items_and_can_be_retried() {
         assert!(create(&mut fixture).is_err(), "{step:?}");
         fixture.archive.interrupt = None;
 
-        let scanned = scan::scan(fixture.archive.root(), &BTreeMap::new()).unwrap();
+        let scanned = scan::scan(fixture.archive.root()).unwrap();
         assert!(scanned.items.contains_key(&earlier));
         if step == Step::RecordPublished {
             assert_eq!(scanned.items[&item.id()].record.title, "new");
@@ -423,9 +422,7 @@ fn a_failed_save_differs_from_a_stale_index() {
         Err(Error::Io { .. })
     ));
     let on_disk = |fixture: &Fixture| {
-        scan::scan(fixture.archive.root(), &BTreeMap::new())
-            .unwrap()
-            .items[&id]
+        scan::scan(fixture.archive.root()).unwrap().items[&id]
             .record
             .title
             .clone()
@@ -1401,8 +1398,7 @@ fn a_parallel_scan_matches_a_sequential_one() {
 
     add_unreadable_records(&mut fixture);
 
-    let none = BTreeMap::new();
-    let sequential = scan::scan_with(&root, 1, &none).unwrap();
+    let sequential = scan::scan_with(&root, 1).unwrap();
     let reported = |folder: &str| {
         let folders = sequential.problems.iter().flat_map(|p| &p.folders);
         folders.filter(|found| found.contains(folder)).count()
@@ -1426,7 +1422,7 @@ fn a_parallel_scan_matches_a_sequential_one() {
     );
     assert_eq!(read, (6, 6, 6, 6));
     for readers in [2, 8] {
-        let parallel = scan::scan_with(&root, readers, &none).unwrap();
+        let parallel = scan::scan_with(&root, readers).unwrap();
         assert_eq!(parallel, sequential, "{readers}");
     }
 }
@@ -1498,7 +1494,7 @@ fn large_scan() {
         let mut times: Vec<_> = (0..5)
             .map(|_| {
                 let start = Instant::now();
-                let catalog = scan::scan_with(&root, readers, &BTreeMap::new()).unwrap();
+                let catalog = scan::scan_with(&root, readers).unwrap();
                 assert_eq!(catalog.items.len(), 30_000);
                 start.elapsed()
             })

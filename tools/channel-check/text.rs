@@ -1,13 +1,9 @@
-//! Made-up titles, songs and speech, the same on every run.
+//! Made-up titles and songs, the same on every run.
 
 use fermata_core::archive::Tab;
 
 /// A word that about a third of the broadcasts have in their titles.
 pub const COMMON_WORD: &str = "노래방송";
-/// A word of the speech in most transcripts.
-pub const SPOKEN_WORD: &str = "오늘은";
-/// A word that nothing holds.
-pub const ABSENT_WORD: &str = "없는낱말";
 
 const LIVE: [&str; 6] = [
     "【歌枠】 노래방송",
@@ -63,33 +59,6 @@ const SECOND: [&str; 15] = [
     "그림자",
     "종소리",
 ];
-const SPEECH: [&str; 24] = [
-    "안녕하세요",
-    "여러분",
-    SPOKEN_WORD,
-    "정말",
-    "날씨가",
-    "좋아서",
-    "산책을",
-    "했는데",
-    "고양이를",
-    "만났어요",
-    "그래서",
-    "다음",
-    "곡은",
-    "제가",
-    "좋아하는",
-    "노래예요",
-    "채팅",
-    "감사합니다",
-    "게임을",
-    "시작해",
-    "볼게요",
-    "잠깐만",
-    "기다려",
-    "주세요",
-];
-
 /// How many songs the setlists draw from.
 pub const SONGS: u64 = 300;
 
@@ -141,14 +110,6 @@ pub fn setlist(serial: u64) -> String {
             )
         })
         .collect()
-}
-
-/// The words of segment `index` in the transcript of the broadcast `serial`.
-pub fn speech(serial: u64, index: u64) -> String {
-    let words: Vec<&str> = (0..6)
-        .map(|word| choose(&SPEECH, spread(serial, 1000 + index * 6 + word)))
-        .collect();
-    words.join(" ")
 }
 
 pub fn tag(number: u64) -> String {

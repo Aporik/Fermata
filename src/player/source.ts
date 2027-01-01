@@ -1,4 +1,5 @@
 import type {
+  CaptionCue,
   ClipId,
   ClipPlace,
   ExportMode,
@@ -7,13 +8,11 @@ import type {
   Exported,
   ItemId,
   Playable,
-  SummaryView,
   VersionId,
 } from "../desktop/bindings";
 import type { ChatSource } from "./chat/source";
 import type { OnlineSource } from "./online/source";
-import type { SetlistSource } from "./setlists/source";
-import type { TranscriptSource } from "./transcripts/source";
+import type { Clock, SetlistSource } from "./setlists/source";
 
 /** What a screenshot shows: the item at a time on its clock, or a version that plays alone. */
 interface Moment {
@@ -29,8 +28,8 @@ export interface PlayerSource {
   mediaUrl(item: ItemId, version: VersionId): string;
   chat: ChatSource;
   setlists: SetlistSource;
-  transcripts: TranscriptSource;
-  summary(item: ItemId): Promise<SummaryView>;
+  /** The original captions on `clock`, or of the version `alone` in its own seconds. */
+  captions(item: ItemId, clock: Clock, alone: VersionId | null): Promise<CaptionCue[]>;
   /** The names of the other channels of a collaboration, as its saved `info.json` lists them. */
   collaborators(item: ItemId): Promise<string[]>;
   /** What the item was called and described as before, newest first. */

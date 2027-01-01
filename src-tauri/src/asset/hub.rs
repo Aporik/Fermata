@@ -165,6 +165,25 @@ impl Hub {
     }
 }
 
+/// Fails where the drive of `folder` has less than `required` bytes free.
+#[cfg(windows)]
+pub(crate) fn check_space(folder: &Path, required: u64) -> io::Result<()> {
+    use windows::{Win32::Storage::FileSystem::GetDiskFreeSpaceExW, core::HSTRING};
+    let path = HSTRING::from(folder.as_os_str());
+    let mut free = 0;
+    // SAFETY: the path and the output variable live through the call.
+    unsafe { GetDiskFreeSpaceExW(&path, Some(&mut free), None, None) }.map_err(io::Error::other)?;
+    if free < required {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn check_space(_: &Path, _: u64) -> io::Result<()> {
+    Ok(())
+}
+
 /// Keeps `held` at what `file` holds, also on a failure.
 fn append(
     mut body: impl Read,

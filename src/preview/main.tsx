@@ -10,7 +10,7 @@ import { liveFixture } from "../live/fixture";
 import { onboardingFixtures } from "../onboarding/fixture";
 import { memoryFixture } from "../memory/fixture";
 import { organizeFixture } from "../organize/fixture";
-import { transcriptFixture } from "../player/transcripts/fixture";
+import { captionsFixture } from "../player/captions/fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { translationFixture } from "../player/translation/fixture";
 import { systemFixture, ytDlpFixture } from "../settings/fixture";
@@ -111,7 +111,7 @@ function Preview() {
   );
   // Such as `?variant=channels&captions=both&translation=memory#play/5`.
   const translation = translationFixture({
-    transcripts: transcriptFixture(),
+    cues: captionsFixture,
     messages: chatFixture(),
     state: search.get("translation"),
     captions: search.get("captions"),

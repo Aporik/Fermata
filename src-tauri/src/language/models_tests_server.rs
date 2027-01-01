@@ -1,6 +1,6 @@
 //! A local server that stands in for Hugging Face, and the models it serves.
-use super::super::super::catalog::{Entry, Purpose, Recommend};
-use super::{GB, pause};
+use super::super::super::catalog::{Entry, Purpose};
+use super::pause;
 use crate::asset::{self, hub::Pin};
 use crate::media::lock;
 use fermata_core::diagnostics::MusicAsset;
@@ -43,9 +43,9 @@ pub(super) fn body(entry: &Entry) -> Vec<u8> {
         .collect()
 }
 
-/// A small, a large and a huge model. The large one suits 8 GB of video memory.
+/// A small, a large and a huge model. The small one is recommended.
 pub(super) fn purpose(length: usize) -> &'static Purpose {
-    let entry = |name: &'static str, extra: usize, recommend| {
+    let entry = |name: &'static str, extra: usize| {
         let mut entry = Entry {
             id: name,
             version: 1,
@@ -60,28 +60,18 @@ pub(super) fn purpose(length: usize) -> &'static Purpose {
             memory: 1,
             translator: None,
             gpu_only: None,
-            recommend,
         };
         entry.pin.sha256 = asset::hex(&Sha256::digest(body(&entry))).leak();
         entry
     };
     let models = vec![
-        entry("small.gguf", 0, Recommend::Always),
-        entry(
-            "large.gguf",
-            1,
-            Recommend::From {
-                vram: 8 * GB,
-                ram: 16 * GB,
-            },
-        ),
-        entry("huge.gguf", 2, Recommend::Never),
+        entry("small.gguf", 0),
+        entry("large.gguf", 1),
+        entry("huge.gguf", 2),
     ];
     Box::leak(Box::new(Purpose {
-        folder: "summary",
-        asset: MusicAsset::Summary,
-        resumes: true,
-        probe: fermata_core::summaries::probe,
+        folder: "translation",
+        asset: MusicAsset::Translation,
         models: models.leak(),
     }))
 }

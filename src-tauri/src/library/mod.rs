@@ -10,7 +10,7 @@ use fermata_core::archive::{
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
-    PlaylistDetail, SearchScope, TranscriptResults,
+    PlaylistDetail,
 };
 use serde::Serialize;
 use specta::Type;
@@ -34,25 +34,6 @@ pub async fn search_library(
         let (workspace, _) = refreshed(&library, || arrived.check())?;
         arrived.check()?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
-    })
-    .await
-}
-
-/// Segments of each item's shown transcript that hold every word of the text. Fails when a newer
-/// call arrives before it reads.
-#[tauri::command]
-#[specta::specta]
-pub async fn search_transcripts(
-    scope: SearchScope,
-    turn: Turn,
-    opened: State<'_, Opened>,
-    searches: State<'_, Searches>,
-) -> Result<TranscriptResults, String> {
-    let arrived = searches.transcripts.arrive(turn);
-    blocking(opened, move |library| {
-        let workspace = lock(&library.workspace);
-        arrived.check()?;
-        library::search_transcripts(&workspace, &scope).map_err(|error| error.to_string())
     })
     .await
 }
@@ -97,8 +78,6 @@ pub async fn item_collaborators(
 pub struct ItemResults {
     /// A chat file, from a recording, a save or an import.
     chat: bool,
-    /// A transcript from a successful run.
-    transcript: bool,
 }
 
 #[tauri::command]
@@ -110,9 +89,6 @@ pub async fn item_results(item: ItemId, opened: State<'_, Opened>) -> Result<Ite
         Ok(ItemResults {
             chat: (entry.record.attachments().iter())
                 .any(|attachment| attachment.kind == AttachmentKind::LiveChat),
-            transcript: lock(&library.workspace)
-                .has_generated_transcript(item)
-                .map_err(|error| error.to_string())?,
         })
     })
     .await

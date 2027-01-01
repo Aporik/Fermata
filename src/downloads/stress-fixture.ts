@@ -7,8 +7,6 @@ import type {
   PromotionDto,
   RecordingDto,
   SingingJob,
-  SummaryJob,
-  TranscriptJob,
 } from "../desktop/bindings";
 
 /** What a scene of Downloads starts from. Every title, channel and message is made up. */
@@ -20,8 +18,6 @@ interface Stress {
   chats: [ItemId, DownloadStatusDto][];
   ended: DownloadEventDto[];
   singing: [ItemId, SingingJob["stage"]][];
-  transcripts: [ItemId, TranscriptJob["stage"]][];
-  summaries: [ItemId, SummaryJob["stage"]][];
   prefetch: number | null;
 }
 
@@ -269,25 +265,12 @@ function worst(): Stress {
     ],
     singing: [
       ["allfailed", { state: "failed", failure: "tool" }],
+      ["record", { state: "queued" }],
       ["steps", { state: "running", seconds: 10 * hour + 42 * minute + 18 }],
-      ["speech", { state: "done", songs: 1 }],
+      ["speech", { state: "running", seconds: 10 * hour + 1 }],
       ["allqueued", { state: "queued" }],
       ["alldone", { state: "done", songs: 128 }],
-    ],
-    transcripts: [
-      ["allfailed", { state: "failed", failure: "storage" }],
-      ["record", { state: "queued" }],
-      ["steps", { state: "model", retrying: true, percent: null }],
-      ["speech", { state: "running", seconds: 10 * hour + 1, total: 10 * hour + 31 * minute }],
-      ["allqueued", { state: "queued" }],
-      ["alldone", { state: "done", segments: 14_286 }],
-      ["imported", { state: "done", segments: 1 }],
-    ],
-    summaries: [
-      ["allfailed", { state: "failed", failure: "model", problem: "busy" }],
-      ["steps", { state: "queued" }],
-      ["allqueued", { state: "queued" }],
-      ["alldone", { state: "done", sentences: 1048 }],
+      ["imported", { state: "done", songs: 1 }],
     ],
     prefetch: 99,
   };
@@ -300,8 +283,6 @@ const nothing: Omit<Stress, "videos"> = {
   chats: [],
   ended: [],
   singing: [],
-  transcripts: [],
-  summaries: [],
   prefetch: null,
 };
 

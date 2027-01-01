@@ -11,10 +11,3 @@
     color: var(--tone);
   }
 }
-
-.chip[data-pill] {
-  padding: var(--space-2) var(--space-8);
-  border-radius: var(--radius-full);
-  background: color-mix(in oklch, var(--tone) 10%, transparent);
-  font-variant-numeric: tabular-nums;
-}

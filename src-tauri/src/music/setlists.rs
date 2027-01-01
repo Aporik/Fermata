@@ -278,15 +278,6 @@ struct Heard {
 }
 
 impl Played {
-    fn tracks(
-        &self,
-        workspace: &Workspace,
-        view: &View,
-        songs: &Songs,
-    ) -> Result<Vec<Track>, String> {
-        Ok(self.heard(workspace, view, songs)?.tracks)
-    }
-
     fn heard(&self, workspace: &Workspace, view: &View, songs: &Songs) -> Result<Heard, String> {
         let Some(bar) = &self.bar else {
             return Ok(Heard::default());
@@ -299,32 +290,6 @@ impl Played {
             tracks: found.map_err(error)?,
             analyzed: tracks::analyzed(&self.record, &audio, bar),
         })
-    }
-
-    /// Read the latest list and analysis under the publication locks. Appended stretches
-    /// past the item clock cannot bound item-clock transcript rows.
-    pub(crate) fn talk_tracks(
-        &self,
-        archive: &archive::Archive,
-        workspace: &Workspace,
-        db: &SongDb,
-    ) -> Result<Vec<Track>, String> {
-        let entry = archive
-            .catalog()
-            .items
-            .get(&self.record.id())
-            .ok_or(CHANGED)?;
-        if entry.record != self.record {
-            return Err(CHANGED.into());
-        }
-        let (view, songs) = shown(archive, db, self)?;
-        let mut tracks = self.tracks(workspace, &view, &songs)?;
-        tracks.retain(|track| {
-            self.bar
-                .as_ref()
-                .is_some_and(|bar| track.start < bar.clock_end)
-        });
-        Ok(tracks)
     }
 }
 

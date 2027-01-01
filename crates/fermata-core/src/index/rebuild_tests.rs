@@ -7,8 +7,7 @@ use super::*;
 use crate::archive::music::{Setlist, UserSong};
 use crate::archive::post::Audience;
 use crate::archive::{
-    Archive, Channel, Collection, EditSegment, Item, Playlist, Post, TranscriptEdits,
-    TranscriptSpan,
+    Archive, Attachment, AttachmentKind, Channel, Collection, Item, Playlist, Post,
 };
 
 const START: Timestamp = Timestamp::UNIX_EPOCH;
@@ -43,23 +42,25 @@ impl Fixture {
         channel.id()
     }
 
-    /// An item with user work, a setlist and a transcript.
+    /// An item with user work, a setlist and captions.
     fn item(&mut self, owner: ChannelId, title: &str) -> ItemId {
         let (archive, saves) = (&mut self.archive, &mut self.saves);
         let item = Item::new(title, None);
         let id = item.id();
-        let _ = (archive.create_item(owner, &item, None, &[], saves)).unwrap();
+        let captions = Attachment {
+            file: "subtitles.srt".into(),
+            kind: AttachmentKind::Subtitles(None),
+            chat: None,
+        };
+        let captions = archive.stage_attachment(captions).unwrap();
+        let cue = format!("1\n00:00:01,000 --> 00:00:02,000\n{title}\n");
+        fs::write(captions.path(), cue).unwrap();
+        let _ = (archive.create_item(owner, &item, None, &[captions], saves)).unwrap();
         let _ =
             (archive.edit_user_work(id, START, saves, |work| work.notes = title.into())).unwrap();
         let mut setlist = Setlist::new(id);
         setlist.singing = Some(true);
         let _ = archive.save_setlist(setlist, START, saves).unwrap();
-        let mut edits = TranscriptEdits::new(id);
-        let span = TranscriptSpan::new(1.0, 2.0, None);
-        edits.segments.push(EditSegment::new(span, title));
-        let _ = archive
-            .save_transcript_edits(&mut edits, START, saves)
-            .unwrap();
         id
     }
 
@@ -202,7 +203,7 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
     fs::remove_dir_all(root.join(&catalog.playlists[&deleted_playlist].folder)).unwrap();
     fs::remove_file(root.join(format!("collections/{deleted_mix}.json"))).unwrap();
     fs::remove_file(root.join(format!("songs/{deleted_song}.json"))).unwrap();
-    for record in ["user.json", "setlist.json", "transcript.json"] {
+    for record in ["user.json", "setlist.json", "subtitles.srt"] {
         fs::remove_file(item(bare).join(record)).unwrap();
     }
     fs::write(item(unreadable).join("item.json"), "{").unwrap();
@@ -225,8 +226,7 @@ fn a_rebuild_leaves_what_a_new_workspace_holds() {
         ("posts", 2),
         ("playlists", 2),
         ("music", 6),
-        ("transcripts", 4),
-        ("transcript_segments", 4),
+        ("captions", 4),
     ] {
         let rebuilt = rows(&workspace, table);
         assert_eq!(rebuilt.len(), count, "{table}");

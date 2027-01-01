@@ -1,7 +1,7 @@
 use super::host::{Host, Name};
 use super::sentences::{Sentence, sentences};
 use super::*;
-use crate::transcripts::original::{CaptionCue, Track};
+use crate::captions::original::{CaptionCue, Track};
 use crate::youtube::chat::playback::ChatRun;
 
 fn text(text: &str) -> ChatRun {

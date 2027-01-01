@@ -29,10 +29,9 @@ pub struct Catalog {
     pub user_work: BTreeMap<ItemId, UserWork>,
     pub collections: BTreeMap<CollectionId, Collection>,
     pub music: Music,
-    /// The stamp of each item's transcript records and caption files, for items whose records are
-    /// all readable.
-    /// The Workspace's cache holds their segments.
-    pub transcripts: BTreeMap<ItemId, String>,
+    /// The stamp of the caption files of each item that has any. The Workspace's cache holds their
+    /// cues.
+    pub captions: BTreeMap<ItemId, String>,
     /// Findings of the last scan. A later write does not remove them.
     pub problems: Vec<Problem>,
     /// Discarded versions and the other files in `trash/`, sorted by path.
@@ -176,31 +175,24 @@ enum Step {
 }
 
 /// Reads records and file attributes. Media payloads are never opened.
-/// `known` holds stamps of transcripts that were readable before, which are not parsed again
-/// while they are the same.
 /// With `kept`, opens files only in the item folders that have no row to stand for them, and says
 /// what becomes of the rows.
 pub(super) fn scan_kept(
     root: &Path,
-    known: &BTreeMap<ItemId, String>,
     kept: Option<Kept>,
 ) -> io::Result<(Catalog, Option<ScanChanges>)> {
     let readers = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_READERS));
-    scan_on(root, readers, known, kept)
+    scan_on(root, readers, kept)
 }
 
 #[cfg(test)]
-pub(super) fn scan(root: &Path, known: &BTreeMap<ItemId, String>) -> io::Result<Catalog> {
-    Ok(scan_kept(root, known, None)?.0)
+pub(super) fn scan(root: &Path) -> io::Result<Catalog> {
+    Ok(scan_kept(root, None)?.0)
 }
 
 #[cfg(test)]
-pub(super) fn scan_with(
-    root: &Path,
-    readers: usize,
-    known: &BTreeMap<ItemId, String>,
-) -> io::Result<Catalog> {
-    Ok(scan_on(root, readers, known, None)?.0)
+pub(super) fn scan_with(root: &Path, readers: usize) -> io::Result<Catalog> {
+    Ok(scan_on(root, readers, None)?.0)
 }
 
 /// Walks channel folders, then reads item folders, on `readers` threads. Findings keep the order
@@ -208,7 +200,6 @@ pub(super) fn scan_with(
 fn scan_on(
     root: &Path,
     readers: usize,
-    known: &BTreeMap<ItemId, String>,
     kept: Option<Kept>,
 ) -> io::Result<(Catalog, Option<ScanChanges>)> {
     let mut problems = Vec::new();
@@ -222,7 +213,7 @@ fn scan_on(
         post_folders.extend(found.posts);
     }
 
-    let (read, changes) = item_folders::read_items(root, &item_folders, readers, known, kept);
+    let (read, changes) = item_folders::read_items(root, &item_folders, readers, kept);
     let mut read = item_folders.into_iter().zip(read);
     let mut channels: BTreeMap<_, Vec<ChannelEntry>> = BTreeMap::new();
     let mut items: BTreeMap<_, Vec<FoundItem>> = BTreeMap::new();
@@ -555,8 +546,8 @@ impl Catalog {
         if let Some(setlist) = found.sidecars.setlist {
             self.music.setlists.insert(id, setlist);
         }
-        if let Some(stamp) = found.sidecars.transcript {
-            self.transcripts.insert(id, stamp);
+        if let Some(stamp) = found.sidecars.captions {
+            self.captions.insert(id, stamp);
         }
         let dir = root.join(&found.folder);
         let missing = missing_media(&dir, &files, &found.record);

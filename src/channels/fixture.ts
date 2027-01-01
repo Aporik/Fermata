@@ -14,7 +14,7 @@ import type {
 import { longPlans, plansFixture } from "../downloads/plans-fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { setlistFixture } from "../player/setlists/fixture";
-import { transcriptFixture } from "../player/transcripts/fixture";
+import { captionsFixture } from "../player/captions/fixture";
 import { fixturePosts, postsFixture } from "../posts/fixture";
 import type { ChannelsSource } from "./source";
 
@@ -112,7 +112,6 @@ function summary(channel: ChannelDetail): ChannelSummary {
 }
 function fixture(mode: "inline" | "scanning" | "empty" | "long") {
   const links = mode === "long" ? [...linked, longNamed] : linked;
-  const transcripts = transcriptFixture();
   const primary: ChannelDetail = {
     id: "studio",
     name: "달빛 작업실",
@@ -325,8 +324,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       mediaUrl: () => "",
       chat: chatFixture(),
       setlists: setlistFixture(),
-      transcripts,
-      summary: (item) => transcripts.summary(item),
+      captions: captionsFixture,
       collaborators: async (item) =>
         item === "0" || item === "5" ? ["유키 노아", "Sora Ch. 하늘색 작업실"] : [],
       earlierDetails: async (item) => (item === "0" || item === "5" ? earlier : []),

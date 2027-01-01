@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 pub mod archive;
+pub mod captions;
 pub mod channels;
 pub mod clips;
 pub mod deletion;
@@ -9,7 +10,6 @@ pub mod discovery;
 pub mod files;
 pub mod import;
 pub mod index;
-mod introductions;
 pub mod language;
 pub mod library;
 pub mod live;
@@ -22,13 +22,10 @@ pub mod process;
 pub mod promotion;
 pub mod queue;
 pub mod rules;
-pub mod speech;
-pub mod summaries;
 pub mod tags;
 #[cfg(test)]
 mod test_media;
 pub mod timestamps;
-pub mod transcripts;
 pub mod translation;
 pub mod youtube;
 

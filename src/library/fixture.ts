@@ -12,8 +12,6 @@ import type {
   SongHit,
   SourceId,
   SungLine,
-  TextPart,
-  TranscriptHit,
 } from "../desktop/bindings";
 import { fold } from "../organize/fold";
 import { artwork } from "../preview/artwork";
@@ -274,43 +272,6 @@ const sung: [number, number | null, Song[]][] = [
   [5, null, [previewSong("Morning Static", null)]],
 ];
 
-/**
- * Made-up transcript segments of some of the items, by item index, start and source. Item 0's
- * are rows of the watch panel's preview transcript.
- */
-/** Item, start, text, source, and whether the text joins the next row's. */
-const spoken: [number, number | null, string, string, boolean][] = [
-  [0, 17, "最近カフェで新しいケーキを食べたんですよ。", "generated", false],
-  [
-    0,
-    112,
-    "今日は雑談しながらゆっくりやっていきます。チーズケーキがすごく美味しくて、また行きたいです。",
-    "generated",
-    true,
-  ],
-  [1, 75, "연습은 천천히, 첫 소절부터 다시", "generated", false],
-  [3, 30, "리허설이라 조명이 아직 어두워요", "subtitles.ko.vtt", false],
-  [5, null, "지도 밖의 첫 인사", "generated", false],
-];
-
-/** `text` in parts, each folded word's matches marked. */
-function marked(text: string, words: string[]): TextPart[] {
-  const folded = fold(text);
-  const marks = Array.from({ length: text.length }, () => false);
-  for (const word of words) {
-    for (let at = folded.indexOf(word); at !== -1; at = folded.indexOf(word, at + 1))
-      marks.fill(true, at, at + word.length);
-  }
-  const parts: TextPart[] = [];
-  for (let index = 0; index < text.length; index += 1) {
-    const last = parts.at(-1);
-    const mark = marks[index] ?? false;
-    if (last && last.marked === mark) last.text += text.charAt(index);
-    else parts.push({ text: text.charAt(index), marked: mark });
-  }
-  return parts;
-}
-
 /** The made-up performances on `all` whose songs hold every word. */
 function sungLines(all: LibraryItem[], words: string[]): SongHit[] {
   if (words.length === 0) return [];
@@ -464,24 +425,6 @@ function source(
       const found = scoped(sungLines(all, words), scope, (line) => line.item);
       return { lines: found.shown, count: found.count, channels: found.channels };
     },
-    transcripts: async (scope) => {
-      const words = [...new Set(fold(scope.text.trim()).split(/\s+/).filter(Boolean))].slice(0, 8);
-      if (words.length === 0) return { hits: [], count: 0, channels: [] };
-      const hits: TranscriptHit[] = [];
-      for (const [index, start, line, from, joined] of spoken) {
-        const item = all[index];
-        if (item && words.every((word) => fold(line).includes(word)))
-          hits.push({
-            item: structuredClone(item),
-            text: marked(line, words),
-            ...placed(item, start),
-            source: from,
-            joined,
-          });
-      }
-      const found = scoped(hits, scope, (hit) => hit.item);
-      return { hits: found.shown, count: found.count, channels: found.channels };
-    },
     playlists: async (publisher) =>
       structuredClone(
         allPlaylists
@@ -534,7 +477,6 @@ function answering(answer: () => Promise<never>): LibrarySource {
     ...source(items, posts, playlistDetails),
     search: answer,
     songs: answer,
-    transcripts: answer,
     playlists: answer,
     playlist: answer,
     song: answer,

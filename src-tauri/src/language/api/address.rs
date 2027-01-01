@@ -61,11 +61,6 @@ impl Address {
         self.https
     }
 
-    /// The host alone, as records keep it.
-    pub fn host(&self) -> &str {
-        bare(&self.host)
-    }
-
     /// Whether a key for one address can go to the other.
     pub fn same_server(&self, other: &Self) -> bool {
         let port = |address: &Self| (address.port).unwrap_or(if address.https { 443 } else { 80 });
@@ -131,7 +126,6 @@ mod tests {
         ] {
             assert!(read(text).as_deref() == Ok(address), "{text}");
         }
-        assert_eq!(Address::parse("http://[::1]:8").ok().unwrap().host(), "::1");
     }
 
     #[test]

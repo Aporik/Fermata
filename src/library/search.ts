@@ -1,6 +1,6 @@
 import type { ChannelId, LibraryFilter, SearchSort, Tab } from "../desktop/bindings";
 
-export const searchTabs = ["items", "posts", "playlists", "songs", "transcripts"] as const;
+export const searchTabs = ["items", "posts", "playlists", "songs"] as const;
 export type SearchTab = (typeof searchTabs)[number];
 
 /** What the search page looks for and how it narrows it. The address holds all of it. */

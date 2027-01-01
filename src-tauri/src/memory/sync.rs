@@ -1,24 +1,23 @@
-//! Builds what a channel said from what its items hold already: transcripts or captions, setlists,
-//! chat and saved summaries. An item without a transcript or captions is built from those that
-//! `backfill` fetched for it. Fixed rules do it, without a model or the internet.
+//! Builds what a channel said from what its items hold already: captions, setlists and chat. An
+//! item without captions is built from those that `backfill` fetched for it. Fixed rules do it,
+//! without a model or the internet.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use fermata_core::archive::music::{SetlistTime, SourceKind, Timebase};
-use fermata_core::archive::{AttachmentKind, ChannelId, Item, ItemId, TranscriptSource};
-use fermata_core::index::{CachedTranscript, MemoryItem, SongLine, Workspace};
+use fermata_core::archive::{AttachmentKind, ChannelId, Item, ItemId};
+use fermata_core::captions::{CaptionFile, Line, caption_clock, file, preferred};
+use fermata_core::index::{MemoryItem, SongLine, Workspace};
 use fermata_core::memory::chunk::Talk;
 use fermata_core::memory::stamps::{
     RemoteSong, StampSource, extract_fan_stamps, extract_remote_songs, song_end,
 };
 use fermata_core::memory::{
-    MemoryLine, MemoryMoment, MemorySourceKind, MemoryStamp, MomentKind, RawLine,
-    RemoteCacheStatus, RemoteComment, SongSpan, StreamDigestInput, l0, read_aloud,
+    MemoryLine, MemoryMoment, MemorySourceKind, MemoryStamp, RawLine, RemoteCacheStatus,
+    RemoteComment, SongSpan, StreamDigestInput, l0, read_aloud,
 };
 use fermata_core::music::tracks::Analyzed;
 use fermata_core::music::{On, place};
-use fermata_core::transcripts::{Line, caption_clock, captions, shown, shown_source};
 use rsa::sha2::{Digest, Sha256};
 
 use crate::asset::hex;
@@ -28,8 +27,6 @@ use crate::music::setlists::refreshed;
 
 /// Singing that starts this long after a song's listed start is that song.
 const LATE: f64 = 60.0;
-
-const SUMMARY: &str = "summary-generated.json";
 
 /// Korean sentences with their start and end, or `None` while no model tells which answers count.
 pub(super) type Korean = Option<Vec<(f64, f64, String)>>;
@@ -45,10 +42,10 @@ struct Known {
     watched: bool,
 }
 
-/// Where an item's lines come from, with their transcript stamp.
+/// Where an item's captions come from, with their stamp.
 enum Source {
     Archive(String),
-    /// Captions fetched for an item that the Archive has none of.
+    /// Fetched for an item that the Archive has none of.
     Fetched(String),
 }
 
@@ -143,7 +140,7 @@ pub(super) fn sync_item(
     )
 }
 
-/// The item if it is shown and has a transcript or captions, fetched ones included.
+/// The item if it is shown and has captions, fetched ones included.
 fn known_item(library: &Library, item: ItemId) -> Result<Option<Known>, String> {
     let archive = lock(&library.archive);
     let workspace = lock(&library.workspace);
@@ -152,8 +149,8 @@ fn known_item(library: &Library, item: ItemId) -> Result<Option<Known>, String> 
     let Some(entry) = entry.filter(|_| hidden.is_empty()) else {
         return Ok(None);
     };
-    let fetched = workspace.remote_transcript(item).map_err(error)?;
-    let saved = archive.catalog().transcripts.get(&item);
+    let fetched = workspace.remote_captions(item).map_err(error)?;
+    let saved = archive.catalog().captions.get(&item);
     let Some(source) = Source::of(saved, || fetched) else {
         return Ok(None);
     };
@@ -166,19 +163,18 @@ fn known_item(library: &Library, item: ItemId) -> Result<Option<Known>, String> 
     }))
 }
 
-/// The channel's shown items with a transcript or captions, fetched ones included. Drops those
-/// that lost them.
+/// The channel's shown items with captions, fetched ones included. Drops those that lost them.
 fn known(library: &Library, channel: ChannelId) -> Result<BTreeMap<ItemId, Known>, String> {
     let archive = lock(&library.archive);
     let mut workspace = lock(&library.workspace);
     let mut stamps = workspace.memory_stamps(channel).map_err(error)?;
     let hidden = workspace.hidden().map_err(error)?;
-    let transcripts = &archive.catalog().transcripts;
+    let saved = &archive.catalog().captions;
     let fetched = workspace
         .channel_remote_cache_stamps(channel)
         .map_err(error)?;
     let source = |item: &ItemId| {
-        Source::of(transcripts.get(item), || {
+        Source::of(saved.get(item), || {
             let (status, stamp) = fetched.get(item)?;
             (*status == RemoteCacheStatus::Ok).then(|| MemoryStamp::remote(stamp))
         })
@@ -216,7 +212,7 @@ fn refresh(
 ) -> Result<(), String> {
     let record = &known.record;
     let built = |same: &dyn Fn(&MemoryStamp) -> bool| known.stamp.as_ref().is_some_and(same);
-    if !connected && built(&|built| built.matches_transcript(known.source.stamp())) {
+    if !connected && built(&|built| built.matches_captions(known.source.stamp())) {
         return Ok(());
     }
     let mut songs = song_spans(record, lines, &singing(&lock(&library.workspace), record)?);
@@ -273,7 +269,6 @@ fn refresh(
     let talk = Talk::new(rows, &songs);
     let mut moments = fan_stamps(library, record, &comments, &talk.lines, &songs, connected);
     let (chat, said) = if connected {
-        moments.extend(topics(library, item));
         chat::memory_chat(library, item)?
     } else {
         Default::default()
@@ -305,17 +300,16 @@ fn refresh(
 fn read(library: &Library, item: ItemId, known: &Known) -> Result<ReadOutcome, String> {
     let record = &known.record;
     let archive = lock(&library.archive);
-    let saved = archive.catalog().transcripts.get(&item);
+    let saved = archive.catalog().captions.get(&item);
     let workspace = lock(&library.workspace);
     let (found, comments) = match &known.source {
         Source::Archive(stamp) => {
             if saved != Some(stamp) {
                 return Ok(ReadOutcome::Changed);
             }
-            let transcript = workspace.transcript(item).map_err(error)?;
+            let captions = workspace.captions(item).map_err(error)?;
             drop((archive, workspace));
-            let found = transcript.and_then(|transcript| source(record, transcript));
-            (found, Vec::new())
+            (source(record, captions), Vec::new())
         }
         Source::Fetched(stamp) => {
             let fetched = workspace.remote_caption_cache(item).map_err(error)?;
@@ -325,7 +319,7 @@ fn read(library: &Library, item: ItemId, known: &Known) -> Result<ReadOutcome, S
             let Some(fetched) = fetched else {
                 return Ok(ReadOutcome::Changed);
             };
-            let rows = rows(record, captions::rows(record, fetched.cues));
+            let rows = rows(record, file::rows(record, fetched.cues));
             let found = (!rows.is_empty()).then_some((MemorySourceKind::RemoteCaption, rows));
             (found, fetched.comments)
         }
@@ -381,29 +375,19 @@ fn rows(record: &Item, lines: Vec<Line>) -> Vec<RawLine> {
         .collect()
 }
 
-/// The shown rows of the best source that has any, whatever the person chose for `스크립트`.
-fn source(record: &Item, transcript: CachedTranscript) -> Option<(MemorySourceKind, Vec<RawLine>)> {
-    let rows = |lines| rows(record, lines);
-    let generated = transcript.generated.unwrap_or_default();
-    let own = rows(shown(record, &generated, &transcript.edits));
-    let mut files: BTreeMap<String, Vec<RawLine>> = (transcript.captions.into_iter())
-        .map(|(file, cues)| (file, rows(captions::rows(record, cues))))
+/// The rows of the caption file that comes first among those with any.
+fn source(record: &Item, captions: Vec<CaptionFile>) -> Option<(MemorySourceKind, Vec<RawLine>)> {
+    let mut files: BTreeMap<String, Vec<RawLine>> = (captions.into_iter())
+        .map(|one| (one.name, rows(record, file::rows(record, one.cues))))
         .collect();
-    let has_rows = |file: &str| files.get(file).is_some_and(|rows| !rows.is_empty());
-    match shown_source(record, None, !own.is_empty(), has_rows)? {
-        TranscriptSource::Generated => Some((MemorySourceKind::Transcript, own)),
-        TranscriptSource::Caption(file) => {
-            let automatic = (record.attachments().iter())
-                .filter(|attachment| attachment.file == file)
-                .any(|one| matches!(one.kind, AttachmentKind::AutomaticCaptions(_)));
-            let kind = if automatic {
-                MemorySourceKind::AutoCaption
-            } else {
-                MemorySourceKind::PublisherCaption
-            };
-            Some((kind, files.remove(&file)?))
-        }
-    }
+    let has_rows = |name: &str| files.get(name).is_some_and(|rows| !rows.is_empty());
+    let found = preferred(record, has_rows)?;
+    let kind = if matches!(found.kind, AttachmentKind::AutomaticCaptions(_)) {
+        MemorySourceKind::AutoCaption
+    } else {
+        MemorySourceKind::PublisherCaption
+    };
+    Some((kind, files.remove(&found.file)?))
 }
 
 /// Gives each sentence to the row it shares most time with.
@@ -470,7 +454,7 @@ pub(super) fn song_spans(
     spans
 }
 
-/// Names everything beside the transcript that the item's memory is made of.
+/// Names everything beside the captions that the item's memory is made of.
 fn fingerprint(library: &Library, known: &Known, songs: &[SongSpan]) -> String {
     let record = &known.record;
     let songs: Vec<_> = (songs.iter())
@@ -482,25 +466,16 @@ fn fingerprint(library: &Library, known: &Known, songs: &[SongSpan]) -> String {
     let chats: Vec<_> = (record.attachments().iter())
         .filter(|attachment| attachment.kind == AttachmentKind::LiveChat)
         .collect();
-    let (folder, setlists) = {
-        let archive = lock(&library.archive);
-        let setlists = (archive.catalog().music.sources.get(&record.id()))
-            .map(|sources| sources.sources().to_vec());
-        (archive.item_folder(record.id()), setlists)
-    };
-    let summary = folder.ok().and_then(|folder| stat(&folder.join(SUMMARY)));
+    let setlists = (lock(&library.archive)
+        .catalog()
+        .music
+        .sources
+        .get(&record.id()))
+    .map(|sources| sources.sources().to_vec());
     let remote = caption_clock(record) == Timebase::RemoteVod;
-    // Fetched songs end with the video. Their comments are part of the transcript's stamp.
+    // Fetched songs end with the video. Their comments are part of the captions' stamp.
     let length = matches!(known.source, Source::Fetched(_)).then_some(record.duration);
-    digest(&(songs, versions, chats, summary, remote, setlists, length))
-}
-
-/// A file's size and when it was last written.
-fn stat(path: &Path) -> Option<(u64, Option<u128>)> {
-    let found = path.metadata().ok()?;
-    let written = found.modified().ok();
-    let since = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-    Some((found.len(), since.map(|since| since.as_nanos())))
+    digest(&(songs, versions, chats, remote, setlists, length))
 }
 
 pub(super) fn digest(of: &impl serde::Serialize) -> String {
@@ -575,29 +550,6 @@ fn remote_songs(record: &Item, comments: &[RemoteComment]) -> Vec<RemoteSong> {
                 start_s,
                 end_s,
                 ..song
-            })
-        })
-        .collect()
-}
-
-/// The topics of the saved summary, each where its first segment starts.
-fn topics(library: &Library, item: ItemId) -> Vec<MemoryMoment> {
-    let Ok(Some(reading)) = lock(&library.archive).read_summary(item, &[]) else {
-        return Vec::new();
-    };
-    let record = reading.record;
-    (record.topics.into_iter())
-        .filter_map(|topic| {
-            let segment = (record.segments.iter())
-                .filter(|segment| topic.segments.contains(&segment.id))
-                .min_by(|a, b| a.start.total_cmp(&b.start))?;
-            Some(MemoryMoment {
-                kind: MomentKind::SummaryTopic,
-                t_s: segment.start,
-                label: topic.label,
-                quote: segment.heading.clone(),
-                quote_ko: None,
-                song_key: None,
             })
         })
         .collect()

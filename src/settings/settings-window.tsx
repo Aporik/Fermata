@@ -116,7 +116,7 @@ function Categories(
   },
 ) {
   const state: SettingsState = merge(props, {
-    ...createModels(() => props.downloads),
+    models: createModels(() => props.downloads),
     trash: createTrash({
       source: () => props.live,
       onChanged: (restored) => props.onTrashChanged(restored),

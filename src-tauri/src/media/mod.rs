@@ -1,12 +1,14 @@
 //! Imports of picked files and folders, and opening media in the default player.
 
 pub(crate) mod cache;
+pub mod captions;
 mod facts;
 mod library;
 pub mod playback;
 pub mod screenshots;
 pub(crate) mod shell;
 pub mod stream;
+pub mod watch_modes;
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fermata_core::archive::ItemId;
-use fermata_core::transcripts::original::Track;
+use fermata_core::captions::original::Track;
 use fermata_core::translation::sentences::{Sentence, sentences};
 use fermata_core::translation::{Glossary, Key, Message, Model, Source};
 use fermata_core::youtube::chat::playback::{ChatMessage, ChatRun};

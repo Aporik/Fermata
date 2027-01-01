@@ -1,5 +1,5 @@
-//! The analysis lane: one interruptible consumer for detection, transcription and summaries,
-//! independent of the acquisition queue. One job runs at a time, manual first, then oldest.
+//! The analysis lane: one interruptible consumer for song detection, independent of the
+//! acquisition queue. One job runs at a time, manual first, then oldest.
 #[cfg(test)]
 #[path = "detection_tests.rs"]
 mod tests;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::{ItemId, Tab, VersionId};
+use fermata_core::archive::{ItemId, VersionId};
 use fermata_core::diagnostics::{
     self, DetectionFailure as Failure, DetectionInput, DetectionOutcome, Event, MusicAsset,
 };
@@ -25,9 +25,8 @@ use tauri::{AppHandle, Manager, State};
 
 use super::{model, package};
 use crate::account::Signing;
-use crate::language::{choice::ModelChoice, jobs as summaries, translator::Translator};
+use crate::language::translator::Translator;
 use crate::media::{Library, Opened, blocking, error, lock};
-use crate::speech::{self, Speech};
 use crate::tools::{YtDlp, bundled_folder};
 use crate::youtube::download::Downloads;
 
@@ -250,15 +249,16 @@ impl Detection {
         }
     }
 
-    /// The item and order of the first waiting job outside `held`, manual first, then oldest.
-    fn first(&self, held: &HashSet<ItemId>) -> Option<(ItemId, bool, i64)> {
+    /// The item of the first waiting job outside `held`, manual first, then oldest, and whether it
+    /// was asked for by hand.
+    fn first(&self, held: &HashSet<ItemId>) -> Option<(ItemId, bool)> {
         let jobs = lock(&self.jobs);
         let waiting = jobs.iter().filter(|j| {
             matches!(j.status.stage, SingingStage::Queued) && !held.contains(&j.status.item)
         });
         waiting
-            .map(|j| (j.status.item, j.manual, j.queued))
-            .min_by_key(|&(_, manual, queued)| (!manual, queued))
+            .min_by_key(|j| (!j.manual, j.queued))
+            .map(|j| (j.status.item, j.manual))
     }
 
     /// Drops waiting automatic jobs of a version that is no longer its item's representative, as
@@ -287,13 +287,6 @@ impl Detection {
             .filter(|&(item, manual)| !library.may_analyze(item, manual))
             .map(|(item, _)| item)
             .collect()
-    }
-
-    /// Items with a detection that waits or runs.
-    fn unfinished(&self) -> Vec<ItemId> {
-        let jobs = lock(&self.jobs);
-        let unfinished = jobs.iter().filter(|j| !j.status.stage.ended());
-        unfinished.map(|j| j.status.item).collect()
     }
 
     /// Starts `item`'s waiting job. `None` when it no longer waits.
@@ -354,75 +347,8 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
     })
 }
 
-/// The `singing` broadcasts among `items` whose song detection is due or running, which their
-/// transcripts wait for. Reads the tag and the Archive itself, since setlist checks catch up
-/// later. Detection is not due while its package waits to retry a download.
-fn singing(library: &Library, items: &[ItemId]) -> HashSet<ItemId> {
-    let jobs = &library.detection;
-    let mut waiting: HashSet<_> = (jobs.unfinished().into_iter())
-        .filter(|item| items.contains(item))
-        .collect();
-    if !jobs.available.load(Ordering::Acquire) && jobs.backing_off.load(Ordering::Acquire) {
-        return waiting;
-    }
-    let archive = lock(&library.archive);
-    let workspace = lock(&library.workspace);
-    if !workspace.automatic_detection().unwrap_or(false) {
-        return waiting;
-    }
-    let catalog = archive.catalog();
-    let live_tab: HashSet<&str> = (catalog.channels.values())
-        .flat_map(|channel| channel.record.orders())
-        .filter(|order| order.tab == Tab::Live)
-        .flat_map(|order| order.videos.iter().map(String::as_str))
-        .collect();
-    waiting.extend(items.iter().copied().filter(|item| {
-        let Some(entry) = catalog.items.get(item) else {
-            return false;
-        };
-        let record = &entry.record;
-        let broadcast = (record.youtube_source())
-            .is_some_and(|video| record.live.is_some() || live_tab.contains(video.id.as_str()));
-        let ready = workspace.analysis_ready(record).unwrap_or(false);
-        let tagged = (catalog.music.setlists.get(item))
-            .and_then(|setlist| setlist.singing)
-            .unwrap_or_else(|| suggests_singing(&record.title));
-        let untried = record.representative().is_some_and(|version| {
-            !entry.missing.contains(&version.id)
-                && !(workspace.audio_attempted(&AudioInput::Local(version.id))).unwrap_or(true)
-        });
-        broadcast && ready && tagged && untried
-    }));
-    waiting
-}
-
-#[derive(Debug, PartialEq)]
-enum Work {
-    Detect(ItemId, bool),
-    Transcribe(fermata_core::index::TranscriptRequest),
-    Summarize(fermata_core::index::SummaryRequest),
-}
-
-fn first_ready(
-    detection: Option<(ItemId, bool, i64)>,
-    transcript: Option<fermata_core::index::TranscriptRequest>,
-    summary: Option<fermata_core::index::SummaryRequest>,
-) -> Option<Work> {
-    [
-        detection.map(|(item, manual, queued)| (manual, queued, Work::Detect(item, manual))),
-        transcript.map(|t| (t.manual, t.queued, Work::Transcribe(t))),
-        summary.map(|s| (s.manual, s.queued, Work::Summarize(s))),
-    ]
-    .into_iter()
-    .flatten()
-    .min_by_key(|(manual, queued, _)| (!manual, *queued))
-    .map(|(_, _, work)| work)
-}
-
 struct Worker {
     library: Arc<Library>,
-    speech: Arc<Speech>,
-    summary: Arc<ModelChoice>,
     translator: Arc<Translator>,
     downloads: Arc<Downloads>,
     tool: Arc<YtDlp>,
@@ -432,9 +358,7 @@ struct Worker {
 pub fn start(app: &AppHandle, library: &Arc<Library>) {
     let worker = Worker {
         library: library.clone(),
-        summary: app.state::<Arc<ModelChoice>>().inner().clone(),
         translator: app.state::<Arc<Translator>>().inner().clone(),
-        speech: app.state::<Arc<Speech>>().inner().clone(),
         downloads: app.state::<Arc<Downloads>>().inner().clone(),
         tool: app.state::<Arc<YtDlp>>().inner().clone(),
         account: Signing::new(app),
@@ -464,40 +388,15 @@ impl Worker {
                     let _ = jobs.enqueue(&self.library, item, input, false);
                 }
             }
-            // Fetch the model when the first run waits for it, and run detection meanwhile.
-            let transcript = speech::jobs::next(
-                &self.library,
-                || self.speech.ready_or_request(),
-                |items| singing(&self.library, items),
-            );
-            let summary = summaries::next(&self.library, self.translator.crowds(), || {
-                self.summary.ready_or_request()
-            });
             let detection = jobs.first(&held).filter(|_| !jobs.waits_for_package());
             let library = &self.library;
-            // Checked again under the gate, so a promotion's plan never replaces the input
-            // while a run reads it.
-            let start = |item, manual| {
-                library
-                    .analyzing
-                    .analyze(item, || library.may_analyze(item, manual))
-            };
-            // Whether a run started. A refused or stale request rests like an empty lane.
-            let ran = match first_ready(detection, transcript, summary) {
-                Some(Work::Transcribe(t)) => start(t.item, t.manual).is_some_and(|_held| {
-                    let run = speech::jobs::Run::claim(library, t, &stop);
-                    run.map(|run| run.execute(library, &*self.speech, || self.busy()))
-                        .is_some()
-                }),
-                // A summary waits for readiness even when asked for by hand.
-                Some(Work::Summarize(s)) => start(s.item, false).is_some_and(|_held| {
-                    let run = summaries::Run::claim(library, s, &stop);
-                    run.map(|run| {
-                        run.execute(library, |cancel| self.summary.open(cancel), || self.busy())
-                    })
-                    .is_some()
-                }),
-                Some(Work::Detect(item, manual)) => start(item, manual).is_some_and(|_held| {
+            // Whether a run started. A refused or stale job rests like an empty lane.
+            let ran = detection.is_some_and(|(item, manual)| {
+                // Checked again under the gate, so a promotion's plan never replaces the input
+                // while a run reads it.
+                let start = || library.may_analyze(item, manual);
+                let started = library.analyzing.analyze(item, start);
+                started.is_some_and(|_held| {
                     let taken = jobs.take(item, &stop);
                     taken
                         .map(|(input, manual, cancel)| {
@@ -505,9 +404,8 @@ impl Worker {
                             jobs.update(item, stage);
                         })
                         .is_some()
-                }),
-                None => false,
-            };
+                })
+            });
             if !ran {
                 thread::park_timeout(Duration::from_millis(200));
                 continue;

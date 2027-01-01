@@ -138,8 +138,8 @@ function MomentLine(props: { moment: ChannelMoment; original: boolean }) {
     <>
       <Show when={highlight()?.about}>
         {(about) => (
-          <span class={styles.about} lang={about().lang}>
-            {about().text}
+          <span class={styles.about} lang="ja">
+            {about()}
           </span>
         )}
       </Show>
@@ -149,9 +149,6 @@ function MomentLine(props: { moment: ChannelMoment; original: boolean }) {
             <SaidText said={said()} original={props.original} />
           </Quoted>
         )}
-      </Show>
-      <Show when={props.moment.kind === "song_talk" && props.moment.songTitle}>
-        {(song) => <span class={styles.meta}>♪ {song()}</span>}
       </Show>
       <Source date={props.moment.date} at={props.moment.tS} title={props.moment.title} />
     </>

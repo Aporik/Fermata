@@ -1,13 +1,6 @@
-//! What this PC offers a model.
+//! The GPU that this PC offers a model.
 use super::Runtime;
 use fermata_core::import::Cancel;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Pc {
-    pub gpu: Gpu,
-    /// Memory that Windows can use, in bytes.
-    pub ram: u64,
-}
 
 /// The device the runtime uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,16 +14,15 @@ pub(crate) enum Gpu {
     Unknown,
 }
 
-impl Pc {
+impl Gpu {
     pub(crate) fn read(runtime: Option<&Runtime>) -> Self {
-        let gpu = match runtime.map(|runtime| runtime.vulkan(&Cancel::default())) {
-            Some(Ok(Some(card))) => Gpu::Vulkan {
+        match runtime.map(|runtime| runtime.vulkan(&Cancel::default())) {
+            Some(Ok(Some(card))) => Self::Vulkan {
                 own: dedicated(&card.name),
             },
-            Some(Ok(None)) => Gpu::None,
-            Some(Err(_)) | None => Gpu::Unknown,
-        };
-        Self { gpu, ram: ram() }
+            Some(Ok(None)) => Self::None,
+            Some(Err(_)) | None => Self::Unknown,
+        }
     }
 }
 
@@ -88,20 +80,6 @@ pub(super) fn in_use(name: &str) -> Option<u64> {
     }
 }
 
-#[cfg(windows)]
-fn ram() -> u64 {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut status = MEMORYSTATUSEX {
-        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the struct lives through the call and holds its own size.
-    match unsafe { GlobalMemoryStatusEx(&mut status) } {
-        Ok(()) => status.ullTotalPhys,
-        Err(_) => 0,
-    }
-}
-
 #[cfg(not(windows))]
 pub(super) fn dedicated(_: &str) -> u64 {
     0
@@ -110,9 +88,4 @@ pub(super) fn dedicated(_: &str) -> u64 {
 #[cfg(not(windows))]
 pub(super) fn in_use(_: &str) -> Option<u64> {
     None
-}
-
-#[cfg(not(windows))]
-fn ram() -> u64 {
-    0
 }

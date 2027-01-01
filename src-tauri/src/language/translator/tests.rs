@@ -10,13 +10,12 @@ use fermata_core::archive::music::{
     AuthoredList, AuthoredRow, Choice, Setlist, SongKind, SongLink,
 };
 use fermata_core::archive::{
-    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, EditSegment,
-    GeneratedTranscript, Item, ItemId, Live, Origin, Segment, Span, SpeechModel, TranscriptEdits,
-    TranscriptSpan, VersionId,
+    Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, Item, ItemId,
+    Live, Origin, Span, VersionId,
 };
+use fermata_core::captions::original::{CaptionCue, Track};
 use fermata_core::diagnostics::{MusicAsset, RuntimeOutcome};
 use fermata_core::music::On;
-use fermata_core::transcripts::original::{CaptionCue, Track};
 use fermata_core::translation::host::Host;
 use fermata_core::translation::{Glossary, Key};
 use jiff::Timestamp;
@@ -32,13 +31,24 @@ use crate::asset::hub::{Hub, Pin};
 use crate::chat::live::{self, ChatPlace};
 use crate::language::api::Api;
 use crate::language::api::tests::{Answer as Reply, Server as Service, refuses, said};
-use crate::language::catalog::{GpuOnly, Purpose, Recommend};
-use crate::language::choice::Engine as Summarizer;
-use crate::language::jobs::tests::tone;
-use crate::language::jobs::{self, SummaryStage};
-use crate::language::models::{Models, Opened};
-use crate::language::pc::Pc;
+use crate::language::catalog::{GpuOnly, Purpose};
+use crate::language::models::Models;
+use crate::language::pc::Gpu;
 use crate::language::tests::Fixture as Server;
+use crate::media::captions::tests::srt;
+
+/// Writes a sound of that length to `path`.
+fn tone(path: &Path, seconds: u32) {
+    let folder = crate::tools::bundled_folder();
+    let ffmpeg = fermata_core::process::bundled(&folder, "ffmpeg").unwrap();
+    let source = format!("sine=duration={seconds}:sample_rate=8000");
+    let status = fermata_core::process::command(&ffmpeg)
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &source])
+        .args(["-f", "matroska"])
+        .arg(path)
+        .status();
+    assert!(status.unwrap().success());
+}
 
 fn say(id: &str, ms: i64, text: &str) -> String {
     json!({ "replayChatItemAction": {
@@ -68,7 +78,6 @@ fn entry(id: &'static str, translator: translation::Translator, gpu: Option<GpuO
         memory: 1 << 30,
         translator: Some(translator),
         gpu_only: gpu,
-        recommend: Recommend::Always,
     }
 }
 
@@ -82,6 +91,9 @@ struct Fixture {
     purpose: &'static Purpose,
     dir: tempfile::TempDir,
 }
+
+/// The base file of the item's captions.
+const CAPTIONS: &str = "subtitles.ja.srt";
 
 const TALK: [(f64, f64, &str); 4] = [
     (1., 3., "今日は歌います。"),
@@ -108,7 +120,7 @@ impl Fixture {
             let channel = Channel::new("Sora Ch.", vec![]);
             let _ = archive.create_channel(&channel, &mut workspace).unwrap();
             let media = archive
-                .stage_media(MediaKind::Audio, Origin::Download)
+                .stage_media(MediaKind::Audio, Origin::Import)
                 .unwrap();
             tone(media.path(), 300);
             let realtime = ChatSource {
@@ -139,8 +151,16 @@ impl Fixture {
             for chat in &chats {
                 fs::write(chat.path(), lines.join("\n") + "\n").unwrap();
             }
+            let captions = Attachment {
+                file: CAPTIONS.into(),
+                kind: AttachmentKind::Subtitles(Some("ja".into())),
+                chat: None,
+            };
+            let captions = archive.stage_attachment(captions).unwrap();
+            fs::write(captions.path(), srt(talk)).unwrap();
+            let files: Vec<_> = chats.into_iter().chain([captions]).collect();
             let _ = archive
-                .create_item(channel.id(), &item, Some(&media), &chats, &mut workspace)
+                .create_item(channel.id(), &item, Some(&media), &files, &mut workspace)
                 .unwrap();
             version = media.version().id;
         }
@@ -155,8 +175,6 @@ impl Fixture {
         let purpose: &'static Purpose = Box::leak(Box::new(Purpose {
             folder: "translation",
             asset: MusicAsset::Translation,
-            resumes: false,
-            probe: || ("private-probe".into(), Value::Null),
             models: models.leak(),
         }));
         let folder = dir.path().join(format!("models/translation/{model}-1"));
@@ -173,27 +191,13 @@ impl Fixture {
             purpose,
             dir,
         };
-        f.transcribe(talk);
         f.launch();
         f
     }
 
-    fn transcribe(&self, talk: &[(f64, f64, &str)]) {
-        let now = Timestamp::now();
-        let speech = SpeechModel {
-            name: "test".into(),
-            version: 1,
-        };
-        let mut transcript = GeneratedTranscript::new(self.item, speech, self.version, now, now);
-        for &(start, end, text) in talk {
-            let span = TranscriptSpan::new(start, end, None);
-            transcript.segments.push(Segment::new(span, text));
-        }
-        let mut archive = lock(&self.library.archive);
-        let mut workspace = lock(&self.library.workspace);
-        let _ = archive
-            .save_generated_transcript(&transcript, &mut workspace)
-            .unwrap();
+    /// Changes what the item's captions say.
+    fn says(&self, talk: &[(f64, f64, &str)]) {
+        fs::write(self.folder().join(CAPTIONS), srt(talk)).unwrap();
     }
 
     /// The app starts again on the same data.
@@ -348,12 +352,12 @@ impl Fixture {
 }
 
 fn open(dir: &Path, purpose: &'static Purpose) -> Translator {
-    let api = Arc::new(Api::load(dir.join("api")));
+    let api = Api::load(dir.join("api"));
     // Downloads fail, since nothing listens there.
     let hub = Hub::local("http://127.0.0.1:9".into());
-    let probe = || -> Pc { panic!("the device list can hang") };
+    let probe = || -> Gpu { panic!("the device list can hang") };
     let local = Models::with(&dir.join("models"), purpose, hub, |_, _| Ok(()), probe);
-    let mut translator = Translator::new(ModelChoice::with(purpose, local, api));
+    let mut translator = Translator::new(ModelChoice::with(local, api));
     translator.pause = Duration::from_millis(50);
     translator
 }
@@ -523,7 +527,7 @@ fn quitting_ends_a_load_at_once() {
         f.read(0, 3);
         until("the load", || !f.starts().is_empty());
         assert_eq!(f.state(), "preparing");
-        assert!(f.translator.on_screen() && f.translator.crowds());
+        assert!(f.translator.on_screen());
     });
     // A load that ignores the quit ends at its own limit.
     assert!(start.elapsed() < f.server.runtime.limits.start);
@@ -532,7 +536,7 @@ fn quitting_ends_a_load_at_once() {
         panic!("{logged:?}");
     };
     assert_eq!(*outcome, RuntimeOutcome::Cancelled);
-    assert!(!f.translator.on_screen() && !f.translator.crowds());
+    assert!(!f.translator.on_screen());
 }
 
 #[test]
@@ -552,7 +556,7 @@ fn a_crash_continues_on_the_cpu_and_a_second_one_stops_until_a_retry() {
     let logged = f.run(|| {
         f.read(0, 3);
         until("the stop", || f.state() == "stopped start");
-        assert!(!f.translator.on_screen() && !f.translator.crowds());
+        assert!(!f.translator.on_screen());
         // Another list does not start it again.
         f.read(3, 6);
         pause(300);
@@ -616,10 +620,8 @@ fn the_small_model_needs_no_gpu_and_the_large_one_says_what_it_lacks() {
         f.run(|| {
             f.read(0, 2);
             f.turns(&[0, 1]);
-            assert!(f.translator.crowds(), "a summary has to wait");
         });
         assert_eq!(f.starts(), ["cpu"], "{scenario}");
-        assert!(!f.translator.crowds());
     }
     for (scenario, state) in [
         ("cpu", "stopped gpu"),
@@ -638,7 +640,6 @@ fn the_small_model_needs_no_gpu_and_the_large_one_says_what_it_lacks() {
     f.run(|| {
         f.read(0, 2);
         f.turns(&[0, 1]);
-        assert!(!f.translator.crowds());
     });
     assert_eq!(f.starts(), ["vulkan"]);
 }
@@ -650,7 +651,7 @@ fn an_unused_model_leaves_memory_and_its_failure_is_forgotten() {
     let logged = f.run(|| {
         f.read(0, 1);
         f.settles(61);
-        until("the unload", || !f.translator.crowds());
+        until("the unload", || f.server.ended());
         f.read(150, 151);
         f.settles(61 + 50);
     });
@@ -675,78 +676,27 @@ fn an_unused_model_leaves_memory_and_its_failure_is_forgotten() {
 
 #[test]
 fn a_model_reads_the_free_memory_only_after_the_last_one_loaded() {
-    let f = Server::new("turns");
-    let cancel = Cancel::default();
-    thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                let run = f.runtime.run(&f.model, 256, &cancel, |_, _| Ok(()));
-                run.unwrap();
-            });
-        }
-    });
-    let events = f.events();
-    let order: Vec<_> = (events.lines())
-        .filter(|line| ["list", "loaded"].contains(line))
-        .collect();
-    assert_eq!(order, ["list", "loaded", "list", "loaded"]);
-}
-
-#[test]
-fn a_manual_summary_ends_beside_constant_work_and_an_automatic_one_waits() {
-    for (scenario, crowded) in [
-        ("line-late", false),
-        ("line-late-cpu", true),
-        ("line-late-low", true),
-        // It fits, but nothing else does beside it.
-        ("line-late-tight", true),
-    ] {
-        let f = Fixture::new(scenario);
-        f.run(|| {
-            f.read(0, 200);
-            f.turns(&[199]);
-            assert_eq!(f.translator.crowds(), crowded, "{scenario}");
-            let library = &f.library;
-            {
-                let archive = lock(&library.archive);
-                let mut workspace = lock(&library.workspace);
-                workspace.summary_due(&archive, f.item, f.version).unwrap();
-            }
-            let automatic = jobs::next(library, f.translator.crowds(), || true);
-            assert_eq!(automatic.is_none(), crowded, "{scenario}");
-            assert!(
-                lock(&library.workspace)
-                    .request_summary(f.item, false)
-                    .unwrap()
-            );
-            let request = jobs::next(library, f.translator.crowds(), || true).unwrap();
-            let run = jobs::Run::claim(library, request, &Cancel::default()).unwrap();
-            let rests = AtomicUsize::new(0);
-            run.execute(
-                library,
-                |_| {
-                    Ok(Summarizer::Local {
-                        opened: Opened {
-                            gguf: f.server.model.clone(),
-                            id: "test",
-                            version: 1,
-                            sha256: "a".repeat(64).leak(),
-                            _hold: None,
-                        },
-                        runtime: f.server.runtime.clone(),
-                    })
-                },
-                || {
-                    rests.fetch_add(1, Ordering::Relaxed);
-                    f.translator.on_screen()
-                },
-            );
-            assert!(f.translator.on_screen(), "the work never paused");
-            assert!(rests.into_inner() > 0);
-            let ended = lock(&library.summaries).ended.front().unwrap().1.clone();
-            assert!(matches!(ended, SummaryStage::Done { .. }), "{ended:?}");
+    let f = Fixture::new("turns");
+    f.read(0, 1);
+    let mut other = open(f.dir.path(), f.purpose);
+    other.runtime = Ok(f.server.runtime.clone());
+    other.want_chat(lock(&f.translator.desk).chat.clone());
+    let order = || -> Vec<String> {
+        let events = f.server.events();
+        let lines = events
+            .lines()
+            .filter(|line| ["list", "loaded"].contains(line));
+        lines.map(str::to_owned).collect()
+    };
+    f.run(|| {
+        let stop = Cancel::default();
+        thread::scope(|scope| {
+            scope.spawn(|| other.run(&f.library, &stop));
+            until("both starts", || order().len() >= 4);
+            stop.cancel();
         });
-    }
+    });
+    assert_eq!(order(), ["list", "loaded", "list", "loaded"]);
 }
 
 #[test]
@@ -793,7 +743,7 @@ fn a_later_read_of_other_captions_hides_none() {
     let f = Fixture::new("line");
     f.watch(0.);
     let wanted = lock(&f.translator.desk).captions.clone().unwrap().revision;
-    f.transcribe(&TALK[1..]);
+    f.says(&TALK[1..]);
     assert_ne!(f.captions()["revision"], *wanted);
     f.run(|| until("the sentences", || f.sentences().contains(&0)));
 }
@@ -860,7 +810,7 @@ fn a_service_gets_twenty_lines_at_once_and_each_line_counts_alone() {
     let logged = f.run(|| {
         f.read(0, 45);
         f.settles(105);
-        assert!(!f.translator.on_screen() && !f.translator.crowds());
+        assert!(!f.translator.on_screen());
     });
     let batches = batches(&service);
     let of = |size| batches.iter().filter(|lines| **lines == size).count();
@@ -1127,16 +1077,15 @@ impl Fixture {
 }
 
 #[test]
-fn an_unchanged_item_does_not_read_its_transcript_again() {
+fn an_unchanged_item_does_not_read_its_captions_again() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
     let first = introduced(&f, "Sora Ch.", "空音");
     assert_eq!(f.search_later(None), first);
     // Another name of the same size and at the same time shows a reading.
-    let record = f.folder().join("transcript-generated.json");
-    let at = fs::metadata(&record).unwrap().modified().unwrap();
-    let text = fs::read_to_string(&record).unwrap();
-    fs::write(&record, text.replace("空音", "海音")).unwrap();
-    let file = fs::File::options().write(true).open(&record).unwrap();
+    let captions = f.folder().join(CAPTIONS);
+    let at = fs::metadata(&captions).unwrap().modified().unwrap();
+    f.says(&[(1., 3., "海音です。")]);
+    let file = fs::File::options().write(true).open(&captions).unwrap();
     file.set_modified(at).unwrap();
     drop(file);
     assert_eq!(f.search_later(None), first);
@@ -1168,7 +1117,7 @@ fn an_unchanged_item_does_not_read_its_transcript_again() {
 }
 
 #[test]
-fn a_new_channel_name_or_transcript_changes_the_search() {
+fn a_new_channel_name_or_caption_file_changes_the_search() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 
@@ -1180,38 +1129,25 @@ fn a_new_channel_name_or_transcript_changes_the_search() {
         .unwrap();
     assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "空音"));
 
-    f.transcribe(&[(1., 3., "海音です。")]);
+    f.says(&[(1., 3., "海音です。")]);
     assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "海音"));
-
-    let mut edits = TranscriptEdits::new(f.item);
-    let span = TranscriptSpan::new(1., 3., None);
-    edits.segments.push(EditSegment::new(span, "海空です。"));
-    let _ = lock(&f.library.archive)
-        .save_transcript_edits(
-            &mut edits,
-            Timestamp::now(),
-            &mut lock(&f.library.workspace),
-        )
-        .unwrap();
-    assert_eq!(f.search_later(None), introduced(&f, "Umi Ch.", "海空"));
 }
 
 #[test]
-fn new_captions_or_another_spoken_language_change_the_search() {
+fn another_spoken_language_changes_the_search() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
-    let captions = |language: &str| AttachmentKind::Subtitles(Some(language.into()));
-    let srt = |host: &str| format!("1\n00:00:01,000 --> 00:00:03,000\n{host}です。\n");
-    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
-
     f.update(
         &[
-            ("subtitles.ja.srt", captions("ja"), &srt("海音")),
-            ("subtitles.en.srt", captions("en"), &srt("海空")),
+            (
+                "subtitles.en.srt",
+                AttachmentKind::Subtitles(Some("en".into())),
+                &srt(&[(1., 3., "海空です。")]),
+            ),
             ("info.json", AttachmentKind::Info, "{}"),
         ],
         |_| {},
     );
-    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 
     // Only the record changes, as nothing reads captions of this format.
     let automatic = AttachmentKind::AutomaticCaptions("en".into());
@@ -1220,9 +1156,7 @@ fn new_captions_or_another_spoken_language_change_the_search() {
 
     // Only the file changes.
     fs::write(f.folder().join("info.json"), r#"{"language":"ja"}"#).unwrap();
-    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海音"));
-    fs::write(f.folder().join("subtitles.ja.srt"), srt("海の音")).unwrap();
-    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海の音"));
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 }
 
 #[test]
@@ -1267,49 +1201,33 @@ fn the_page_s_captions_stand_in_for_the_files() {
 }
 
 #[test]
-fn a_transcript_that_could_not_be_read_is_read_again() {
+fn captions_that_could_not_be_read_are_read_again() {
+    use std::os::windows::fs::OpenOptionsExt;
+
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
-    let record = f.folder().join("transcript-generated.json");
-    let bytes = fs::read(&record).unwrap();
-    fs::write(&record, "{").unwrap();
     let none = Host::new("Sora Ch.", &[]).key(&f.translator.engine().unwrap().model);
+    // A program that lets nobody else read the file, which keeps its size and time.
+    let mut alone = fs::File::options();
+    let alone = alone.read(true).share_mode(0);
+    let held = alone.open(f.folder().join(CAPTIONS)).unwrap();
     assert_eq!(f.search_later(None), none);
-    fs::write(&record, bytes).unwrap();
+    drop(held);
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 }
 
 #[test]
-fn a_transcript_that_was_away_or_edited_outside_the_app_is_read_again() {
+fn captions_that_were_away_or_edited_outside_the_app_are_read_again() {
     let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
-    let record = f.folder().join("transcript-generated.json");
-    let away = f.dir.path().join("away.json");
-    fs::rename(&record, &away).unwrap();
+    let captions = f.folder().join(CAPTIONS);
+    let away = f.dir.path().join("away.srt");
+    fs::rename(&captions, &away).unwrap();
     let none = Host::new("Sora Ch.", &[]).key(&f.translator.engine().unwrap().model);
     assert_eq!(f.search_later(None), none);
-    fs::rename(&away, &record).unwrap();
+    fs::rename(&away, &captions).unwrap();
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 
-    let text = fs::read_to_string(&record).unwrap();
-    fs::write(&record, text.replace("空音", "海の音")).unwrap();
+    f.says(&[(1., 3., "海の音です。")]);
     assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "海の音"));
-}
-
-/// The catalog has no stamp of a transcript beside a caption file that cannot be read.
-#[test]
-fn a_new_transcript_beside_an_unreadable_caption_file_changes_the_search() {
-    let f = Fixture::on("line", "small", &[(1., 3., "空音です。")]);
-    let automatic = AttachmentKind::AutomaticCaptions("ja".into());
-    f.update(&[("automatic.ja.srt", automatic, "")], |_| {});
-    let captions = f.folder().join("automatic.ja.srt");
-    fs::remove_file(&captions).unwrap();
-    fs::create_dir(&captions).unwrap();
-    for host in ["海音", "海空"] {
-        f.transcribe(&[(1., 3., &format!("{host}です。"))]);
-        let archive = lock(&f.library.archive);
-        assert_eq!(archive.catalog().transcripts.get(&f.item), None);
-        drop(archive);
-        assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", host));
-    }
 }
 
 #[test]

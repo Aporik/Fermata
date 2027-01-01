@@ -16,47 +16,45 @@ registerHooks({
 });
 const { API, createModels } = await import("./models.ts");
 
-/** A PC whose summaries run through the API connection that both purposes share. */
+/** A PC that translates through its API connection. */
 function pc() {
-  const chosen = { summary: true, translation: false };
+  let selected = true;
   let connected = true;
   const source = {
-    languageModels: async (purpose) => ({
+    languageModels: async () => ({
       models: [],
       selected: null,
-      api: connected
-        ? { selected: chosen[purpose], used: chosen.summary || chosen.translation }
-        : null,
+      api: connected ? { selected } : null,
     }),
-    chooseLanguageModel: async (purpose) => void (chosen[purpose] = false),
-    chooseLanguageApi: async (purpose) => void (chosen[purpose] = true),
+    chooseLanguageModel: async () => void (selected = false),
+    chooseLanguageApi: async () => void (selected = true),
     forgetApi: async () => void (connected = false),
   };
   return createRoot((dispose) => ({ dispose, source, models: createModels(() => source) }));
 }
 
-test("a change for one purpose shows in the other once it settled", async () => {
+test("a change shows once it settled", async () => {
   const { dispose, source, models } = pc();
   flush();
-  const api = () => models.translation.reading.value().api;
-  await models.summary.settled();
-  await models.summary.refresh();
+  const api = () => models.reading.value().api;
+  await models.settled();
+  await models.refresh();
   flush();
-  assert.equal(api().used, true);
+  assert.equal(api().selected, true);
 
-  void models.summary.choose("local");
-  await models.translation.settled();
+  void models.choose("local");
+  await models.settled();
   flush();
-  assert.equal(api().used, false);
+  assert.equal(api().selected, false);
 
-  void models.summary.choose(API);
-  await models.translation.settled();
+  void models.choose(API);
+  await models.settled();
   flush();
-  assert.equal(api().used, true);
+  assert.equal(api().selected, true);
 
   await source.forgetApi();
-  void models.summary.refresh();
-  await models.translation.settled();
+  void models.refresh();
+  await models.settled();
   flush();
   assert.equal(api(), null);
   dispose();
@@ -68,10 +66,10 @@ test("a change that fails keeps the next one", async () => {
   source.chooseLanguageApi = async () => {
     throw new Error("no");
   };
-  void models.translation.choose(API);
-  void models.summary.choose("local");
-  await models.translation.settled();
+  void models.choose(API);
+  void models.choose("local");
+  await models.settled();
   flush();
-  assert.equal(models.translation.reading.value().api.used, false);
+  assert.equal(models.reading.value().api.selected, false);
   dispose();
 });

@@ -27,14 +27,14 @@ Each file has an H1 title, one paragraph on what the person sees, and four H2 se
 ## Features
 
 - [Import files](./import-files.md): settings, folder and file pickers, review, result.
-- [Watch a saved video](./watch.md): play, seek, captions, timeline, shortcuts.
-- [Search](./search.md): titles and spoken words, opening a hit, no result.
+- [Watch a saved video](./watch.md): play, seek, captions, shortcuts.
+- [Search](./search.md): titles, opening a hit, no result.
 - [Notes, tags and playlists](./organize.md): writing, saving and finding them again.
 - [Delete and restore](./delete-restore.md): trash, undo, restore.
 
 ## Not mapped yet
 
 - What needs YouTube: adding a channel, saving, recording, posts, online playback, the account.
-- What needs a downloaded model: transcripts, summaries, translation, singing detection.
+- What needs a downloaded model: translation, meaning search, singing detection.
 - First run and choosing an Archive, which only a release build shows.
 - Multiview, Shorts, clips, songs, and the tray and quit confirmation.

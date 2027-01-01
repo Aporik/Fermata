@@ -12,7 +12,7 @@ const vcRuntimeHashes = {
   "vcruntime140.dll": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
   "vcruntime140_1.dll": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
   "msvcp140.dll": "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685",
-  // Only onnxruntime.dll 1.31.0, which the speech and detector packages carry.
+  // Only onnxruntime.dll 1.31.0, which the detector package carries.
   "msvcp140_1.dll": "1c6522f4d005539109aa040f063659704bfda94a224142f50942573cfbcf7ec9",
 };
 export const vcRuntime = {

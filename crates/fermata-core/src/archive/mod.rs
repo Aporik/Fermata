@@ -23,10 +23,6 @@
 //! <item>/history/setlist/000001.json
 //! <item>/user.json
 //! <item>/history/user/000001.json
-//! <item>/transcript-generated.json
-//! <item>/transcript.json
-//! <item>/history/transcript/000001.json
-//! <item>/summary-generated.json
 //! channels/<folder>/posts/<post-id>/post.json
 //! channels/<folder>/posts/<post-id>/history/000001.json
 //! playlists/<folder>/playlist.json
@@ -42,6 +38,7 @@
 
 mod avatar;
 mod batch;
+mod captions;
 mod chat_pictures;
 mod item_folders;
 mod layout;
@@ -54,15 +51,13 @@ mod record;
 mod save_records;
 mod scan;
 mod staging;
-pub mod summary;
 mod tab;
 #[cfg(test)]
 mod tests;
-mod transcript;
 mod trash;
 mod user;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -76,11 +71,12 @@ use crate::index::{self, ScanChanges, Workspace};
 
 pub use avatar::Avatar;
 pub(crate) use batch::Batch;
+pub(crate) use captions::CachedCaptions;
 use item_folders::Kept;
 pub use layout::Pin;
 pub use playlist::Playlist;
 pub use post::{Post, image_name};
-pub use record::TranscriptSegmentId;
+pub(crate) use record::Record;
 pub use record::{
     ArchiveId, Attachment, AttachmentKind, Channel, ChannelId, ChatMode, ChatSource, ChatView,
     ClipId, Clock, CollectionId, DefectKind, Download, Gap, ImportedFile, Item, ItemId, Live,
@@ -88,15 +84,9 @@ pub use record::{
     Span, Tab, TabOrder, TimeUnit, Trashed, Version, VersionId,
 };
 use record::{FolderRecord, Marker, parse, serialize};
-pub(crate) use record::{ROUNDING, Record, is_sha256};
 pub use scan::{Catalog, ChannelEntry, ItemEntry, PlaylistEntry, PostEntry, Problem, ProblemKind};
 pub use staging::{Cleared, Leftovers};
 use staging::{Hold, Holds, STAGING};
-pub(crate) use transcript::{Cached, round_millis};
-pub use transcript::{
-    EditSegment, GeneratedTranscript, Segment, SpeechModel, Transcript, TranscriptEdits,
-    TranscriptSource, TranscriptSpan,
-};
 pub use trash::{TRASH_KEPT, TrashEntry, TrashOrigin};
 pub use user::{Clip, Collection, JOINED_EDITS, UserWork};
 
@@ -244,8 +234,8 @@ impl StagedAttachment {
 /// An item whose record is on disk and in the catalog, and whose row the index lacks.
 struct Unindexed {
     id: ItemId,
-    /// What its transcript cache holds now, or `None` when that did not change.
-    transcript: Option<Option<Cached>>,
+    /// What its caption cache holds now, or `None` when that did not change.
+    captions: Option<Option<CachedCaptions>>,
 }
 
 /// The points at which an interruption leaves different files behind.
@@ -324,33 +314,28 @@ impl Archive {
         let temporary = root.join(temporary(Marker::FILE));
         write_synced(&temporary, &serialize(&marker))?;
         publish(&temporary, &marker_path)?;
-        Self::load(root, marker.id, lock, BTreeMap::new(), None)
+        Self::load(root, marker.id, lock, None)
     }
 
     /// Locks and scans an existing Archive. A missing root is an error, never an empty Archive.
     /// Leaves `staging/` as it is, for [`Self::leftovers`].
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let (root, id, lock) = Self::lock_existing(root.as_ref())?;
-        Self::load(root, id, lock, BTreeMap::new(), None)
+        Self::load(root, id, lock, None)
     }
 
     /// Like [`Self::open`], without reading the item folders that an earlier scan left in a
-    /// Workspace and whose listing stayed the same, and without parsing the transcripts that it
-    /// cached from the same bytes. `workspace` opens the Workspace of the Archive with this ID, if
-    /// there is one, once the Archive is locked. One that cannot tell only leaves everything to be
-    /// read. [`Self::save_scan`] then leaves it for the next opening.
+    /// Workspace and whose listing stayed the same. `workspace` opens the Workspace of the Archive
+    /// with this ID, if there is one, once the Archive is locked. One that cannot tell only leaves
+    /// everything to be read. [`Self::save_scan`] then leaves it for the next opening.
     pub fn open_indexed(
         root: impl AsRef<Path>,
         workspace: impl FnOnce(ArchiveId) -> Option<Workspace>,
     ) -> Result<Self> {
         let (root, id, lock) = Self::lock_existing(root.as_ref())?;
-        let workspace = workspace(id);
-        let transcripts = (workspace.as_ref())
-            .and_then(|workspace| workspace.transcript_stamps().ok())
-            .unwrap_or_default();
-        let workspace = workspace.map(Mutex::new);
+        let workspace = workspace(id).map(Mutex::new);
         let kept = Kept::new(id, workspace.as_ref());
-        Self::load(root, id, lock, transcripts, Some(kept))
+        Self::load(root, id, lock, Some(kept))
     }
 
     fn lock_existing(root: &Path) -> Result<(PathBuf, ArchiveId, File)> {
@@ -361,20 +346,11 @@ impl Archive {
         Ok((root, id, lock))
     }
 
-    fn load(
-        root: PathBuf,
-        id: ArchiveId,
-        lock: File,
-        transcripts: BTreeMap<ItemId, String>,
-        kept: Option<Kept>,
-    ) -> Result<Self> {
+    fn load(root: PathBuf, id: ArchiveId, lock: File, kept: Option<Kept>) -> Result<Self> {
         let mut archive = Self {
             root,
             id,
-            catalog: Catalog {
-                transcripts,
-                ..Catalog::default()
-            },
+            catalog: Catalog::default(),
             indexed: false,
             holds: Holds::default(),
             pins: Holds::default(),
@@ -407,7 +383,7 @@ impl Archive {
             workspace.collections()?,
             workspace.music()?,
         );
-        catalog.transcripts = workspace.transcript_stamps()?;
+        catalog.captions = workspace.caption_stamps()?;
         Ok(Some(Self {
             root: std::path::absolute(root.as_ref()).unwrap_or_else(|_| root.as_ref().to_owned()),
             id,
@@ -468,21 +444,19 @@ impl Archive {
         &self.catalog
     }
 
-    /// Reads every record again, and parses again the transcripts whose bytes changed. Keeps the
-    /// current catalog if the Archive goes away.
+    /// Reads every record again. Keeps the current catalog if the Archive goes away.
     pub fn rescan(&mut self) -> Result<()> {
         self.scan_again(None)
     }
 
     fn scan_again(&mut self, kept: Option<Kept>) -> Result<()> {
         self.verify_root()?;
-        let known = &self.catalog.transcripts;
         let (catalog, changes) =
-            scan::scan_kept(&self.root, known, kept).at(&self.root.join("channels"))?;
+            scan::scan_kept(&self.root, kept).at(&self.root.join("channels"))?;
         // A disconnection during the scan looks like many missing records.
         self.verify_root()?;
         #[cfg(test)]
-        tests::same_catalog::check(&self.root, self.id, known, &catalog, kept.is_some());
+        tests::same_catalog::check(&self.root, self.id, &catalog, kept.is_some());
         self.catalog = catalog;
         self.scanned = changes;
         self.indexed = false;
@@ -500,8 +474,8 @@ impl Archive {
         }
     }
 
-    /// Replaces the indexed rows with the current catalog. Reads only the transcript records
-    /// whose cached rows are stale.
+    /// Replaces the indexed rows with the current catalog. Reads only the caption files of
+    /// items whose cached captions are stale.
     pub fn reindex(&mut self, workspace: &mut Workspace) -> index::Result<()> {
         let result = self.rebuild(workspace);
         self.indexed = result.is_ok();
@@ -510,7 +484,7 @@ impl Archive {
 
     fn rebuild(&mut self, workspace: &mut Workspace) -> index::Result<()> {
         workspace.rebuild(self.id, &self.catalog)?;
-        self.index_transcripts(workspace)
+        self.index_captions(workspace)
     }
 
     /// Saves a new channel. After an error, retry with the same `channel`.
@@ -1074,7 +1048,7 @@ impl Archive {
         let id = record.id();
         let dir = self.root.join(&folder);
         let captions = |item: &Item| -> Vec<Attachment> {
-            crate::transcripts::caption_files(item).cloned().collect()
+            crate::captions::caption_files(item).cloned().collect()
         };
         let captioned = (self.catalog.items.get(&id))
             .map_or_else(Vec::new, |known| captions(&known.record))
@@ -1090,17 +1064,16 @@ impl Archive {
             record,
         };
         self.catalog.items.insert(id, entry);
-        // Caption files change what the item's transcript cache holds.
-        let transcript = captioned.then(|| self.cache_transcript(id, &dir));
-        Unindexed { id, transcript }
+        let captions = captioned.then(|| self.cache_captions(id, &dir));
+        Unindexed { id, captions }
     }
 
     fn index_items(&mut self, rows: &[Unindexed], workspace: &mut Workspace) -> Saved {
         self.index(workspace, |workspace, archive| {
-            for Unindexed { id, transcript } in rows {
+            for Unindexed { id, captions } in rows {
                 workspace.save_item(archive.id, &archive.catalog.items[id])?;
-                if let Some(read) = transcript {
-                    workspace.save_transcripts(archive.id, [(*id, read.as_ref())])?;
+                if let Some(read) = captions {
+                    workspace.save_captions(archive.id, [(*id, read.as_ref())])?;
                 }
             }
             Ok(())

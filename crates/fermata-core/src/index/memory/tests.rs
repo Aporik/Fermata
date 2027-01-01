@@ -1,5 +1,4 @@
 mod remote;
-mod song_talk;
 
 use std::collections::BTreeSet;
 
@@ -8,15 +7,13 @@ use jiff::civil::date;
 use jiff::tz::Offset;
 
 use super::*;
-use crate::archive::{
-    Archive, Channel, EditSegment, Item, Published, TranscriptEdits, TranscriptSpan,
-};
+use crate::archive::{Archive, Attachment, AttachmentKind, Channel, Item, Published};
 use crate::memory::l0::digest;
 use crate::memory::search::{Meaning, tests::embedding};
 use crate::memory::vectors::{ItemVectors, RowVector, VectorStore};
 use crate::memory::{
-    MomentKind, PeriodFilter, RawLine, SearchFilter, SongAnchor, SongRelation, StreamDigestInput,
-    Today,
+    MomentKind, PeriodFilter, RawLine, RemoteCacheStatus, SearchFilter, SongAnchor, SongRelation,
+    StreamDigestInput, Today,
 };
 
 const START: Timestamp = Timestamp::UNIX_EPOCH;
@@ -48,7 +45,7 @@ impl Fixture {
         }
     }
 
-    /// An item of a day in March 2026, with a transcript in the Archive.
+    /// An item of a day in March 2026, with captions in the Archive.
     fn item(&mut self, day: i8) -> ItemId {
         let mut item = Item::new("Video", None);
         item.published = Some(Published::Day {
@@ -58,23 +55,29 @@ impl Fixture {
         let _ = (self.archive)
             .create_item(self.channel, &item, None, &[], &mut self.w)
             .unwrap();
-        self.transcribe(id, "話");
+        self.caption(id, "話");
         id
     }
 
-    fn transcribe(&mut self, item: ItemId, text: &str) {
-        let held = self.archive.read_transcript(item).unwrap().edits;
-        let mut edits = held.unwrap_or_else(|| TranscriptEdits::new(item));
-        let span = TranscriptSpan::new(1.0, 2.0, None);
-        edits.segments.push(EditSegment::new(span, text));
+    /// Adds a caption file to the item.
+    fn caption(&mut self, item: ItemId, text: &str) {
+        let held = self.archive.catalog().items[&item].record.attachments();
+        let attachment = Attachment {
+            file: format!("subtitles.{}.srt", held.len()),
+            kind: AttachmentKind::Subtitles(Some("ja".into())),
+            chat: None,
+        };
+        let staged = self.archive.stage_attachment(attachment).unwrap();
+        let cue = format!("1\n00:00:01,000 --> 00:00:02,000\n{text}\n");
+        std::fs::write(staged.path(), cue).unwrap();
         let _ = (self.archive)
-            .save_transcript_edits(&mut edits, START, &mut self.w)
+            .update_item(item, None, &[staged], &mut self.w, |_| {})
             .unwrap();
     }
 
     fn stamp(&self, item: ItemId) -> MemoryStamp {
-        let transcript = self.archive.catalog().transcripts[&item].clone();
-        MemoryStamp::new(transcript, "songs".into(), None)
+        let captions = self.archive.catalog().captions[&item].clone();
+        MemoryStamp::new(captions, "songs".into(), None)
     }
 
     fn put(&mut self, item: ItemId, rows: Rows, songs: &[SongSpan]) -> Talk {
@@ -83,7 +86,7 @@ impl Fixture {
         let new = MemoryItem {
             item,
             stamp: &stamp,
-            source_kind: MemorySourceKind::Transcript,
+            source_kind: MemorySourceKind::PublisherCaption,
             songs,
             remote_songs: &[],
             talk: &talk,
@@ -177,7 +180,6 @@ fn older_channel_memory_is_dropped_and_the_rest_of_the_workspace_stays() {
     // The tables of schema 35 lacked these. One of schema 34 had no channel memory.
     for older in [
         "DROP TABLE memory_read_aloud; DROP TABLE memory_remote_cache;
-         ALTER TABLE memory_items DROP COLUMN song_talk_model;
          ALTER TABLE memory_items DROP COLUMN remote_songs; PRAGMA user_version = 35;",
         "DROP TABLE memory_lines_fts; DROP TABLE memory_lines; DROP TABLE memory_chunks;
          DROP TABLE memory_moments; DROP TABLE memory_terms; DROP TABLE memory_read_aloud;
@@ -201,6 +203,84 @@ fn older_channel_memory_is_dropped_and_the_rest_of_the_workspace_stays() {
         assert_eq!(f.found("水族館", &ALL).len(), 1);
         assert_eq!(f.w.remote_caption_cache(item).unwrap(), None);
     }
+}
+
+/// Drops what today's schema has and schema 38 had otherwise, and gives it the tables and settings
+/// of schema 38.
+const SCHEMA_38: &str = "
+    DROP TABLE captions;
+    ALTER TABLE memory_items RENAME COLUMN captions TO transcript;
+    ALTER TABLE memory_items ADD COLUMN song_talk_model TEXT;
+    ALTER TABLE scanned_folders RENAME COLUMN captions TO transcript;
+    CREATE TABLE transcript_jobs (item TEXT PRIMARY KEY, manual INTEGER NOT NULL,
+        state TEXT NOT NULL, queued INTEGER NOT NULL) STRICT;
+    CREATE TABLE summary_jobs (item TEXT PRIMARY KEY, manual INTEGER NOT NULL,
+        regenerate INTEGER NOT NULL, state TEXT NOT NULL, queued INTEGER NOT NULL) STRICT;
+    CREATE TABLE transcripts (item TEXT PRIMARY KEY, stamp TEXT NOT NULL,
+        generated INTEGER NOT NULL, source TEXT, fermata INTEGER NOT NULL,
+        deferred INTEGER NOT NULL, captions TEXT NOT NULL) STRICT;
+    CREATE TABLE transcript_segments (
+        item TEXT NOT NULL REFERENCES transcripts (item) ON DELETE CASCADE,
+        position INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (item, position)) STRICT;
+    CREATE VIRTUAL TABLE transcript_grams USING fts5(grams, content = '', contentless_delete = 1);
+    INSERT INTO transcripts VALUES ('item', 'stamp', 1, NULL, 1, 0, '[]');
+    INSERT INTO transcript_segments VALUES ('item', 0, 'text');
+    INSERT INTO transcript_grams (rowid, grams) VALUES (1, 'te ex xt t');
+    INSERT INTO transcript_jobs VALUES ('item', 0, 'held', 0);
+    INSERT INTO summary_jobs VALUES ('item', 0, 0, 'queued', 0);
+    INSERT INTO settings VALUES ('automatic_transcription', 'off'), ('automatic_summary', 'off'),
+        ('theme', 'dark');
+    PRAGMA user_version = 38;
+";
+
+#[test]
+fn what_was_fetched_outlives_the_caches_of_schema_38() {
+    let mut f = Fixture::new();
+    let captioned = f.item(1);
+    let [fetched, missing] = [f.online(), f.online()];
+    f.put(captioned, &[("水族館", None)], &[]);
+    let caches = [
+        remote::fetched(fetched, "first"),
+        remote::missing(missing, RemoteCacheStatus::NoCaptions),
+    ];
+    for cache in &caches {
+        f.w.put_remote_caption_cache(cache).unwrap();
+    }
+    f.put_remote(fetched, "first");
+    f.w.db.execute_batch(SCHEMA_38).unwrap();
+
+    for _ in 0..2 {
+        f.w = Workspace::open(f.dir.path().join("workspace.db")).unwrap();
+        for cache in &caches {
+            let kept = f.w.remote_caption_cache(cache.item).unwrap();
+            assert_eq!(kept.as_ref(), Some(cache));
+        }
+        for table in ["memory_items", "memory_lines_fts", "scanned_folders"] {
+            assert_eq!(f.rows(table), 0, "{table}");
+        }
+        assert_eq!(f.w.caption_stamps().unwrap(), BTreeMap::new());
+        let left: i64 =
+            f.w.db
+                .query_row(
+                    "SELECT (SELECT count(*) FROM sqlite_schema
+                             WHERE name LIKE 'transcript%' OR name LIKE 'summary%')
+                         + (SELECT count(*) FROM settings WHERE key LIKE 'automatic_%')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(f.w.setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
+    // The next opening fills the caches, and memory is built again from both sources.
+    f.archive.rescan().unwrap();
+    f.archive.reindex(&mut f.w).unwrap();
+    assert_eq!(f.w.captions(captioned).unwrap()[0].cues[0].text, "話");
+    f.put(captioned, &[("水族館", None)], &[]);
+    f.put_remote(fetched, "first");
+    f.archive.reindex(&mut f.w).unwrap();
+    assert_eq!(f.built_items(), BTreeSet::from([captioned, fetched]));
 }
 
 #[test]
@@ -230,7 +310,7 @@ fn putting_an_item_again_replaces_it_and_keeps_its_vectors_only_for_the_same_sta
     assert_eq!(f.w.item_memory_detail(item).unwrap(), Some(before));
     assert_eq!(f.rows("memory_lines_fts"), 2);
 
-    f.transcribe(item, "別の話");
+    f.caption(item, "別の話");
     f.put(item, &[("遊園地", None)], &songs);
     let detail = f.w.item_memory_detail(item).unwrap().unwrap();
     assert_eq!((detail.embedded_model, detail.moments), (None, vec![]));
@@ -565,7 +645,7 @@ fn a_rebuild_drops_gone_and_changed_items_and_keeps_the_rest() {
     }
     let stamp = f.stamp(kept);
     assert!(f.w.mark_memory_embedded(kept, &stamp, MODEL).unwrap());
-    f.transcribe(changed, "別の話");
+    f.caption(changed, "別の話");
     let folder = &f.archive.catalog().items[&gone].folder;
     std::fs::remove_dir_all(f.archive.root().join(folder)).unwrap();
     f.archive.rescan().unwrap();

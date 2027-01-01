@@ -6,7 +6,6 @@ import type {
   ItemId,
   ItemMemoryDetail,
   MemoryContext,
-  MemoryRagOutcome,
   MemorySearchResults,
   MemoryStream,
   MemoryTermAppearance,
@@ -26,16 +25,6 @@ export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"
   /** The lines and songs that reach within `reach` seconds of `center`. */
   context(item: ItemId, center: number, reach: number): Promise<MemoryContext>;
   search(channel: ChannelId, query: string, filter: SearchFilter): Promise<MemorySearchResults>;
-  /**
-   * Answers `query` from the best hits of the same search, where the overview has
-   * `canSummarize`. Another call for the channel cancels this one.
-   */
-  summarizeSearch(
-    channel: ChannelId,
-    query: string,
-    filter: SearchFilter,
-  ): Promise<MemoryRagOutcome>;
-  cancelRag(channel: ChannelId): Promise<void>;
   moments(channel: ChannelId, filter: SearchFilter): Promise<ChannelMoment[]>;
   /** Every line of talk with the word, oldest first. */
   termAppearances(
@@ -47,7 +36,7 @@ export interface MemorySource extends Pick<PlayerSource, "playable" | "mediaUrl"
   index(channel: ChannelId): Promise<void>;
   cancelIndexing(channel: ChannelId): Promise<void>;
   /**
-   * Fetches captions and top comments of the broadcasts without a transcript in the background.
+   * Fetches captions and top comments of the broadcasts without captions in the background.
    * `overview` follows it.
    */
   fetchCaptions(channel: ChannelId): Promise<void>;

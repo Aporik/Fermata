@@ -1,9 +1,9 @@
 import type { JSX } from "@solidjs/web";
 import { createMemo, createSignal, onCleanup, Show, useContext } from "solid-js";
 import { offersChat, SaveMenuItems } from "../downloads/save-menu";
+import { DownloadsSourceContext } from "../downloads/source";
 import { singingInput, SingingMenuItem, type Request } from "../downloads/singing";
 import { itemStep } from "../downloads/step";
-import { TranscriptMenuItem, Transcripts } from "../downloads/transcripts";
 import { isOpen } from "../live/describe";
 import { SaveToCollectionSub } from "../organize/menu-items";
 import { fail, useOrganizer } from "../organize/organizer";
@@ -23,7 +23,7 @@ export function VideoMenuItems(props: {
   withoutPlaylists?: boolean;
   /** The version singing is analyzed on, in place of the representative. */
   version?: Request["version"];
-  /** What only this screen does with the video, after its analyses. */
+  /** What only this screen does with the video, after its analysis. */
   own?: JSX.Element;
   children?: JSX.Element;
 }) {
@@ -36,7 +36,7 @@ export function VideoMenuItems(props: {
     (props.video.youtube !== null &&
       !props.video.airing &&
       !isOpen(videos.live.recording(props.video.id)));
-  const source = useContext(Transcripts);
+  const source = useContext(DownloadsSourceContext);
   // The menu mounts its items when it opens, so these read only then.
   const results = createMemo(() => source?.itemResults(props.video.id));
   const inputs = createMemo(() => source?.singingInputs(props.video.id));
@@ -46,14 +46,6 @@ export function VideoMenuItems(props: {
     void videos.reveal(props.video.id).catch((error) => fail(error, "폴더를 열지 못했어요."));
   const browse = (video: string) =>
     void videos.browse(video).catch((error) => fail(error, "YouTube를 열지 못했어요."));
-  const singing = () => (
-    <SingingMenuItem
-      item={props.video.id}
-      title={props.video.title}
-      version={props.version}
-      analyzed={!!singingInput(inputs() ?? [], props.version)?.result}
-    />
-  );
   const folder = () => (
     <MenuItem icon="folder" onSelect={reveal}>
       폴더 열기
@@ -74,12 +66,12 @@ export function VideoMenuItems(props: {
         <MenuSeparator />
       </Show>
       <Show when={analyzable()}>
-        <Show when={saved()} fallback={singing()}>
-          <MenuSub icon="analysis" label="분석">
-            {singing()}
-            <TranscriptMenuItem item={props.video.id} generated={results()?.transcript} />
-          </MenuSub>
-        </Show>
+        <SingingMenuItem
+          item={props.video.id}
+          title={props.video.title}
+          version={props.version}
+          analyzed={!!singingInput(inputs() ?? [], props.version)?.result}
+        />
       </Show>
       {props.own}
       <Show when={saved() || props.video.youtube !== null} fallback={folder()}>

@@ -8,7 +8,7 @@ import {
   Show,
   untrack,
 } from "solid-js";
-import type { ApiProblem, ModelPurpose } from "../desktop/bindings";
+import type { ApiProblem } from "../desktop/bindings";
 import { apiProblems } from "../downloads/api-problems";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
@@ -29,15 +29,9 @@ const places: Partial<Record<ApiProblem, Place>> = {
   model: "model",
 };
 
-/** What leaves this PC for the service. */
-const sent: Record<ModelPurpose, string> = {
-  summary: "요약할 내용을 입력한 주소로 보내요.",
-  translation: "번역할 자막과 채팅을 입력한 주소로 보내요.",
-};
-
 /**
- * The one connection to a service, checked for one purpose at a time. Stands in place of its
- * category. Leaving it stops a check and drops what was typed.
+ * The connection to a service that translates. Stands in place of its category. Leaving it stops a
+ * check and drops what was typed.
  */
 export function ApiPage(props: {
   page: ApiConnecting;
@@ -91,7 +85,7 @@ export function ApiPage(props: {
     try {
       const { problem, models: offered } = await models
         .source()
-        .connectLanguageApi(models.purpose, address().trim(), key().trim() || null, model().trim());
+        .connectLanguageApi(address().trim(), key().trim() || null, model().trim());
       if (closed) return;
       if (!problem) return props.onSaved();
       setNames(offered);
@@ -129,7 +123,7 @@ export function ApiPage(props: {
       >
         <PaneHead id={title} title="API 연결" onBack={props.onBack} />
         <p id={about} class={styles.about}>
-          {sent[models.purpose]}
+          번역할 자막과 채팅을 입력한 주소로 보내요.
         </p>
         <form
           class={styles.form}
@@ -178,7 +172,7 @@ export function ApiPage(props: {
                     variant="ghost"
                     icon="unlink"
                     ref={(element: HTMLElement) => (forgetButton = element)}
-                    disabled={saved().used || checking()}
+                    disabled={saved().selected || checking()}
                     onClick={() => props.onForget()}
                   >
                     연결 지우기

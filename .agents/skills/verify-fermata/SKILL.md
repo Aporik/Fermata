@@ -29,7 +29,7 @@ function app { node .agents/skills/verify-fermata/scripts/app.mjs @args }; $RUN 
 
 The Archive starts empty. Follow [Import files](features/import-files.md) to fill it. Each run has its own port, Archive, Workspace, WebView profile and downloads under `<dev cache>/verify/<run>`, so runs can go side by side. `<dev cache>` is `fm` in `FERMATA_DEV_HOME` or `%LOCALAPPDATA%`.
 
-Without network the app downloads no models and sends YouTube nothing. It has no yt-dlp then, so saving from YouTube fails. `app launch $RUN --online` allows it. It starts large model downloads, so use it only for a change that needs YouTube, and read public pages only. Signing in needs the person.
+Without network the app downloads no models and sends YouTube nothing. It has no yt-dlp then, so saving from YouTube fails. `app launch $RUN --online` allows it. It starts downloads of the song database and the singing detector, about 111 MB, so use it only for a change that needs YouTube, and read public pages only. Signing in needs the person.
 
 ## Doctor
 

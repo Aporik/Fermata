@@ -1,6 +1,6 @@
 //! One thread that brings channels up to date in the background, one channel at a time, and gives
-//! their talk vectors when the person asked for that and the model is here. Such a run ends with the
-//! talk after songs. Another thread fetches captions, which `backfill` holds.
+//! their talk vectors when the person asked for that and the model is here. Another thread fetches
+//! captions, which `backfill` holds.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,6 @@ use specta::Type;
 
 use super::backfill::{Backfill, MemoryFetchProgress};
 use super::queue::{ChannelQueue, Progress, Run};
-use super::song_talk;
 use super::sync::{Depth, sync};
 use super::tools::Tools;
 use crate::language::embedder::Embedder;
@@ -39,8 +38,6 @@ pub enum MemoryIndexStage {
     Syncing,
     /// Gives items vectors, which `total` and `done` count.
     Embedding,
-    /// Reads the talk after songs.
-    SongTalk,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
@@ -77,7 +74,7 @@ pub(super) enum Effort {
     /// Brings changed items up to date.
     #[default]
     Refresh,
-    /// The person asked for it: reads all Korean again, and lets the models that are here work.
+    /// The person asked for it: reads all Korean again, and gives vectors if the model is here.
     Full,
 }
 
@@ -111,7 +108,7 @@ impl MemoryIndexer {
         self.queue.stop();
     }
 
-    /// Fetches captions for the channel's items without a transcript.
+    /// Fetches captions for the channel's items without any.
     pub(super) fn fetch(&self, tools: &Tools, channel: ChannelId) {
         self.backfill.start(tools, channel);
     }
@@ -178,20 +175,11 @@ impl MemoryIndexer {
         if !synced || run.work == Effort::Refresh {
             return Ok(());
         }
-        let embedded = if tools.embedder.is_ready() {
-            self.enter(run, MemoryIndexStage::Embedding);
-            self.embed(tools, run)
-        } else {
-            Ok(())
-        };
-        self.enter(run, MemoryIndexStage::SongTalk);
-        let talked = song_talk::run(&tools.library, &*tools.talker, run.channel, &run.cancel);
-        // Neither model needs the other.
-        embedded.and(talked)
-    }
-
-    fn enter(&self, run: &Run<Effort>, stage: MemoryIndexStage) {
-        self.queue.update(run, |progress| progress.stage = stage);
+        if !tools.embedder.is_ready() {
+            return Ok(());
+        }
+        (self.queue).update(run, |progress| progress.stage = MemoryIndexStage::Embedding);
+        self.embed(tools, run)
     }
 
     /// Gives vectors to every item without those of the current model.

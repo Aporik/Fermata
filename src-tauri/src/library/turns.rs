@@ -28,7 +28,6 @@ impl Turn {
 pub struct Searches {
     pub library: Latest,
     pub songs: Latest,
-    pub transcripts: Latest,
 }
 
 /// The latest call of one command.

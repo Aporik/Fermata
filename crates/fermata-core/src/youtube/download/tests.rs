@@ -921,32 +921,6 @@ fn a_broadcast_save_ends_with_its_media_and_leaves_chat_to_its_own_job() {
 }
 
 #[test]
-fn a_broadcast_is_due_for_transcription_once_its_media_is_saved() {
-    let mut fixture = Fixture::new();
-    {
-        let workspace = &mut lock(&fixture.workspace);
-        workspace.set_automatic_transcription(true).unwrap();
-    }
-    fixture.chat(public_replay());
-    let states = fixture.save(
-        "broadcast",
-        fixture.media(Quality::Best),
-        &Cancel::default(),
-    );
-    assert!(states.last().unwrap().contains("chat: true"), "{states:?}");
-    // Before any chat request, the transcript waits on the analysis lane.
-    let pending = lock(&fixture.workspace).pending_transcripts().unwrap();
-    assert_eq!(
-        pending
-            .iter()
-            .map(|request| request.item)
-            .collect::<Vec<_>>(),
-        [fixture.item]
-    );
-    assert!(fetched(&fixture.record()).is_empty());
-}
-
-#[test]
 fn chat_progress_reports_the_position_against_the_items_length() {
     let mut fixture = Fixture::new();
     fixture.chat(public_replay());

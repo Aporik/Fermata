@@ -1407,18 +1407,15 @@ fn a_plan_that_keeps_both_whole_leaves_a_representative_named_outside_the_app() 
 }
 
 #[test]
-fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() {
+fn a_post_live_plan_waits_for_analysis_of_its_item() {
     let whole = [Take(0.0, 320.0)];
     let mut fixture = Fixture::new(&whole);
     fixture.later(Stage::PostLive, &whole, REPLAY);
-    {
-        let archive = lock(&fixture.archive);
-        let mut workspace = lock(&fixture.workspace);
-        workspace.transcript_media(fixture.item).unwrap();
-        // The recording at the stream's end holds the run.
-        workspace.transcript_due(&archive, fixture.item).unwrap();
-        assert!(workspace.pending_transcripts().unwrap().is_empty());
-    }
+    let ready = |fixture: &Fixture| {
+        let record = fixture.record();
+        lock(&fixture.workspace).analysis_ready(&record).unwrap()
+    };
+    assert!(!ready(&fixture));
     let _ = fixture.see(Watch::PostLive, false, fixture.after(10));
     // A manual run on the recording is in the lane.
     let analyzing = fixture.gate.analyze(fixture.item, || true).unwrap();
@@ -1442,16 +1439,7 @@ fn a_post_live_plan_waits_for_analysis_of_its_item_then_queues_the_transcript() 
     });
     assert_eq!(fixture.representative(), Origin::PostLive);
     assert_eq!(fixture.record().live, Some(Live::Provisional));
-    let workspace = lock(&fixture.workspace);
-    assert!(workspace.analysis_ready(&fixture.record()).unwrap());
-    let pending = workspace.pending_transcripts().unwrap();
-    assert_eq!(
-        pending
-            .iter()
-            .map(|request| request.item)
-            .collect::<Vec<_>>(),
-        [fixture.item]
-    );
+    assert!(ready(&fixture));
 }
 
 /// A saver that saves the VOD as [`FakeSaver`] does, and runs `replay` with the save's cancel in

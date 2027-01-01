@@ -144,14 +144,8 @@ const channels: ChannelsSource = {
       refresh: commands.refreshSetlist,
       check: commands.setlistCheck,
     },
-    summary: commands.itemSummary,
-    transcripts: {
-      captions: (item, clock, alone) =>
-        commands.originalCaptions(item, clock.on, lengthOf(clock), alone),
-      view: (item, clock, shown) => commands.itemTranscript(item, clock.on, lengthOf(clock), shown),
-      edit: (item, revision, edit, clock, shown) =>
-        commands.editTranscript(item, revision, edit, clock.on, lengthOf(clock), shown),
-    },
+    captions: (item, clock, alone) =>
+      commands.originalCaptions(item, clock.on, lengthOf(clock), alone),
     collaborators: commands.itemCollaborators,
     earlierDetails: commands.earlierItemDetails,
     open: (item) => source.open(item),
@@ -218,7 +212,6 @@ const library: LibrarySource = {
   byVideo: commands.youtubeItem,
   tags: commands.libraryTags,
   songs: numbered(commands.searchSongLines),
-  transcripts: numbered(commands.searchTranscripts),
   song: (key) => commands.songPage(key, offset()),
   channelSongs: (channel) => commands.channelSongStats(channel, offset()),
   playlists: commands.listPlaylists,
@@ -264,9 +257,6 @@ const memory: MemorySource = {
   context: commands.itemMemoryContext,
   search: (channel, query, filter) =>
     commands.searchChannelMemory(channel, query, filter, offset()),
-  summarizeSearch: (channel, query, filter) =>
-    commands.summarizeMemorySearch(channel, query, filter, offset()),
-  cancelRag: commands.cancelMemoryRag,
   moments: (channel, filter) => commands.channelMemoryMoments(channel, filter, offset()),
   termAppearances: (channel, term, filter) =>
     commands.channelMemoryTermAppearances(channel, term, filter, offset()),
@@ -299,18 +289,6 @@ const downloads: DownloadsSource = {
   dismissSinging: done(commands.dismissSinging),
   automaticDetection: commands.automaticDetection,
   setAutomaticDetection: done(commands.setAutomaticDetection),
-  transcribe: done(commands.transcribe),
-  transcriptJobs: commands.transcriptJobs,
-  cancelTranscript: done(commands.cancelTranscript),
-  dismissTranscripts: done(commands.dismissTranscripts),
-  automaticTranscription: commands.automaticTranscription,
-  setAutomaticTranscription: done(commands.setAutomaticTranscription),
-  summarize: done(commands.summarize),
-  summaryJobs: commands.summaryJobs,
-  cancelSummary: done(commands.cancelSummary),
-  dismissSummaries: done(commands.dismissSummaries),
-  automaticSummary: commands.automaticSummary,
-  setAutomaticSummary: done(commands.setAutomaticSummary),
   languageModels: commands.languageModels,
   downloadLanguageModel: done(commands.downloadLanguageModel),
   cancelLanguageModel: done(commands.cancelLanguageModel),

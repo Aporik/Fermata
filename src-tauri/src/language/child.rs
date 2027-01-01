@@ -7,11 +7,10 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use fermata_core::import::Cancel;
+use fermata_core::language::{Device, Error};
 use fermata_core::process::{self, Process};
 
-use fermata_core::language::Error;
-
-use super::{Device, Result, Runtime, check, pc};
+use super::{Result, Runtime, check, pc};
 
 pub(super) const POLL: Duration = Duration::from_millis(40);
 

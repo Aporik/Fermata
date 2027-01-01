@@ -10,7 +10,6 @@ export type CategoryId = (typeof categoryIds)[number];
 const controls = {
   "setting-sign-in": "account",
   "setting-tool": "tools",
-  "setting-summary-model": "tools",
   "setting-translation-model": "tools",
 } satisfies Record<string, CategoryId>;
 export type ControlId = keyof typeof controls;
@@ -26,7 +25,6 @@ export interface SettingsTarget {
 
 /** Entering or changing the API connection. */
 export interface ApiConnecting {
-  /** What the connection is for. */
   models: Models;
   saved: ApiConnection | null;
   /** Asks whether to delete the connection, over what is typed. */

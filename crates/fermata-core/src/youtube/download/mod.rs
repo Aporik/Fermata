@@ -421,16 +421,11 @@ impl Downloader {
         cancel: &Cancel,
         mut report: impl FnMut(&Status),
     ) -> Status {
-        let media = matches!(job, Job::Media { .. } | Job::Live { .. });
         let status = match self.save(archive, workspace, account, item, job, cancel, &mut report) {
             Ok(Some(saved)) => Status::Done { item, saved },
             Ok(None) => Status::Cancelled,
             Err(error) => Status::Failed(error),
         };
-        if media {
-            let archive = lock(archive);
-            let _ = lock(workspace).transcript_due(&archive, item);
-        }
         report(&status);
         status
     }
@@ -589,7 +584,6 @@ impl Downloader {
                 },
             )
             .map_err(DownloadError::Archive)?;
-        let _ = workspace.transcript_media(id);
         Ok(Media::Saved { chat, missed })
     }
 

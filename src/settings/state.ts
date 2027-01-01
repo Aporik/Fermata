@@ -20,7 +20,6 @@ export interface SettingsApp {
 
 /** What the categories show, with what is read only while Settings is open. */
 export interface SettingsState extends SettingsApp {
-  summary: Models;
-  translation: Models;
+  models: Models;
   trash: Trash;
 }

@@ -1,5 +1,6 @@
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { ItemId, Playable } from "../desktop/bindings";
+import { createPlayerCaptions } from "../player/captions/player-captions";
 import { createGain } from "../player/gain";
 import { Glow, glows, setGlows } from "../player/glow";
 import { heardLength } from "../player/online/heard";
@@ -7,7 +8,6 @@ import type { Playback } from "../player/playback";
 import { Player, type PlayerControls } from "../player/player";
 import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "../player/setlists/source";
 import type { PlayerSource } from "../player/source";
-import { createTranscript } from "../player/transcripts/transcripts";
 import styles from "./shorts-screen.module.css";
 
 /** Plays one Short from its start, over and over. */
@@ -39,15 +39,11 @@ export function PlayingShort(props: {
         : remoteClock(length() || heardLength(props.playback.media.online.video)),
     { equals: sameClock },
   );
-  const transcript = createTranscript({
+  const captions = createPlayerCaptions({
     item: () => props.item,
-    source: props.source.transcripts,
+    source: () => props.source,
     clock,
-    saved: () => version() !== undefined,
-    // The feed only shows captions, so it follows no transcription.
-    hasMedia: () => false,
     alone: () => null,
-    pick: () => undefined,
   });
 
   const glow = createMemo(() => {
@@ -67,7 +63,7 @@ export function PlayingShort(props: {
       <div class={styles.stage} data-waiting={waiting() ? "" : undefined}>
         <Player
           media={props.playback.media}
-          captions={transcript.captions()}
+          captions={captions()}
           gain={gain()}
           glow={glow()}
           light={{ on: glows(), toggle: () => setGlows(!glows()) }}

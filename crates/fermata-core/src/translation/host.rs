@@ -1,12 +1,11 @@
-//! How the host's name reads in Korean. The transcript often writes it in kanji, which the
+//! How the host's name reads in Korean. Captions often write it in kanji, which the
 //! translator takes for a common noun. A reading counts only when the channel's name holds it.
 
 use serde::{Deserialize, Serialize};
 
 use super::source::{is_kana, is_kanji, plain};
 use super::{Error, Key, Model, Translator, Writer, check, prompt};
-use crate::introductions::{COPULAS, ORDINARY};
-use crate::transcripts::original::CaptionCue;
+use crate::captions::original::CaptionCue;
 
 /// The host introduces themselves in the first seconds of talk.
 const INTRODUCTION: f64 = 300.0;
@@ -15,7 +14,41 @@ const MOST_WORDS: usize = 3;
 /// A shorter Latin word of the channel's name equals too many readings.
 const SHORTEST_LATIN: usize = 3;
 
-/// The host's name as the transcript writes it, and in Hangul.
+/// How an introduction ends.
+const COPULAS: [&str; 6] = [
+    "と申します",
+    "といいます",
+    "でございます",
+    "でした",
+    "です",
+    "だよ",
+];
+
+/// Words of channel names that are no one's name.
+const ORDINARY: [&str; 20] = [
+    "ちゃん",
+    "ちゃんねる",
+    "チャンネル",
+    "ライブ",
+    "ラジオ",
+    "ゲーム",
+    "ゲームズ",
+    "ゲーミング",
+    "ミュージック",
+    "スタジオ",
+    "カフェ",
+    "アニメ",
+    "部屋",
+    "配信",
+    "音楽",
+    "実況",
+    "公式",
+    "日記",
+    "日常",
+    "料理",
+];
+
+/// The host's name as the captions write it, and in Hangul.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Name {
     pub written: String,

@@ -18,14 +18,13 @@ import type { AccountSource } from "../account/source";
 import type { ChannelId, ScanEventDto } from "../desktop/bindings";
 import { DownloadsScreen } from "../downloads/downloads-screen";
 import { Singing, SingingDialog, type Request } from "../downloads/singing";
-import { Transcripts } from "../downloads/transcripts";
 import { createDownloads } from "../downloads/downloads";
 import { createWork } from "../downloads/create-work";
 import { itemStep } from "../downloads/step";
 import { badgeOf } from "../downloads/work";
 import type { PlansSource } from "../downloads/plans";
 import { HomeScreen } from "../home/home-screen";
-import type { DownloadsSource } from "../downloads/source";
+import { DownloadsSourceContext, type DownloadsSource } from "../downloads/source";
 import { ImportScreen } from "../import/import-screen";
 import type { ImportSource } from "../import/import-source";
 import { LibraryScreen } from "../library/library-screen";
@@ -492,8 +491,6 @@ export function ChannelsApp(props: {
                   start={asked()?.start}
                   online={shown.online}
                   version={asked()?.version}
-                  transcript={asked()?.transcript}
-                  overview={asked()?.overview}
                   notes={asked()?.notes}
                   source={props.channels.player}
                   organizer={organizer}
@@ -657,7 +654,7 @@ function ItemActions(props: {
   return (
     <Organize value={props.organizer}>
       <Singing value={setRequest}>
-        <Transcripts value={props.source}>
+        <DownloadsSourceContext value={props.source}>
           <TranslationContext value={props.translation}>
             <SettingsContext value={props.settings}>
               <Videos value={props.videos}>
@@ -665,7 +662,7 @@ function ItemActions(props: {
               </Videos>
             </SettingsContext>
           </TranslationContext>
-        </Transcripts>
+        </DownloadsSourceContext>
         <Show when={request()} keyed>
           {(input) => (
             <SingingDialog

@@ -23,7 +23,6 @@ mod quit;
 mod recycle_bin;
 mod rules;
 mod screen_cover;
-mod speech;
 mod tools;
 #[cfg(not(test))]
 mod tray;
@@ -71,26 +70,11 @@ fn main() {
             let home = workspace::Home::new(&app.path().app_local_data_dir()?);
             diagnostics::start(home.logs());
             music::start(home.music_folder());
-            app.manage(Arc::new(speech::Speech::start(
-                home.music_folder().with_file_name("speech"),
-            )));
             let models = home.music_folder().with_file_name("models");
-            let api = Arc::new(language::api::Api::load(home.api()));
-            let choose =
-                |purpose| language::choice::ModelChoice::start(&models, purpose, api.clone());
-            let summary = Arc::new(choose(&language::catalog::SUMMARY));
-            let translator = Arc::new(language::translator::Translator::new(choose(
-                &language::catalog::TRANSLATION,
-            )));
-            app.manage(language::model_commands::Choices::new(
-                summary.clone(),
-                translator.clone(),
-            ));
+            let choice = language::choice::ModelChoice::start(&models, home.api());
+            app.manage(Arc::new(language::translator::Translator::new(choice)));
             app.manage(Arc::new(language::embedder::Embedder::new(&models)));
             app.manage(Arc::new(memory::indexer::MemoryIndexer::default()));
-            app.manage(Arc::new(memory::rag::RagRuns::default()));
-            app.manage(summary);
-            app.manage(translator);
             let yt_dlp = tools::YtDlp::start(home.yt_dlp_folder(), &tools::bundled_folder());
             diagnostics::emit(Event::App(App::Start {
                 version: app.package_info().version.to_string(),
@@ -155,7 +139,6 @@ fn main() {
                 background.stop();
                 // Fetched captions stay. The next run continues after them.
                 app.state::<Arc<memory::indexer::MemoryIndexer>>().stop();
-                app.state::<Arc<memory::rag::RagRuns>>().stop();
                 library.jobs.stop();
                 // Waiting lets each save and import remove its own staged files. The next launch
                 // recovers from what takes longer as from a crash.

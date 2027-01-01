@@ -5,10 +5,6 @@ use serde::{Deserialize, Serialize};
 use super::{Item, Live, Span, Version, VersionId};
 use crate::MediaKind;
 
-/// How far a time kept in whole milliseconds, as transcripts and citations keep them, can sit
-/// from the unrounded edge of a measured span it falls in.
-pub(crate) const ROUNDING: f64 = 0.000_500_001;
-
 /// Below this, neighbouring spans of a map continue each other.
 const CONTINUOUS: f64 = 1e-9;
 
@@ -79,22 +75,6 @@ impl Clock<'_> {
             }
         }
         joined
-    }
-
-    /// Seconds on the item's clock from `start` to `end` into the version, where one stretch of
-    /// [`Self::measured`] holds the whole interval within [`ROUNDING`]. Both ends alone could
-    /// place across a cut.
-    pub fn interval_to_item(self, start: f64, end: f64) -> Option<(f64, f64)> {
-        if !(start.is_finite() && end.is_finite() && start <= end) {
-            return None;
-        }
-        if self == Self::Own {
-            return Some((start, end));
-        }
-        let span = (self.measured().into_iter())
-            .find(|span| span.at - ROUNDING <= start && end <= span.at + span.length + ROUNDING)?;
-        let to_item = |seconds| span.broadcast + seconds - span.at;
-        Some((to_item(start), to_item(end)))
     }
 
     /// Seconds into the version at `seconds` on the item's clock, where a measured span holds

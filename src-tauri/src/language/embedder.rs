@@ -13,9 +13,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::summary::Device;
 use fermata_core::import::Cancel;
-use fermata_core::language::Error;
+use fermata_core::language::{Device, Error};
 use serde::Serialize;
 use specta::Type;
 
@@ -27,7 +26,7 @@ const CONTEXT_TOKENS: u32 = 2048;
 const BATCH: usize = 16;
 /// A longer text is cut here, as the server refuses one that does not fit its context.
 const LONGEST: usize = 1200;
-/// A GPU with less memory of its own is left to the translator and the summaries.
+/// A GPU with less memory of its own is left to the translator.
 const ROOMY: u64 = 12_000_000_000;
 /// Covers a start on the GPU, then one on the CPU, behind another batch.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);

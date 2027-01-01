@@ -21,7 +21,7 @@ Every live item has a broadcast clock: seconds since the stream's first segment,
 
 A span that nothing measured is stored with `estimated: true`: a VOD's time before its first matched sound, after its last, or where its offset changes between matched sound, and a recording part placed by the wall clock because it had no media sequence or ffmpeg `start:`, or because they put it where it cannot have aired, as after the sequence restarted on the same video ID. Inside one aligned stretch, time between matched sound at the same offset counts as measured, as over a muted range. Nothing is discarded because of where an estimated span falls.
 
-Clips and citations (R5, R8) anchor to broadcast time and name the version they were made on. A promotion never moves or breaks them. Where the new representative covers their range, the map translates them. Where it does not, the kept excerpt below still holds the range.
+Clips (R5) anchor to broadcast time and name the version they were made on. A promotion never moves or breaks them. Where the new representative covers their range, the map translates them. Where it does not, the kept excerpt below still holds the range.
 
 ## Promotion
 
@@ -44,7 +44,7 @@ A live item moves through three versions. Each later version is compared with th
 - **Check failed or cancelled:** nothing is discarded.
 - **Never automatic:** a redownload the person started is never discarded without asking.
 
-A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. Clips may be made at any time. Automatic setlist checks, song detection, transcripts, and summaries start once the item settles or, sooner, once its post-live replay is the representative and its promotion has nothing left to save, apply, or compare, as the roadmap's `Analysis` row says. A VOD that later replaces the replay keeps the transcript and summary, which play through the maps and excerpts, and song detection runs once more on it. Because settling has a deadline, it never waits forever.
+A live item is `provisional` until it settles. It settles when the VOD comparison ends, or when no VOD can come: the video turns private or deleted, it is still unprocessed 7 days after the stream ended, or YouTube did not archive a stream over 12 hours. Clips may be made at any time. Automatic setlist checks and song detection start once the item settles or, sooner, once its post-live replay is the representative and its promotion has nothing left to save, apply, or compare, as the roadmap's `Analysis` row says. When a VOD later replaces the replay, song detection runs once more on it. Because settling has a deadline, it never waits forever.
 
 ## P17 · Live capture study
 

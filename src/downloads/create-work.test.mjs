@@ -47,8 +47,6 @@ const follow = ({ live, downloads, items, changes = () => 0 }) =>
     },
     source: () => ({
       singingJobs: async () => ({ jobs: [], prefetch: null }),
-      transcriptJobs: async () => [],
-      summaryJobs: async () => [],
     }),
     organize: () => ({ items }),
     shown: () => true,

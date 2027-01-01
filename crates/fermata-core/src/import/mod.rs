@@ -361,7 +361,6 @@ impl Importer {
             Destination::Refill(_) => unreachable!("a refill returned above"),
         };
         let id = saved.map_err(archive_error)?;
-        transcribe(&archive, workspace, id, &probe);
         Ok(Some(id))
     }
 
@@ -411,7 +410,6 @@ impl Importer {
         let _saved = archive
             .refill(known.item, known.version, &staged.media, workspace)
             .map_err(archive_error)?;
-        transcribe(&archive, workspace, known.item, probe);
         Ok(Some(known.item))
     }
 
@@ -475,14 +473,6 @@ impl Importer {
         } else {
             Err(ImportError::AlreadyImporting(source))
         }
-    }
-}
-
-/// Lets a transcript follow the media that an import brought.
-fn transcribe(archive: &Archive, workspace: &mut Workspace, item: ItemId, probe: &Probe) {
-    if probe.streams.iter().any(|s| s.kind == StreamKind::Audio) {
-        let _ = workspace.transcript_media(item);
-        let _ = workspace.transcript_due(archive, item);
     }
 }
 

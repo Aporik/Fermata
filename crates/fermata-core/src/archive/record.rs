@@ -11,7 +11,6 @@ use crate::MediaKind;
 mod clock;
 
 use clock::ItemFormat;
-pub(crate) use clock::ROUNDING;
 pub use clock::{Clock, Placement};
 
 macro_rules! permanent_ids {
@@ -47,7 +46,7 @@ macro_rules! permanent_ids {
 }
 
 permanent_ids! { ArchiveId ChannelId ItemId PlaylistId PostId VersionId ClipId CollectionId }
-permanent_ids! { UserSongId AuthoredListId AuthoredRowId TranscriptSegmentId }
+permanent_ids! { UserSongId AuthoredListId AuthoredRowId }
 
 /// Identity assigned by a provider. Used for deduplication, never as a Fermata ID.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -561,9 +560,10 @@ impl Attachment {
             super::UserWork::FILE,
             super::music::Setlist::FILE,
             super::music::SetlistSources::FILE,
-            super::GeneratedTranscript::FILE,
-            super::TranscriptEdits::FILE,
-            super::summary::Summary::FILE,
+            // Archives can hold these files, which Fermata does not read.
+            "transcript-generated.json",
+            "transcript.json",
+            "summary-generated.json",
             "history",
         ];
         !name.is_empty()
@@ -877,10 +877,6 @@ pub enum RecordError {
         "an item is listed twice, or the times items were added do not match the items or the format"
     )]
     Collection,
-    #[error("a transcript time, span, segment, model or run time is invalid")]
-    Transcript,
-    #[error("invalid summary: {0}")]
-    Summary(String),
 }
 
 /// A JSON file that holds a permanent ID.

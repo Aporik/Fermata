@@ -8,8 +8,7 @@ use fermata_core::archive::music::{Observation, Setlist, Snapshot, SourceKind, U
 use fermata_core::archive::playlist::{Availability, Entry};
 use fermata_core::archive::post::{Audience, Run};
 use fermata_core::archive::{
-    Archive, Channel, ChannelId, Collection, GeneratedTranscript, Item, ItemId, Playlist, Post,
-    Published, Segment, SourceId, SpeechModel, Tab, TranscriptSpan,
+    Archive, Channel, ChannelId, Collection, Item, ItemId, Playlist, Post, Published, SourceId, Tab,
 };
 use fermata_core::channels::Airing;
 use fermata_core::discovery::Class;
@@ -96,8 +95,7 @@ pub fn seed(root: &str, workspaces: &str, items: usize, channels: usize) -> Resu
     posts(&mut archive, &mut scratch, &seeded)?;
     phases.done("user work, collections, playlists and posts");
     setlists(&mut archive, &mut scratch, &all)?;
-    transcripts(&mut archive, &mut scratch, &all)?;
-    phases.done("setlists and transcripts");
+    phases.done("setlists");
     let mut workspace = workspace(archive.id(), workspaces)?;
     archive.reindex(&mut workspace)?;
     phases.done("index");
@@ -334,31 +332,6 @@ fn setlists(archive: &mut Archive, workspace: &mut Workspace, all: &[&SeededItem
     Ok(())
 }
 
-/// Transcripts of 400 segments on one saved broadcast in five.
-fn transcripts(archive: &mut Archive, workspace: &mut Workspace, all: &[&SeededItem]) -> Result {
-    let model = SpeechModel {
-        name: "bench".into(),
-        version: 1,
-    };
-    for item in (all.iter()).filter(|item| item.saved && item.is_ended(Tab::Live)) {
-        if !item.one_in(5, 12) {
-            continue;
-        }
-        let version = archive.catalog().items[&item.id].record.versions()[0].id;
-        let mut transcript =
-            GeneratedTranscript::new(item.id, model.clone(), version, now(), now());
-        transcript.segments = (0..400_u32)
-            .map(|index| {
-                let start = f64::from(index * 13);
-                let span = TranscriptSpan::new(start, start + 12.0, None);
-                Segment::new(span, text::speech(item.serial, u64::from(index)))
-            })
-            .collect();
-        let _saved = archive.save_generated_transcript(&transcript, workspace)?;
-    }
-    Ok(())
-}
-
 /// What the finished library holds, as `name: count` lines.
 pub fn describe(archive: &Archive, workspace: &Workspace) -> Result {
     let catalog = archive.catalog();
@@ -372,9 +345,6 @@ pub fn describe(archive: &Archive, workspace: &Workspace) -> Result {
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let classed = |class| (discoveries.iter().filter(|found| found.class == class)).count();
     let lines = workspace.song_lines()?;
-    let transcripts = (catalog.items.keys())
-        .map(|id| workspace.has_generated_transcript(*id))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
     for (name, count) in [
         ("items", catalog.items.len()),
         ("channels", catalog.channels.len()),
@@ -393,10 +363,6 @@ pub fn describe(archive: &Archive, workspace: &Workspace) -> Result {
         ("items with setlist sources", catalog.music.sources.len()),
         ("song lines", lines.values().map(Vec::len).sum()),
         ("setlist checks", workspace.setlist_checks()?.len()),
-        (
-            "transcripts",
-            transcripts.into_iter().filter(|has| *has).count(),
-        ),
         ("open jobs", queue::open_jobs(workspace)?.len()),
         ("unreadable records", catalog.problems.len()),
     ] {

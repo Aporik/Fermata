@@ -1,7 +1,5 @@
 mod queue;
-mod rag;
 mod remote;
-mod song_talk;
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -9,8 +7,8 @@ use std::time::{Duration, Instant};
 use fermata_core::MediaKind;
 use fermata_core::archive::music::{Observation, Snapshot, SourceKind};
 use fermata_core::archive::{
-    self, Archive, Attachment, AttachmentKind, Channel, EditSegment, GeneratedTranscript, Item,
-    Origin, Published, Segment, SourceId, SpeechModel, TranscriptEdits, TranscriptSpan, VersionId,
+    self, Archive, Attachment, AttachmentKind, Channel, Item, Origin, Published, SourceId,
+    StagedAttachment, VersionId,
 };
 use fermata_core::memory::{MemorySourceKind, MemoryStamp, MomentKind, SongAnchor, SongRelation};
 use fermata_core::music::On;
@@ -21,7 +19,7 @@ use super::sync::{Depth, Korean, ReadKorean, sync};
 use super::*;
 use crate::chat::tests::say;
 use crate::language::embedder;
-use crate::language::jobs::tests::Fixture as Summarized;
+use crate::media::captions::tests::srt;
 use crate::media::{Library, lock};
 
 struct Fixture {
@@ -128,28 +126,34 @@ fn no_korean(_: ItemId, _: On) -> Korean {
     None
 }
 
+/// A publisher's captions, which come before automatic ones.
+fn published(archive: &Archive, rows: &[(f64, f64, &str)]) -> StagedAttachment {
+    let staged = archive
+        .stage_attachment(Attachment {
+            file: "v.ja.srt".into(),
+            kind: AttachmentKind::Subtitles(Some("ja".into())),
+            chat: None,
+        })
+        .unwrap();
+    fs::write(staged.path(), srt(rows)).unwrap();
+    staged
+}
+
+/// Gives the item a publisher's captions.
+fn caption(library: &Library, item: ItemId, rows: &[(f64, f64, &str)]) {
+    let mut archive = lock(&library.archive);
+    let staged = published(&archive, rows);
+    let _: archive::Saved = archive
+        .update_item(item, None, &[staged], &mut lock(&library.workspace), |_| {})
+        .unwrap();
+}
+
 impl Fixture {
     fn sync(&self, korean: &ReadKorean) {
         assert_eq!(
             sync(&self.library, self.channel, korean, Depth::Korean, || true),
             Ok(true)
         );
-    }
-
-    fn transcribe(&self, rows: &[(f64, f64, &str)]) {
-        let now = Timestamp::now();
-        let model = SpeechModel {
-            name: "test".into(),
-            version: 1,
-        };
-        let mut transcript = GeneratedTranscript::new(self.item, model, self.version, now, now);
-        transcript.segments = (rows.iter())
-            .map(|&(start, end, text)| Segment::new(TranscriptSpan::new(start, end, None), text))
-            .collect();
-        let mut archive = lock(&self.library.archive);
-        let _: archive::Saved = archive
-            .save_generated_transcript(&transcript, &mut lock(&self.library.workspace))
-            .unwrap();
     }
 
     fn stamp(&self) -> MemoryStamp {
@@ -197,16 +201,11 @@ impl Fixture {
         item.published = Some(Published::Day {
             on: date(2026, 2, day),
         });
-        let mut edits = TranscriptEdits::new(item.id());
-        let span = TranscriptSpan::new(1.0, 2.0, None);
-        edits.segments.push(EditSegment::new(span, text));
         let mut archive = lock(&self.library.archive);
         let mut workspace = lock(&self.library.workspace);
+        let captions = published(&archive, &[(1.0, 2.0, text)]);
         let _: archive::Saved = archive
-            .create_item(self.channel, &item, None, &[], &mut workspace)
-            .unwrap();
-        let _: archive::Saved = archive
-            .save_transcript_edits(&mut edits, Timestamp::now(), &mut workspace)
+            .create_item(self.channel, &item, None, &[captions], &mut workspace)
             .unwrap();
         item.id()
     }
@@ -235,8 +234,6 @@ fn tools(library: &Arc<Library>, embedder: Embedder) -> Tools {
         library: library.clone(),
         embedder: Arc::new(embedder),
         korean: Arc::new(no_korean),
-        talker: Arc::new(song_talk::Nobody),
-        rag: Arc::new(rag::Nobody),
         remotes: remote::nothing(),
     }
 }
@@ -326,7 +323,6 @@ fn a_channel_is_read_and_searched_without_a_model() {
         .collect();
     assert_eq!(songs, [("Sora", 60.0), ("Ame", 390.0)]);
     assert_eq!(detail.source_kind, Some(MemorySourceKind::AutoCaption));
-    assert!(detail.overview.is_empty() && detail.segments.is_empty());
 
     let lyrics: Vec<_> = f
         .context(0.0, 1_000.0)
@@ -391,15 +387,17 @@ fn a_channel_is_read_and_searched_without_a_model() {
 fn only_changed_items_are_built_again_from_the_better_source() {
     let f = fixture();
     f.sync(&no_korean);
-    let captions = f.stamp();
+    let automatic = f.stamp();
     f.sync(&no_korean);
-    assert_eq!(f.stamp(), captions);
+    assert_eq!(f.stamp(), automatic);
 
-    f.transcribe(&[(10.0, 14.0, "水族館です"), (20.0, 22.0, "魚がいた")]);
+    let rows = [(10.0, 14.0, "水族館です"), (20.0, 22.0, "魚がいた")];
+    caption(&f.library, f.item, &rows);
     f.sync(&no_korean);
-    assert_eq!(f.detail().source_kind, Some(MemorySourceKind::Transcript));
-    let transcript = f.stamp();
-    assert_ne!(transcript, captions);
+    let kind = f.detail().source_kind;
+    assert_eq!(kind, Some(MemorySourceKind::PublisherCaption));
+    let published = f.stamp();
+    assert_ne!(published, automatic);
 
     // Korean is read of what was watched, and stays while no model can tell.
     let korean = |_, on| {
@@ -407,7 +405,7 @@ fn only_changed_items_are_built_again_from_the_better_source() {
         Some(vec![(19.0, 22.0, "물고기가 있었다".to_owned())])
     };
     f.sync(&korean);
-    assert_eq!(f.stamp(), transcript);
+    assert_eq!(f.stamp(), published);
     lock(&f.library.workspace)
         .set_position(f.item, 5.0)
         .unwrap();
@@ -427,44 +425,6 @@ fn only_changed_items_are_built_again_from_the_better_source() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[test]
-fn a_saved_summary_is_shown_and_its_topics_become_moments() {
-    let f = Summarized::with_sound(5);
-    f.segments(&[(2.0, 4.0, "こんにちは")]);
-    let channel = lock(&f.library.archive).catalog().items[&f.item].owner;
-    let sync = || {
-        assert_eq!(
-            sync(&f.library, channel, &no_korean, Depth::Korean, || true),
-            Ok(true)
-        )
-    };
-    let detail = || view::detail(&f.library, f.item, utc()).unwrap().unwrap();
-    sync();
-    assert!(detail().moments.is_empty() && detail().overview.is_empty());
-    f.publish();
-    sync();
-    let detail = detail();
-    assert_eq!(detail.overview, ["인사한다.", "소개한다."]);
-    assert_eq!(
-        (
-            detail.topics[0].label.as_str(),
-            &detail.topics[0].segments[..]
-        ),
-        ("인사", &[1][..])
-    );
-    let segment = &detail.segments[0];
-    assert_eq!((segment.heading.as_str(), segment.start_s), ("인사", 2.0));
-    assert_eq!(
-        (
-            segment.sentences[0].text.as_str(),
-            segment.sentences[0].start_s
-        ),
-        ("인사한다.", 2.0)
-    );
-    let moment = &detail.moments[0].moment;
-    assert_eq!((moment.kind, moment.t_s), (MomentKind::SummaryTopic, 2.0));
 }
 
 #[test]
@@ -521,7 +481,7 @@ fn indexing_gives_vectors_that_a_search_by_meaning_uses() {
 
     indexer.start(&tools, f.channel, Effort::Full);
     let progress = settled(&indexer, f.channel);
-    assert_eq!(progress.stage, MemoryIndexStage::SongTalk);
+    assert_eq!(progress.stage, MemoryIndexStage::Embedding);
     assert_eq!(
         (progress.total, progress.done, progress.error),
         (1, 1, None)
@@ -584,7 +544,7 @@ fn vectors_that_finished_before_an_error_are_kept() {
     let rows: Vec<_> = (0..30)
         .map(|n| (f64::from(n) * 10.0, f64::from(n) * 10.0 + 9.0, "話"))
         .collect();
-    f.transcribe(&rows);
+    caption(&f.library, f.item, &rows);
     // The newest is embedded first, and its save leaves the next small one unsaved for a while.
     let small = f.another(2, "水族館");
     let broken = f.another(1, "遊園地");

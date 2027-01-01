@@ -27,7 +27,6 @@ pub struct ChannelMemory {
     pub embedded: u32,
     /// Chat questions that were read aloud.
     pub qa_count: u32,
-    pub song_talk_count: u32,
     /// Words of the most broadcasts first.
     pub terms: Vec<ChannelTerm>,
 }
@@ -83,14 +82,13 @@ impl Workspace {
                  WHERE item IN (SELECT value FROM json_each(?1))",
             )?
             .query_row([&asked], |row| row.get(0))?;
-        let mut moments = self.db.prepare_cached(
-            "SELECT count(*) FROM memory_moments
-             WHERE kind = ?2 AND item IN (SELECT value FROM json_each(?1))",
-        )?;
-        let mut moments =
-            |kind: MomentKind| moments.query_row([&asked, kind.key()], |row| row.get(0));
-        let (qa_count, song_talk_count) =
-            (moments(MomentKind::Qa)?, moments(MomentKind::SongTalk)?);
+        let qa_count = self
+            .db
+            .prepare_cached(
+                "SELECT count(*) FROM memory_moments
+                 WHERE kind = ?2 AND item IN (SELECT value FROM json_each(?1))",
+            )?
+            .query_row([&asked, MomentKind::Qa.key()], |row| row.get(0))?;
         // A word of one broadcast recurs in the channel only when there is no other broadcast.
         let terms = self
             .db
@@ -115,7 +113,6 @@ impl Workspace {
             indexed: u32::try_from(items.len()).unwrap_or(u32::MAX),
             embedded,
             qa_count,
-            song_talk_count,
             terms,
         })
     }

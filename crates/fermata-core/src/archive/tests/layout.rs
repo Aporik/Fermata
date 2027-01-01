@@ -494,7 +494,7 @@ fn moving_waiting_items_leaves_the_catalog_that_a_scan_finds() {
     f.archive.place_saved().unwrap();
     fs::remove_dir(&unseen).unwrap();
     assert_eq!(f.place(first), format!("videos/{CAKE}"));
-    let scanned = scan::scan(f.archive.root(), &BTreeMap::new()).unwrap();
+    let scanned = scan::scan(f.archive.root()).unwrap();
     assert_eq!(*f.archive.catalog(), scanned);
 }
 
@@ -520,7 +520,7 @@ fn a_move_that_changes_other_findings_scans_again() {
             fs::remove_file(f.archive.root().join("trash")).unwrap();
         }
         f.archive.place_saved().unwrap();
-        let scanned = scan::scan(f.archive.root(), &BTreeMap::new()).unwrap();
+        let scanned = scan::scan(f.archive.root()).unwrap();
         assert_eq!(*f.archive.catalog(), scanned, "{number}");
         assert_eq!(scanned.problems, [], "{number}");
     }

@@ -19,7 +19,6 @@ static DETECTOR: Spec = Spec {
     files: &FILES,
     limit: 96_000_000,
     member_limit: 64_000_000,
-    check_space: |_, _| Ok(()),
     readers: std::sync::Mutex::new(()),
 };
 
@@ -39,7 +38,7 @@ pub(super) fn open(folder: &Path) -> Result<(Detector, u32)> {
 }
 
 pub(super) fn refresh(folder: &Path, transfer: &asset::package::Transfer) -> Result<Duration> {
-    DETECTOR.update_with_status(
+    DETECTOR.update(
         folder,
         &asset::pinned_key(),
         super::github(),
@@ -48,32 +47,13 @@ pub(super) fn refresh(folder: &Path, transfer: &asset::package::Transfer) -> Res
             Detector::validate(path)
         },
         transfer,
-        |_| {},
     )
-}
-
-#[cfg(test)]
-pub(crate) fn stage_detector(
-    source: &Path,
-    folder: &Path,
-) -> Result<ort::environment::Environment> {
-    let key = asset::pinned_key();
-    DETECTOR.update(
-        folder,
-        &key,
-        |name| Ok(Box::new(std::fs::File::open(source.join(name))?)),
-        |path, m| {
-            m.check_runtime()?;
-            Detector::validate(path)
-        },
-    )?;
-    let (path, _) = DETECTOR.installed(folder, &key)?;
-    asset::runtime::environment(&path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asset::package::Transfer;
     use std::fs;
     const MANIFEST: &str = "detector.json";
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -92,7 +72,8 @@ mod tests {
                 folder,
                 &key,
                 |_| Err(ureq::Error::StatusCode(503).into()),
-                |_, _| -> Result<()> { unreachable!() },
+                |_, _| unreachable!(),
+                &Transfer::default(),
             )
         };
         assert!(fail().is_err());
@@ -102,7 +83,8 @@ mod tests {
                 folder,
                 &key,
                 |_| panic!("retried early"),
-                |_, _| -> Result<()> { unreachable!() },
+                |_, _| unreachable!(),
+                &Transfer::default(),
             )
             .unwrap();
         super::super::tests::due(folder);
@@ -152,6 +134,7 @@ mod tests {
                         Err("bad model".into())
                     }
                 },
+                &Transfer::default(),
             )
         };
         assert!(install(1, false, true).is_err());

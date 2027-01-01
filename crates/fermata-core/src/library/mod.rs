@@ -9,7 +9,6 @@ mod posts;
 mod songs;
 #[cfg(test)]
 mod tests;
-mod transcripts;
 
 use std::borrow::Cow;
 use std::cell::LazyCell;
@@ -42,7 +41,6 @@ pub use posts::{
     PostAudience,
 };
 pub use songs::{SongHit, SongResults, SungLine, search_songs};
-pub use transcripts::{TextPart, TranscriptHit, TranscriptResults, search_transcripts};
 
 /// Later words are ignored.
 pub const MAX_WORDS: usize = 8;

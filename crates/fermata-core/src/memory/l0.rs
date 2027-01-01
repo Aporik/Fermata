@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn known_moments_join_in_time_order() {
         let known = [MemoryMoment {
-            kind: MomentKind::SummaryTopic,
+            kind: MomentKind::FanStamp,
             t_s: 5.0,
             label: "여행".into(),
             quote: "旅の話".into(),
@@ -482,7 +482,7 @@ mod tests {
             known: &known,
         };
         let kinds: Vec<_> = digest(&input).moments.iter().map(|one| one.kind).collect();
-        assert_eq!(kinds, [MomentKind::Announcement, MomentKind::SummaryTopic]);
+        assert_eq!(kinds, [MomentKind::Announcement, MomentKind::FanStamp]);
     }
 
     #[test]

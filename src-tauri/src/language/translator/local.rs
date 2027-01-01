@@ -1,13 +1,11 @@
 //! The model on this PC. Its server stays loaded between requests and leaves after a minute
 //! without one.
 
-use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use fermata_core::archive::summary::Device;
 use fermata_core::diagnostics::{Event, RuntimeOutcome, Translation};
 use fermata_core::import::Cancel;
-use fermata_core::language::Error;
+use fermata_core::language::{Device, Error};
 
 use super::{Engine, TranslationState, TranslationStop as Stop, Translator};
 use crate::language::catalog::Entry;
@@ -63,8 +61,6 @@ impl Translator {
             let result = match &mut loaded {
                 None => {
                     self.show(TranslationState::Preparing);
-                    // Until it is known what is left beside it.
-                    self.crowds.store(true, Ordering::Relaxed);
                     let result = self.load(entry, failed, &mut opened, round);
                     result.map(|session| {
                         loaded = Some(session);
@@ -85,7 +81,6 @@ impl Translator {
                 Err(Refused::Stop(reason)) => return Some(reason),
                 Err(Refused::Failed(error)) => error,
             };
-            self.crowds.store(false, Ordering::Relaxed);
             if loaded.take().is_some() {
                 self.unloaded();
             }
@@ -102,7 +97,6 @@ impl Translator {
     }
 
     fn unloaded(&self) {
-        self.crowds.store(false, Ordering::Relaxed);
         crate::diagnostics::emit(Event::Translation(Translation::Unload));
     }
 
@@ -159,10 +153,7 @@ impl Translator {
             let least = (entry.gpu_only.as_ref()).map_or(LEAST_FREE, |needs| needs.free);
             match runtime.vulkan(round) {
                 Ok(Some(card)) if card.free >= least => {
-                    let session = start(Device::Vulkan)?;
-                    let left = card.free.saturating_sub(entry.memory);
-                    self.crowds.store(left < LEAST_FREE, Ordering::Relaxed);
-                    return Ok(session);
+                    return start(Device::Vulkan).map_err(Refused::from);
                 }
                 Ok(card) if entry.gpu_only.is_some() => {
                     return Err(Refused::Stop(match card {

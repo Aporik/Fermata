@@ -16,7 +16,7 @@ import { API, chosenOf, type Models } from "./models";
 import styles from "./model-list.module.css";
 import { type ControlId, SettingsContext } from "./target";
 
-/** One purpose's models. The radio picks one that is here, and the button brings it or deletes it. */
+/** The models that translate. The radio picks one that is here, and the button brings it or deletes it. */
 export function ModelList(props: {
   models: Models;
   label: string;
@@ -31,7 +31,7 @@ export function ModelList(props: {
         <div class={skeleton.place} role="status" aria-label={`${props.label} 불러오는 중`}>
           <SettingBox>
             {/* The app's own models and `API`. */}
-            <Repeat count={props.models.purpose === "summary" ? 4 : 3}>
+            <Repeat count={3}>
               {() => <SettingRow name={<Bar width="120px" />} note={<Bar width="160px" />} />}
             </Repeat>
           </SettingBox>
@@ -66,7 +66,7 @@ function Choices(props: { models: Models; found: LanguageModels; label: string; 
     const pane = opener?.closest("[role='tabpanel']");
     const top = pane?.scrollTop;
     const from = settings.target();
-    // The page keeps the connection it opens with, which the other list may be changing.
+    // The page keeps the connection it opens with, which a change may still be saving.
     await props.models.settled();
     if (settings.target() !== from) return;
     settings.connectApi({
@@ -219,7 +219,7 @@ const fileActions = {
 function FileButton(props: {
   models: Models;
   model: LanguageModel;
-  /** A model of the same purpose downloads, and only one does at a time. */
+  /** Another model downloads, and only one does at a time. */
   waits: boolean;
 }) {
   const action = () => fileActions[props.model.state.kind];

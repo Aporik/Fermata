@@ -17,11 +17,10 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use sha2::{Digest, Sha256};
 
+use super::captions;
 use super::music::{Setlist, SetlistSources};
 use super::record::{ArchiveId, FolderRecord, Item, ItemId};
 use super::scan::{Problem, ProblemKind, file_names, parse_record, read_file, read_folders};
-use super::summary::Summary;
-use super::transcript;
 use super::user::UserWork;
 use crate::index::{ScanChanges, ScannedFolder, Workspace};
 use crate::lock;
@@ -112,7 +111,8 @@ pub(super) struct Sidecars {
     pub user: Option<UserWork>,
     pub sources: Option<SetlistSources>,
     pub setlist: Option<Setlist>,
-    pub transcript: Option<String>,
+    /// The stamp of its caption files.
+    pub captions: Option<String>,
     pub problems: Vec<Problem>,
 }
 
@@ -212,17 +212,15 @@ fn time_bytes(at: SystemTime) -> [u8; 17] {
 type ReadRecords = Result<(Item, Sidecars), ProblemKind>;
 
 /// Reads each folder's record and file names, in the order of `folders`, and with `kept` says
-/// what becomes of its rows. `known` holds stamps of transcripts that were readable before, which
-/// are not parsed again while they are the same.
+/// what becomes of its rows.
 pub(super) fn read_items(
     root: &Path,
     folders: &[Found],
     readers: usize,
-    known: &BTreeMap<ItemId, String>,
     kept: Option<Kept>,
 ) -> (Vec<ReadItem>, Option<ScanChanges>) {
     let listings = list(root, folders, readers, kept.is_some());
-    read_listed(root, folders, listings, readers, known, kept)
+    read_listed(root, folders, listings, readers, kept)
 }
 
 pub(super) fn list(root: &Path, folders: &[Found], readers: usize, kept: bool) -> Vec<Listing> {
@@ -249,7 +247,6 @@ pub(super) fn read_listed(
     folders: &[Found],
     listings: Vec<Listing>,
     readers: usize,
-    known: &BTreeMap<ItemId, String>,
     kept: Option<Kept>,
 ) -> (Vec<ReadItem>, Option<ScanChanges>) {
     let mut read: Vec<Option<ReadRecords>> = folders.iter().map(|_| None).collect();
@@ -261,7 +258,7 @@ pub(super) fn read_listed(
         let (found, listing) = (&folders[at], &listings[at]);
         let folder = &found.path;
         let mut files = Files::Disk(root.join(folder), Vec::new());
-        let (read, whole) = read_folder(root, folder, listing, &mut files, known);
+        let (read, whole) = read_folder(root, folder, listing, &mut files);
         let settled = |kept: &Kept| (listing.changed).is_none_or(|at| kept.is_settled(at));
         let row = (kept.filter(settled))
             .filter(|_| whole && found.still_lists(root, listing))
@@ -296,7 +293,7 @@ fn read_rows(
     read: &mut [Option<ReadRecords>],
 ) -> ScanChanges {
     let mut changes = ScanChanges {
-        scheme: format!("{FORMAT}.{}", transcript::DERIVATION),
+        scheme: format!("{FORMAT}.{}", captions::DERIVATION),
         unsure: true,
         gone: Vec::new(),
         read: Vec::new(),
@@ -338,7 +335,7 @@ fn read_row(listing: &Listing, row: &ScannedFolder) -> Option<(Item, Sidecars)> 
     let names = listing.names.as_ref().ok()?;
     let mut files = Files::Row(split(&packed)?);
     let (record, mut sidecars) = read_records(&row.folder, names, &mut files).ok()?;
-    sidecars.transcript.clone_from(&row.transcript);
+    sidecars.captions.clone_from(&row.captions);
     (sidecars.problems.is_empty()).then_some((record, sidecars))
 }
 
@@ -349,7 +346,6 @@ fn read_folder(
     folder: &str,
     listing: &Listing,
     files: &mut Files,
-    known: &BTreeMap<ItemId, String>,
 ) -> (ReadRecords, bool) {
     let none = BTreeSet::new();
     let names = listing.names.as_ref().unwrap_or(&none);
@@ -359,23 +355,13 @@ fn read_folder(
     };
     let mut whole = listing.names.is_ok();
     if whole {
-        let known = known.get(&record.id());
-        match transcript::read_stamp(&root.join(folder), &record, names, known) {
-            Ok((stamp, all)) => {
-                sidecars.transcript = stamp;
-                whole = all;
-            }
-            Err(problems) => {
-                let named = |(file, kind)| Problem::new(kind, &format!("{folder}/{file}"));
-                sidecars.problems.extend(problems.into_iter().map(named));
-            }
-        }
+        (sidecars.captions, whole) = captions::read_stamp(&root.join(folder), &record, names);
     }
     whole &= sidecars.problems.is_empty();
     (Ok((record, sidecars)), whole)
 }
 
-/// The records of a folder with `names`, except its transcripts.
+/// The records of a folder with `names`.
 fn read_records(folder: &str, names: &BTreeSet<String>, files: &mut Files) -> ReadRecords {
     let record: Item = parse_record(files.read(Item::FILE)?)?;
     let mut sidecars = Sidecars::default();
@@ -383,8 +369,6 @@ fn read_records(folder: &str, names: &BTreeSet<String>, files: &mut Files) -> Re
     sidecars.user = sidecars.read(folder, item, names, files);
     sidecars.sources = sidecars.read(folder, item, names, files);
     sidecars.setlist = sidecars.read(folder, item, names, files);
-    // A summary loads on demand. Reading it here only reports an unreadable one.
-    sidecars.read::<Summary>(folder, item, names, files);
     Ok((record, sidecars))
 }
 
@@ -446,7 +430,7 @@ fn new_row(
         folder: folder.to_owned(),
         listing: listing.digest.clone()?,
         files: pack(files).ok()?,
-        transcript: sidecars.transcript.clone(),
+        captions: sidecars.captions.clone(),
     })
 }
 

@@ -8,8 +8,8 @@ import type {
   TranslationEvent,
   TranslationState,
 } from "../../desktop/bindings";
-import type { TranscriptSource } from "../transcripts/source";
 import type { ChatSource } from "../chat/source";
+import type { PlayerSource } from "../source";
 import type { TranslationSource } from "./source";
 
 const korean: Record<string, string> = {
@@ -55,7 +55,7 @@ const states: Record<string, TranslationState> = {
 
 /** Answers a moment after it is asked, unless `state` names why it cannot. */
 export function translationFixture(options: {
-  transcripts: Pick<TranscriptSource, "captions">;
+  cues: PlayerSource["captions"];
   messages: Pick<ChatSource, "window" | "live">;
   state: string | null;
   captions: string | null;
@@ -96,7 +96,7 @@ export function translationFixture(options: {
       }, 1500);
     },
     captions: async (item, clock, alone) => {
-      const cues = await options.transcripts.captions(item, clock, alone);
+      const cues = await options.cues(item, clock, alone);
       const sentences: CaptionSentence[] = [];
       for (let from = 0; from < cues.length;) {
         const pair = cues.slice(from, from + 2);

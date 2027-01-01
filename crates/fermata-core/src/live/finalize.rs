@@ -142,8 +142,6 @@ fn finalize_part(
                 }
             })
             .map_err(|error| error.to_string())?;
-        let _ = workspace.transcript_media(item);
-        let _ = workspace.transcript_due(&archive, item);
         Ok(span)
     })();
     match result {

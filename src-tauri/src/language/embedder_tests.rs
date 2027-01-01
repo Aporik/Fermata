@@ -2,9 +2,8 @@ use std::fs;
 
 use fermata_core::diagnostics::MusicAsset;
 use rsa::sha2::{Digest, Sha256};
-use serde_json::Value;
 
-use super::super::catalog::{Entry, Purpose, Recommend};
+use super::super::catalog::{Entry, Purpose};
 use super::super::tests::Fixture as Server;
 use super::*;
 use crate::asset::{
@@ -29,13 +28,10 @@ fn purpose() -> &'static Purpose {
         memory: 1,
         translator: None,
         gpu_only: None,
-        recommend: Recommend::Always,
     };
     Box::leak(Box::new(Purpose {
         folder: "embedding",
         asset: MusicAsset::Embedding,
-        resumes: false,
-        probe: || (String::new(), Value::Null),
         models: vec![entry].leak(),
     }))
 }
@@ -222,15 +218,6 @@ fn a_cancelled_caller_and_a_stop_return_at_once() {
         embedder.stop();
         assert!(stopping.elapsed() < Duration::from_secs(5));
     });
-}
-
-/// Waits until a search is in line for the model.
-pub(crate) fn wait_for_query(embedder: &Embedder) {
-    let start = Instant::now();
-    while lock(&embedder.0.desk).queries.is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(60));
-        thread::park_timeout(Duration::from_millis(5));
-    }
 }
 
 #[test]

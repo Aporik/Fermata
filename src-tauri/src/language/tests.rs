@@ -3,8 +3,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Instant;
 
-use fermata_core::language::{Model, Request};
-use serde_json::{Value, json};
+use fermata_core::translation::{Answer, Request, Writer};
 
 use super::*;
 
@@ -25,7 +24,6 @@ impl Fixture {
             program: process::bundled(&crate::tools::bundled_folder(), "deno").unwrap(),
             fake: Some(script),
             flags: &[],
-            gpu_only: None,
             // Generous for Deno's start under a parallel test load.
             limits: Limits {
                 detect: Duration::from_secs(60),
@@ -53,49 +51,28 @@ impl Fixture {
         fs::read_to_string(self.folder.path().join("events")).unwrap_or_default()
     }
 
-    fn run(&self, cancel: &Cancel) -> Result<Done<Vec<Value>>> {
-        let chunks = ["chunk1", "chunk2", "merge1", "merge2"];
-        self.runtime.run(&self.model, 256, cancel, |session, _| {
-            assert_eq!(session.tokens("Hello")?, 2);
-            chunks
-                .iter()
-                .map(|prompt| session.generate(&request(prompt, &json!({"type":"string"}))))
-                .collect()
+    /// Starts a server on the GPU and has it answer one line.
+    fn answer(&self, cancel: &Cancel) -> Result<Answer> {
+        let mut session = self
+            .runtime
+            .load(&self.model, 256, cancel, Device::Vulkan)?;
+        session.write(&Request {
+            prompt: "line".into(),
+            output_tokens: 32,
+            temperature: 0.0,
+            top_k: 1,
+            top_p: 1.0,
+            min_p: 0.0,
+            seed: 0,
         })
     }
 
-    fn stopped(&self) {
-        for port in self
-            .events()
-            .lines()
+    /// Whether every server that listened is gone.
+    pub(super) fn ended(&self) -> bool {
+        (self.events().lines())
             .filter_map(|line| line.parse::<u16>().ok())
-        {
-            assert!(
-                TcpListener::bind(("127.0.0.1", port)).is_ok(),
-                "still listening on {port}"
-            );
-        }
+            .all(|port| TcpListener::bind(("127.0.0.1", port)).is_ok())
     }
-}
-
-fn request<'a>(prompt: &'a str, json_schema: &'a Value) -> Request<'a> {
-    Request {
-        prompt,
-        json_schema,
-        temperature: Some(0.),
-        top_p: Some(1.),
-        top_k: Some(1),
-        seed: Some(42),
-        output_tokens: 32,
-    }
-}
-
-fn on_cpu(fallback: Option<Error>) -> Result<Done<Vec<Value>>> {
-    Ok(Done {
-        value: vec![json!("none"); 4],
-        device: Device::Cpu,
-        fallback,
-    })
 }
 
 #[test]
@@ -113,20 +90,10 @@ fn the_bundled_server_is_the_pinned_build_and_lists_devices() {
 }
 
 #[test]
-fn no_device_or_failed_enumeration_runs_one_offline_cpu_child_for_all_requests() {
-    for (scenario, fallback) in [("cpu", None), ("enumerate", Some(Error::Backend))] {
-        let f = Fixture::new(scenario);
-        assert_eq!(f.run(&Cancel::default()), on_cpu(fallback), "{scenario}");
-        assert_eq!(f.events().lines().count(), 6);
-        f.stopped();
-    }
-}
-
-#[test]
 fn a_failed_device_list_differs_from_one_without_vulkan() {
     for (scenario, listed) in [
         (
-            "merge",
+            "gpu",
             Ok(Some(child::Card {
                 name: "Test (TM)".into(),
                 free: 8000 << 20,
@@ -137,7 +104,7 @@ fn a_failed_device_list_differs_from_one_without_vulkan() {
     ] {
         let f = Fixture::new(scenario);
         assert_eq!(f.runtime.vulkan(&Cancel::default()), listed);
-        let gpu = pc::Pc::read(Some(&f.runtime)).gpu;
+        let gpu = pc::Gpu::read(Some(&f.runtime));
         assert_eq!(
             gpu,
             match listed {
@@ -151,90 +118,41 @@ fn a_failed_device_list_differs_from_one_without_vulkan() {
 }
 
 #[test]
-fn crash_during_merge_restarts_at_chunk_one_on_cpu() {
-    let f = Fixture::new("merge");
-    assert_eq!(f.run(&Cancel::default()), on_cpu(Some(Error::Backend)));
-    let events = f.events();
-    let calls: Vec<_> = events
-        .lines()
-        .filter(|line| line.parse::<u16>().is_err())
-        .collect();
-    assert_eq!(calls.len(), 10);
-    for (attempt, device) in calls.chunks(5).zip(["Vulkan0", "none"]) {
-        assert_eq!(attempt[0], format!("{device} {}", f.model.display()));
-        assert_eq!(attempt[1..], ["chunk1", "chunk2", "merge1", "merge2"]);
-    }
-    f.stopped();
-}
-
-#[test]
-fn only_backend_failures_retry_and_only_once() {
+fn a_server_that_cannot_answer_says_why_and_ends() {
     for (scenario, error) in [
         ("version", Error::WrongVersion),
-        ("malformed", Error::Protocol),
-        ("limit", Error::OutputLimit),
-        ("cap", Error::OutputLimit),
-        ("reject", Error::Rejected),
         ("crash", Error::Backend),
-    ] {
-        let f = Fixture::new(scenario);
-        assert_eq!(f.run(&Cancel::default()), Err(error), "{scenario}");
-        assert_eq!(f.events().matches("Vulkan0 ").count(), 1);
-        assert_eq!(
-            f.events().matches("none ").count(),
-            usize::from(scenario == "crash")
-        );
-        f.stopped();
-    }
-}
-
-#[test]
-fn a_run_for_the_gpu_alone_never_reaches_the_cpu() {
-    for (scenario, free, error) in [
-        ("cpu", 1, Error::Unavailable),
-        ("spare", 8001 << 20, Error::Unavailable),
-        ("merge", 1, Error::Backend),
+        ("line-dead", Error::Backend),
+        ("line-malformed", Error::Protocol),
+        ("line-hang", Error::Timeout),
     ] {
         let mut f = Fixture::new(scenario);
-        f.runtime = f.runtime.on_gpu(free);
-        assert_eq!(f.run(&Cancel::default()), Err(error), "{scenario}");
-        assert!(!f.events().contains("none "), "{scenario}");
+        if scenario == "line-hang" {
+            f.hurry(Duration::from_secs(1));
+        }
+        assert_eq!(f.answer(&Cancel::default()), Err(error), "{scenario}");
+        assert!(f.ended(), "{scenario}");
     }
 }
 
 #[test]
-fn hung_inference_times_out_and_reaps_both_attempts() {
-    let mut f = Fixture::new("hang");
-    f.runtime.limits.request = Duration::from_secs(2);
-    assert_eq!(f.run(&Cancel::default()), Err(Error::Timeout));
-    assert_eq!(f.events().matches("chunk1").count(), 2);
-    f.stopped();
-}
-
-#[test]
-fn cancel_during_shaders_and_quit_during_generation_do_not_retry() {
-    for (scenario, marker) in [("shaders", "Vulkan0 "), ("hang", "chunk1")] {
+fn a_cancel_ends_a_start_or_a_request_at_once() {
+    for (scenario, marker) in [("shaders", "Vulkan0 "), ("line-hang", "line Vulkan0")] {
         let f = Fixture::new(scenario);
-        let quit = Cancel::default();
-        let cancel = quit.child();
+        let cancel = Cancel::default();
         thread::scope(|scope| {
-            let worker = scope.spawn(|| f.run(&cancel));
+            let worker = scope.spawn(|| f.answer(&cancel));
             let start = Instant::now();
             while !f.events().contains(marker) {
                 assert!(start.elapsed() < Duration::from_secs(30));
                 pause();
             }
             let stopping = Instant::now();
-            if scenario == "shaders" {
-                cancel.cancel()
-            } else {
-                quit.cancel()
-            }
+            cancel.cancel();
             assert_eq!(worker.join().unwrap(), Err(Error::Cancelled));
             assert!(stopping.elapsed() < Duration::from_secs(2));
         });
-        assert!(!f.events().contains("none "));
-        f.stopped();
+        assert!(f.ended(), "{scenario}");
     }
 }
 
@@ -244,14 +162,4 @@ fn cancel_during_shaders_and_quit_during_generation_do_not_retry() {
 )]
 fn pause() {
     thread::sleep(Duration::from_millis(10));
-}
-
-#[test]
-fn a_context_that_llama_cpp_would_round_is_rejected_before_any_child() {
-    let f = Fixture::new("cpu");
-    let run = f
-        .runtime
-        .run(&f.model, 300, &Cancel::default(), |_, _| Ok(()));
-    assert_eq!(run, Err(Error::InvalidInput));
-    assert_eq!(f.events(), "");
 }

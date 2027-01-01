@@ -5,10 +5,9 @@ use std::collections::HashMap;
 use rusqlite::{params, params_from_iter};
 use serde::Serialize;
 
-use super::super::transcripts::grams_query;
 use super::super::{Error, Result, Workspace};
 use super::read::{narrows, near_song, places};
-use super::{LINE, id, line};
+use super::{LINE, grams_query, id, line};
 use crate::archive::{ChannelId, ItemId};
 use crate::library::{fold, query_words};
 use crate::memory::search::{Candidate, Match, Meaning, rank};
@@ -213,7 +212,7 @@ impl Workspace {
             return Ok(Vec::new());
         }
         // A word without letters or digits is in no gram, so every line may hold it.
-        let grams: Option<Vec<_>> = words.iter().map(|word| grams_query(&[word])).collect();
+        let grams: Option<Vec<_>> = words.iter().map(|word| grams_query(word)).collect();
         let grams = grams.map(|grams| grams.join(" OR "));
         // The plus keeps SQLite from reading every line of the items instead of the grams' rows.
         let narrowed = match &grams {

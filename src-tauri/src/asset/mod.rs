@@ -1,6 +1,5 @@
 //! Signed release transport. The caller checks the kind, name and schema before staging.
 //! [`hub`] holds the transport of unsigned files that the app pins itself.
-pub(crate) mod demand;
 pub(crate) mod hub;
 pub(crate) mod package;
 pub(crate) mod runtime;

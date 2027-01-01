@@ -3,7 +3,7 @@ import { toast } from "@ui-sdk/solid/toast";
 import { createEffect, createMemo, createSignal, onSettled, Show, useContext } from "solid-js";
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
-import { captionTrack, type Captions } from "./transcripts/captions";
+import { captionTrack, type Captions } from "./captions/captions";
 import { troubleOf } from "./translation/status";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
