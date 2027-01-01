@@ -12,8 +12,7 @@ struct Graphs {
 }
 
 impl Opened {
-    /// Borrow the verified package for the lifetime of all three sessions.
-    pub(crate) fn recognizer(&self) -> crate::asset::Result<Recognizer<impl Model + '_>> {
+    pub(crate) fn recognizer(&self) -> crate::asset::Result<Recognizer<impl Model + use<>>> {
         let open = |name: &str| {
             Session::builder(&self.environment)?.commit_from_file(self.path.join(name))
         };

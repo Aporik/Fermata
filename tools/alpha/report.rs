@@ -459,6 +459,7 @@ pub fn report(inputs: &Inputs) -> Report {
             | Event::Tool(_)
             | Event::Notify(_)
             | Event::Detection(_)
+            | Event::Recognition(_)
             | Event::ChatReplay(_)
             | Event::LanguageApi(_)
             | Event::Translation(_)

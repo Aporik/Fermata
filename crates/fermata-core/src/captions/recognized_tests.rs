@@ -229,8 +229,8 @@ fn work_goes_from_the_playhead_to_the_end_and_then_from_the_start() {
     let lengths = Lengths::from([(id, 130.0)]);
     let order = |playhead, done: &[u32]| -> Vec<u32> {
         let done = Done::from([(id, done.iter().copied().collect())]);
-        (order(&bar, &lengths, &done, playhead).into_iter())
-            .map(|(_, chunk)| chunk)
+        (order(&bar, &lengths, &done, playhead).iter())
+            .map(|missing| missing.chunk)
             .collect()
     };
     assert_eq!(order(0.0, &[]), [0, 1, 2, 3, 4]);
@@ -252,7 +252,11 @@ fn work_follows_the_pieces_of_the_bar() {
         piece(140.0, 150.0, first, 60.0),
     ]);
     let lengths = Lengths::from([(first, 79.0), (second, 40.0)]);
-    let order = |playhead| order(&bar, &lengths, &Done::new(), playhead);
+    let order = |playhead| -> Vec<_> {
+        (order(&bar, &lengths, &Done::new(), playhead).iter())
+            .map(|missing| (missing.version, missing.chunk))
+            .collect()
+    };
     let all = [(first, 1), (first, 2), (second, 0), (second, 1)];
     assert_eq!(order(0.0), all);
     // In a gap, and where a silent version plays.
@@ -265,13 +269,32 @@ fn work_follows_the_pieces_of_the_bar() {
 }
 
 #[test]
+fn a_missing_chunk_tells_how_far_ahead_it_plays() {
+    let [first, second] = [version(), version()];
+    let bar = bar(vec![
+        piece(0.0, 69.0, first, 10.0),
+        piece(100.0, 120.0, second, 0.0),
+    ]);
+    let lengths = Lengths::from([(first, 79.0), (second, 20.0)]);
+    let ahead = |playhead| -> Vec<(u32, f64)> {
+        (order(&bar, &lengths, &Done::new(), playhead).iter())
+            .map(|missing| (missing.chunk, missing.ahead))
+            .collect()
+    };
+    let past = f64::INFINITY;
+    assert_eq!(ahead(0.0), [(0, 0.0), (1, 16.0), (2, 42.0), (0, 100.0)]);
+    assert_eq!(ahead(20.0), [(1, 0.0), (2, 22.0), (0, 80.0), (0, past)]);
+    assert_eq!(ahead(500.0), [(0, past), (1, past), (2, past), (0, past)]);
+}
+
+#[test]
 fn a_piece_takes_the_chunks_whose_cuts_can_reach_into_it() {
     let id = version();
     let lengths = Lengths::from([(id, 200.0)]);
     let chunks = |at: f64, length: f64| -> Vec<u32> {
         let bar = bar(vec![piece(0.0, length, id, at)]);
-        (order(&bar, &lengths, &Done::new(), 0.0).into_iter())
-            .map(|(_, chunk)| chunk)
+        (order(&bar, &lengths, &Done::new(), 0.0).iter())
+            .map(|missing| missing.chunk)
             .collect()
     };
     assert_eq!(chunks(30.0, 15.0), [1]);

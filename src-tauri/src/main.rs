@@ -106,6 +106,8 @@ fn main() {
             app.manage(Arc::new(youtube::download::Downloads::new(
                 recorder, account, signed_in, anonymous,
             )));
+            let recognizer = speech::recognizer::Recognizer::new(app.handle());
+            app.manage(Arc::new(recognizer));
             app.manage(autostart::Autostart::new(home.autostart_off()));
             app.manage(workspace::Launcher::new(home));
             app.manage(Arc::new(quit::Quit::default()));

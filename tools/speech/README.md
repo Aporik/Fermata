@@ -31,11 +31,13 @@ node tools/dev/run.mjs core nextest run --locked -p fermata-core --run-ignored o
 node tools/dev/run.mjs cargo nextest run --locked -p fermata --run-ignored only synthetic_sound
 ```
 
-Two more ignored tests in [goldens.rs](../../src-tauri/src/speech/goldens.rs) compare the recognizer with the official runner on a private set of chunks. They outlast the limit of `nextest`, so run them with `cargo test`. Their comments name the variables and the layout of the files.
+The other ignored tests in [goldens.rs](../../src-tauri/src/speech/goldens.rs) compare the recognizer with the official runner on private sets, and the worker with itself from several starts. They outlast the limit of `nextest`, so run them with `cargo test`. Their comments name the variables and the layout of the files.
 
 ```powershell
 node tools/dev/run.mjs cargo test --locked -p fermata speech::goldens::log_mel -- --ignored --nocapture
 node tools/dev/run.mjs cargo test --locked -p fermata speech::goldens::recognized -- --ignored --nocapture
+node tools/dev/run.mjs cargo test --locked -p fermata speech::goldens::stretches -- --ignored --nocapture
+node tools/dev/run.mjs cargo test --locked -p fermata speech::goldens::the_rows -- --ignored --nocapture
 ```
 
 Publishing requires approval. Use the `speech-v1` prerelease, upload the immutable payload first and replace the manifest last. For a new model, update the revision, file pins and integer version in the builder before signing.

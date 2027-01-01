@@ -18,7 +18,7 @@ const LANGUAGE: &str = "ja";
 /// that no shorter blank flashes between them.
 const BRIDGED: f64 = 1.0;
 
-/// The seconds of each version on a bar whose file is there and has sound.
+/// The seconds of each version on a bar whose file is there, has sound and tells its length.
 pub type Lengths = HashMap<VersionId, f64>;
 
 /// The chunks that are saved of each version.
@@ -42,10 +42,20 @@ pub fn recognizable(
         && spoken(item, &read) == LANGUAGE
 }
 
+/// A chunk that is not saved yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Missing {
+    pub version: VersionId,
+    pub chunk: u32,
+    /// The seconds from the playhead until it plays. Infinite for one that played before.
+    pub ahead: f64,
+}
+
 /// A chunk that a piece of the bar plays.
 struct Played {
     chunk: (VersionId, u32),
-    /// The second of the bar where it ends, as near as the grid tells.
+    /// The seconds of the bar that it fills, as near as the grid tells.
+    start: f64,
     end: f64,
 }
 
@@ -56,10 +66,12 @@ fn played(bar: &Bar, lengths: &Lengths) -> Vec<Played> {
         .flat_map(|(piece, length)| {
             let end = piece.at + (piece.end - piece.start);
             speech::chunks_within(piece.at..end, length).map(move |chunk| {
-                let chunk_end = piece.start + (speech::nominal_end(chunk) - piece.at);
+                let seconds = speech::nominal(chunk);
+                let shift = piece.start - piece.at;
                 Played {
                     chunk: (piece.version, chunk),
-                    end: chunk_end.min(piece.end),
+                    start: (seconds.start + shift).max(piece.start),
+                    end: (seconds.end + shift).min(piece.end),
                 }
             })
         })
@@ -68,14 +80,22 @@ fn played(bar: &Bar, lengths: &Lengths) -> Vec<Played> {
 
 /// The chunks that are missing: from the one under `playhead`, in seconds of the bar, to the end,
 /// then from the start. In a gap the next piece comes first.
-pub fn order(bar: &Bar, lengths: &Lengths, done: &Done, playhead: f64) -> Vec<(VersionId, u32)> {
+pub fn order(bar: &Bar, lengths: &Lengths, done: &Done, playhead: f64) -> Vec<Missing> {
     let mut played = played(bar, lengths);
     let first = (played.iter().position(|played| played.end > playhead)).unwrap_or(0);
     played.rotate_left(first);
     let mut seen = HashSet::new();
     (played.into_iter())
-        .map(|played| played.chunk)
-        .filter(|chunk| !is_done(done, chunk) && seen.insert(*chunk))
+        .filter(|played| !is_done(done, &played.chunk) && seen.insert(played.chunk))
+        .map(|played| Missing {
+            version: played.chunk.0,
+            chunk: played.chunk.1,
+            ahead: if played.end > playhead {
+                (played.start - playhead).max(0.0)
+            } else {
+                f64::INFINITY
+            },
+        })
         .collect()
 }
 

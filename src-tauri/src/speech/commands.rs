@@ -3,25 +3,26 @@
 //! The page subscribes once, reads what an item has with [`caption_recognition`], and says what it
 //! plays with [`want_recognition`]. Work runs only for an item that is both asked and wanted. New
 //! rows arrive with the item's captions, which the page reads again on [`RecognitionEvent::Rows`].
-#![expect(
-    dead_code,
-    unused_variables,
-    reason = "nothing recognizes speech yet, so these commands have no effect"
-)]
 
 use std::sync::Arc;
 
 use fermata_core::archive::{ItemId, VersionId};
+use fermata_core::captions::recognized::percent;
 use fermata_core::music::On;
+use fermata_core::queue;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
 use tauri::ipc::Channel;
 
 use super::package::{MEMORY, NAME, SIZE, Speech};
+use super::playing::Playing;
+use super::recognizer::Recognizer;
 use crate::asset;
 use crate::language::model_commands::ModelState;
-use crate::media::{error, run_blocking};
+use crate::live::Recorder;
+use crate::media::{Library, Opened, blocking, error, lock, run_blocking};
 
 /// What this PC has made for the bar that plays, and what it can still make.
 #[derive(Serialize, Type)]
@@ -57,7 +58,7 @@ pub enum RecognitionEvent {
     Rows { item: ItemId },
 }
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Type)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum RecognitionState {
     /// The wanted item is not asked, no model is installed, or nothing is left to do, except what
@@ -73,7 +74,7 @@ pub enum RecognitionState {
     Failed { reason: RecognitionFailure },
 }
 
-#[derive(Clone, Copy, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RecognitionFailure {
     /// The model did not start.
@@ -87,11 +88,11 @@ pub enum RecognitionFailure {
 /// The item that Watch shows with captions on.
 #[derive(Clone, Deserialize, Type)]
 pub struct WantedRecognition {
-    item: ItemId,
+    pub(super) item: ItemId,
     /// The version that plays on its own seconds instead of the item's clock.
-    alone: Option<VersionId>,
+    pub(super) alone: Option<VersionId>,
     /// The second that plays, on the clock that plays.
-    at: f64,
+    pub(super) at: f64,
 }
 
 /// The one model that recognizes speech.
@@ -108,6 +109,37 @@ pub struct SpeechModel {
     state: ModelState,
 }
 
+impl Recognition {
+    /// `recording` says that the item is being recorded.
+    pub(super) fn read(
+        library: &Library,
+        item: ItemId,
+        recording: bool,
+        on: On,
+        length: Option<f64>,
+        alone: Option<VersionId>,
+    ) -> Result<Self, String> {
+        let playing = Playing::read(library, item, on, length, alone)?;
+        let rows = playing.recognized(library)?;
+        if !playing.recognizable(recording) {
+            return Ok(Self { rows, offer: None });
+        }
+        let bar = &playing.bar;
+        let workspace = lock(&library.workspace);
+        let done = (workspace.recognized_chunks(&bar.versions())).map_err(error)?;
+        let ask = queue::planned_ask(&workspace, item, Timestamp::now()).map_err(error)?;
+        let offer = RecognitionOffer {
+            asked: workspace.recognition_asked(item).map_err(error)?,
+            percent: percent(bar, &playing.lengths, &done),
+            ask_at: ask.and_then(|job| job.at).map(|at| at.to_string()),
+        };
+        Ok(Self {
+            rows,
+            offer: Some(offer),
+        })
+    }
+}
+
 /// `length` and `alone` are as `original_captions` takes them.
 #[tauri::command]
 #[specta::specta]
@@ -116,25 +148,44 @@ pub async fn caption_recognition(
     on: On,
     length: Option<f64>,
     alone: Option<VersionId>,
+    opened: State<'_, Opened>,
+    recorder: State<'_, Arc<Recorder>>,
 ) -> Result<Recognition, String> {
-    Ok(Recognition {
-        rows: false,
-        offer: None,
+    let recording = recorder.recording().contains(&item);
+    blocking(opened, move |library| {
+        Recognition::read(&library, item, recording, on, length, alone)
     })
+    .await
 }
 
 /// Makes the item's captions from now on whenever it is wanted. Tries again now what failed.
 #[tauri::command]
 #[specta::specta]
-pub async fn ask_recognition(item: ItemId) -> Result<(), String> {
-    Ok(())
+pub async fn ask_recognition(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    recognizer: State<'_, Arc<Recognizer>>,
+) -> Result<(), String> {
+    let recognizer = recognizer.inner().clone();
+    blocking(opened, move |library| {
+        recognizer.ask(&library, item).map_err(error)
+    })
+    .await
 }
 
 /// Takes the ask back. What is made stays.
 #[tauri::command]
 #[specta::specta]
-pub async fn stop_recognition(item: ItemId) -> Result<(), String> {
-    Ok(())
+pub async fn stop_recognition(
+    item: ItemId,
+    opened: State<'_, Opened>,
+    recognizer: State<'_, Arc<Recognizer>>,
+) -> Result<(), String> {
+    let recognizer = recognizer.inner().clone();
+    blocking(opened, move |library| {
+        recognizer.stop(&library, item).map_err(error)
+    })
+    .await
 }
 
 /// Replaces what to make captions for. Null when Watch shows no captions or the window is closed
@@ -142,16 +193,18 @@ pub async fn stop_recognition(item: ItemId) -> Result<(), String> {
 // Not async, so calls keep their order.
 #[tauri::command]
 #[specta::specta]
-pub fn want_recognition(wanted: Option<WantedRecognition>) {}
+pub fn want_recognition(wanted: Option<WantedRecognition>, recognizer: State<'_, Arc<Recognizer>>) {
+    recognizer.want(wanted);
+}
 
 /// Reports to the latest subscriber alone, beginning with the state.
 #[tauri::command]
 #[specta::specta]
-pub fn subscribe_recognition(listener: Channel<RecognitionEvent>) {
-    let _ = listener.send(RecognitionEvent::State {
-        item: None,
-        state: RecognitionState::Idle,
-    });
+pub fn subscribe_recognition(
+    listener: Channel<RecognitionEvent>,
+    recognizer: State<'_, Arc<Recognizer>>,
+) {
+    recognizer.listen(listener);
 }
 
 /// Reads or changes what is installed.

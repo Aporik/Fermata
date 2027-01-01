@@ -103,6 +103,21 @@ pub async fn original_captions(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::path::Path;
+
+    /// Writes a sound of that length to `path`.
+    pub(crate) fn tone(path: &Path, seconds: u32) {
+        let folder = crate::tools::bundled_folder();
+        let ffmpeg = fermata_core::process::bundled(&folder, "ffmpeg").unwrap();
+        let source = format!("sine=duration={seconds}:sample_rate=8000");
+        let status = fermata_core::process::command(&ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", &source])
+            .args(["-f", "matroska"])
+            .arg(path)
+            .status();
+        assert!(status.unwrap().success());
+    }
+
     /// A SubRip file with a cue for each start, end and text.
     pub(crate) fn srt(cues: &[(f64, f64, &str)]) -> String {
         let time = |seconds: f64| {

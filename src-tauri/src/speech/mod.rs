@@ -2,7 +2,7 @@
 pub mod commands;
 #[cfg(test)]
 mod goldens;
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing opens the model yet"))]
 mod model;
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing opens the model yet"))]
 pub(crate) mod package;
+mod playing;
+pub(crate) mod recognizer;

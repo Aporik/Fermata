@@ -126,7 +126,7 @@ fn served(fault: Fault) -> Source {
     clippy::disallowed_methods,
     reason = "the worker reports only when read"
 )]
-fn until(what: &str, done: impl Fn() -> bool) {
+pub(crate) fn until(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(
@@ -137,7 +137,7 @@ fn until(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-fn installed(speech: &Speech) -> bool {
+pub(crate) fn installed(speech: &Speech) -> bool {
     speech.presence() == Presence::Installed
 }
 
@@ -151,7 +151,7 @@ fn rests(speech: &Speech) -> bool {
 }
 
 /// Downloads the model into `folder`.
-fn install(folder: &Path) -> Speech {
+pub(crate) fn install(folder: &Path) -> Speech {
     let speech = Speech::with(folder.to_owned(), served(Fault::None));
     speech.download().unwrap();
     until("the install", || installed(&speech) && rests(&speech));

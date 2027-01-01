@@ -247,6 +247,19 @@ impl Speech {
         }
     }
 
+    /// The folder of the installed model. Another install has another one.
+    pub(super) fn installed(&self) -> Option<PathBuf> {
+        self.shared.installed()
+    }
+
+    /// Deletes what Windows kept of a deleted model. Call it once its sessions are gone.
+    pub(super) fn tidy(&self) {
+        let state = lock(&self.shared.state);
+        if !state.working {
+            self.shared.tidy();
+        }
+    }
+
     /// The installed model. Its files are hashed on the first call of a launch. Damaged ones are
     /// deleted, so the person can download the model again.
     pub(crate) fn open(&self) -> Result<Opened> {
@@ -416,4 +429,4 @@ impl<R: Read> Read for Stoppable<R> {
 
 #[cfg(test)]
 #[path = "package_tests.rs"]
-mod tests;
+pub(super) mod tests;

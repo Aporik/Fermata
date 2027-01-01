@@ -44,10 +44,9 @@ pub(crate) fn chunks_within(seconds: Range<f64>, length: f64) -> RangeInclusive<
     at(seconds.start - REACH)..=at(seconds.end + REACH)
 }
 
-/// The second where `chunk` ends, as near as the grid alone tells. The last one ends with the
-/// file.
-pub(crate) fn nominal_end(chunk: u32) -> f64 {
-    grid(chunk + 1)
+/// The seconds of `chunk`, as near as the grid alone tells. The last one ends with the file.
+pub(crate) fn nominal(chunk: u32) -> Range<f64> {
+    grid(chunk)..grid(chunk + 1)
 }
 
 /// The block that owns `chunk`.

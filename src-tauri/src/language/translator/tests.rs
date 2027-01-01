@@ -36,20 +36,7 @@ use crate::language::catalog::{GpuOnly, Purpose};
 use crate::language::models::Models;
 use crate::language::pc::Gpu;
 use crate::language::tests::Fixture as Server;
-use crate::media::captions::tests::srt;
-
-/// Writes a sound of that length to `path`.
-fn tone(path: &Path, seconds: u32) {
-    let folder = crate::tools::bundled_folder();
-    let ffmpeg = fermata_core::process::bundled(&folder, "ffmpeg").unwrap();
-    let source = format!("sine=duration={seconds}:sample_rate=8000");
-    let status = fermata_core::process::command(&ffmpeg)
-        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &source])
-        .args(["-f", "matroska"])
-        .arg(path)
-        .status();
-    assert!(status.unwrap().success());
-}
+use crate::media::captions::tests::{srt, tone};
 
 fn say(id: &str, ms: i64, text: &str) -> String {
     json!({ "replayChatItemAction": {

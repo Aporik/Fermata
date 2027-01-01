@@ -9,13 +9,14 @@ use crate::captions::file::Cue;
 use crate::import::Cancel;
 use crate::{pcm, process::bundled};
 pub use chunks::{Block, block, count, is_length};
-pub(crate) use chunks::{chunks_within, nominal_end};
+pub(crate) use chunks::{chunks_within, nominal};
 use mel::{BANDS, Mel};
 use serde::Deserialize;
 use std::{fs::File, path::Path};
 use text::Vocabulary;
 
-const RATE: usize = 16_000;
+/// Samples in a second.
+pub const RATE: usize = 16_000;
 const HOP: usize = 160;
 /// The most samples the model takes at once.
 const LIMIT: usize = 30 * RATE;
@@ -101,6 +102,12 @@ impl<M: Model> Recognizer<M> {
     /// The cues of one chunk of 16 kHz mono samples, on the chunk's own seconds. A chunk too
     /// short for the model has none.
     pub fn recognize(&mut self, audio: &[f32], cancel: &Cancel) -> Result<Vec<Cue>, Error> {
+        let tokens = self.labels(audio, cancel)?;
+        Ok(self.cues(&tokens, audio.len()))
+    }
+
+    /// The labels that [`Self::recognize`] makes its cues of.
+    pub fn labels(&mut self, audio: &[f32], cancel: &Cancel) -> Result<Vec<Token>, Error> {
         check(cancel)?;
         if audio.len() > LIMIT || audio.iter().any(|sample| !sample.is_finite()) {
             return Err(Error::Decode);
@@ -109,8 +116,7 @@ impl<M: Model> Recognizer<M> {
             return Ok(Vec::new());
         }
         let features = self.mel.features(audio, cancel)?;
-        let tokens = self.decode(&features, cancel)?;
-        Ok(self.cues(&tokens, audio.len()))
+        self.decode(&features, cancel)
     }
 
     /// The cues of `tokens`, which [`Self::decode`] read from a chunk of `samples` samples.

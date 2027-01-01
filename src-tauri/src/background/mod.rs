@@ -186,6 +186,7 @@ impl Background {
         crate::chat::pictures::start(library.clone(), background.backoff.clone());
         crate::music::detection::start(app, &library);
         crate::language::translator::start(app, &library);
+        crate::speech::recognizer::start(app, &library);
     }
 
     /// The InnerTube pacer and the anonymous InnerTube context's backoff, which live probes
