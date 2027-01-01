@@ -246,8 +246,6 @@ export function createRecognition(options: {
       const { rows, offer } = found();
       return rows || (offer !== null && offer.asked && offer.percent < 100);
     },
-    /** The captions that show come from this PC. */
-    rows: () => found().rows,
     /** Grows whenever there may be more captions to read. */
     made,
     wanted,

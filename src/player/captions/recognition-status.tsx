@@ -53,7 +53,7 @@ export function RecognitionStatus(props: { recognition: PageRecognition }) {
   };
   // A percent changes no size.
   const size = createMemo(() =>
-    [view()?.show, props.recognition.rows(), props.recognition.askAt()].join(),
+    [view()?.show, props.recognition.expected(), props.recognition.askAt()].join(),
   );
   createEffect(size, () => followSize());
   const button = () => {
@@ -98,7 +98,10 @@ export function RecognitionStatus(props: { recognition: PageRecognition }) {
           )}
         </Match>
         <Match when={view()?.show === "preparing"}>
-          <StatusChip status="collecting" label="자막 준비 중" />
+          {/* As tall as the percent that follows, so that one moves nothing. */}
+          <div class={styles.progress}>
+            <Progress label="자막 준비 중" value={null} labelled />
+          </div>
         </Match>
         <Match when={working()}>
           {(found) => (
@@ -128,10 +131,13 @@ export function RecognitionStatus(props: { recognition: PageRecognition }) {
   );
 }
 
-/** Says, under the captions' languages, that this PC made what shows. */
+/**
+ * Says, under the captions' languages, that the captions are this PC's. It is there before the
+ * first of them, so that one moves no row under the pointer.
+ */
 export function RecognitionNote(props: { recognition: PageRecognition }) {
   return (
-    <Show when={props.recognition.rows()}>
+    <Show when={props.recognition.expected()}>
       <p class={styles.source}>이 PC에서 만든 자막</p>
     </Show>
   );

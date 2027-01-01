@@ -192,7 +192,6 @@ test("a press asks, turns captions on and shows the work from its start to its e
   assert.equal(shown(), "working");
   await settle();
   assert.equal(shown(), undefined);
-  assert.equal(recognition.rows(), true);
 });
 
 test("stopping keeps what is made, and a failure can be tried again", async (t) => {
@@ -236,14 +235,15 @@ test("a press that fails tells why and shows what the item has", async (t) => {
 test("rows of the item are read again, and those of another are not", async (t) => {
   const { recognition, pc } = await watch(t, { asked: true });
   pc.found = { rows: true, offer: offer({ asked: true, percent: 20 }) };
+  const reads = pc.reads;
   pc.tell({ kind: "rows", item: "b" });
   await settle();
   assert.equal(recognition.made(), 0);
-  assert.equal(recognition.rows(), false);
+  assert.equal(pc.reads, reads);
   pc.tell({ kind: "rows", item: "a" });
   await settle();
   assert.equal(recognition.made(), 1);
-  assert.equal(recognition.rows(), true);
+  assert.equal(pc.reads, reads + 1);
   // YouTube's own captions came.
   pc.found = { rows: false, offer: null };
   pc.tell({ kind: "rows", item: "a" });
