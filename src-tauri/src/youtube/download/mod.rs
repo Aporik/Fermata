@@ -273,8 +273,9 @@ impl Downloads {
     /// Runs one attempt of `job`, a save, on a thread that quitting cancels and waits for. `None`
     /// when quitting began first. A save that fails as outdated after a newer yt-dlp arrives
     /// tries once more with it. A media save ends once its version is saved: a caption or
-    /// thumbnail that it left out retries alone, and the chat replay that its info.json lists is
-    /// queued as a chat job in the context the save ended in. Attachments jobs report no states
+    /// thumbnail that it left out retries alone, automatic captions that its info.json does not
+    /// list yet are asked for later, and the chat replay that it lists is queued as a chat job in
+    /// the context the save ended in. Attachments jobs report no states
     /// and take no person's cancel. Each run starts signed in when the job's context is.
     pub fn run(
         self: &Arc<Self>,
@@ -300,6 +301,7 @@ impl Downloads {
             matches!(job.origin, Origin::Batch(_)),
         );
         let starts_signed_in = job.context == Context::SignedIn;
+        let saving = job.clone();
         let token = cancel.clone();
         let tool = yt_dlp.clone();
         let owner = account.clone();
@@ -364,6 +366,17 @@ impl Downloads {
                     },
                 );
                 downloads.writing.store(false, Ordering::Relaxed);
+                // Here, since a promotion saves several versions in one attempt.
+                if let Status::Done { saved, .. } = &result
+                    && saved.uncaptioned
+                {
+                    let workspace = &mut lock(&running.workspace);
+                    let now = Timestamp::now();
+                    let ask = queue::ask_captions(workspace, &saving, noted.context(), now);
+                    if let Some(ask) = ask.transpose() {
+                        downloads.queued(ask);
+                    }
+                }
                 result
             };
             let with_yt_dlp =

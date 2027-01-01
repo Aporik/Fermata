@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::archive::ItemId;
+use crate::archive::{AttachmentKind, Item, ItemId, order};
 use crate::fnv1a;
 use crate::index::{self, Workspace};
 use crate::lock;
@@ -49,6 +49,12 @@ const OTHER_ATTEMPTS: u32 = 8;
 const OTHER_WINDOW: SignedDuration = SignedDuration::from_hours(72);
 const NOT_READY_EVERY: SignedDuration = SignedDuration::from_hours(1);
 const NOT_READY_WINDOW: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// When an item without automatic captions is asked for them, after its video ended.
+const CAPTIONS: [SignedDuration; 3] = [
+    SignedDuration::from_hours(3),
+    SignedDuration::from_hours(24),
+    SignedDuration::from_hours(48),
+];
 
 /// The account that signed-in jobs use.
 ///
@@ -353,6 +359,11 @@ impl Job {
         self.waits_while_hidden() && hidden.contains(&self.item)
     }
 
+    /// Whether the job waits for a time that no failure of it set, as [`ask_captions`] plans.
+    fn is_planned(&self, now: Timestamp) -> bool {
+        self.state == State::Waiting && self.failure.is_none() && self.at.is_some_and(|at| at > now)
+    }
+
     /// Whether [`Self::is_held`] turns on the item alone.
     pub fn waits_while_hidden(&self) -> bool {
         matches!(self.origin, Origin::Rule(_))
@@ -500,7 +511,7 @@ fn fresh(item: ItemId, purpose: Purpose, quality: Quality, origin: Origin, now: 
 /// Queues `purpose` of `after`'s item to retry alone after `after`'s attempt saved the item
 /// without it, ending in `outcome` in `context`. That attempt counts as the first failed one, so
 /// retries follow the limits of its failure. An open job of the item for `purpose` stays as it
-/// is.
+/// is, except a later ask for captions, which [`ask_captions`] plans again once this job ends.
 pub fn retry_alone(
     workspace: &mut Workspace,
     after: &Job,
@@ -513,7 +524,7 @@ pub fn retry_alone(
     let item = after.item;
     let fresh = || fresh(item, purpose, Quality::Best, after.origin, now);
     let mut job = match workspace.job(item, purpose)? {
-        Some(job) if job.state.is_open() => return Ok(job),
+        Some(job) if job.state.is_open() && !job.is_planned(now) => return Ok(job),
         Some(job) => Job {
             id: job.id,
             round: job.round + 1,
@@ -543,6 +554,63 @@ fn follow(workspace: &mut Workspace, job: Job) -> Result<Job> {
     };
     workspace.put_job(&mut job)?;
     Ok(job)
+}
+
+/// Queues the next ask for the automatic captions of `after`'s item, to start in `context`, at the
+/// first of [`CAPTIONS`] still ahead. `None` when none is, or once the item holds such captions.
+/// Call it after a save whose info.json listed none. [`run_next`] does after each ask. An open
+/// attachments job stays as it is, and leads on to the points that are ahead when it ends.
+pub fn ask_captions(
+    workspace: &mut Workspace,
+    after: &Job,
+    context: Context,
+    now: Timestamp,
+) -> Result<Option<Job>> {
+    let items = workspace.items_by_id(&[after.item])?;
+    let Some(item) = items.get(&after.item).map(|entry| &entry.record) else {
+        return Ok(None);
+    };
+    let captioned = (item.attachments().iter())
+        .any(|attachment| matches!(attachment.kind, AttachmentKind::AutomaticCaptions(_)));
+    if captioned {
+        return Ok(None);
+    }
+    let Some(ended) = ended(workspace, item)? else {
+        return Ok(None);
+    };
+    let Some(at) = CAPTIONS
+        .map(|point| ended + point)
+        .into_iter()
+        .find(|at| *at > now)
+    else {
+        return Ok(None);
+    };
+    let ask = fresh(
+        item.id(),
+        Purpose::Attachments,
+        Quality::Best,
+        after.origin,
+        at,
+    );
+    follow(workspace, Job { context, ..ask }).map(Some)
+}
+
+/// When the video of `item`, a saved one, ended: a broadcast's start and length say it best, since
+/// a recording can stop early. An upload ends as it is published. Without either, its last save
+/// stands in.
+fn ended(workspace: &Workspace, item: &Item) -> Result<Option<Timestamp>> {
+    if let (Some(started), Some(seconds)) = (item.started(), item.duration) {
+        return Ok(Some(
+            started + SignedDuration::from_secs(i64::from(seconds)),
+        ));
+    }
+    if let Some(progress) = workspace.promotion(item.id())? {
+        return Ok(Some(progress.ended));
+    }
+    let published = (item.published.as_ref())
+        .filter(|_| item.started().is_none() && item.live.is_none())
+        .and_then(order::earliest);
+    Ok(published.or_else(|| item.downloads().last().map(|download| download.at)))
 }
 
 /// Queues the chat replay of `media`'s item after `media`'s attempt saved the item's media in
@@ -809,7 +877,8 @@ pub fn open_jobs(workspace: &Workspace) -> Result<Vec<Job>> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
     /// A job ran and ended in this state. Call again at once. A media save that would have tried
-    /// again is gone already when the item's promotion gets it the same media.
+    /// again is gone already when the item's promotion gets it the same media, and an attachments
+    /// job may already wait for its next ask.
     Ran(Job),
     /// The media save `save` found its stream live, so the open job `record` records it. The save
     /// waits as not ready until [`crate::live::jobs::running`] drops it, so a stream that ends
@@ -985,6 +1054,14 @@ fn run(
         };
         let Some(record) = record else {
             workspace.put_job(&mut job)?;
+            // Spent retries leave the points still ahead. Any other end is for good, as when the
+            // video has gone.
+            let goes_on = job.state == State::Done
+                || job.state == State::Ended
+                    && matches!(job.failure, Some(Failure::Other | Failure::Outdated));
+            if job.purpose == Purpose::Attachments && goes_on {
+                ask_captions(workspace, &job, context, now)?;
+            }
             // A capture that ended during the attempt left the item to its promotion.
             if promotion::gets_media(workspace, job.item)? {
                 drop_save(workspace, job.item)?;
