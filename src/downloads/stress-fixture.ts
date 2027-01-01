@@ -151,7 +151,7 @@ function worst(): Stress {
         longest,
       ),
       video("overrun", "short", "【 雑談 】ただいま。", 2 * hour),
-      video("speech", "latin", "Q&A", 10 * hour + 31 * minute),
+      video("singing", "latin", "Q&A", 10 * hour + 31 * minute),
       video(
         "premiere",
         "glass",
@@ -252,7 +252,7 @@ function worst(): Stress {
     ],
     ended: [
       { item: "cancelled", chat: false, status: { state: "cancelled", quality: { kind: "best" } } },
-      ...["overrun", "steps", "speech", "nochat", "alldone"].map((item) => ({
+      ...["overrun", "steps", "singing", "nochat", "alldone"].map((item) => ({
         item,
         chat: false,
         status: { state: "done" } as const,
@@ -267,7 +267,7 @@ function worst(): Stress {
       ["allfailed", { state: "failed", failure: "tool" }],
       ["record", { state: "queued" }],
       ["steps", { state: "running", seconds: 10 * hour + 42 * minute + 18 }],
-      ["speech", { state: "running", seconds: 10 * hour + 1 }],
+      ["singing", { state: "running", seconds: 10 * hour + 1 }],
       ["allqueued", { state: "queued" }],
       ["alldone", { state: "done", songs: 128 }],
       ["imported", { state: "done", songs: 1 }],
