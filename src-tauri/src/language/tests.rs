@@ -124,6 +124,7 @@ fn a_failed_device_list_differs_from_one_without_vulkan() {
 fn a_server_that_cannot_answer_says_why_and_ends() {
     for (scenario, error) in [
         ("version", Error::WrongVersion),
+        ("short-context", Error::InvalidInput),
         ("crash", Error::Backend),
         ("line-dead", Error::Backend),
         ("line-malformed", Error::Protocol),

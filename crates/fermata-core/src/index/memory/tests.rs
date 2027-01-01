@@ -373,6 +373,22 @@ fn words_are_found_in_japanese_and_korean_whatever_their_script() {
 }
 
 #[test]
+fn letters_with_marks_and_enclosed_letters_are_found() {
+    let mut f = Fixture::new();
+    let item = f.item(1);
+    let [thai, hindi, enclosed] = ["สวัสดีครับ", "नमस्ते दोस्तो", "血液型は🅰です"];
+    f.put(item, &[(thai, None), (hindi, None), (enclosed, None)], &[]);
+    for (query, line) in [
+        ("สวัสดี", thai),
+        ("ี", thai),
+        ("नमस्ते", hindi),
+        ("血液型 🅰", enclosed),
+    ] {
+        assert_eq!(f.found(query, &ALL), [(item, line.to_owned())], "{query}");
+    }
+}
+
+#[test]
 fn periods_and_songs_narrow_a_search() {
     let mut f = Fixture::new();
     let [old, new, plain] = [1, 19, 20].map(|day| f.item(day));

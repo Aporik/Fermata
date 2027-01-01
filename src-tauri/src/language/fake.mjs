@@ -59,7 +59,9 @@ Deno.serve(
       if (scenario === "turns") record("loaded");
       return Response.json({
         build_info: scenario === "version" ? "b1-0000000" : Deno.env.get("FAKE_BUILD"),
-        default_generation_settings: { n_ctx: Number(value("--ctx-size")) },
+        default_generation_settings: {
+          n_ctx: scenario === "short-context" ? 128 : Number(value("--ctx-size")),
+        },
       });
     }
     const data = await request.json();
