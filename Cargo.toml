@@ -14,3 +14,8 @@ debug = "line-tables-only"
 # The tests of the yt-dlp updater generate RSA keys, which takes seconds without optimization.
 [profile.dev.package.crypto-bigint]
 opt-level = 2
+
+# The speech model's check hashes 0.7 GB at the first use of a launch, which takes 12 seconds
+# without optimization.
+[profile.dev.package.sha2]
+opt-level = 2
