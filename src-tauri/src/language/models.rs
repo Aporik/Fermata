@@ -6,7 +6,7 @@
 mod tests;
 
 use super::{
-    Runtime,
+    Program,
     catalog::{Entry, Purpose},
     pc::Gpu,
 };
@@ -79,7 +79,7 @@ enum Demand {
 
 /// A verified model, whose file stays until this drops.
 pub(crate) struct Opened {
-    /// The absolute path of the GGUF to pass to [`Runtime::load`].
+    /// The absolute path of the GGUF to pass to [`super::Runtime::load`].
     pub gguf: PathBuf,
     pub id: &'static str,
     _hold: Hold,
@@ -127,7 +127,7 @@ pub(crate) struct Download {
 
 impl Models {
     pub(super) fn new(models: &Path, purpose: &'static Purpose) -> Self {
-        let probe = || Gpu::read(Runtime::bundled().ok().as_ref());
+        let probe = || Gpu::read(Program::bundled().ok().as_ref());
         Self::with(models, purpose, Hub::public(), check_space, probe)
     }
 

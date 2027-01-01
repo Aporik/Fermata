@@ -1,5 +1,5 @@
 //! The GPU that this PC offers a model.
-use super::Runtime;
+use super::Program;
 use fermata_core::import::Cancel;
 
 /// The device the runtime uses.
@@ -15,8 +15,8 @@ pub(crate) enum Gpu {
 }
 
 impl Gpu {
-    pub(crate) fn read(runtime: Option<&Runtime>) -> Self {
-        match runtime.map(|runtime| runtime.vulkan(&Cancel::default())) {
+    pub(crate) fn read(program: Option<&Program>) -> Self {
+        match program.map(|program| program.vulkan(&Cancel::default())) {
             Some(Ok(Some(card))) => Self::Vulkan {
                 own: dedicated(&card.name),
             },

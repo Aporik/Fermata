@@ -151,7 +151,7 @@ impl Translator {
         if *device == Device::Vulkan {
             let _turn = turn(round)?;
             let least = (entry.gpu_only.as_ref()).map_or(LEAST_FREE, |needs| needs.free);
-            match runtime.vulkan(round) {
+            match runtime.program.vulkan(round) {
                 Ok(Some(card)) if card.free >= least => {
                     return start(Device::Vulkan).map_err(Refused::from);
                 }

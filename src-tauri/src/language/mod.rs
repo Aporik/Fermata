@@ -53,61 +53,78 @@ pub struct Session<'a> {
     context: u32,
 }
 
+/// The `llama-server` that runs a model or lists the devices.
 #[derive(Clone)]
-struct Limits {
+pub struct Program {
+    path: PathBuf,
+    /// How long a list of the devices may take.
     detect: Duration,
-    /// Cold Vulkan shader compilation alone can take over 100 seconds.
-    start: Duration,
-    request: Duration,
-}
-
-#[derive(Clone)]
-pub struct Runtime {
-    program: PathBuf,
-    limits: Limits,
-    flags: &'static [&'static str],
     #[cfg(test)]
     fake: Option<PathBuf>,
 }
 
-impl Runtime {
+impl Program {
     pub fn bundled() -> Result<Self> {
-        let program = process::bundled(&crate::tools::bundled_folder(), "llama-server")
+        let path = process::bundled(&crate::tools::bundled_folder(), "llama-server")
             .ok_or(Error::Unavailable)?;
         Ok(Self {
-            program,
-            limits: Limits {
-                detect: Duration::from_secs(30),
-                start: Duration::from_secs(300),
-                request: Duration::from_secs(300),
-            },
-            flags: &[],
+            path,
+            detect: Duration::from_secs(30),
             #[cfg(test)]
             fake: None,
         })
     }
+}
 
-    /// For many short requests to one server, as translation sends.
-    fn brief(mut self) -> Self {
-        self.limits.request = Duration::from_secs(30);
-        // The server's copy of past prompts grew to gigabytes and helps no other line.
-        self.flags = &["--cache-ram", "0"];
-        self
+#[derive(Clone)]
+struct Limits {
+    start: Duration,
+    request: Duration,
+}
+
+/// Cold Vulkan shader compilation alone can take over 100 seconds.
+const START: Duration = Duration::from_secs(300);
+
+/// How the servers of one kind of model run.
+#[derive(Clone)]
+pub struct Runtime {
+    program: Program,
+    limits: Limits,
+    flags: &'static [&'static str],
+}
+
+impl Runtime {
+    /// For many short requests to one server.
+    fn translator(program: Program) -> Self {
+        Self {
+            program,
+            limits: Limits {
+                start: START,
+                request: Duration::from_secs(30),
+            },
+            // The server's copy of past prompts grew to gigabytes and helps no other line.
+            flags: &["--cache-ram", "0"],
+        }
     }
 
     /// For the vectors of texts, each of which has to fit one batch.
-    fn embedding(mut self) -> Self {
-        self.limits.request = Duration::from_secs(60);
-        self.flags = &[
-            "--embedding",
-            "--pooling",
-            "mean",
-            "--batch-size",
-            "2048",
-            "--ubatch-size",
-            "2048",
-        ];
-        self
+    fn embedder(program: Program) -> Self {
+        Self {
+            program,
+            limits: Limits {
+                start: START,
+                request: Duration::from_secs(60),
+            },
+            flags: &[
+                "--embedding",
+                "--pooling",
+                "mean",
+                "--batch-size",
+                "2048",
+                "--ubatch-size",
+                "2048",
+            ],
+        }
     }
 
     /// Starts a server and waits until the model is loaded. The caller reads the free video

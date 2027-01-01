@@ -20,16 +20,19 @@ impl Fixture {
         fs::write(&script, include_str!("fake.mjs")).unwrap();
         let model = folder.path().join("test model.gguf");
         fs::write(&model, []).unwrap();
-        let runtime = Runtime {
-            program: process::bundled(&crate::tools::bundled_folder(), "deno").unwrap(),
+        // Generous for Deno's start under a parallel test load.
+        let long = Duration::from_secs(60);
+        let program = Program {
+            path: process::bundled(&crate::tools::bundled_folder(), "deno").unwrap(),
+            detect: long,
             fake: Some(script),
-            flags: &[],
-            // Generous for Deno's start under a parallel test load.
+        };
+        let runtime = Runtime {
             limits: Limits {
-                detect: Duration::from_secs(60),
-                start: Duration::from_secs(60),
-                request: Duration::from_secs(60),
+                start: long,
+                request: long,
             },
+            ..Runtime::translator(program)
         };
         Self {
             folder,
@@ -77,8 +80,8 @@ impl Fixture {
 
 #[test]
 fn the_bundled_server_is_the_pinned_build_and_lists_devices() {
-    let runtime = Runtime::bundled().unwrap();
-    let output = process::command(&runtime.program)
+    let program = Program::bundled().unwrap();
+    let output = process::command(&program.path)
         .arg("--version")
         .output()
         .unwrap();
@@ -86,7 +89,7 @@ fn the_bundled_server_is_the_pinned_build_and_lists_devices() {
     let (tag, commit) = BUILD.split_once('-').unwrap();
     let build = format!("(build {}, commit {commit})", &tag[1..]);
     assert!(text.contains(&build), "{text}");
-    assert!(runtime.device(&Cancel::default()).is_ok());
+    assert!(program.device(&Cancel::default()).is_ok());
 }
 
 #[test]
@@ -103,8 +106,8 @@ fn a_failed_device_list_differs_from_one_without_vulkan() {
         ("enumerate", Err(Error::Backend)),
     ] {
         let f = Fixture::new(scenario);
-        assert_eq!(f.runtime.vulkan(&Cancel::default()), listed);
-        let gpu = pc::Gpu::read(Some(&f.runtime));
+        assert_eq!(f.runtime.program.vulkan(&Cancel::default()), listed);
+        let gpu = pc::Gpu::read(Some(&f.runtime.program));
         assert_eq!(
             gpu,
             match listed {

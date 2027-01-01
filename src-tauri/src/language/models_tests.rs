@@ -814,7 +814,7 @@ fn a_damaged_choice_comes_back_into_use_after_its_repair() {
 #[test]
 #[ignore = "downloads gigabytes"]
 fn a_catalog_model_downloads_and_runs_on_both_devices() {
-    use super::super::{Device, catalog::TRANSLATION};
+    use super::super::{Device, Runtime, catalog::TRANSLATION};
     use fermata_core::translation::{Glossary, Message, translate};
 
     let folder = PathBuf::from(std::env::var_os("FERMATA_MODELS").expect("set FERMATA_MODELS"));
@@ -840,9 +840,9 @@ fn a_catalog_model_downloads_and_runs_on_both_devices() {
     println!("verified in {:.1?}", start.elapsed());
     let message = Message::talk("今日は空がきれいですね。", &Glossary::default()).unwrap();
     let sources: Vec<_> = message.sources().collect();
-    let runtime = Runtime::bundled().unwrap();
+    let runtime = Runtime::translator(Program::bundled().unwrap());
     let cancel = Cancel::default();
-    assert_eq!(runtime.device(&cancel), Ok(Device::Vulkan));
+    assert_eq!(runtime.program.device(&cancel), Ok(Device::Vulkan));
     for device in [Device::Vulkan, Device::Cpu] {
         let start = Instant::now();
         let mut session = runtime.load(&opened.gguf, 2048, &cancel, device).unwrap();

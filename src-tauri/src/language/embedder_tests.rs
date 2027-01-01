@@ -52,7 +52,10 @@ fn on(
     let hub = Hub::local("http://127.0.0.1:9".into());
     let probe = || unreachable!("the model is the same on every PC");
     let models = Models::with(dir.path(), purpose(), hub, |_, _| Ok(()), probe);
-    (dir, Embedder::with(models, Ok(server.runtime.clone()), own))
+    (
+        dir,
+        Embedder::with(models, Ok(server.runtime.program.clone()), own),
+    )
 }
 
 /// A ready embedder whose vectors tell texts apart by their length, and what it needs to stay.

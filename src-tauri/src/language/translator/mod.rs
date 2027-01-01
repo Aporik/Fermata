@@ -33,7 +33,7 @@ use tauri::{AppHandle, Manager};
 use super::api::ApiProblem;
 use super::catalog::Entry;
 use super::choice::ModelChoice;
-use super::{Result, Runtime};
+use super::{Program, Result, Runtime};
 use crate::media::{Library, lock};
 use commands::{TranslationEvent, WantedCaptions, WantedChat};
 use lexicon::Lexicon;
@@ -142,7 +142,7 @@ impl Translator {
     pub(crate) fn new(choice: ModelChoice) -> Self {
         Self {
             choice,
-            runtime: Runtime::bundled().map(Runtime::brief),
+            runtime: Program::bundled().map(Runtime::translator),
             idle: Duration::from_secs(60),
             pause: Duration::from_secs(2),
             desk: Mutex::new(Desk {
