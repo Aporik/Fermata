@@ -214,12 +214,11 @@ export function Player(props: {
       if (wanted) void translation.source().wantCaptions(wanted);
     },
   );
-  createEffect(
-    () => translated() !== undefined,
-    (wants) => {
-      if (wants) return () => void translation.source().wantCaptions(null);
-    },
-  );
+  // A memo, so that a list that grew does not take back what was just wanted of it.
+  const wantsKorean = createMemo(() => translated() !== undefined);
+  createEffect(wantsKorean, (wants) => {
+    if (wants) return () => void translation.source().wantCaptions(null);
+  });
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [requestedSpeed, setSpeed] = createSignal(100);

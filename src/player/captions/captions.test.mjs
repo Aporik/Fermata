@@ -138,16 +138,94 @@ test("Korean lands on the list it was made for, also when a read crosses it", as
   await reply({ revision: "r", cues, sentences });
   assert.deepEqual(korean(), ["앞뒤 전부.", "다음."]);
 
-  // Another track makes another list, which keeps only the Korean it was read with.
+  // Korean for the list before finds no place by its number in the next one.
   change({ ...request() });
   flush();
   await reply({ revision: "s", cues, sentences });
   arrive("r", 1, "이전 것.");
-  assert.deepEqual(korean(), ["앞뒤 전부.", null]);
+  assert.deepEqual(korean(), ["앞뒤 전부.", "다음."]);
 
   change({ ...request(), korean: false });
   flush();
-  assert.deepEqual(korean(), ["앞뒤 전부.", null]);
+  assert.deepEqual(korean(), ["앞뒤 전부.", "다음."]);
   await reply(cues);
   assert.equal(korean(), undefined);
+});
+
+test("a list that grew keeps the cues and the Korean of what did not change", async (t) => {
+  const pending = [];
+  let tell;
+  const read = () => new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  const source = {
+    captions: read,
+    translated: read,
+    listen: (listener) => {
+      tell = listener;
+      return () => {};
+    },
+  };
+  const [request, change] = createSignal({
+    item: "a",
+    clock: { on: "item" },
+    alone: null,
+    korean: true,
+    made: 0,
+  });
+  const captions = createRoot((dispose) => {
+    t.after(dispose);
+    return createCaptions(request, source);
+  });
+  flush();
+  const settle = async (answer) => {
+    answer(pending.shift());
+    await new Promise(setImmediate);
+    flush();
+  };
+  const grow = () => {
+    change((now) => ({ ...now, made: now.made + 1 }));
+    flush();
+  };
+  const arrive = (revision, index, text) => {
+    tell({ kind: "captions", revision, sentences: [{ index, text }] });
+    flush();
+  };
+  /** A list with one cue and one sentence for each `[start, text]`. */
+  const list = (revision, ...rows) => ({
+    revision,
+    cues: rows.map(([start, text]) => ({ start, end: start + 2, text })),
+    sentences: rows.map(([start], index) => ({
+      from: index,
+      to: index + 1,
+      start,
+      end: start + 2,
+      korean: null,
+    })),
+  });
+  const korean = () => captions().sentences.map((sentence) => sentence.korean);
+
+  await settle(({ resolve }) => resolve(list("1", [30, "いち。"], [40, "に"], [50, "さん。"])));
+  arrive("1", 0, "하나.");
+  grow();
+  // What shows stays while the longer list is read, and Korean for it still lands.
+  assert.equal(captions().cues.length, 3);
+  arrive("1", 1, "둘");
+  arrive("1", 2, "셋.");
+  assert.deepEqual(korean(), ["하나.", "둘", "셋."]);
+  await settle(({ resolve }) =>
+    resolve(list("2", [5, "ぜろ。"], [30, "いち。"], [40, "に、そして。"], [51, "さん。"])),
+  );
+  // One came before, one got a longer text and one another start.
+  assert.deepEqual(korean(), [null, "하나.", null, null]);
+  arrive("2", 2, "둘, 그리고.");
+  assert.deepEqual(korean(), [null, "하나.", "둘, 그리고.", null]);
+
+  grow();
+  await settle(({ reject }) => reject(new Error("busy")));
+  assert.equal(captions().cues.length, 4);
+
+  change({ ...request(), item: "b" });
+  flush();
+  assert.deepEqual(captions().cues, []);
+  await settle(({ resolve }) => resolve(list("3", [30, "いち。"])));
+  assert.deepEqual(korean(), [null]);
 });
