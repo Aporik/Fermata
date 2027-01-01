@@ -9,12 +9,12 @@ import {
   untrack,
 } from "solid-js";
 import type { ApiProblem } from "../desktop/bindings";
-import { apiProblems } from "../downloads/api-problems";
 import { Alert } from "../ui/components/alert";
 import { Button } from "../ui/components/button";
 import { Field } from "../ui/components/field";
 import { SuggestField } from "../ui/components/suggest-field";
 import styles from "./api-page.module.css";
+import { apiProblems } from "./api-problems";
 import { PaneHead } from "./pane-head";
 import type { ApiConnecting } from "./target";
 
