@@ -24,7 +24,7 @@ def sign(path, manifest, key):
         json.dump({"payload": payload, "signature": signature}, f)
 
 
-def package(kind, version, paths, output, key, *, limit, member_limit):
+def package(kind, version, paths, output, key, *, limit, member_limit, model=None):
     files = [dict(name=p.name, **describe(p)) for p in paths]
     if files[0]["sha256"] != RUNTIME:
         raise ValueError("unexpected ONNX Runtime")
@@ -48,6 +48,8 @@ def package(kind, version, paths, output, key, *, limit, member_limit):
                     files=files, compressed=describe(asset), expanded=expanded)
     if manifest["compressed"]["size"] > limit:
         raise ValueError("oversize compressed package")
+    if model is not None:
+        manifest["model"] = model
     sign(folder / f"{kind}.json", manifest, key)
     return manifest
 

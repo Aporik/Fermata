@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 
 globalThis.window ??= globalThis;
 const page = new EventTarget();
@@ -17,9 +17,11 @@ test("closing the window to the tray pauses each player until it goes, and holds
   });
   dispatchEvent(new Event("fermata-hidden"));
   assert.deepEqual(paused, ["old"]);
+  flush();
   // A player that starts in the tray starts paused.
   assert.equal(closedToTray(), true);
   dispatchEvent(new Event("fermata-shown"));
+  flush();
   assert.equal(closedToTray(), false);
   dispose();
   dispatchEvent(new Event("fermata-hidden"));

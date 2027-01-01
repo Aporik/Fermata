@@ -1,7 +1,9 @@
-//! Bounded mono decode and power spectra shared by comparison and singing detection.
+//! Bounded mono decode and power spectra shared by comparison, singing detection and speech
+//! recognition.
 use crate::process::{Process, command};
 use std::f32::consts::PI;
 use std::io::{ErrorKind, Read};
+use std::ops::Range;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -20,10 +22,51 @@ pub(crate) enum Format {
     I16,
     F32,
 }
+
+/// Every sample of `source`, in order.
 pub(crate) fn stream(
     ffmpeg: &Path,
     source: &Path,
     rate: usize,
+    format: Format,
+    cancelled: impl Fn() -> bool,
+    consume: impl FnMut(&[f32]) -> Result<(), DecodeError>,
+) -> Result<(), DecodeError> {
+    decode(ffmpeg, source, rate, None, format, cancelled, consume)
+}
+
+/// The samples of `seconds` of `source`, fewer where its sound ends before. The same seconds
+/// always give the same samples. Another span that holds them too can place them some
+/// milliseconds apart, since a decode starts at a packet.
+pub(crate) fn span(
+    ffmpeg: &Path,
+    source: &Path,
+    rate: usize,
+    seconds: Range<f64>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<f32>, DecodeError> {
+    let mut samples = Vec::new();
+    let seconds = Some(seconds);
+    decode(
+        ffmpeg,
+        source,
+        rate,
+        seconds,
+        Format::F32,
+        cancelled,
+        |read| {
+            samples.extend_from_slice(read);
+            Ok(())
+        },
+    )?;
+    Ok(samples)
+}
+
+fn decode(
+    ffmpeg: &Path,
+    source: &Path,
+    rate: usize,
+    seconds: Option<Range<f64>>,
     format: Format,
     cancelled: impl Fn() -> bool,
     mut consume: impl FnMut(&[f32]) -> Result<(), DecodeError>,
@@ -33,8 +76,14 @@ pub(crate) fn stream(
         Format::F32 => "f32le",
     };
     let mut decode = command(ffmpeg);
+    decode.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
+    if let Some(seconds) = seconds {
+        let length = seconds.end - seconds.start;
+        decode.args(["-ss", &seconds.start.to_string()]);
+        decode.args(["-t", &length.to_string()]);
+    }
     decode
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg("-i")
         .arg(source)
         .args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1"])
         // Pads a stream that starts late, and fills timestamp gaps, so a sample's position is

@@ -270,6 +270,32 @@ export const commands = {
 	prepareTranslation: () => __TAURI_INVOKE<boolean>("prepare_translation"),
 	/**  Tries again now after a stop. */
 	retryTranslation: () => __TAURI_INVOKE<null>("retry_translation"),
+	/**  `length` and `alone` are as `original_captions` takes them. */
+	captionRecognition: (item: ItemId, on: On, length: number | null, alone: string | null) => __TAURI_INVOKE<Recognition>("caption_recognition", { item, on, length, alone }),
+	/**  Makes the item's captions from now on whenever it is wanted. Tries again now what failed. */
+	askRecognition: (item: ItemId) => __TAURI_INVOKE<null>("ask_recognition", { item }),
+	/**  Takes the ask back. What is made stays. */
+	stopRecognition: (item: ItemId) => __TAURI_INVOKE<null>("stop_recognition", { item }),
+	/**
+	 *  Replaces what to make captions for. Null when Watch shows no captions or the window is closed
+	 *  to the tray.
+	 */
+	wantRecognition: (wanted: {
+	item: ItemId,
+	/**  The version that plays on its own seconds instead of the item's clock. */
+	alone: VersionId | null,
+	/**  The second that plays, on the clock that plays. */
+	at: number | null,
+} | null) => __TAURI_INVOKE<void>("want_recognition", { wanted }),
+	/**  Reports to the latest subscriber alone, beginning with the state. */
+	subscribeRecognition: (listener: Channel<RecognitionEvent>) => __TAURI_INVOKE<void>("subscribe_recognition", { listener }),
+	speechModel: () => __TAURI_INVOKE<SpeechModel>("speech_model"),
+	/**  Downloads the model, or tries again now. */
+	downloadSpeechModel: () => __TAURI_INVOKE<null>("download_speech_model"),
+	/**  Cancels the download. One that has finished by then stays installed. */
+	cancelSpeechModel: () => __TAURI_INVOKE<null>("cancel_speech_model"),
+	/**  Deletes the model's files. Captions that it made stay. */
+	removeSpeechModel: () => __TAURI_INVOKE<null>("remove_speech_model"),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJobs>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
@@ -2165,6 +2191,52 @@ export type ReadAloudMatch = {
 	isQuestion: boolean,
 };
 
+/**  What this PC has made for the bar that plays, and what it can still make. */
+export type Recognition = {
+	/**  The captions that show come from this PC. */
+	rows: boolean,
+	/**  Null when this PC can make no captions for what plays. Rows made before can still show. */
+	offer: RecognitionOffer | null,
+};
+
+export type RecognitionEvent = 
+/**  Sent on subscribing and on every change. */
+{ kind: "state"; 
+/**  Null while idle. */
+item: ItemId | null; state: RecognitionState } | 
+/**  The item's captions and its [`Recognition`] changed. */
+{ kind: "rows"; item: ItemId };
+
+export type RecognitionFailure = 
+/**  The model did not start. */
+"start" | 
+/**  The sound could not be read or recognized. */
+"sound" | 
+/**  The captions could not be saved. */
+"save";
+
+export type RecognitionOffer = {
+	/**  The person asked for this item and has not stopped it. */
+	asked: boolean,
+	/**  How much of the bar's sound is done. 0 only when nothing is, and 100 only when all is. */
+	percent: number,
+	/**  When YouTube is asked for its captions again. Null when no such ask is planned. */
+	askAt: string | null,
+};
+
+export type RecognitionState = 
+/**
+ *  The wanted item is not asked, no model is installed, or nothing is left to do, except what
+ *  failed and waits for the next visit or `ask_recognition`.
+ */
+{ state: "idle" } | 
+/**  The model loads, the first chunk runs, or the item's promotion comes first. */
+{ state: "preparing" } | { state: "working"; 
+/**  As [`RecognitionOffer::percent`]. */
+percent: number } | 
+/**  Nothing more is made until `ask_recognition`, or until the item is wanted anew. */
+{ state: "failed"; reason: RecognitionFailure };
+
 /**  One item's recording, as the window shows it. */
 export type RecordingDto = {
 	item: ItemId,
@@ -2573,6 +2645,16 @@ export type SourceId = {
 	id: string,
 };
 
+/**  The one model that recognizes speech. */
+export type SpeechModel = {
+	name: string,
+	/**  The size of the download in bytes. */
+	size: number,
+	/**  Memory in use while it is loaded, in bytes. */
+	memory: number,
+	state: ModelState,
+};
+
 /**  A version that promotion saves after the broadcast ends. */
 export type Stage = 
 /**  The replay YouTube serves right after the end. */
@@ -2868,6 +2950,15 @@ at: number } |
 { kind: "live"; from: ChatPlace; to: ChatPlace; 
 /**  Where the chat that arrived and shows next ends. */
 end: ChatPlace };
+
+/**  The item that Watch shows with captions on. */
+export type WantedRecognition = {
+	item: ItemId,
+	/**  The version that plays on its own seconds instead of the item's clock. */
+	alone: VersionId | null,
+	/**  The second that plays, on the clock that plays. */
+	at: number | null,
+};
 
 export type WatchModes = {
 	captions: CaptionMode,

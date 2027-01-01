@@ -6,6 +6,16 @@ use crate::music::tracks::Piece;
 
 const AUTOMATIC: &str = "auto.vtt";
 
+/// No cue where nothing is published.
+fn track(
+    item: &Item,
+    bar: &Bar,
+    alone: Option<VersionId>,
+    read: impl Fn(&Attachment) -> Option<Vec<u8>>,
+) -> Track {
+    published(item, bar, alone, read).unwrap_or_default()
+}
+
 fn bar() -> Bar {
     Bar::clock(On::Item)
 }

@@ -15,10 +15,11 @@ const FILES: [&str; 6] = [
 static DETECTOR: Spec = Spec {
     kind: "detector",
     asset: MusicAsset::Detector,
-    first_version: 2,
+    versions: 2..=u32::MAX,
     files: &FILES,
     limit: 96_000_000,
     member_limit: 64_000_000,
+    check_space: asset::hub::check_space,
     readers: std::sync::Mutex::new(()),
 };
 

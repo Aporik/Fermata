@@ -2,6 +2,8 @@ import { createSignal, Match, Show, Switch, useContext } from "solid-js";
 import type { CaptionMode } from "../desktop/bindings";
 import { IconButton } from "../ui/components/button";
 import { Popover, PopoverItem, PopoverRadio, PopoverSwitch } from "../ui/components/popover";
+import type { PageRecognition } from "./captions/recognition";
+import { RecognitionNote, RecognitionStatus } from "./captions/recognition-status";
 import { SpeedPanel, speedName } from "./speed";
 import { TranslationStatus } from "./translation/status";
 import { TranslationContext } from "./translation/translation";
@@ -32,6 +34,8 @@ export function SettingsButton(props: {
   autoplay?: Choice;
   /** The video has captions to show. */
   captions: boolean;
+  /** The captions that this PC can make for it. */
+  recognition?: PageRecognition;
   /** In percent. Left out where playback has one speed, as at a live edge. */
   speed?: { value: number; set: (percent: number) => void };
 }) {
@@ -40,7 +44,8 @@ export function SettingsButton(props: {
   const [page, setPage] = createSignal<"자막" | "재생 속도">();
   /** What the captions show now. Nothing while they are off, so any choice turns them on. */
   const shown = () => captionLanguages.find(({ value }) => value === translation.captionMode());
-  const any = () => props.light || props.autoplay || props.captions || props.speed;
+  const hasCaptionPage = () => props.captions || props.recognition?.offered();
+  const any = () => props.light || props.autoplay || hasCaptionPage() || props.speed;
   return (
     <Show when={any()}>
       <Popover
@@ -63,13 +68,22 @@ export function SettingsButton(props: {
       >
         <Switch>
           <Match when={page() === "자막"}>
-            <TranslationStatus mode={translation.captionMode()} />
-            <PopoverRadio
-              label="자막"
-              value={shown()?.value}
-              options={captionLanguages}
-              onChange={(chosen) => void translation.chooseCaptions(chosen)}
-            />
+            <Show when={props.recognition}>
+              {(recognition) => <RecognitionStatus recognition={recognition()} />}
+            </Show>
+            {/* Without captions to come it would change nothing. */}
+            <Show when={props.captions || props.recognition?.expected()}>
+              <TranslationStatus mode={translation.captionMode()} />
+              <PopoverRadio
+                label="자막"
+                value={shown()?.value}
+                options={captionLanguages}
+                onChange={(chosen) => void translation.chooseCaptions(chosen)}
+              />
+            </Show>
+            <Show when={props.recognition}>
+              {(recognition) => <RecognitionNote recognition={recognition()} />}
+            </Show>
           </Match>
           <Match when={page() === "재생 속도" && props.speed}>
             {(speed) => <SpeedPanel speed={speed().value} onChange={speed().set} />}
@@ -95,11 +109,11 @@ export function SettingsButton(props: {
                 />
               )}
             </Show>
-            <Show when={props.captions}>
+            <Show when={hasCaptionPage()}>
               <PopoverItem
                 icon="languages"
                 label="자막"
-                value={shown()?.label ?? "꺼짐"}
+                value={props.captions ? (shown()?.label ?? "꺼짐") : "없음"}
                 onSelect={() => setPage("자막")}
               />
             </Show>

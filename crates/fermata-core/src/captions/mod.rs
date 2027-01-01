@@ -2,6 +2,7 @@
 
 pub mod file;
 pub mod original;
+pub mod recognized;
 #[cfg(test)]
 pub(crate) mod tests;
 

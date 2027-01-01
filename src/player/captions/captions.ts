@@ -1,5 +1,11 @@
 import { createEffect, createSignal, onSettled } from "solid-js";
-import type { CaptionMode, ItemId, TranslatedCaptions, VersionId } from "../../desktop/bindings";
+import type {
+  CaptionMode,
+  CaptionSentence,
+  ItemId,
+  TranslatedCaptions,
+  VersionId,
+} from "../../desktop/bindings";
 import type { Clock } from "../setlists/source";
 import type { PlayerSource } from "../source";
 import type { Korean } from "../translation/translation";
@@ -14,13 +20,18 @@ export interface CaptionLines {
   room: boolean;
 }
 
-/** A change of mode keeps the captions until its own arrive. Late replies after a clock switch are discarded. */
+/**
+ * A change of mode, or of `made`, keeps the captions until its own arrive. Late replies after a
+ * clock switch are discarded.
+ */
 export function createCaptions(
   request: () => {
     item: ItemId;
     clock: Clock;
     alone: VersionId | null;
     korean: boolean;
+    /** Grows whenever the same track may have more cues. */
+    made?: number;
   },
   source: Pick<PlayerSource, "captions"> & {
     translated: (item: ItemId, clock: Clock, alone: VersionId | null) => Promise<Captions>;
@@ -42,9 +53,8 @@ export function createCaptions(
       (found) => {
         if (current) setCaptions((shown) => merged(found, shown));
       },
-      () => {
-        if (current) setCaptions({ cues: [] });
-      },
+      // What shows belongs to the same media, and a switch has emptied it already.
+      () => undefined,
     );
     return () => {
       current = false;
@@ -58,14 +68,24 @@ export function createCaptions(
   return captions;
 }
 
-/** `found` with the Korean that came while it was read, if it is the same list. */
+/**
+ * `found` with the Korean that shows, for every sentence that starts at the same time with the same
+ * text. It may have come while `found` was read, and a list that grew has a revision of its own.
+ */
 function merged(found: Captions, shown: Captions): Captions {
-  if (!found.revision || found.revision !== shown.revision) return found;
-  const sentences = found.sentences?.map((sentence, index) => ({
+  if (!found.sentences || !shown.sentences) return found;
+  const known = new Map(
+    shown.sentences.map((sentence) => [keyOf(shown, sentence), sentence.korean] as const),
+  );
+  const sentences = found.sentences.map((sentence) => ({
     ...sentence,
-    korean: sentence.korean ?? shown.sentences?.[index]?.korean ?? null,
+    korean: sentence.korean ?? known.get(keyOf(found, sentence)) ?? null,
   }));
   return { ...found, sentences };
+}
+
+function keyOf({ cues }: Captions, { start, from, to }: CaptionSentence) {
+  return JSON.stringify([start, ...cues.slice(from, to).map((cue) => cue.text)]);
 }
 
 function arrived(shown: Captions, korean: Extract<Korean, { kind: "captions" }>): Captions {

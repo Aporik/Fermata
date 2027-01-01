@@ -21,6 +21,6 @@ yt-dlp, Deno, `llama-server`, `ffmpeg`, and `ffprobe` are unmodified upstream pr
 - Deno: https://github.com/denoland/deno/tree/v2.9.9.
 - FFmpeg: https://github.com/FFmpeg/FFmpeg/commit/945159fc5b, built by the scripts at https://github.com/BtbN/FFmpeg-Builds with the `win64-lgpl-shared-8.1` target of release `autobuild-2026-11-30-12-45`. `licenses/FFmpeg-libraries.txt` names the source repository and commit of each library inside the DLLs.
 
-The unmodified Microsoft Visual C++ runtime DLLs are installed beside `Fermata.exe` and `llama-server.exe`, so `llama-server` and the ONNX Runtime that singing detection downloads run on a PC without the Visual C++ Redistributable.
+The unmodified Microsoft Visual C++ runtime DLLs are installed beside `Fermata.exe` and `llama-server.exe`, so `llama-server` and the ONNX Runtime that speech recognition and singing detection download run on a PC without the Visual C++ Redistributable.
 
 Fermata may run a newer yt-dlp than the bundled one. It downloads the unmodified `yt-dlp.exe` of a nightly or stable release, checks its signature, and runs it as a separate process. Settings names the version in use and opens its release page, which links its source and license notices: `https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/<version>` for nightly and `https://github.com/yt-dlp/yt-dlp/releases/tag/<version>` for stable.

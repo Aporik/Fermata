@@ -45,7 +45,7 @@ import { HiddenMark, PublishedDate } from "../videos/published-date";
 import { playableVideo, Videos } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
-import { createPlayerCaptions } from "./captions/player-captions";
+import { createWatchCaptions } from "./captions/watch-captions";
 import { ChatSkeleton } from "./chat/chat-view";
 import { createItemChat, ItemChatTab } from "./chat/item-chat";
 import { soon } from "./chat/korean";
@@ -513,16 +513,13 @@ function Watch(props: Props & { onUnread: () => void }) {
     },
     { equals: sameClock },
   );
-  const setlists = createSetlists({
-    item: () => props.item,
-    source: props.source.setlists,
-    clock,
-  });
-  const captions = createPlayerCaptions({
+  const setlists = createSetlists({ item: () => props.item, source: props.source.setlists, clock });
+  const { captions, recognition } = createWatchCaptions({
     item: () => props.item,
     source: () => props.source,
     clock,
     alone: () => alone()?.version ?? null,
+    version: local,
   });
   /** The `singing` tag, which the setlist holds and Tags shows and sets. */
   const singing = createMemo((): Singing | undefined => {
@@ -808,6 +805,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                 <Player
                   media={media()}
                   captions={airing() ? { cues: [] } : captions()}
+                  recognition={recognition}
                   paused={!alone() && back()?.paused}
                   start={alone()?.start ?? back()?.at ?? opening().at}
                   gain={gain()}

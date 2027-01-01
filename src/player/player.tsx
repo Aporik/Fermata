@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, onSettled, Show, useContext } f
 import { IconButton } from "../ui/components/button";
 import { Icon, type IconName } from "../ui/components/icon";
 import { captionTrack, type Captions } from "./captions/captions";
+import { type PageRecognition, reportWanted } from "./captions/recognition";
 import { troubleOf } from "./translation/status";
 import { isKorean, TranslationContext } from "./translation/translation";
 import { Slider } from "../ui/components/slider";
@@ -114,6 +115,8 @@ export function Player(props: {
   media: Media | undefined;
   /** Watch supplies an empty track while no original captions are available. */
   captions?: Captions;
+  /** The captions that this PC can make for a saved item. */
+  recognition?: PageRecognition;
   /** Seconds where playback starts, as a saved position. */
   start?: number;
   /** Shows the picture at `start` and waits for Play. Read as the media loads. */
@@ -214,12 +217,12 @@ export function Player(props: {
       if (wanted) void translation.source().wantCaptions(wanted);
     },
   );
-  createEffect(
-    () => translated() !== undefined,
-    (wants) => {
-      if (wants) return () => void translation.source().wantCaptions(null);
-    },
-  );
+  // A memo, so that a list that grew does not take back what was just wanted of it.
+  const wantsKorean = createMemo(() => translated() !== undefined);
+  createEffect(wantsKorean, (wants) => {
+    if (wants) return () => void translation.source().wantCaptions(null);
+  });
+  reportWanted(() => props.recognition, second);
   const [playing, setPlaying] = createSignal(false);
   /** In percent. */
   const [requestedSpeed, setSpeed] = createSignal(100);
@@ -896,6 +899,7 @@ export function Player(props: {
                 light={props.media?.kind === "online" ? undefined : props.light}
                 autoplay={props.autoplay}
                 captions={captions() !== undefined}
+                recognition={props.recognition}
                 speed={live() ? undefined : { value: speed(), set: setSpeed }}
               />
               <Show when={props.panel}>

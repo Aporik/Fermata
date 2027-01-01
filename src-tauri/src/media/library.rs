@@ -34,7 +34,7 @@ pub struct Library {
     /// What the last MusicBrainz pass left answered.
     pub answered: Mutex<Option<crate::music::lookup::Answered>>,
     pub detection: crate::music::detection::Detection,
-    /// Keeps the analysis lane and a promotion's change of representative off the same item.
+    /// Keeps analyses and a promotion's change of representative off the same item.
     pub analyzing: Gate,
     pub cache_dir: PathBuf,
     pub archive: Mutex<Archive>,

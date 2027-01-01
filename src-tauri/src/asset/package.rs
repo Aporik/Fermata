@@ -6,6 +6,7 @@ use fermata_core::diagnostics::MusicAsset;
 use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -65,10 +66,13 @@ impl<R> Drop for Counted<'_, R> {
 pub(crate) struct Spec {
     pub kind: &'static str,
     pub asset: MusicAsset,
-    pub first_version: u32,
+    /// The versions that this app can run.
+    pub versions: RangeInclusive<u32>,
     pub files: &'static [&'static str],
     pub limit: u64,
     pub member_limit: u64,
+    /// Fails where the drive of a folder lacks that many bytes.
+    pub check_space: fn(&Path, u64) -> io::Result<()>,
     pub readers: Mutex<()>,
 }
 
@@ -96,7 +100,7 @@ impl Spec {
         let m: Manifest = asset::verify(input, key)?;
         if m.kind != self.kind
             || m.schema != 1
-            || m.version < self.first_version
+            || !self.versions.contains(&m.version)
             || m.name != format!("{}-{}.bin.zst", self.kind, m.version)
             || !(1..=self.limit).contains(&m.compressed.size)
             || m.files.len() != self.files.len()
@@ -119,8 +123,19 @@ impl Spec {
         folder: &Path,
         key: &VerifyingKey,
     ) -> Result<(PathBuf, Manifest)> {
+        let path = self.current(folder)?;
+        let m = self.verify(&path, key)?;
+        Ok((path, m))
+    }
+
+    /// The absolute path of the install that `active` names.
+    pub(crate) fn current(&self, folder: &Path) -> Result<PathBuf> {
         let slot = active(folder)?.ok_or("no active model")?;
-        let path = folder.join(format!("package-{slot}"));
+        Ok(std::path::absolute(folder.join(format!("package-{slot}")))?)
+    }
+
+    /// Checks the signature and hashes every file of an install.
+    pub(crate) fn verify(&self, path: &Path, key: &VerifyingKey) -> Result<Manifest> {
         let m = self.manifest(File::open(path.join(self.manifest_name()))?, key)?;
 
         for member in &m.files {
@@ -130,7 +145,7 @@ impl Spec {
                 &member.content,
             )?;
         }
-        Ok((std::path::absolute(path)?, m))
+        Ok(m)
     }
 
     fn manifest_name(&self) -> String {
@@ -139,13 +154,18 @@ impl Spec {
 
     fn discard(&self, path: &Path) {
         let dll = path.join(self.files[0]);
-        // Windows keeps a mapped DLL, so its folder stays whole until a later cleanup.
         if !dll.exists() || fs::remove_file(dll).is_ok() {
             let _ = fs::remove_dir_all(path);
+            return;
+        }
+        // Windows keeps a mapped DLL until the process exits. The large files can go now.
+        for name in &self.files[1..] {
+            let _ = fs::remove_file(path.join(name));
         }
     }
 
-    fn collect(&self, folder: &Path, keep: Option<i64>) -> Result<()> {
+    /// Deletes every install but the one in the slot `keep`, and what an attempt left behind.
+    pub(crate) fn collect(&self, folder: &Path, keep: Option<i64>) -> Result<()> {
         let _guard = crate::media::lock(&self.readers);
         let prefix = format!("{}.part-", self.kind);
         let _ = fs::remove_file(folder.join("active.tmp"));
@@ -191,6 +211,9 @@ impl Spec {
                 return Ok(None);
             }
 
+            // The compressed file is gone before the expanded bundle is split.
+            let peak = m.expanded.size + m.compressed.size.max(m.expanded.size);
+            (self.check_space)(folder, peak)?;
             let staging = tempfile::Builder::new()
                 .prefix(&format!("{}.part-", self.kind))
                 .tempdir_in(folder)?;

@@ -146,6 +146,14 @@ const channels: ChannelsSource = {
     },
     captions: (item, clock, alone) =>
       commands.originalCaptions(item, clock.on, lengthOf(clock), alone),
+    recognition: {
+      read: (item, clock, alone) =>
+        commands.captionRecognition(item, clock.on, lengthOf(clock), alone),
+      ask: done(commands.askRecognition),
+      stop: done(commands.stopRecognition),
+      want: commands.wantRecognition,
+      subscribe: follow(commands.subscribeRecognition),
+    },
     collaborators: commands.itemCollaborators,
     earlierDetails: commands.earlierItemDetails,
     open: (item) => source.open(item),
@@ -295,6 +303,10 @@ const downloads: DownloadsSource = {
   removeLanguageModel: done(commands.removeLanguageModel),
   chooseLanguageModel: done(commands.chooseLanguageModel),
   chooseLanguageApi: done(commands.chooseLanguageApi),
+  speechModel: commands.speechModel,
+  downloadSpeechModel: done(commands.downloadSpeechModel),
+  cancelSpeechModel: done(commands.cancelSpeechModel),
+  removeSpeechModel: done(commands.removeSpeechModel),
   connectLanguageApi: commands.connectLanguageApi,
   stopApiCheck: done(commands.stopApiCheck),
   forgetApi: done(commands.forgetApi),

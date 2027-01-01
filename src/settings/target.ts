@@ -10,6 +10,7 @@ const controls = {
   "setting-sign-in": "account",
   "setting-tool": "tools",
   "setting-translation-model": "tools",
+  "setting-speech-model": "tools",
 } satisfies Record<string, CategoryId>;
 export type ControlId = keyof typeof controls;
 

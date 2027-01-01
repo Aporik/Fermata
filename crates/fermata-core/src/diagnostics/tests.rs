@@ -21,6 +21,10 @@ const FIELDS: &[&str] = &[
     "at",
     "kind",
     "event",
+    // speech recognition
+    "busy_ms",
+    "rested_ms",
+    "chunks",
     // app
     "version",
     "yt_dlp",
@@ -402,6 +406,18 @@ fn samples() -> Vec<Event> {
                 failure: DetectionFailure::Storage,
             },
         }),
+        Event::Recognition(Recognition {
+            item: id(2),
+            start: at("02T00:00:00"),
+            load_ms: Some(1900),
+            audio_seconds: 312.5,
+            busy_ms: 14000,
+            rested_ms: 7000,
+            chunks: 12,
+            outcome: RecognitionOutcome::Failed {
+                failure: RecognitionFailure::Sound,
+            },
+        }),
         Event::MusicDownload(MusicDownload::Installed {
             asset: MusicAsset::Songdb,
             old_version: Some(2026120100000001),
@@ -524,6 +540,7 @@ fn shape(event: &Event) -> &'static str {
             Translation::Lines(_) => "translation.lines",
         },
         Event::Detection(_) => "detection",
+        Event::Recognition(_) => "recognition",
         Event::MusicDownload(MusicDownload::Installed { .. }) => "installed",
         Event::MusicDownload(MusicDownload::Failed { .. }) => "download_failed",
         Event::Setlist(_) => "setlist",

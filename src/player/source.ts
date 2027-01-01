@@ -10,6 +10,7 @@ import type {
   Playable,
   VersionId,
 } from "../desktop/bindings";
+import type { RecognitionSource } from "./captions/source";
 import type { ChatSource } from "./chat/source";
 import type { OnlineSource } from "./online/source";
 import type { Clock, SetlistSource } from "./setlists/source";
@@ -30,6 +31,7 @@ export interface PlayerSource {
   setlists: SetlistSource;
   /** The original captions on `clock`, or of the version `alone` in its own seconds. */
   captions(item: ItemId, clock: Clock, alone: VersionId | null): Promise<CaptionCue[]>;
+  recognition: RecognitionSource;
   /** The names of the other channels of a collaboration, as its saved `info.json` lists them. */
   collaborators(item: ItemId): Promise<string[]>;
   /** What the item was called and described as before, newest first. */

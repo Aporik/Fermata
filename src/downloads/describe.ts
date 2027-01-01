@@ -63,7 +63,11 @@ export function causeOf(reason: FailureReason, detail = "") {
 }
 
 /** The size of a model, and the memory it uses or the GPU that this PC would need for it. */
-export function modelNeeds({ size, memory, lacks }: LanguageModel) {
+export function modelNeeds({
+  size,
+  memory,
+  lacks = null,
+}: Pick<LanguageModel, "size" | "memory"> & Partial<Pick<LanguageModel, "lacks">>) {
   const needs =
     lacks === null ? `메모리 ${bytes(memory)}` : `GPU 메모리 ${Math.round(lacks / 1e9)} GB 필요`;
   return `${modelSize(size)} · ${needs}`;

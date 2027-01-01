@@ -14,7 +14,7 @@ import type {
 import { longPlans, plansFixture } from "../downloads/plans-fixture";
 import { chatFixture } from "../player/chat/fixture";
 import { setlistFixture } from "../player/setlists/fixture";
-import { captionsFixture } from "../player/captions/fixture";
+import { captionsFixture, recognitionFixture } from "../player/captions/fixture";
 import { fixturePosts, postsFixture } from "../posts/fixture";
 import type { ChannelsSource } from "./source";
 
@@ -325,6 +325,7 @@ function fixture(mode: "inline" | "scanning" | "empty" | "long") {
       chat: chatFixture(),
       setlists: setlistFixture(),
       captions: captionsFixture,
+      recognition: recognitionFixture(null).recognition,
       collaborators: async (item) =>
         item === "0" || item === "5" ? ["유키 노아", "Sora Ch. 하늘색 작업실"] : [],
       earlierDetails: async (item) => (item === "0" || item === "5" ? earlier : []),

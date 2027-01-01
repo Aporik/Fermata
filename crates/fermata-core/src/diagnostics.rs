@@ -37,6 +37,7 @@ pub enum Event {
     ChatReplay(ChatReplay),
     Setlist(Setlist),
     Detection(Detection),
+    Recognition(Recognition),
     LanguageApi(LanguageApi),
     Translation(Translation),
     MusicDownload(MusicDownload),
@@ -875,11 +876,50 @@ pub enum DetectionFailure {
     Storage,
 }
 
+/// A round of speech recognition: what was done for one item until nothing was left, it failed, or
+/// the person went on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recognition {
+    pub item: ItemId,
+    pub start: Timestamp,
+    /// `None` when the model was loaded before.
+    pub load_ms: Option<u64>,
+    pub audio_seconds: f64,
+    /// Spent on decoding sound and recognizing it.
+    pub busy_ms: u64,
+    /// Spent on giving way to other work.
+    pub rested_ms: u64,
+    pub chunks: u32,
+    #[serde(flatten)]
+    pub outcome: RecognitionOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum RecognitionOutcome {
+    /// Nothing is left that can be made.
+    Done,
+    /// The person left the item or stopped the work, or the model was deleted.
+    Stopped,
+    Failed {
+        failure: RecognitionFailure,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecognitionFailure {
+    Start,
+    Sound,
+    Save,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MusicAsset {
     Songdb,
     Detector,
+    Speech,
     Translation,
     Embedding,
 }

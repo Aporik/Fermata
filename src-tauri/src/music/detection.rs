@@ -27,6 +27,7 @@ use super::{model, package};
 use crate::account::Signing;
 use crate::language::translator::Translator;
 use crate::media::{Library, Opened, blocking, error, lock};
+use crate::speech::recognizer::Recognizer;
 use crate::tools::{YtDlp, bundled_folder};
 use crate::youtube::download::Downloads;
 
@@ -350,6 +351,7 @@ fn automatic(library: &Library) -> Option<(ItemId, AudioInput)> {
 struct Worker {
     library: Arc<Library>,
     translator: Arc<Translator>,
+    recognizer: Arc<Recognizer>,
     downloads: Arc<Downloads>,
     tool: Arc<YtDlp>,
     account: Signing,
@@ -359,6 +361,7 @@ pub fn start(app: &AppHandle, library: &Arc<Library>) {
     let worker = Worker {
         library: library.clone(),
         translator: app.state::<Arc<Translator>>().inner().clone(),
+        recognizer: app.state::<Arc<Recognizer>>().inner().clone(),
         downloads: app.state::<Arc<Downloads>>().inner().clone(),
         tool: app.state::<Arc<YtDlp>>().inner().clone(),
         account: Signing::new(app),
@@ -414,9 +417,10 @@ impl Worker {
         }
     }
 
-    /// Whether capture or a line on the screen comes before the lane's work.
+    /// Whether capture, a line on the screen or captions near the playhead come before the lane's
+    /// work.
     fn busy(&self) -> bool {
-        self.downloads.writing() || self.translator.on_screen()
+        self.downloads.writing() || self.translator.on_screen() || self.recognizer.near()
     }
 
     fn detect(
