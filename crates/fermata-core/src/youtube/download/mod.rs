@@ -588,8 +588,8 @@ impl Downloader {
     }
 
     /// Saves the captions again, keeping only those that differ from the item's attachments, and
-    /// the thumbnail when the item holds none. Fails with [`DownloadError::MissingAttachments`] when yt-dlp left one out
-    /// again, after keeping the others. Returns `false` when cancelled.
+    /// the thumbnail when the item holds none. Fails with [`DownloadError::MissingAttachments`]
+    /// when yt-dlp left one out again, after keeping the others. Returns `false` when cancelled.
     #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_attachments(
         &self,

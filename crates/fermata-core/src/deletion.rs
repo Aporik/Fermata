@@ -32,8 +32,9 @@ pub enum Error {
 type Result<T> = std::result::Result<T, Error>;
 
 /// Moves every version of `item` to `trash/`. What waits to follow its broadcast ends, and so do
-/// retries and later asks for its attachments. No rule or batch saves the item again. Returns a version that [`restore`] brings all of them back with.
-/// Changes nothing while the item is recorded, saved or compared, or waits for one of these.
+/// retries and later asks for its attachments. No rule or batch saves the item again. Returns a
+/// version that [`restore`] brings all of them back with. Changes nothing while the item is
+/// recorded, saved or compared, or waits for one of these.
 pub fn delete(
     archive: &mut Archive,
     workspace: &mut Workspace,

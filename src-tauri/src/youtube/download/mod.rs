@@ -278,8 +278,8 @@ impl Downloads {
     /// tries once more with it. A media save ends once its version is saved: a caption or
     /// thumbnail that it left out retries alone, automatic captions are asked for again later, and
     /// the chat replay that its info.json lists is queued as a chat job in the context the save
-    /// ended in. Attachments jobs report no states
-    /// and take no person's cancel. Each run starts signed in when the job's context is.
+    /// ended in. Attachments jobs report no states and take no person's cancel. Each run starts
+    /// signed in when the job's context is.
     pub fn run(
         self: &Arc<Self>,
         library: &Arc<Library>,

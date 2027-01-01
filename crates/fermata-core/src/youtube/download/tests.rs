@@ -708,8 +708,8 @@ fn failures_keep_the_item_and_earlier_versions() {
     }
 }
 
-/// Runs the save or attachments job that is due at `now` through the queue, with yt-dlp in `scenario`. Returns the
-/// item's open media and recording jobs.
+/// Runs the save or attachments job that is due at `now` through the queue, with yt-dlp in
+/// `scenario`. Returns the item's open media and recording jobs.
 fn run_due(
     fixture: &mut Fixture,
     scenario: &str,
