@@ -3,7 +3,6 @@ import type {
   ApiCheck,
   DownloadEventDto,
   ItemId,
-  ItemResults,
   LanguageModels,
   QualityDto,
   SingingInput,
@@ -14,8 +13,8 @@ import type {
 
 /** Saves YouTube items with the bundled yt-dlp. */
 export interface DownloadsSource {
-  /** What the item already has, so its menu says what would run again. */
-  itemResults(item: ItemId): Promise<ItemResults>;
+  /** Whether the item has a chat file, so its menu says that a download runs again. */
+  itemHasChat(item: ItemId): Promise<boolean>;
   singingInputs(item: ItemId): Promise<SingingInput[]>;
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
   singingJobs(): Promise<SingingJobs>;

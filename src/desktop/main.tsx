@@ -281,7 +281,7 @@ const archive: ArchiveSource = {
 };
 
 const downloads: DownloadsSource = {
-  itemResults: commands.itemResults,
+  itemHasChat: commands.itemHasChat,
   singingInputs: commands.singingInputs,
   analyzeSinging: done(commands.analyzeSinging),
   singingJobs: commands.singingJobs,

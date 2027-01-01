@@ -144,7 +144,8 @@ export const commands = {
 	earlierItemDetails: (item: ItemId) => __TAURI_INVOKE<EarlierDetails[]>("earlier_item_details", { item }),
 	/**  The names of the channels of a collaboration besides the item's own, from the item's saved `info.json`. */
 	itemCollaborators: (item: ItemId) => __TAURI_INVOKE<string[]>("item_collaborators", { item }),
-	itemResults: (item: ItemId) => __TAURI_INVOKE<ItemResults>("item_results", { item }),
+	/**  Whether the item has a chat file, from a recording, a save or an import. */
+	itemHasChat: (item: ItemId) => __TAURI_INVOKE<boolean>("item_has_chat", { item }),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,
@@ -1522,12 +1523,6 @@ export type ItemRecordsDto_Serialize = {
 	notes: string,
 	/**  In the order they were made. */
 	clips: Clip_Serialize[],
-};
-
-/**  What an item already has, so its menu says which of its actions would run again. */
-export type ItemResults = {
-	/**  A chat file, from a recording, a save or an import. */
-	chat: boolean,
 };
 
 export type KeptPicture = {

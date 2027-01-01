@@ -38,7 +38,7 @@ export function VideoMenuItems(props: {
       !isOpen(videos.live.recording(props.video.id)));
   const source = useContext(DownloadsSourceContext);
   // The menu mounts its items when it opens, so these read only then.
-  const results = createMemo(() => source?.itemResults(props.video.id));
+  const chatSaved = createMemo(() => source?.itemHasChat(props.video.id));
   const inputs = createMemo(() => source?.singingInputs(props.video.id));
   const open = () =>
     void videos.open(props.video.id).catch((error) => fail(error, "열지 못했어요."));
@@ -60,7 +60,7 @@ export function VideoMenuItems(props: {
         <SaveToCollectionSub organizer={organizer} items={[props.video.id]} />
       </Show>
       <Show when={props.video.youtube !== null}>
-        <SaveItems video={props.video} chatSaved={results()?.chat} />
+        <SaveItems video={props.video} chatSaved={chatSaved()} />
       </Show>
       <Show when={saved() || !props.withoutPlaylists || props.video.youtube !== null}>
         <MenuSeparator />

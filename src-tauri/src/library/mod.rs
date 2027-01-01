@@ -12,8 +12,6 @@ use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
     PlaylistDetail,
 };
-use serde::Serialize;
-use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock, shell};
@@ -73,23 +71,15 @@ pub async fn item_collaborators(
     .await
 }
 
-/// What an item already has, so its menu says which of its actions would run again.
-#[derive(Serialize, Type)]
-pub struct ItemResults {
-    /// A chat file, from a recording, a save or an import.
-    chat: bool,
-}
-
+/// Whether the item has a chat file, from a recording, a save or an import.
 #[tauri::command]
 #[specta::specta]
-pub async fn item_results(item: ItemId, opened: State<'_, Opened>) -> Result<ItemResults, String> {
+pub async fn item_has_chat(item: ItemId, opened: State<'_, Opened>) -> Result<bool, String> {
     blocking(opened, move |library| {
         let archive = lock(&library.archive);
         let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
-        Ok(ItemResults {
-            chat: (entry.record.attachments().iter())
-                .any(|attachment| attachment.kind == AttachmentKind::LiveChat),
-        })
+        Ok((entry.record.attachments().iter())
+            .any(|attachment| attachment.kind == AttachmentKind::LiveChat))
     })
     .await
 }

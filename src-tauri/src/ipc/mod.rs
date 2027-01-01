@@ -44,7 +44,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             library::library_on_air,
             library::earlier_item_details,
             library::item_collaborators,
-            library::item_results,
+            library::item_has_chat,
             library::youtube_item,
             library::library_tags,
             library::list_playlists,

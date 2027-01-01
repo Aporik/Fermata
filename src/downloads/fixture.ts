@@ -109,10 +109,8 @@ export function downloadsFixture(
   const served = ["gemma-4-12b-it", "gemma-4-e4b-it", "qwen4-14b-instruct"];
   const analysis = new Map<ItemId, { job: SingingJob; start: number }>();
   return {
-    itemResults: async (item) => ({
-      // Every other item, so that both names show.
-      chat: Number(item) % 2 === 1,
-    }),
+    // Every other item, so that both names show.
+    itemHasChat: async (item) => Number(item) % 2 === 1,
     singingInputs: async (item) => [
       {
         version: null,
