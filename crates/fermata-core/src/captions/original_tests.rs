@@ -140,6 +140,48 @@ fn the_bar_shows_only_what_its_pieces_hold() {
 }
 
 #[test]
+fn cues_that_start_to_show_together_go_by_where_each_starts() {
+    let (item, first, vod) = video();
+    let mut record = serde_json::to_value(&item).unwrap();
+    record["versions"][1]["map"][0]["estimated"] = true.into();
+    let item: Item = serde_json::from_value(record).unwrap();
+    let found = |bar: &Bar, alone| -> Vec<(f64, f64, String)> {
+        let file =
+            b"WEBVTT\n\n00:05.000 --> 00:07.000\nlong\n\n00:03.000 --> 00:06.000\nbefore\n\n\
+            00:05.000 --> 00:06.000\nshort\n\n00:06.000 --> 00:07.000\n<i> </i>\n";
+        let cues = track(&item, bar, alone, |a| match a.file.as_str() {
+            "original.vtt" => Some(file.to_vec()),
+            "info.json" => read(a),
+            _ => None,
+        })
+        .cues;
+        (cues.into_iter())
+            .map(|cue| (cue.start, cue.end, cue.text))
+            .collect()
+    };
+    let own = [
+        (3.0, 6.0, "before".to_owned()),
+        (5.0, 6.0, "short".to_owned()),
+        (5.0, 7.0, "long".to_owned()),
+    ];
+    assert_eq!(found(&Bar::online(Some(20.0)), None), own);
+    assert_eq!(found(&Bar::alone(vod, 15.0), Some(vod)), own);
+
+    // Nothing measured where `before` starts, so it follows the two that start at the cut.
+    let placed = |from: f64| {
+        [
+            (from, 11.0, "short".to_owned()),
+            (from, 12.0, "long".to_owned()),
+            (from, 11.0, "before".to_owned()),
+        ]
+    };
+    assert_eq!(found(&bar(), None), placed(10.0));
+    let mut gapped = Bar::alone(first, 50.0);
+    gapped.pieces[0].start = 10.5;
+    assert_eq!(found(&gapped, None), placed(10.5));
+}
+
+#[test]
 fn a_cut_parts_the_rows_beside_it() {
     let (item, first, vod) = video();
     let found = track(&item, &bar(), None, cues(&[(3, 4), (4, 5), (5, 6), (6, 7)]));

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use fermata_core::MediaKind;
 use fermata_core::archive::music::{Observation, Snapshot, SourceKind};
 use fermata_core::archive::{
-    self, Archive, Attachment, AttachmentKind, Channel, Item, Origin, Published, SourceId,
-    StagedAttachment, VersionId,
+    self, Archive, Attachment, AttachmentKind, Channel, Item, Live, Origin, Published, SourceId,
+    Span, StagedAttachment, VersionId,
 };
 use fermata_core::memory::{MemorySourceKind, MemoryStamp, MomentKind, SongAnchor, SongRelation};
 use fermata_core::music::On;
@@ -424,6 +424,48 @@ fn only_changed_items_are_built_again_from_the_better_source() {
         view::streams(&f.library, f.channel, all, utc())
             .unwrap()
             .is_empty()
+    );
+}
+
+#[test]
+fn captions_give_lines_in_the_order_of_the_broadcast() {
+    let f = fixture();
+    let rows = [
+        (60.0, 62.0, "のちほど"),
+        (45.0, 55.0, "切れ目をまたぐ"),
+        (300.0, 301.0, "測っていない"),
+        (10.0, 14.0, "長い"),
+        (50.0, 51.0, "切れ目のあと"),
+        (10.0, 12.0, "短い"),
+    ];
+    caption(&f.library, f.item, &rows);
+    // The video lost 30 seconds of the broadcast at its 50th second.
+    let map = [(0.0, 0.0, 50.0), (50.0, 80.0, 200.0)].map(|(at, broadcast, length)| Span {
+        at,
+        broadcast,
+        length,
+        estimated: false,
+    });
+    let _ = lock(&f.library.archive)
+        .update_item(f.item, None, &[], &mut lock(&f.library.workspace), |item| {
+            item.live = Some(Live::Settled);
+            assert!(item.set_map(f.version, map.to_vec()));
+        })
+        .unwrap();
+    f.sync(&no_korean);
+    let lines = f.context(0.0, 1_000.0).lines;
+    let lines: Vec<_> = (lines.iter())
+        .map(|one| (one.line.start_s, one.line.end_s, &*one.line.text))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (10.0, 12.0, "短い"),
+            (10.0, 14.0, "長い"),
+            (45.0, 85.0, "切れ目をまたぐ"),
+            (80.0, 81.0, "切れ目のあと"),
+            (90.0, 92.0, "のちほど"),
+        ]
     );
 }
 
