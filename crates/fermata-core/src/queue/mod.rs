@@ -16,7 +16,7 @@ pub mod setlists;
 #[cfg(test)]
 mod tests;
 
-pub use captions::ask_captions;
+pub use captions::{ask_captions, planned_ask};
 
 use std::collections::HashSet;
 use std::sync::Mutex;

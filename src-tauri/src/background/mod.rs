@@ -537,6 +537,7 @@ impl Background {
                 Ok(queue::Next::Ran(job)) => {
                     if let Some(run) = attempt.take() {
                         diagnostics::ran(&job, run);
+                        log_planned_ask(&library, &job);
                     }
                     downloads.ended(&library, job);
                     // A saved broadcast queued its chat replay for the chat runners.
@@ -619,6 +620,17 @@ impl Background {
                 }
             }
         }
+    }
+}
+
+/// Logs the next ask for captions, which takes the row of `job`, an attachments job that ended.
+fn log_planned_ask(library: &Library, job: &queue::Job) {
+    if job.purpose != Purpose::Attachments || job.state.is_open() {
+        return;
+    }
+    match queue::planned_ask(&lock(&library.workspace), job.item, Timestamp::now()) {
+        Ok(next) => next.iter().for_each(diagnostics::queued),
+        Err(error) => eprintln!("queue: {error}"),
     }
 }
 

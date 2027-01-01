@@ -73,6 +73,11 @@ impl Asks {
             .unwrap()
     }
 
+    fn planned(&self) -> Option<Job> {
+        let workspace = &lock(&self.queue.workspace);
+        planned_ask(workspace, self.save.item, self.queue.now).unwrap()
+    }
+
     /// Ends a save now that missed an attachment.
     fn missed(&self) -> Job {
         retry_alone(
@@ -110,6 +115,38 @@ fn asks_run_3_24_and_48_hours_after_the_end_at_the_points_still_ahead() {
         assert_eq!(asks.job().state, State::Done);
     }
     assert_eq!(Asks::broadcast().saved(hours(48)), None);
+}
+
+#[test]
+fn a_planned_ask_is_one_that_waits_for_a_point_ahead() {
+    let mut asks = Asks::broadcast();
+    assert_eq!(asks.planned(), None, "no attachments job");
+    asks.saved(hours(0)).unwrap();
+    for next in [24, 48] {
+        let point = asks.job().at.unwrap();
+        asks.queue.run(point, |_| Outcome::Done);
+        // The run moved the clock on to the next ask.
+        asks.queue.now = point;
+        let planned = asks.planned().unwrap();
+        assert_eq!(planned.at, Some(start() + hours(next)));
+        assert_eq!(planned, asks.job());
+    }
+    asks.queue.run(start() + hours(48), |_| Outcome::Done);
+    assert_eq!(asks.job().state, State::Done);
+    assert_eq!(asks.planned(), None, "no point ahead");
+
+    let mut asks = Asks::broadcast();
+    asks.saved(hours(0)).unwrap();
+    asks.missed();
+    assert_eq!(asks.job().state, State::Waiting);
+    assert_eq!(asks.planned(), None, "a retry");
+
+    let mut asks = Asks::broadcast();
+    asks.saved(hours(0)).unwrap();
+    let workspace = &mut lock(&asks.queue.workspace);
+    cancel(workspace, asks.save.item, Purpose::Attachments).unwrap();
+    let planned = planned_ask(workspace, asks.save.item, asks.queue.now).unwrap();
+    assert_eq!(planned, None, "cancelled");
 }
 
 #[test]

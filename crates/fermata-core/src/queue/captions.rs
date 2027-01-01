@@ -5,7 +5,7 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{Context, Failure, Job, Purpose, Result, State, cancel, follow, fresh};
-use crate::archive::{AttachmentKind, Item, order};
+use crate::archive::{AttachmentKind, Item, ItemId, order};
 use crate::index::Workspace;
 use crate::youtube::download::Quality;
 
@@ -51,6 +51,12 @@ pub fn ask_captions(
         at,
     );
     follow(workspace, Job { context, ..ask }).map(Some)
+}
+
+/// The ask for `item`'s automatic captions that waits for its time, and not a retry.
+pub fn planned_ask(workspace: &Workspace, item: ItemId, now: Timestamp) -> Result<Option<Job>> {
+    let job = workspace.job(item, Purpose::Attachments)?;
+    Ok(job.filter(|job| job.is_planned(now)))
 }
 
 /// Plans the next ask once `job`, an attachments job, is over, or drops its retry when its item was
