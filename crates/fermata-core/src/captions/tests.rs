@@ -2,6 +2,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
+use crate::archive::music::SetlistTime;
 use crate::archive::{ItemId, VersionId};
 use crate::music::{On, place};
 
@@ -41,16 +42,11 @@ pub(crate) fn cue(start: f64, end: f64, text: &str) -> Cue {
     }
 }
 
-/// Seconds on `on` where the line starts and ends.
-pub(crate) fn placed(line: &Line, item: &Item, on: On) -> Option<(f64, f64)> {
-    Some((
-        place(item, line.start, on, false)?,
-        place(item, line.end, on, true)?,
-    ))
-}
-
-fn texts(lines: &[Line]) -> Vec<&str> {
-    lines.iter().map(|line| line.text.as_str()).collect()
+/// Seconds on `on` where the cue starts and ends.
+pub(crate) fn placed(cue: &Cue, item: &Item, on: On) -> Option<(f64, f64)> {
+    let clock = caption_clock(item);
+    let at = |seconds, end| place(item, SetlistTime { clock, seconds }, on, end);
+    Some((at(cue.start, false)?, at(cue.end, true)?))
 }
 
 #[test]
@@ -65,20 +61,18 @@ fn captions_count_the_items_clock_where_nothing_was_downloaded() {
     }))
     .unwrap();
     assert_eq!(caption_clock(&item), Timebase::Item);
-    let lines = file::rows(&item, [cue(3.0, 4.0, "b"), cue(1.0, 2.0, "a")]);
-    assert_eq!(texts(&lines), ["a", "b"]);
-    assert_eq!(placed(&lines[0], &item, On::Item), Some((1.0, 2.0)));
+    let first = cue(1.0, 2.0, "a");
+    assert_eq!(placed(&first, &item, On::Item), Some((1.0, 2.0)));
 
     // Without saved media, only the online video plays them.
     let online = crate::archive::Item::new("Online", None);
     assert_eq!(caption_clock(&online), Timebase::RemoteVod);
-    let lines = file::rows(&online, [cue(1.0, 2.0, "a")]);
-    assert_eq!(placed(&lines[0], &online, On::Remote), Some((1.0, 2.0)));
+    assert_eq!(placed(&first, &online, On::Remote), Some((1.0, 2.0)));
 
     let (item, _) = redownloaded();
     assert_eq!(caption_clock(&item), Timebase::RemoteVod);
-    let lines = file::rows(&item, [cue(20.0, 21.0, "c")]);
-    assert_eq!(placed(&lines[0], &item, On::Item), Some((25.0, 26.0)));
+    let later = cue(20.0, 21.0, "b");
+    assert_eq!(placed(&later, &item, On::Item), Some((25.0, 26.0)));
 }
 
 #[test]

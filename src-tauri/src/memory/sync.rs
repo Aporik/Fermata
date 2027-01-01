@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use fermata_core::archive::music::{SetlistTime, SourceKind, Timebase};
 use fermata_core::archive::{AttachmentKind, ChannelId, Item, ItemId};
-use fermata_core::captions::{CaptionFile, Line, caption_clock, file, preferred};
+use fermata_core::captions::file::Cue;
+use fermata_core::captions::{CaptionFile, caption_clock, preferred};
 use fermata_core::index::{MemoryItem, SongLine, Workspace};
 use fermata_core::memory::chunk::Talk;
 use fermata_core::memory::stamps::{
@@ -319,7 +320,7 @@ fn read(library: &Library, item: ItemId, known: &Known) -> Result<ReadOutcome, S
             let Some(fetched) = fetched else {
                 return Ok(ReadOutcome::Changed);
             };
-            let rows = rows(record, file::rows(record, fetched.cues));
+            let rows = rows(record, fetched.cues);
             let found = (!rows.is_empty()).then_some((MemorySourceKind::RemoteCaption, rows));
             (found, fetched.comments)
         }
@@ -361,24 +362,28 @@ pub(super) fn song_start(record: &Item, line: &SongLine) -> Option<f64> {
     }
 }
 
-fn rows(record: &Item, lines: Vec<Line>) -> Vec<RawLine> {
-    (lines.into_iter())
-        .filter_map(|line| {
+/// The cues that the item's [`clock`] places, in the order of their starts on it.
+fn rows(record: &Item, cues: Vec<Cue>) -> Vec<RawLine> {
+    let place = online(record, caption_clock(record));
+    let mut rows: Vec<_> = (cues.into_iter())
+        .filter(|cue| !cue.text.trim().is_empty())
+        .filter_map(|cue| {
             Some(RawLine {
-                start_s: placed(record, line.start, false)?,
-                end_s: placed(record, line.end, true)?,
-                text: line.text,
+                start_s: place(cue.start, false)?,
+                end_s: place(cue.end, true)?,
+                text: cue.text,
                 text_ko: None,
             })
         })
-        .filter(|line| !line.text.trim().is_empty())
-        .collect()
+        .collect();
+    rows.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+    rows
 }
 
 /// The rows of the caption file that comes first among those with any.
 fn source(record: &Item, captions: Vec<CaptionFile>) -> Option<(MemorySourceKind, Vec<RawLine>)> {
     let mut files: BTreeMap<String, Vec<RawLine>> = (captions.into_iter())
-        .map(|one| (one.name, rows(record, file::rows(record, one.cues))))
+        .map(|one| (one.name, rows(record, one.cues)))
         .collect();
     let has_rows = |name: &str| files.get(name).is_some_and(|rows| !rows.is_empty());
     let found = preferred(record, has_rows)?;

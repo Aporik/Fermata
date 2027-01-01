@@ -1,4 +1,4 @@
-//! Caption files and their rows. Times place as setlist rows do.
+//! Caption files and their cues. Times place as setlist rows do.
 
 pub mod file;
 pub mod original;
@@ -7,7 +7,7 @@ pub(crate) mod tests;
 
 use serde::{Deserialize, Serialize};
 
-use crate::archive::music::{SetlistTime, Timebase};
+use crate::archive::music::Timebase;
 use crate::archive::{Attachment, AttachmentKind, Item};
 use crate::music::remote_version;
 use file::Cue;
@@ -18,14 +18,6 @@ pub struct CaptionFile {
     pub name: String,
     /// On the file's own seconds. Empty for a file that holds no captions.
     pub cues: Vec<Cue>,
-}
-
-/// One caption row.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Line {
-    pub start: SetlistTime,
-    pub end: SetlistTime,
-    pub text: String,
 }
 
 /// The item's first caption file that `has_rows` holds for, publisher captions before automatic

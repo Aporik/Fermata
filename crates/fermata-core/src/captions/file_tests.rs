@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::archive::ItemId;
+use crate::archive::{Item, ItemId};
 use crate::captions::tests::{cue as row, placed};
 use crate::music::On;
 
@@ -221,9 +221,9 @@ fn caption_attachments_place_through_a_cut_vod() {
         "automatic_captions.ja.srv3",
         AttachmentKind::AutomaticCaptions("ja".into()),
     );
-    let lines = read(&item, &automatic, srv3).unwrap();
-    let on_item: Vec<_> = (lines.iter())
-        .map(|line| (line.text.as_str(), placed(line, &item, On::Item)))
+    let found = super::cues(&automatic, srv3).unwrap();
+    let on_item: Vec<_> = (found.iter())
+        .map(|cue| (cue.text.as_str(), placed(cue, &item, On::Item)))
         .collect();
     assert_eq!(
         on_item,
@@ -232,16 +232,16 @@ fn caption_attachments_place_through_a_cut_vod() {
             ("after", Some((180.0, 182.0)))
         ]
     );
-    assert_eq!(placed(&lines[1], &item, On::Remote), Some((150.0, 152.0)));
+    assert_eq!(placed(&found[1], &item, On::Remote), Some((150.0, 152.0)));
 
     let publisher = attachment("subtitles.ja.vtt", AttachmentKind::Subtitles(None));
     let vtt = b"WEBVTT\n\n01:40.000 --> 01:41.000\n\xE5\xBE\x8C\n";
-    let lines = read(&item, &publisher, vtt).unwrap();
-    assert_eq!(placed(&lines[0], &item, On::Item), Some((130.0, 131.0)));
-    assert_eq!(lines[0].text, "後");
+    let found = super::cues(&publisher, vtt).unwrap();
+    assert_eq!(placed(&found[0], &item, On::Item), Some((130.0, 131.0)));
+    assert_eq!(found[0].text, "後");
 
     let other = attachment("thumbnail.vtt", AttachmentKind::Thumbnail);
-    assert!(read(&item, &other, vtt).is_none());
+    assert!(super::cues(&other, vtt).is_none());
     let json3 = attachment("subtitles.ja.json3", AttachmentKind::Subtitles(None));
-    assert!(read(&item, &json3, vtt).is_none());
+    assert!(super::cues(&json3, vtt).is_none());
 }

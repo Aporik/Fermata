@@ -5,10 +5,7 @@ use std::ops::Range;
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 
-use super::{Line, caption_clock};
-use crate::archive::music::SetlistTime;
-use crate::archive::{Attachment, AttachmentKind, Item};
-use crate::music::{On, place};
+use crate::archive::{Attachment, AttachmentKind};
 
 /// How long an LRC line lasts at most, since LRC gives no end.
 const LYRIC_MS: u64 = 10_000;
@@ -48,12 +45,6 @@ pub struct Cue {
     pub text: String,
 }
 
-/// The rows of a caption attachment from its file's bytes. `None` for an attachment that holds
-/// no captions or a format Fermata does not read.
-pub fn read(item: &Item, attachment: &Attachment, bytes: &[u8]) -> Option<Vec<Line>> {
-    Some(rows(item, cues(attachment, bytes)?))
-}
-
 /// The cues of a caption attachment from its file's bytes, as [`parse`] reads them. `None` for an
 /// attachment that holds no captions or a format Fermata does not read.
 pub fn cues(attachment: &Attachment, bytes: &[u8]) -> Option<Vec<Cue>> {
@@ -64,34 +55,6 @@ pub fn cues(attachment: &Attachment, bytes: &[u8]) -> Option<Vec<Cue>> {
     };
     let format = Format::of(&attachment.file)?;
     Some(parse(format, &decode(bytes), automatic))
-}
-
-/// Caption rows from cues on their file's seconds. Those count the online video's own seconds
-/// and place through R6's remote VOD rule, except on an item Fermata never downloaded, where they
-/// count the item's clock. They come in order of their start on the item's clock, then unplaced
-/// ones by their own seconds.
-pub fn rows(item: &Item, cues: impl IntoIterator<Item = Cue>) -> Vec<Line> {
-    let clock = caption_clock(item);
-    let lines = cues.into_iter().map(|cue| Line {
-        start: SetlistTime {
-            clock,
-            seconds: cue.start,
-        },
-        end: SetlistTime {
-            clock,
-            seconds: cue.end,
-        },
-        text: cue.text,
-    });
-    let mut placed: Vec<_> = lines
-        .map(|line| (place(item, line.start, On::Item, false), line))
-        .collect();
-    let key = |(at, line): &(Option<f64>, Line)| (at.is_none(), at.unwrap_or(line.start.seconds));
-    placed.sort_by(|a, b| {
-        let (a, b) = (key(a), key(b));
-        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
-    });
-    placed.into_iter().map(|(_, line)| line).collect()
 }
 
 /// Cues in order of their start, then their end, with styling and markup removed. A cue whose

@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ops::Range;
 
-use super::{Line, caption_files, file};
+use super::file::{self, Cue};
+use super::{caption_clock, caption_files};
 use crate::archive::music::Timebase;
 use crate::archive::{Attachment, AttachmentKind, Clock, Item, VersionId};
 use crate::music::tracks::Bar;
@@ -95,14 +96,20 @@ pub fn track(
     alone: Option<VersionId>,
     read: impl Fn(&Attachment) -> Option<Vec<u8>>,
 ) -> Track {
+    let source = remote_version(item);
     let placing = Placing {
         item,
         bar,
         alone,
-        remote: remote_version(item).map(|v| v.id),
+        source: source.map(|v| v.id),
+        clock: if caption_clock(item) == Timebase::Item {
+            Clock::Own
+        } else {
+            source.map_or(Clock::Unplaced, |v| item.clock_map(v))
+        },
     };
     let captions = |a: &Attachment| {
-        let track = placing.track(file::read(item, a, &read(a)?)?);
+        let track = placing.track(&file::cues(a, &read(a)?)?);
         (!track.cues.is_empty()).then_some(track)
     };
     let spoken = spoken(item, &read);
@@ -139,36 +146,25 @@ fn project(clock: Clock<'_>, range: Range<f64>, to_item: bool) -> Vec<Range<f64>
 /// Times closer than this touch.
 const TOUCH: f64 = 0.001;
 
-/// Where a track's rows show on the playing clock.
+/// Where a track's cues show on the playing clock.
 struct Placing<'a> {
     item: &'a Item,
     bar: &'a Bar,
     alone: Option<VersionId>,
-    remote: Option<VersionId>,
+    /// The version whose seconds the cues count, if the item has it.
+    source: Option<VersionId>,
+    /// Where the cues' seconds fall on the item's clock.
+    clock: Clock<'a>,
 }
 
 impl Placing<'_> {
-    fn clock(&self, id: Option<VersionId>) -> Clock<'_> {
-        (self.item.versions().iter())
-            .find(|v| Some(v.id) == id)
-            .map_or(Clock::Unplaced, |v| self.item.clock_map(v))
+    /// Whether the playing clock counts the seconds of the cues' own file.
+    fn plays_own_file(&self) -> bool {
+        self.bar.on == On::Remote || (self.alone.is_some() && self.source == self.alone)
     }
 
-    fn version(&self, clock: Timebase) -> Option<VersionId> {
-        match clock {
-            Timebase::Item => None,
-            Timebase::Version(id) => Some(id),
-            Timebase::RemoteVod => self.remote,
-        }
-    }
-
-    /// Whether the playing clock counts the seconds of the row's own file.
-    fn plays_own_file(&self, clock: Timebase) -> bool {
-        self.bar.on == On::Remote || (self.alone.is_some() && self.version(clock) == self.alone)
-    }
-
-    /// The stretches of the playing clock that show `range` of `clock`, in no order.
-    fn stretches(&self, clock: Timebase, range: Range<f64>) -> Vec<Range<f64>> {
+    /// The stretches of the playing clock that show `range` of the cues' seconds, in no order.
+    fn stretches(&self, range: Range<f64>) -> Vec<Range<f64>> {
         let bar = self.bar;
         let mut found = Vec::new();
         let mut push = |start: f64, end: f64| {
@@ -176,18 +172,15 @@ impl Placing<'_> {
                 found.push(start..end);
             }
         };
-        if self.plays_own_file(clock) {
+        if self.plays_own_file() {
             push(range.start, range.end.min(bar.clock_end));
             return found;
         }
-        let source = self.version(clock);
-        let on_item = if clock == Timebase::Item {
-            vec![range.clone()]
-        } else {
-            project(self.clock(source), range.clone(), true)
-        };
-        if self.alone.is_some() {
-            let target = self.clock(self.alone);
+        let on_item = project(self.clock, range.clone(), true);
+        if let Some(alone) = self.alone {
+            let target = (self.item.versions().iter())
+                .find(|v| v.id == alone)
+                .map_or(Clock::Unplaced, |v| self.item.clock_map(v));
             for part in on_item {
                 for local in project(target, part, false) {
                     push(local.start, local.end.min(bar.clock_end));
@@ -206,7 +199,7 @@ impl Placing<'_> {
                             part.end.min(piece.end).min(bar.clock_end),
                         );
                     }
-                } else if source == Some(piece.version) {
+                } else if self.source == Some(piece.version) {
                     // Beyond the broadcast only the piece's own clock counts.
                     let shift = piece.start - piece.at;
                     push(
@@ -219,41 +212,45 @@ impl Placing<'_> {
         found
     }
 
-    fn track(&self, lines: Vec<Line>) -> Track {
-        let mut shown: Vec<(Range<f64>, &Line)> = (lines.iter())
-            .filter(|line| !line.text.trim().is_empty())
-            .flat_map(|line| {
-                let range = line.start.seconds..line.end.seconds;
-                (self.stretches(line.start.clock, range).into_iter()).map(move |at| (at, line))
+    /// Cues that start to show together go by where each starts on the item's clock, and one that
+    /// starts where nothing places it comes last.
+    fn track(&self, cues: &[Cue]) -> Track {
+        let mut shown: Vec<(Range<f64>, &Cue)> = (cues.iter())
+            .filter(|cue| !cue.text.trim().is_empty())
+            .flat_map(|cue| {
+                (self.stretches(cue.start..cue.end).into_iter()).map(move |at| (at, cue))
             })
             .collect();
-        shown.sort_by(|(a, _), (b, _)| a.start.total_cmp(&b.start));
+        let from = |cue: &Cue| {
+            (self.clock.to_item(cue.start)).map_or(f64::INFINITY, |seconds| seconds.max(0.0))
+        };
+        shown.sort_by(|(a, first), (b, second)| {
+            (a.start.total_cmp(&b.start)).then_with(|| from(first).total_cmp(&from(second)))
+        });
         let parted = (0..shown.len())
             .map(|at| at > 0 && self.parted(&shown[at - 1], &shown[at]))
             .collect();
         let cues = (shown.into_iter())
-            .map(|(at, line)| CaptionCue {
+            .map(|(at, cue)| CaptionCue {
                 start: at.start,
                 end: at.end,
-                text: line.text.clone(),
+                text: cue.text.clone(),
             })
             .collect();
         Track { cues, parted }
     }
 
-    /// Whether CC would split one row that spans two neighbours.
+    /// Whether CC would split one cue that spans two neighbours.
     fn parted(
         &self,
-        (before, first): &(Range<f64>, &Line),
-        (after, second): &(Range<f64>, &Line),
+        (before, first): &(Range<f64>, &Cue),
+        (after, second): &(Range<f64>, &Cue),
     ) -> bool {
-        let clock = first.start.clock;
-        if self.plays_own_file(clock) {
+        if self.plays_own_file() {
             let both = before.start + TOUCH..after.end - TOUCH;
-            return cuts(self.clock(self.version(clock))).any(|cut| both.contains(&cut));
+            return cuts(self.clock).any(|cut| both.contains(&cut));
         }
-        let both = first.start.seconds..second.end.seconds;
-        !(self.stretches(clock, both).iter())
+        !(self.stretches(first.start..second.end).iter())
             .any(|at| at.start <= before.start + TOUCH && after.end <= at.end + TOUCH)
     }
 }
