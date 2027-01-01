@@ -1,4 +1,5 @@
 //! Offline Haas-ja-v1.5 recognition. The desktop supplies the three ONNX graphs.
+mod chunks;
 mod mel;
 #[cfg(test)]
 mod tests;
@@ -6,6 +7,7 @@ mod text;
 
 use crate::captions::file::Cue;
 use crate::import::Cancel;
+pub use chunks::{Block, at, block, count, is_length};
 use mel::{BANDS, Mel};
 use serde::Deserialize;
 use std::{fs::File, path::Path};
@@ -15,6 +17,8 @@ const RATE: usize = 16_000;
 const HOP: usize = 160;
 /// The most samples the model takes at once.
 const LIMIT: usize = 30 * RATE;
+/// Milliseconds of an encoder frame.
+const FRAME: usize = 80;
 const BLANK: usize = 3072;
 const MAX_SYMBOLS: usize = 10;
 pub type Frame = [f32; 640];
@@ -142,7 +146,10 @@ fn greedy(model: &mut impl Model, frames: &[Frame], cancel: &Cancel) -> Result<V
         if id == BLANK {
             label = None;
         } else {
-            tokens.push(Token { id, ms: time * 80 });
+            tokens.push(Token {
+                id,
+                ms: time * FRAME,
+            });
             label = Some(id);
             symbols += 1;
         }

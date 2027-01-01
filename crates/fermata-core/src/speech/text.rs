@@ -3,6 +3,15 @@ use crate::captions::file::Cue;
 use serde::Deserialize;
 use std::{fs::File, path::Path};
 
+/// A cue ends before a silence of this many milliseconds.
+const SILENCE: usize = 800;
+/// A cue ends after a `、` once it has this many characters.
+const CLAUSE: usize = 20;
+/// A cue has at most this many characters, and the punctuation marks that follow them.
+const LONGEST: usize = 40;
+/// A cue ends this many milliseconds after its last letter, even if the next one starts before.
+const LINGER: usize = 2000;
+
 #[derive(Deserialize)]
 struct Tokenizer {
     pieces: Vec<(String, f32, String)>,
@@ -94,55 +103,75 @@ impl Vocabulary {
     }
 
     /// Cues from `tokens` of a chunk `length` milliseconds long, whose labels come `lag`
-    /// milliseconds late.
+    /// milliseconds late. Joined, they are the chunk's text without the spaces between them. A
+    /// cue can outlast the start of the next one, and the chunk.
     pub(super) fn cues(&self, tokens: &[Token], length: usize, lag: usize) -> Vec<Cue> {
         let mut chars = self.characters(tokens);
         for (_, ms) in &mut chars {
             *ms = ms.saturating_sub(lag).min(length - 1);
         }
-        let mut result = Vec::new();
-        let mut text = String::new();
-        let mut start = 0;
-        let seconds = |ms| ms as f64 / 1000.0;
-        for (i, &(c, ms)) in chars.iter().enumerate() {
-            if text.is_empty() {
-                if c.is_whitespace() {
-                    continue;
-                }
-                start = ms;
-            }
-            text.push(c);
-            let next = chars.get(i + 1).map(|&(_, time)| time);
-            if let Some(time) = next
-                && !matches!(c, '。' | '！' | '？' | '!' | '?')
-                && time - ms < 800
+        let mut cues: Vec<Timed> = Vec::new();
+        let mut open: Option<Timed> = None;
+        // Whether the open cue ends at the next character that is no punctuation mark.
+        let mut due = false;
+        for (c, ms) in chars {
+            let mark = self.punctuation.contains(&c);
+            if let Some(cue) = &open
+                && !mark
+                && !c.is_whitespace()
             {
+                // A cue that starts in the same frame as the next one would not show.
+                if (due || ms.saturating_sub(cue.voiced) >= SILENCE) && ms > cue.start {
+                    cues.extend(open.take());
+                }
+                due = false;
+            }
+            if open.is_none() && c.is_whitespace() {
                 continue;
             }
-            let end = (ms + 80).min(next.unwrap_or(length));
-            // A punctuation mark and the next word can share the very first
-            // frame. Keep them together if a split would create an empty span.
-            if end > start {
-                result.push(Cue {
-                    start: seconds(start),
-                    end: seconds(end),
-                    text: text.trim_end().to_owned(),
-                });
-                text.clear();
+            let cue = open.get_or_insert_with(|| Timed {
+                start: ms,
+                voiced: ms,
+                text: String::new(),
+            });
+            cue.text.push(c);
+            if !mark && !c.is_whitespace() {
+                cue.voiced = ms;
             }
+            let count = cue.text.chars().count();
+            due |= matches!(c, '。' | '！' | '？' | '!' | '?')
+                || (c == '、' && count >= CLAUSE)
+                || count >= LONGEST;
         }
-        result
+        cues.extend(open);
+        let seconds = |ms: usize| ms as f64 / 1000.0;
+        (cues.iter())
+            .map(|cue| Cue {
+                start: seconds(cue.start),
+                end: seconds(cue.voiced + LINGER),
+                text: cue.text.trim_end().to_owned(),
+            })
+            .collect()
     }
+}
+
+/// A cue in milliseconds while it grows.
+struct Timed {
+    start: usize,
+    /// When its last letter starts.
+    voiced: usize,
+    text: String,
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::FRAME;
     use super::*;
 
     fn vocabulary(pieces: &[&str]) -> Vocabulary {
         Vocabulary {
             pieces: (pieces.iter().map(|&piece| Piece::Text(piece.into()))).collect(),
-            punctuation: vec![],
+            punctuation: "。、！？!?".chars().collect(),
         }
     }
 
@@ -152,26 +181,100 @@ mod tests {
         ms.map(|(id, ms)| Token { id, ms }).collect()
     }
 
+    /// The cues of `text` with one token per character, `silent` seconds of pause before the
+    /// characters at these places and 80 ms between the others.
+    fn spoken(text: &str, silent: &[(usize, f64)]) -> Vec<Cue> {
+        let chars: Vec<String> = text.chars().map(String::from).collect();
+        let pieces: Vec<&str> = chars.iter().map(String::as_str).collect();
+        let vocab = vocabulary(&pieces);
+        let mut ms = 0;
+        let times: Vec<usize> = (0..pieces.len())
+            .map(|index| {
+                let pause = silent.iter().find(|(place, _)| *place == index);
+                ms += pause.map_or(FRAME, |(_, seconds)| (seconds * 1000.0) as usize);
+                ms
+            })
+            .collect();
+        let cues = vocab.cues(&tokens(&times), ms + 1000, 0);
+        let joined: String = cues.iter().map(|cue| cue.text.as_str()).collect();
+        let bare = |text: &str| text.replace(' ', "");
+        assert_eq!(bare(&joined), bare(text));
+        cues
+    }
+
+    fn texts(cues: &[Cue]) -> Vec<&str> {
+        cues.iter().map(|cue| cue.text.as_str()).collect()
+    }
+
     #[test]
-    fn lag_clamps_to_chunk_and_stops_at_punctuation_gaps_and_chunk_end() {
+    fn a_cue_ends_after_a_sentence_and_before_a_silence() {
         for stop in ["。", "！", "？", "!", "?"] {
-            let vocab = vocabulary(&["あ", stop, "い", "う", "え"]);
-            let cues = vocab.cues(&tokens(&[80, 320, 320, 1040, 1840]), 1630, 240);
-            let expected = |start, end, text: &str| Cue {
-                start,
-                end,
-                text: text.into(),
-            };
-            assert_eq!(
-                cues,
-                [
-                    expected(0.0, 0.08, &format!("あ{stop}")),
-                    expected(0.08, 0.88, "いう"),
-                    expected(1.6, 1.63, "え"),
-                ]
-            );
-            assert!(vocab.cues(&[], 1000, 240).is_empty());
+            let text = format!("はい{stop}そう です");
+            let cues = spoken(&text, &[(3, 0.4)]);
+            assert_eq!(texts(&cues), [&format!("はい{stop}"), "そう です"]);
         }
+        assert_eq!(texts(&spoken("はいそう", &[(2, 0.72)])), ["はいそう"]);
+        assert_eq!(texts(&spoken("はい そう", &[(3, 0.72)])), ["はい", "そう"]);
+        assert!(spoken("", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_long_cue_ends_after_a_comma_and_at_40_characters_at_the_latest() {
+        let (short, long) = ("あ".repeat(18), "い".repeat(19));
+        let text = format!("{short}、{long}、うえ");
+        assert_eq!(
+            texts(&spoken(&text, &[])),
+            [&format!("{short}、{long}、"), "うえ"]
+        );
+        let text = format!("{long}、うえ");
+        assert_eq!(texts(&spoken(&text, &[])), [&format!("{long}、"), "うえ"]);
+        let text = "あ".repeat(95);
+        let counts: Vec<_> = (spoken(&text, &[]).iter())
+            .map(|cue| cue.text.chars().count())
+            .collect();
+        assert_eq!(counts, [40, 40, 15]);
+    }
+
+    #[test]
+    fn a_punctuation_mark_joins_the_cue_before_it() {
+        // After a pause, which then ends the cue as it would have without the mark.
+        let cues = spoken("はい。そう", &[(2, 2.0)]);
+        assert_eq!(texts(&cues), ["はい。", "そう"]);
+        assert_eq!(
+            texts(&spoken("はい、そう", &[(2, 1.0)])),
+            ["はい、", "そう"]
+        );
+        // After 40 characters, and after another mark.
+        let full = "あ".repeat(40);
+        let text = format!("{full}。！うえ");
+        assert_eq!(texts(&spoken(&text, &[])), [&format!("{full}。！"), "うえ"]);
+        // With nothing before it, it stands alone.
+        assert_eq!(texts(&spoken("。はい", &[])), ["。", "はい"]);
+    }
+
+    #[test]
+    fn a_cue_ends_2_seconds_after_its_last_letter_whenever_the_next_one_starts() {
+        let times = |cues: &[Cue]| -> Vec<_> { cues.iter().map(|c| (c.start, c.end)).collect() };
+        let cues = spoken(
+            "え。あ。いうえおかきくけこさしすせそた",
+            &[(2, 3.0), (4, 0.4)],
+        );
+        assert_eq!(times(&cues), [(0.08, 2.08), (3.16, 5.16), (3.64, 6.76)]);
+        // A mark does not move the end, however late it comes.
+        let cues = spoken("はい。そう", &[(2, 2.0)]);
+        assert_eq!(times(&cues), [(0.08, 2.16), (2.24, 4.32)]);
+        // A mark alone counts from its own time.
+        assert_eq!(times(&spoken("。はい", &[])), [(0.08, 2.08), (0.16, 2.24)]);
+    }
+
+    #[test]
+    fn times_come_before_their_labels_by_the_lag_and_start_with_the_chunk() {
+        let vocab = vocabulary(&["は。", "い", "う"]);
+        // Both clamp to the chunk's start, where a cue of the first alone would not show.
+        let cues = vocab.cues(&tokens(&[80, 160, 1600]), 1630, 240);
+        let times: Vec<_> = cues.iter().map(|cue| (cue.start, cue.end)).collect();
+        assert_eq!(texts(&cues), ["は。い", "う"]);
+        assert_eq!(times, [(0.0, 2.0), (1.36, 3.36)]);
     }
 
     #[test]
