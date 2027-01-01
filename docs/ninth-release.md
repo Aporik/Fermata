@@ -77,7 +77,7 @@ Translation can use the [API connection](#p68--api-connection) instead of the lo
 - **Lines per request.** An answer takes far longer than a local line, so send up to 20 wanted lines at once as numbered data, chat and captions apart, and keep at most 2 requests in flight. Ask for one translation per number. Accept each line on its own. Retry a missing, doubled or rejected line once by itself, then keep the original.
 - **What is sent.** Only the wanted lines after [what stays](#what-stays-as-it-is) is removed, and the names, titles and terms that apply. Never send author names, amounts, item IDs or a whole chat.
 - **Cache key.** Use the SHA-256 of the service address and model name in place of the model's SHA-256.
-- **Rests.** Requests take no lease, video memory or lane time, so song detection does not rest for them.
+- **Rests.** Requests take no video memory or lane time, so song detection does not rest for them.
 - **Failure.** Wait out `Retry-After` on 429, else back off from 2 seconds to 1 minute, and show `번역 멈춤` from the second failure in a row or for a wait over 10 seconds. A refused key, an unknown model, an exhausted balance, a wrong address or a refused request stops until `다시 시도` or a changed connection. When a batch is refused, ask for its lines one by one, unless Watch no longer wants any Korean. Never switch from the API to the local model or back without the person, since one sends text out and the other starts a download.
 
 The speed targets apply to the local 1.8B only.
@@ -219,7 +219,7 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 - Chat that is still recorded has no index. Its lines are byte places in the file, so read it with `translatedLiveChat` and name them in `wantChat` as `live`. Its events carry a null index.
 - Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
 - At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
-- Settings calls `languageModels`, `downloadLanguageModel`, `cancelLanguageModel`, `removeLanguageModel`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`. Disable a model that names what it `lacks`.
+- Settings calls `languageModels`, `downloadLanguageModel`, `cancelLanguageModel`, `removeLanguageModel`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi`. Disable a model that names what it `lacks`.
 
 ## P64 · Translation rules and cache
 
