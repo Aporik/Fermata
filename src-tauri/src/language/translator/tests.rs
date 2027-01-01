@@ -13,6 +13,7 @@ use fermata_core::archive::{
     Archive, Attachment, AttachmentKind, Channel, ChatMode, ChatSource, ChatView, Item, ItemId,
     Live, Origin, Span, VersionId,
 };
+use fermata_core::captions::file::Cue;
 use fermata_core::captions::original::{CaptionCue, Track};
 use fermata_core::diagnostics::{MusicAsset, RuntimeOutcome};
 use fermata_core::music::On;
@@ -198,6 +199,18 @@ impl Fixture {
     /// Changes what the item's captions say.
     fn says(&self, talk: &[(f64, f64, &str)]) {
         fs::write(self.folder().join(CAPTIONS), srt(talk)).unwrap();
+    }
+
+    /// Saves a chunk that this PC recognized, with one line of 2 seconds.
+    fn recognize(&self, chunk: u32, start: f64, text: &str) {
+        let cue = Cue {
+            start,
+            end: start + 2.,
+            text: text.into(),
+        };
+        lock(&self.library.workspace)
+            .save_recognized(self.version, chunk, &[cue])
+            .unwrap();
     }
 
     /// The app starts again on the same data.
@@ -1340,6 +1353,35 @@ fn reading_saved_korean_leaves_the_kept_lexicons_alone() {
         format!("{aside:?}"),
         format!("{:?}", f.glossary(f.item, Some(&track)))
     );
+}
+
+#[test]
+fn recognized_captions_turn_korean_and_stay_out_of_channel_memory() {
+    let f = Fixture::on("line", "small", &[]);
+    f.recognize(0, 1., "空が好きです。");
+    f.watch(0.);
+    f.run(|| until("the sentence", || !f.sentences().is_empty()));
+    let captions = f.captions();
+    assert_eq!(captions["cues"][0]["text"], "空が好きです。");
+    assert_eq!(captions["sentences"][0]["korean"], "번역이에요");
+    let saved = |f: &Fixture| f.translator.saved_captions(&f.library, f.item, On::Item);
+    assert_eq!(saved(&f), Some(vec![]));
+
+    // The same line of a published track is in both.
+    f.says(&[(1., 3., "空が好きです。")]);
+    assert_eq!(saved(&f), Some(vec![(1., 3., "번역이에요".into())]));
+}
+
+#[test]
+fn recognized_chunks_that_arrive_change_the_search() {
+    let f = Fixture::on("line", "small", &[]);
+    f.recognize(1, 30., "空が好きです。");
+    assert_ne!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
+    f.recognize(0, 1., "空音です。");
+    lock(&f.library.workspace)
+        .save_recognized(f.version, 1, &[])
+        .unwrap();
+    assert_eq!(f.search_later(None), introduced(&f, "Sora Ch.", "空音"));
 }
 
 #[test]

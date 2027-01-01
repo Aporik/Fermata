@@ -21,7 +21,7 @@ use super::plan::{CaptionTrack, known, text};
 use super::{TRACKS, TranslationState, Translator};
 use crate::chat::MOST_LINES;
 use crate::chat::live::{self, ChatPlace};
-use crate::media::captions::caption_track;
+use crate::media::captions::{caption_track, published_track};
 use crate::media::{Library, Opened, blocking, lock, run_blocking};
 
 #[derive(Clone, Serialize, Type)]
@@ -157,9 +157,9 @@ impl Translator {
         })
     }
 
-    /// The item's saved Korean sentences, each with its start and end on the item's clock, or on
-    /// the online video's when nothing is saved of it. `None` without a model that tells which
-    /// answers count. Asks for no translation.
+    /// The saved Korean sentences of the item's published captions, each with its start and end on
+    /// the item's clock, or on the online video's when nothing is saved of it. `None` without a
+    /// model that tells which answers count. Asks for no translation.
     pub(crate) fn saved_captions(
         &self,
         library: &Library,
@@ -167,7 +167,7 @@ impl Translator {
         on: On,
     ) -> Option<Vec<(f64, f64, String)>> {
         let engine = self.engine()?;
-        let track = CaptionTrack::new(item, caption_track(library, item, on, None, None).ok()?);
+        let track = CaptionTrack::new(item, published_track(library, item, on).ok()?);
         let glossary = self.glossary_aside(library, &engine, item, &track);
         let messages = (track.sentences.iter())
             .filter_map(|sentence| {

@@ -1,7 +1,7 @@
 //! The chunks of a file: its seconds, cut at quiet points near a fixed grid, so a chunk is the
 //! same wherever the work starts.
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use super::{HOP, RATE};
 
@@ -36,9 +36,18 @@ pub fn count(length: f64) -> u32 {
     (((length - REACH) / f64::from(GRID)).max(0.0) as u32).saturating_add(1)
 }
 
-/// The chunk that holds `second` of a file with `count` chunks, as near as the grid alone tells.
-pub fn at(second: f64, count: u32) -> u32 {
-    ((second / f64::from(GRID)).max(0.0) as u32).min(count - 1)
+/// The chunks of a file of `length` seconds that can hold any of `seconds`, wherever their cuts
+/// fall.
+pub(crate) fn chunks_within(seconds: Range<f64>, length: f64) -> RangeInclusive<u32> {
+    let last = count(length) - 1;
+    let at = |second: f64| ((second / f64::from(GRID)).max(0.0) as u32).min(last);
+    at(seconds.start - REACH)..=at(seconds.end + REACH)
+}
+
+/// The second where `chunk` ends, as near as the grid alone tells. The last one ends with the
+/// file.
+pub(crate) fn nominal_end(chunk: u32) -> f64 {
+    grid(chunk + 1)
 }
 
 /// The block that owns `chunk`.
@@ -271,9 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn a_second_belongs_to_the_chunk_of_its_grid_stretch() {
-        let found = [-1.0, 0.0, 25.9, 26.0, 200.0].map(|second| at(second, 3));
-        assert_eq!(found, [0, 0, 0, 1, 2]);
+    fn seconds_belong_to_every_chunk_that_a_cut_can_give_them() {
+        let within = |start, end| chunks_within(start..end, 70.0);
+        assert_eq!(within(0.0, 23.9), 0..=0);
+        assert_eq!(within(0.0, 24.0), 0..=1);
+        assert_eq!(within(27.9, 49.9), 0..=1);
+        assert_eq!(within(28.0, 70.0), 1..=2);
         assert_eq!([0, 3, 4, 9].map(block), [0, 0, 1, 2]);
     }
 }

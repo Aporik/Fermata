@@ -295,3 +295,28 @@ fn the_end_is_the_uploads_publication_or_when_the_recording_ended_or_the_save() 
     });
     assert_eq!(at(unknown), from_save);
 }
+
+#[test]
+fn a_retry_hides_the_planned_ask_until_it_ends() {
+    for reason in [
+        FailureReason::Unavailable,
+        FailureReason::Limited,
+        FailureReason::Transient,
+    ] {
+        let mut asks = Asks::broadcast();
+        asks.saved(hours(0)).unwrap();
+        asks.queue.run(start() + hours(3), |_| failed(reason));
+        asks.queue.now = start() + hours(3);
+        assert!(asks.job().failure.is_some(), "{reason:?}");
+        assert_eq!(asks.planned(), None, "{reason:?}");
+    }
+    let mut asks = Asks::broadcast();
+    asks.saved(hours(0)).unwrap();
+    asks.missed();
+    asks.queue.run(start() + hours(1), |_| Outcome::Done);
+    asks.queue.now = start() + hours(1);
+    assert_eq!(asks.planned().unwrap().at, Some(start() + hours(3)));
+    // Due, so it starts at any moment.
+    asks.queue.now = start() + hours(3);
+    assert_eq!(asks.planned(), None);
+}

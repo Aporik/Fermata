@@ -7,7 +7,8 @@ mod text;
 
 use crate::captions::file::Cue;
 use crate::import::Cancel;
-pub use chunks::{Block, at, block, count, is_length};
+pub use chunks::{Block, block, count, is_length};
+pub(crate) use chunks::{chunks_within, nominal_end};
 use mel::{BANDS, Mel};
 use serde::Deserialize;
 use std::{fs::File, path::Path};

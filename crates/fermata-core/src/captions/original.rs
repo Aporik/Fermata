@@ -56,7 +56,7 @@ pub(crate) fn primary(language: &str) -> Option<String> {
     }
 }
 
-fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String {
+pub(super) fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String {
     let info = item
         .attachments()
         .iter()
@@ -86,16 +86,17 @@ fn spoken(item: &Item, read: &impl Fn(&Attachment) -> Option<Vec<u8>>) -> String
         .unwrap_or_else(|| "ja".into())
 }
 
-/// The original captions, with the cuts between them: the first publisher captions in the spoken
-/// language with visible text on the playing clock, else the first such automatic captions.
+/// The captions that came with the video, with the cuts between them: the first publisher captions
+/// in the spoken language with visible text on the playing clock, else the first such automatic
+/// captions.
 ///
 /// Reads only as far as that track.
-pub fn track(
+pub fn published(
     item: &Item,
     bar: &Bar,
     alone: Option<VersionId>,
     read: impl Fn(&Attachment) -> Option<Vec<u8>>,
-) -> Track {
+) -> Option<Track> {
     let source = remote_version(item);
     let placing = Placing {
         item,
@@ -119,7 +120,7 @@ pub fn track(
     });
     let automatic =
         caption_files(item).filter(|a| matches!(a.kind, AttachmentKind::AutomaticCaptions(_)));
-    (publisher.chain(automatic).find_map(captions)).unwrap_or_default()
+    publisher.chain(automatic).find_map(captions)
 }
 
 /// Split at cuts instead of stretching a cue across missing seconds.

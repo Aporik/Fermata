@@ -2,6 +2,7 @@
 //! the titles of the shown setlist.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime};
 
@@ -56,6 +57,8 @@ struct Files {
     /// The size and modification time on disk of the caption files and of the `info.json` that
     /// tells the spoken language. `None` for a file that is not there.
     stamps: Vec<Option<(u64, Option<SystemTime>)>>,
+    /// How many chunks this PC recognized of the versions that play.
+    recognized: usize,
 }
 
 impl Files {
@@ -72,7 +75,15 @@ impl Files {
                 Some((found.len(), found.modified().ok()))
             })
             .collect();
-        Self { played, stamps }
+        let chunks = lock(&library.workspace).recognized_chunks(&played.placing().versions());
+        let recognized = (chunks.iter().flat_map(|chunks| chunks.values()))
+            .map(HashSet::len)
+            .sum();
+        Self {
+            played,
+            stamps,
+            recognized,
+        }
     }
 
     /// The captions, and whether every file that is there could be read.

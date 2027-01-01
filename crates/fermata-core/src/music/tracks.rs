@@ -144,6 +144,17 @@ impl Bar {
         }
     }
 
+    /// The versions heard on the bar, each once.
+    pub fn versions(&self) -> Vec<VersionId> {
+        let mut versions = Vec::new();
+        for piece in &self.pieces {
+            if !versions.contains(&piece.version) {
+                versions.push(piece.version);
+            }
+        }
+        versions
+    }
+
     /// Seconds on the bar at `time`: in a stretch past the clock's end where it is that
     /// stretch's version's time, else where [`place`] puts it on the clock.
     pub fn place(&self, item: &Item, time: SetlistTime, end: bool) -> Option<f64> {
