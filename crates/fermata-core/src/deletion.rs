@@ -31,8 +31,8 @@ pub enum Error {
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// Moves every version of `item` to `trash/`. What waits to follow its broadcast ends, and no rule
-/// or batch saves the item again. Returns a version that [`restore`] brings all of them back with.
+/// Moves every version of `item` to `trash/`. What waits to follow its broadcast ends, and so do
+/// retries and later asks for its attachments. No rule or batch saves the item again. Returns a version that [`restore`] brings all of them back with.
 /// Changes nothing while the item is recorded, saved or compared, or waits for one of these.
 pub fn delete(
     archive: &mut Archive,
@@ -76,6 +76,7 @@ pub fn delete(
     // Before the files go, so an interruption never leaves a deleted item to be saved again.
     promotion::settle_deleted(workspace, item, now)?;
     queue::decline(workspace, item, now)?;
+    queue::cancel(workspace, item, Purpose::Attachments)?;
     let discarded = archive.discard(item, &versions, Reason::Requested, workspace, |record| {
         record.clear_representative();
         if record.live.is_some() {
@@ -131,6 +132,7 @@ pub fn restore(
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
     use super::*;
     use crate::MediaKind;
@@ -139,7 +141,7 @@ mod tests {
     use crate::promotion::SettleReason;
     use crate::queue::Origin as By;
     use crate::rules::{self, Condition};
-    use crate::youtube::download::Quality;
+    use crate::youtube::download::{FailureReason, Quality};
 
     struct Fixture {
         archive: Archive,
@@ -323,6 +325,61 @@ mod tests {
         queue::tool_updated(&mut fixture.workspace, fixture.now).unwrap();
         let job = fixture.workspace.job(fixture.item, Purpose::Media).unwrap();
         assert_eq!(job.unwrap().state, State::Cancelled);
+    }
+
+    #[test]
+    fn a_deleted_item_is_asked_for_no_captions() {
+        for outcome in [
+            queue::Outcome::Done,
+            queue::Outcome::Failed {
+                reason: FailureReason::Transient,
+                detail: String::new(),
+            },
+        ] {
+            // Deleted while the ask waits, and while it runs.
+            for running in [false, true] {
+                let mut fixture = Fixture::new();
+                let (item, now) = (fixture.item, fixture.now);
+                promotion::begin(&fixture.archive, &mut fixture.workspace, item, now, now).unwrap();
+                let save = fixture.queue(Purpose::Media, By::User);
+                fixture.workspace.delete_job(save.id).unwrap();
+                let context = queue::Context::Anonymous;
+                let ask = queue::ask_captions(&mut fixture.workspace, &save, context, now);
+                let mut at = ask.unwrap().unwrap().at.unwrap();
+                if !running {
+                    let _ = fixture.delete().unwrap();
+                }
+                let workspace = Mutex::new(fixture.workspace);
+                let archive = &mut fixture.archive;
+                let backoff = Mutex::default();
+                let mut ran = 0;
+                // Past every point and retry.
+                for _ in 0..20 {
+                    let next = queue::run_next(
+                        &workspace,
+                        &backoff,
+                        &backoff,
+                        &queue::NoAccount,
+                        &[Purpose::Promote],
+                        || at,
+                        |job| {
+                            ran += 1;
+                            if ran == 1 {
+                                let workspace = &mut crate::lock(&workspace);
+                                let _ = delete(archive, workspace, item, at).unwrap();
+                            }
+                            Some((outcome.clone(), job.context))
+                        },
+                    );
+                    match next.unwrap() {
+                        queue::Next::At(next) => at = next,
+                        queue::Next::Idle => break,
+                        _ => {}
+                    }
+                }
+                assert_eq!(ran, i32::from(running), "{outcome:?}");
+            }
+        }
     }
 
     #[test]
