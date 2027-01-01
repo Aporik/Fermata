@@ -133,7 +133,7 @@ impl JobId {
 pub enum Purpose {
     /// The media with its captions and thumbnail. [`after_media`] then queues its chat replay.
     Media,
-    /// Only the captions and thumbnail of an item whose media is saved.
+    /// Only the captions of an item whose media is saved, and its thumbnail when it holds none.
     Attachments,
     /// Only the full chat replay, added beside the item's earlier chat files. Runs through
     /// [`run_chat`], never in the save runner.

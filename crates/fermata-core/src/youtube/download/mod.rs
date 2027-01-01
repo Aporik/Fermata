@@ -122,8 +122,8 @@ pub enum Job {
     /// A new version with the yt-dlp at `yt_dlp`. [`Status::Done`] says whether info.json lists
     /// a chat replay, which a [`Job::Chat`] of its own saves.
     Media { yt_dlp: PathBuf, quality: Quality },
-    /// Only the captions and thumbnail again with the yt-dlp at `yt_dlp`, keeping those that
-    /// differ from the item's attachments.
+    /// Only the captions again with the yt-dlp at `yt_dlp`, keeping those that differ from the
+    /// item's attachments, and the thumbnail when the item holds none.
     Attachments { yt_dlp: PathBuf },
     /// Only the full chat replay, added beside every earlier chat file. Continues the fetch that
     /// an earlier attempt left in the spool.
@@ -587,8 +587,8 @@ impl Downloader {
         Ok(Media::Saved { chat, missed })
     }
 
-    /// Saves the captions and thumbnail again, keeping only those that differ from the item's
-    /// attachments. Fails with [`DownloadError::MissingAttachments`] when yt-dlp left one out
+    /// Saves the captions again, keeping only those that differ from the item's attachments, and
+    /// the thumbnail when the item holds none. Fails with [`DownloadError::MissingAttachments`] when yt-dlp left one out
     /// again, after keeping the others. Returns `false` when cancelled.
     #[expect(clippy::too_many_arguments, reason = "one save's context")]
     fn save_attachments(
@@ -609,13 +609,16 @@ impl Downloader {
             .map_err(DownloadError::Archive)?;
         let mut staged = Staged::new(media, &self.temp)?;
         let url = self.url(video);
+        // Streamers change the thumbnail after a stream, and the item keeps the one it aired with.
+        let thumbnail = !(entry(&lock(archive), id)?.record.attachments().iter())
+            .any(|attachment| attachment.kind == AttachmentKind::Thumbnail);
         let reset = || staged.clear_work();
         let Some(missed) =
             self.signed_in_if_needed(reset, account, cancel, report, |session, report| {
                 let Some(fetched) = self.attempt(
                     yt_dlp,
                     &url,
-                    Fetch::Attachments,
+                    Fetch::Attachments { thumbnail },
                     (&staged.work, &staged.temp),
                     session,
                     cancel,

@@ -77,8 +77,11 @@ pub(super) enum Fetch<'a> {
         /// A live item's later version. The post-live replay replaces the not-ready filter.
         live: Option<Stage>,
     },
-    /// Publisher captions, the thumbnail, and an info.json that only [`Fetch::Automatic`] reads.
-    Attachments,
+    /// Publisher captions, an info.json that only [`Fetch::Automatic`] reads, and the thumbnail
+    /// when asked for.
+    Attachments {
+        thumbnail: bool,
+    },
     /// The automatic captions track with this yt-dlp key, from the info.json in `work`.
     Automatic(&'a str),
     /// The publisher captions with this yt-dlp key, from the info.json in `work`.
@@ -254,7 +257,7 @@ impl Programs {
                     "after_move:fermata-done %(format_id)s",
                 ]);
             }
-            Fetch::Attachments => {
+            Fetch::Attachments { .. } => {
                 command.args(["--skip-download", "--write-info-json"]);
             }
             Fetch::Comments => {
@@ -279,12 +282,13 @@ impl Programs {
             .arg("--paths")
             .arg(work)
             .args(["--output", &format!("{stem}.%(ext)s")]);
-        if matches!(fetch, Fetch::Media { .. } | Fetch::Attachments) {
-            command
-                .arg("--write-thumbnail")
-                // Publisher captions only. `live_chat` is Top chat, so Fermata fetches the full
-                // replay itself.
-                .args(["--write-subs", "--sub-langs", "all,-live_chat"]);
+        if let Fetch::Media { .. } | Fetch::Attachments { thumbnail: true } = fetch {
+            command.arg("--write-thumbnail");
+        }
+        if matches!(fetch, Fetch::Media { .. } | Fetch::Attachments { .. }) {
+            // Publisher captions only. `live_chat` is Top chat, so Fermata fetches the full replay
+            // itself.
+            command.args(["--write-subs", "--sub-langs", "all,-live_chat"]);
         }
         if !matches!(fetch, Fetch::Analysis | Fetch::Comments) {
             command.args(["--sub-format", "srv3/best", "--sleep-subtitles", "3"]);

@@ -49,7 +49,12 @@ const progress = (vcodec, acodec) =>
 const hold = () => setInterval(() => {}, 1000);
 const skip = args.includes("--skip-download");
 const save = (captions = true) => {
-  write("media.webp", "thumbnail");
+  if (args.includes("--write-thumbnail")) {
+    if (scenario === "no-thumbnail" && !skip)
+      console.error("WARNING: Unable to download video thumbnail 44: HTTP Error 404: Not Found");
+    // The streamer changes it after the save.
+    else write("media.webp", skip ? "changed thumbnail" : "thumbnail");
+  }
   if (captions) write("media.en.srv3", "<timedtext/>");
   write("media.ja.srv3", "");
   // Top chat, which a save must not ask for.
@@ -119,6 +124,7 @@ if (args.includes("--load-info-json")) {
     }
     break;
   case "save":
+  case "no-thumbnail":
   case "broadcast":
     save();
     break;
@@ -616,6 +622,30 @@ fn a_thumbnail_that_fell_back_to_a_smaller_one_is_not_missed() {
     );
     let last = states.last().unwrap();
     assert!(last.contains("missed: None"), "{states:?}");
+}
+
+#[test]
+fn attachments_alone_bring_a_thumbnail_only_to_an_item_without_one() {
+    for (scenario, thumbnail) in [
+        ("save", "thumbnail"),
+        ("no-thumbnail", "changed thumbnail"),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.save(scenario, fixture.media(Quality::Best), &Cancel::default());
+        for _ in 0..2 {
+            let job = Job::Attachments {
+                yt_dlp: fixture.yt_dlp.clone(),
+            };
+            let states = fixture.save(scenario, job, &Cancel::default());
+            assert!(states.last().unwrap().starts_with("Done"), "{states:?}");
+            let item = fixture.record();
+            let thumbnails: Vec<_> = (item.attachments().iter())
+                .filter(|attachment| attachment.kind == AttachmentKind::Thumbnail)
+                .map(|attachment| fs::read(fixture.item_dir().join(&attachment.file)).unwrap())
+                .collect();
+            assert_eq!(thumbnails, [thumbnail.as_bytes()], "{scenario}");
+        }
+    }
 }
 
 #[test]
