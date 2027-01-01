@@ -7,8 +7,6 @@ import type {
   PromotionDto,
   RecordingDto,
   SingingJob,
-  SummaryJob,
-  TranscriptJob,
 } from "../desktop/bindings";
 import { liveFixture } from "../live/fixture";
 import type { LiveSource } from "../live/source";
@@ -104,8 +102,6 @@ export function workFixture(asked: string | null) {
   const promotions = new Map<ItemId, PromotionDto["state"]>();
   const recordings = new Map<ItemId, RecordingDto["state"]>();
   const singing = new Map<ItemId, SingingJob>();
-  const transcripts = new Map<ItemId, TranscriptJob>();
-  const summaries = new Map<ItemId, SummaryJob>();
   let prefetch: number | null = null;
   let emit: (event: DownloadEventDto) => void = () => {};
   let emitPromotion: (event: PromotionDto) => void = () => {};
@@ -114,10 +110,6 @@ export function workFixture(asked: string | null) {
   const length = (item: ItemId) => videos.get(item)?.durationSeconds ?? null;
   const sing = (item: ItemId, stage: SingingJob["stage"]) =>
     singing.set(item, { item, version: null, duration: length(item), stage });
-  const write = (item: ItemId, stage: TranscriptJob["stage"]) =>
-    transcripts.set(item, { item, stage });
-  const sum = (item: ItemId, stage: SummaryJob["stage"]) =>
-    summaries.set(item, { item, regenerate: false, stage });
   const queue = (count: number) => {
     for (let index = 0; index < count; index++) saves.set(`batch${index}`, { state: "queued" });
   };
@@ -148,18 +140,15 @@ export function workFixture(asked: string | null) {
     saves.set("member", { state: "blocked", reason: "signInRequired", detail: "members only" });
     chats.set("radio", { state: "chat", reached: 2530, length: 4436 });
     end("radio", false, { state: "done" });
-    write("radio", { state: "queued" });
-    sing("talk", { state: "done", songs: 2 });
-    write("talk", { state: "running", seconds: 4120, total: 9380 });
-    sum("talk", { state: "queued" });
-    write("quiz", { state: "done", segments: 842 });
-    sum("quiz", { state: "failed", failure: "model", problem: "key" });
+    sing("radio", { state: "queued" });
+    sing("talk", { state: "running", seconds: 4120 });
+    sing("quiz", { state: "failed", failure: "model" });
     end("drums", false, { state: "cancelled", quality: { kind: "height", height: 1080 } });
     end("mic", false, { state: "done" });
     end("cook", false, { state: "done" });
     end("cover", false, { state: "done" });
     sing("cover", { state: "done", songs: 9 });
-    write("cover", { state: "cancelled" });
+    sing("cook", { state: "cancelled" });
     prefetch = 34;
     queue(scene === "long" ? 240 : 22);
   }
@@ -179,10 +168,8 @@ export function workFixture(asked: string | null) {
     chats.set("radio", failed("chatNetwork"));
     end("cook", false, { state: "done" });
     chats.set("cook", failed("noChatReplay"));
-    write("talk", { state: "failed", failure: "decode" });
+    sing("talk", { state: "failed", failure: "decode" });
     sing("quiz", { state: "failed", failure: "download" });
-    write("quiz", { state: "running", seconds: 610, total: 5030 });
-    sum("mic", { state: "failed", failure: "model", problem: "unpaid" });
     sing("cover", { state: "running", seconds: 1420 });
     queue(3);
   }
@@ -191,8 +178,6 @@ export function workFixture(asked: string | null) {
       end(item, false, { state: "done" });
     end("radio", true, { state: "done" });
     sing("radio", { state: "done", songs: 0 });
-    write("radio", { state: "done", segments: 1204 });
-    sum("radio", { state: "done", sentences: 24 });
     sing("cover", { state: "done", songs: 9 });
     end("drums", false, { state: "cancelled", quality: { kind: "best" } });
   }
@@ -209,8 +194,6 @@ export function workFixture(asked: string | null) {
     for (const [item, status] of stress.chats) chats.set(item, status);
     ended.push(...stress.ended);
     for (const [item, stage] of stress.singing) sing(item, stage);
-    for (const [item, stage] of stress.transcripts) write(item, stage);
-    for (const [item, stage] of stress.summaries) sum(item, stage);
     prefetch = stress.prefetch;
   }
 
@@ -256,7 +239,7 @@ export function workFixture(asked: string | null) {
         promotions.set(item, { ...state, status });
         emitPromotion({ item, state: { ...state, status } });
       }
-    for (const { stage } of [...singing.values(), ...transcripts.values()])
+    for (const { stage } of singing.values())
       if (stage.state === "running") stage.seconds = (stage.seconds ?? 0) + 5;
     if (prefetch !== null) prefetch = prefetch < 100 ? prefetch + 0.25 : null;
   }
@@ -268,31 +251,16 @@ export function workFixture(asked: string | null) {
   const later = (run: () => void) => window.setTimeout(run, 1500);
   const downloads: DownloadsSource = {
     ...downloadsFixture(),
-    singingJobs: () =>
-      read({ prefetch: prefetch && Math.floor(prefetch), jobs: [...singing.values()] }),
-    transcriptJobs: async () => {
+    singingJobs: async () => {
       if (scene === "error") throw new Error("Fixture failure");
-      return read([...transcripts.values()]);
+      return read({ prefetch: prefetch && Math.floor(prefetch), jobs: [...singing.values()] });
     },
-    summaryJobs: () => read([...summaries.values()]),
     analyzeSinging: async (item) => {
       sing(item, { state: "queued" });
       later(() => sing(item, { state: "running", seconds: 0 }));
     },
-    transcribe: async (item) => {
-      write(item, { state: "queued" });
-      later(() => write(item, { state: "running", seconds: 0, total: length(item) }));
-    },
-    summarize: async (item) => {
-      sum(item, { state: "preparing" });
-      later(() => sum(item, { state: "segments", done: 1, total: 6 }));
-    },
     cancelSinging: async (item) => void sing(item, { state: "cancelled" }),
-    cancelTranscript: async (item) => void write(item, { state: "cancelled" }),
-    cancelSummary: async (item) => void sum(item, { state: "cancelled" }),
     dismissSinging: async (items) => items.forEach((item) => singing.delete(item)),
-    dismissTranscripts: async (items) => items.forEach((item) => transcripts.delete(item)),
-    dismissSummaries: async (items) => items.forEach((item) => summaries.delete(item)),
     save: async (item) => void saves.set(item, { state: "queued" }),
     saveChat: async (item) =>
       void later(() => report(item, true, { state: "chat", reached: 0, length: length(item) })),

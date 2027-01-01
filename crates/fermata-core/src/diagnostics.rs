@@ -37,9 +37,6 @@ pub enum Event {
     ChatReplay(ChatReplay),
     Setlist(Setlist),
     Detection(Detection),
-    Transcript(Transcript),
-    Summary(Summary),
-    LanguageRuntime(LanguageRuntime),
     LanguageApi(LanguageApi),
     Translation(Translation),
     MusicDownload(MusicDownload),
@@ -774,43 +771,6 @@ pub struct Setlist {
     pub next: Option<Timestamp>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Summary {
-    pub item: ItemId,
-    pub manual: bool,
-    pub input: Option<crate::archive::VersionId>,
-    pub model_version: Option<u32>,
-    pub prompt_version: u32,
-    pub duration_ms: u64,
-    pub paused_ms: u64,
-    pub segments: usize,
-    /// Sentences kept.
-    pub accepted: usize,
-    /// Rejected proposals, which `rejections` counts by reason.
-    pub rejected: usize,
-    pub rejections: crate::summaries::Rejections,
-    pub duplicates: usize,
-    pub near_duplicates: usize,
-    /// Sentences dropped for saying nothing.
-    pub filler: usize,
-    /// Segments left as original text.
-    #[serde(default)]
-    pub omitted: usize,
-    #[serde(flatten)]
-    pub outcome: DetectionOutcome,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LanguageRuntime {
-    pub tag: String,
-    pub device: crate::archive::summary::Device,
-    pub fallback: Option<crate::language::Error>,
-    pub load_ms: u64,
-    pub generation_ms: u64,
-    #[serde(flatten)]
-    pub outcome: RuntimeOutcome,
-}
-
 /// The translator beside the player. Never names a text, a person or a service.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -818,7 +778,7 @@ pub enum Translation {
     Load {
         /// The catalog's ID.
         model: String,
-        device: crate::archive::summary::Device,
+        device: crate::language::Device,
         /// What keeps it off the GPU.
         fallback: Option<crate::language::Error>,
         load_ms: u64,
@@ -842,10 +802,9 @@ pub struct TranslationCounts {
     pub retried: u32,
 }
 
-/// One run or connection check through an API. Never names the service or the model.
+/// One connection check of an API. Never names the service or the model.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LanguageApi {
-    pub check: bool,
     /// Requests sent, repeated ones included.
     pub requests: u32,
     pub duration_ms: u64,
@@ -869,23 +828,6 @@ impl RuntimeOutcome {
             Err(failure) => Self::Failed { failure: *failure },
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Transcript {
-    pub item: ItemId,
-    pub manual: bool,
-    /// The transcribed version, `None` when the item had no saved representative.
-    pub input: Option<crate::archive::VersionId>,
-    pub model_version: Option<u32>,
-    pub start: Timestamp,
-    pub duration_ms: u64,
-    pub paused_ms: u64,
-    pub audio_seconds: f64,
-    pub skipped_seconds: f64,
-    pub segments: usize,
-    #[serde(flatten)]
-    pub outcome: DetectionOutcome,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -938,8 +880,6 @@ pub enum DetectionFailure {
 pub enum MusicAsset {
     Songdb,
     Detector,
-    Speech,
-    Summary,
     Translation,
     Embedding,
 }

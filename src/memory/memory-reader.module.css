@@ -1,11 +1,3 @@
-.pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-  min-width: 0;
-  min-height: 0;
-}
-
 .reader {
   display: flex;
   flex: 1;
@@ -149,27 +141,18 @@
   gap: var(--space-16);
 }
 
-.unsummarized {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4) var(--space-12);
+.none {
   padding-inline: var(--space-10);
 }
 
-.overview {
-  padding-inline: var(--space-10);
-  line-height: 1.7;
-}
-
-.topics {
+.terms {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-6);
   padding-inline: var(--space-10);
 }
 
-.topic {
+.term {
   padding: 3px var(--space-10);
   border-radius: var(--radius-full);
   font-size: var(--text-meta);
@@ -177,7 +160,7 @@
   color: var(--fg-2);
   background: var(--hover);
 
-  &:is(:hover, [aria-pressed="true"]) {
+  &:hover {
     color: var(--fg);
     background: var(--active);
   }
@@ -188,50 +171,6 @@
   padding-inline: var(--space-10);
   font-size: var(--text-control);
   font-weight: 600;
-}
-
-.segment {
-  padding-block: var(--space-6);
-  border-radius: var(--radius-lg);
-
-  &[data-marked] {
-    background: var(--active);
-  }
-}
-
-.heading,
-.sentence {
-  width: 100%;
-  padding: var(--space-4) var(--space-10);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-control);
-  line-height: 1.6;
-  text-align: start;
-
-  &:hover {
-    background: var(--hover);
-  }
-
-  &:focus-visible {
-    outline-offset: -2px;
-  }
-}
-
-.heading {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-10);
-  font-weight: 600;
-}
-
-/* In line with the headings, after their times. */
-.sentence {
-  padding-inline-start: 66px;
-  color: var(--fg-2);
-
-  &:hover {
-    color: var(--fg);
-  }
 }
 
 .around {

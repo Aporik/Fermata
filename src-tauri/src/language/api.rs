@@ -1,6 +1,5 @@
 //! The connection to a service that speaks OpenAI's chat completions, instead of a model on this
-//! PC. It holds one address and key, and for each purpose a model name of its own. It lives in
-//! app-local data, never in an Archive.
+//! PC. It lives in app-local data, never in an Archive.
 mod address;
 mod client;
 mod dialect;
@@ -8,7 +7,6 @@ mod dialect;
 #[path = "api_tests.rs"]
 pub(super) mod tests;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -23,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use specta::Type;
 
-use super::catalog::Purpose;
 use crate::asset;
 use crate::dpapi;
 use crate::media::lock;
@@ -35,11 +32,8 @@ use dialect::Dialect;
 const FILE: &str = "connection.json";
 /// A model can load for minutes before its first answer.
 const CHECK: Duration = Duration::from_secs(180);
-const REQUEST: Duration = Duration::from_secs(600);
-/// Waits of 2 to 32 seconds together outlast a limit per minute.
-const RETRIES: u32 = 5;
 /// For a few lines of translation, with room for a model that reasons first.
-const LINES: Duration = Duration::from_secs(120);
+const REQUEST: Duration = Duration::from_secs(120);
 /// The model names a check offers.
 const LISTED: usize = 1000;
 
@@ -89,21 +83,29 @@ struct Saved {
     address: String,
     /// Encrypted for the Windows user, in Base64.
     key: Option<String>,
-    /// By [`Purpose::folder`].
-    models: BTreeMap<String, Named>,
+    models: Uses,
+}
+
+/// The saved model, under the purpose that it serves.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Uses {
+    translation: Option<Named>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Named {
     name: String,
     dialect: Dialect,
-    /// The purpose runs through this connection instead of a local model.
+    /// Translates instead of a local model.
     chosen: bool,
 }
 
 impl Saved {
-    fn used(&self) -> bool {
-        self.models.values().any(|model| model.chosen)
+    fn chosen(&self) -> bool {
+        self.models
+            .translation
+            .as_ref()
+            .is_some_and(|model| model.chosen)
     }
 }
 
@@ -129,14 +131,12 @@ pub(crate) struct Api {
     state: Mutex<State>,
 }
 
-/// What Settings shows of the connection to one purpose. The key never leaves this module.
+/// What Settings shows of the connection. The key never leaves this module.
 pub(crate) struct View {
     pub address: String,
     pub keyed: bool,
-    /// Some purpose runs through it, so it cannot be forgotten.
-    pub used: bool,
-    /// `None` until a check for this purpose.
     pub model: Option<String>,
+    /// It translates, so it cannot be forgotten.
     pub chosen: bool,
     /// Another number once the saved connection changed.
     pub revision: u64,
@@ -168,30 +168,28 @@ impl Api {
         }
     }
 
-    pub(crate) fn view(&self, purpose: &Purpose) -> Option<View> {
+    pub(crate) fn view(&self) -> Option<View> {
         let state = lock(&self.state);
         let saved = state.saved.as_ref()?;
-        let model = saved.models.get(purpose.folder);
         Some(View {
             address: saved.address.clone(),
             keyed: saved.key.is_some(),
-            used: saved.used(),
-            model: model.map(|model| model.name.clone()),
-            chosen: model.is_some_and(|model| model.chosen),
+            model: (saved.models.translation.as_ref()).map(|model| model.name.clone()),
+            chosen: saved.chosen(),
             revision: state.revision,
         })
     }
 
-    pub(crate) fn chosen(&self, purpose: &Purpose) -> bool {
-        self.view(purpose).is_some_and(|view| view.chosen)
+    pub(crate) fn chosen(&self) -> bool {
+        lock(&self.state).saved.as_ref().is_some_and(Saved::chosen)
     }
 
-    /// Whether the purpose now runs as asked. The connection has to be checked first.
-    pub(crate) fn choose(&self, purpose: &Purpose, chosen: bool) -> io::Result<bool> {
+    /// Whether it is now as asked. The connection has to be checked first.
+    pub(crate) fn choose(&self, chosen: bool) -> io::Result<bool> {
         let mut state = lock(&self.state);
         state.supersede();
         let mut saved = state.saved.clone();
-        let Some(model) = (saved.as_mut()).and_then(|saved| saved.models.get_mut(purpose.folder))
+        let Some(model) = (saved.as_mut()).and_then(|saved| saved.models.translation.as_mut())
         else {
             return Ok(!chosen);
         };
@@ -202,10 +200,10 @@ impl Api {
         Ok(true)
     }
 
-    /// Deletes the address and the key. Refuses while something runs through them.
+    /// Deletes the address and the key. Refuses while they are in use.
     pub(crate) fn forget(&self) -> io::Result<bool> {
         let mut state = lock(&self.state);
-        if state.saved.as_ref().is_some_and(Saved::used) {
+        if state.saved.as_ref().is_some_and(Saved::chosen) {
             return Ok(false);
         }
         state.supersede();
@@ -237,14 +235,7 @@ impl Api {
     /// Asks the service for its models and one short answer, and learns what it accepts. Without
     /// a new key the saved one goes along, but only to the server it was entered for. Changes
     /// nothing until [`Api::keep`].
-    pub(crate) fn check(
-        &self,
-        purpose: &Purpose,
-        address: &str,
-        key: Option<&str>,
-        model: &str,
-        probe: &(String, Value),
-    ) -> Checked {
+    pub(crate) fn check(&self, address: &str, key: Option<&str>, model: &str) -> Checked {
         let check = lock(&self.state).supersede();
         let failed = |problem| Checked {
             models: Vec::new(),
@@ -272,38 +263,33 @@ impl Api {
             },
         };
         let start = Instant::now();
-        let mut client = Client::new(address.clone(), key, check.clone(), CHECK, 0);
-        let (models, result) = meet(&mut client, model.trim(), probe);
+        let mut client = Client::new(address.clone(), key, check.clone(), CHECK);
+        let (models, result) = meet(&mut client, model.trim());
         crate::diagnostics::emit(Event::LanguageApi(LanguageApi {
-            check: true,
             requests: client.requests,
             duration_ms: start.elapsed().as_millis() as u64,
             outcome: RuntimeOutcome::of(&result),
         }));
-        let result = result.map_err(ApiProblem::from).map(|(name, dialect)| {
-            // Another purpose stays chosen on a new server and fails there until its own check,
-            // since only the person sends it back to a local model.
-            let mut models = earlier.map(|saved| saved.models).unwrap_or_default();
-            let named = Named {
-                name,
-                dialect,
-                chosen: true,
-            };
-            models.insert(purpose.folder.into(), named);
-            Proven {
-                saved: Saved {
-                    address: address.to_string(),
-                    key: sealed,
-                    models,
+        let result = result.map_err(ApiProblem::from);
+        let result = result.map(|(name, dialect)| Proven {
+            saved: Saved {
+                address: address.to_string(),
+                key: sealed,
+                models: Uses {
+                    translation: Some(Named {
+                        name,
+                        dialect,
+                        chosen: true,
+                    }),
                 },
-                check,
-            }
+            },
+            check,
         });
         Checked { models, result }
     }
 
-    /// Saves a checked connection and runs its purpose through it. `false` when something else
-    /// changed meanwhile, which is the newer wish.
+    /// Saves a checked connection and uses it. `false` when something else changed meanwhile, which
+    /// is the newer wish.
     pub(crate) fn keep(&self, proven: Proven) -> io::Result<bool> {
         let mut state = lock(&self.state);
         if proven.check.is_cancelled() {
@@ -313,37 +299,18 @@ impl Api {
         Ok(true)
     }
 
-    /// The connection of one run, as it is now.
-    pub(crate) fn open(&self, purpose: &Purpose, cancel: &Cancel) -> Result<Session, Error> {
-        self.session(purpose, cancel, REQUEST, RETRIES)
-    }
-
-    /// The connection for one translation request, as it is now. The caller waits between tries,
-    /// since what it wants changes meanwhile.
-    pub(crate) fn open_for_lines(
-        &self,
-        purpose: &Purpose,
-        cancel: &Cancel,
-    ) -> Result<Session, Error> {
-        self.session(purpose, cancel, LINES, 0)
-    }
-
-    fn session(
-        &self,
-        purpose: &Purpose,
-        cancel: &Cancel,
-        timeout: Duration,
-        retries: u32,
-    ) -> Result<Session, Error> {
+    /// The connection as it is now. The caller waits between tries, since what it wants changes
+    /// meanwhile.
+    pub(crate) fn open(&self, cancel: &Cancel) -> Result<Session, Error> {
         let saved = lock(&self.state).saved.clone().ok_or(Error::Unavailable)?;
-        let model = (saved.models.get(purpose.folder)).ok_or(Error::Unavailable)?;
+        let model = saved.models.translation.ok_or(Error::Unavailable)?;
         let address = Address::parse(&saved.address).map_err(|_| Error::NotFound)?;
         let key = match &saved.key {
             Some(sealed) => Some(open(sealed).ok_or(Error::KeyRefused)?),
             None => None,
         };
-        let client = Client::new(address, key, cancel.clone(), timeout, retries);
-        Ok(Session::new(client, model.name.clone(), model.dialect))
+        let client = Client::new(address, key, cancel.clone(), REQUEST);
+        Ok(Session::new(client, model.name, model.dialect))
     }
 }
 
@@ -364,12 +331,8 @@ fn open(sealed: &str) -> Option<String> {
 
 /// The service's models, and the name and dialect of the one that answered. Without a name, the
 /// only model there is.
-fn meet(
-    client: &mut Client,
-    model: &str,
-    probe: &(String, Value),
-) -> (Vec<String>, Result<(String, Dialect), Error>) {
-    let (models, refused) = match client.send("models", None, Ok) {
+fn meet(client: &mut Client, model: &str) -> (Vec<String>, Result<(String, Dialect), Error>) {
+    let (models, refused) = match client.send("models", None) {
         Ok(reply) => (listed(&reply), None),
         // Whatever follows would fail the same way.
         Err(refusal)
@@ -391,7 +354,7 @@ fn meet(
         }
         (name, _) => name.to_owned(),
     };
-    let result = client::learn(client, &name, probe).map(|dialect| (name, dialect));
+    let result = client::learn(client, &name).map(|dialect| (name, dialect));
     (models, result)
 }
 

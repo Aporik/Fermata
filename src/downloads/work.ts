@@ -1,24 +1,8 @@
-import type {
-  DownloadStatusDto,
-  ItemId,
-  LibraryItem,
-  SingingJob,
-  SummaryJob,
-  TranscriptJob,
-} from "../desktop/bindings";
+import type { DownloadStatusDto, ItemId, LibraryItem, SingingJob } from "../desktop/bindings";
 import { formatWhole } from "../ui/format";
 import type { Ended } from "./ended";
 import type { SaveStates } from "./step";
-import {
-  downloadStep,
-  kinds,
-  saveStep,
-  singingStep,
-  summaryStep,
-  transcriptStep,
-  type Kind,
-  type WorkStep,
-} from "./work-step";
+import { downloadStep, kinds, saveStep, singingStep, type Kind, type WorkStep } from "./work-step";
 
 /** The sections of Downloads. A video stands in the first one that any of its steps belongs to. */
 export const sections = [
@@ -45,8 +29,6 @@ export interface Snapshot {
   chats: ReadonlyMap<ItemId, DownloadStatusDto>;
   ended: readonly Ended[];
   singing: readonly SingingJob[];
-  transcripts: readonly TranscriptJob[];
-  summaries: readonly SummaryJob[];
   /** When an analysis ended, by [`stepKey`], where that was seen. */
   endedAt: ReadonlyMap<string, number | undefined>;
 }
@@ -77,8 +59,6 @@ export function groupWork(snapshot: Snapshot): Entry[] {
   for (const { item, chat, status, at } of snapshot.ended)
     add(item, downloadStep(chat ? "chat" : "save", status, at));
   for (const job of snapshot.singing) add(job.item, singingStep(job));
-  for (const job of snapshot.transcripts) add(job.item, transcriptStep(job));
-  for (const job of snapshot.summaries) add(job.item, summaryStep(job));
 
   const entries: Entry[] = [];
   for (const [item, own] of steps) {

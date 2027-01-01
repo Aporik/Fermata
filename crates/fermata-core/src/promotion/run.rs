@@ -369,16 +369,7 @@ pub struct Promoter<'a> {
 impl Promoter<'_> {
     /// Does everything `item`'s promotion is waiting on.
     pub fn run(&self, item: ItemId, cancel: &Cancel) -> queue::Outcome {
-        let outcome = self.steps(item, cancel);
-        // Settling, a post-live replay that became the representative, or a save that ended may
-        // have made the item ready for its held transcript. A disconnected Archive cannot show
-        // the language its info.json names.
-        let archive = lock(self.archive);
-        if archive.is_connected() {
-            let _ = lock(self.workspace).transcript_due(&archive, item);
-        }
-        drop(archive);
-        match outcome {
+        match self.steps(item, cancel) {
             Ok(outcome) => outcome,
             Err(Error::Archive(error)) if !lock(self.archive).is_connected() => {
                 let _ = error;

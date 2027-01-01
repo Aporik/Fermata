@@ -74,7 +74,7 @@ impl Translator {
             }
             let start = Instant::now();
             let (result, retry_after) = match &mut session {
-                None => match self.choice.open_for_lines(live) {
+                None => match self.choice.open_api(live) {
                     Ok(opened) => {
                         // It has to be the connection that its answers are saved by, which the
                         // next look at the round shows.

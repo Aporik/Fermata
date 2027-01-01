@@ -1,13 +1,13 @@
-//! Read chat, topics of comments, and what is fetched for items without a transcript.
+//! Read chat, topics of comments, and what is fetched for items without captions.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use fermata_core::archive::{Live, Span};
+use fermata_core::captions::file::Cue;
 use fermata_core::import::Cancel;
 use fermata_core::memory::{RemoteCacheStatus, RemoteCaptionCache, RemoteComment};
-use fermata_core::transcripts::captions::Cue;
 
 use super::super::backfill::{MemoryFetchProgress, uncached};
 use super::super::fetcher::{Fetched, RemoteFetcher, Remotes};
@@ -157,6 +157,9 @@ fn missing(item: ItemId, video: &str, status: RemoteCacheStatus) -> RemoteCaptio
     }
 }
 
+/// What the Archive's own captions say.
+const OWN: &[(f64, f64, &str)] = &[(1.0, 2.0, "手元の字幕")];
+
 /// Captions and two comments of a video: its songs, and its topics.
 fn captions(item: ItemId, video: &str) -> RemoteCaptionCache {
     let cue = |start: f64, text: &str| Cue {
@@ -269,17 +272,6 @@ impl Online {
             .collect()
     }
 
-    fn transcribe(&self, item: ItemId, text: &str) {
-        let mut edits = TranscriptEdits::new(item);
-        let span = TranscriptSpan::new(1.0, 2.0, None);
-        edits.segments.push(EditSegment::new(span, text));
-        let mut archive = lock(&self.library.archive);
-        let mut workspace = lock(&self.library.workspace);
-        let _: archive::Saved = archive
-            .save_transcript_edits(&mut edits, Timestamp::now(), &mut workspace)
-            .unwrap();
-    }
-
     fn sync(&self) {
         let done = sync(
             &self.library,
@@ -332,7 +324,7 @@ impl Run {
 #[test]
 fn captions_are_fetched_newest_first_once_for_items_without_any() {
     let f = youtube(5);
-    f.transcribe(f.items[4], "手元の字幕");
+    caption(&f.library, f.items[4], OWN);
     let _ = crate::user::hidden::hide(&f.library, f.items[0], true).unwrap();
     let run = f.run(|item, video| {
         Fetched::Answer(match video {
@@ -430,10 +422,11 @@ fn fetched_captions_give_songs_topics_and_lines_until_the_archive_has_its_own() 
     f.sync();
     assert_eq!(stamp(), fetched);
 
-    f.transcribe(item, "手元の字幕");
+    caption(&f.library, item, OWN);
     f.sync();
     let detail = f.detail(item);
-    assert_eq!(detail.source_kind, Some(MemorySourceKind::Transcript));
+    let own = Some(MemorySourceKind::PublisherCaption);
+    assert_eq!(detail.source_kind, own);
     assert!(detail.songs.is_empty());
 }
 
@@ -511,7 +504,7 @@ fn what_a_later_run_can_get_is_not_kept_and_lasting_failures_end_the_run() {
 }
 
 #[test]
-fn an_item_that_gets_a_transcript_during_the_run_is_left_out() {
+fn an_item_that_gets_captions_during_the_run_is_left_out() {
     let f = youtube(2);
     let run = f.run(|item, video| Fetched::Answer(captions(item, video)));
     run.hold(true);
@@ -521,7 +514,7 @@ fn an_item_that_gets_a_transcript_during_the_run_is_left_out() {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::park_timeout(Duration::from_millis(5));
     }
-    f.transcribe(f.items[0], "手元の字幕");
+    caption(&f.library, f.items[0], OWN);
     run.hold(false);
     let progress = run.until(|progress| !progress.running);
     assert_eq!((progress.done, progress.fetched), (2, 1));

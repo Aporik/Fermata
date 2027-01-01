@@ -1,8 +1,8 @@
 # R9 delivery checklist
 
-Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. Deliver P62, P68 for summaries through an API, P63 and P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded.
+Read a Japanese broadcast's captions and chat in Korean while it plays, with or without the originals. The [feature map](roadmap.md) holds the settled decisions under `Chat translation`, `Captions` and `Language model`. Deliver P62, P68, P63 and P64, then captions in P65 and chat in P66. P67 adds chat of a broadcast that is still being recorded.
 
-Follow the [design rules](design.md). Use synthetic text in the repo. Run checks on real text only in a disposable Archive and Workspace, and report aggregates only. Only P68 changes the Archive, in the summary record's fields for a model behind an API.
+Follow the [design rules](design.md). Use synthetic text in the repo. Run checks on real text only in a disposable Archive and Workspace, and report aggregates only. Nothing here changes the Archive.
 
 ## What the viewer sees
 
@@ -12,7 +12,7 @@ The original is always there first. Korean arrives without a spinner, badge or t
 
 **Chat line.** `한국어` replaces the text in place and shows the original in a tooltip. `원문+한국어` puts the Korean on its own line under the original in `--fg-2`. Author, badge, amount and emoji look the same in every mode.
 
-**Caption.** `한국어` replaces the original cue. `원문+한국어` keeps the original above the Korean. When the transcript breaks one sentence into several short rows, the Korean of the whole sentence stays up while the original rows pass above it.
+**Caption.** `한국어` replaces the original cue. `원문+한국어` keeps the original above the Korean. When the captions break one sentence into several short rows, the Korean of the whole sentence stays up while the original rows pass above it.
 
 | Moment | What happens |
 | --- | --- |
@@ -26,8 +26,8 @@ The original is always there first. Korean arrives without a spinner, badge or t
 | CPU-only or slow PC | The same screen. Captions come first, then the newest chat, so some fast chat stays Japanese. No warning appears. |
 | One line fails | That line stays Japanese. |
 | The runtime fails | Originals stay. The button shows `번역 멈춤`, and its popover `번역을 시작하지 못했어요` with `다시 시도`. |
-| Caption source changes | After a transcription or a correction, unchanged sentences keep their Korean and the rest show the original until ready. The source choice in `타임라인` still never changes CC. |
-| Singing | Fermata's transcript skips songs it detected, so nothing shows there, as today. Publisher and automatic captions of lyrics translate like talk. Song titles stay as written. |
+| A caption file is saved again | Unchanged sentences keep their Korean and the rest show the original until ready. |
+| Singing | Captions of lyrics translate like talk. Song titles stay as written. |
 | Online Watch | Captions and the chat read online translate the same way. Korean of that chat is not saved. |
 | Leaving Watch | Waiting work stops. The model leaves memory after 60 seconds without work. |
 
@@ -46,13 +46,13 @@ Apply in this order. In the sample, 9,427 of 20,603 messages (46%) needed transl
 
 The study below found that context lines, the usual remedy, make this model worse. Of 300 chat lines sent with the 3 lines before them, 24 (8%) came back with extra lines copied or invented. Without context, none did. Use these instead.
 
-- **Whole sentences.** 266 of 690 transcript rows ended mid-sentence. Join a row that does not end in `。！？!?` with the next one when that starts within 1.5 seconds, up to 80 characters and 12 seconds. In a track where fewer than 1 in 10 rows end that way, stop at 40 characters or 6 seconds, so Korean neither covers the picture nor runs ahead of the voice. Automatic captions can go either way. In the sample 276 of their 922 rows ended a sentence. Never join overlapping cues or across a cut or a skipped song. This is the only context a caption gets. Chat gets none.
+- **Whole sentences.** In speech recognized on this PC, 266 of 690 rows ended mid-sentence. Join a row that does not end in `。！？!?` with the next one when that starts within 1.5 seconds, up to 80 characters and 12 seconds. In a track where fewer than 1 in 10 rows end that way, stop at 40 characters or 6 seconds, so Korean neither covers the picture nor runs ahead of the voice. Automatic captions can go either way. In the sample, 276 of 922 automatic rows ended a sentence. Never join overlapping cues or across a cut. This is the only context a caption gets. Chat gets none.
 - **Prompt.** Use the publisher's style template in English through its chat template, without a system prompt. Ask for casual `반말` in chat and friendly `해요체` in captions. Put a space into anything in the source text that either model would read as a special token.
 - **Decoding.** Greedy with temperature 0, so the same text gives nearly always the same Korean on one device. Between two Vulkan runs of 1.8B 6 of 298 chat lines changed, and the cache keeps the first. The publisher recommends sampling at 0.7.
-- **Host's name.** The transcript wrote the host's name in kanji, and the model translated it as a common noun in 19 of 19 rows. With the name's Korean reading in the prompt, 19 of 19 were right. Take the introduced words as R8 does and match them with the channel's name by script first. A host may never say the name, so where the channel's name holds a full name in Latin or kana, first take the surname from its first kanji word, by the first two kanji and by all of a word of three. For a kanji word, have the model translate `初めまして、<word>です。` into English with up to 24 fixed seeds and accept only a name that reads the same as a Latin or kana word in the channel's name, or as two neighbours of it. 1.8B wrote the sample's name in 26 of 100 tries at temperature 1. 7B insists on a commoner reading and did in 2, so sample it at temperature 2, where it did in 8. An API lists the readings it knows in one request. A reading that the channel's name does not hold never passes. Do this once per item, for at most 3 introduced words, after on-screen work. Turn the kana or Latin reading into Hangul with a fixed table. Without a match, add nothing. A guest's name stays a known gap.
+- **Host's name.** Caption rows can write the host's name in kanji. The model translated the sample's as a common noun in 19 of 19 rows. With the name's Korean reading in the prompt, 19 of 19 were right. Take the words introduced as `Xです` and similar in the first 5 minutes of the caption rows and match them with the channel's name by script first. A word matches when it is a word of the name or a run of one script in such a word. Ordinary words of channel names, such as `チャンネル`, `ライブ` and `部屋`, never match. A host may never say the name, so where the channel's name holds a full name in Latin or kana, first take the surname from its first kanji word, by the first two kanji and by all of a word of three. For a kanji word, have the model translate `初めまして、<word>です。` into English with up to 24 fixed seeds and accept only a name that reads the same as a Latin or kana word in the channel's name, or as two neighbours of it. 1.8B wrote the sample's name in 26 of 100 tries at temperature 1. 7B insists on a commoner reading and did in 2, so sample it at temperature 2, where it did in 8. An API lists the readings it knows in one request. A reading that the channel's name does not hold never passes. Do this once per item, for at most 3 introduced words, after on-screen work. Turn the kana or Latin reading into Hangul with a fixed table. Without a match, add nothing. A guest's name stays a known gap.
 - **Song titles.** Replace a title of at least 3 characters from the item's shown setlist with a token such as `S1`, the first one the line does not already hold, and restore it. A glossary line kept 16 of 24 titles. A token kept 6 of 6.
 - **Fixed terms.** Add a term from a short table in code, such as `こんばんは`, `初見`, `きちゃ`, `歌枠`, `歌ってみた`, `スパチャ`, `同接`, `推し`, `お疲れ様`, `ネタバレ` or `ミュート`, only when the line holds it, with the publisher's terminology template.
-- **No viewer nicknames.** Only 4 chat lines and 2 transcript rows named one of 818 viewers.
+- **No viewer nicknames.** Only 4 chat lines and 2 rows of speech named one of 818 viewers.
 - **Checks.** Reject output that has a kana letter outside a kept title, no Hangul, a line break, more than 3 times the source's characters plus 20, a missing or doubled token, or an output limit hit. Also reject a lost number of 3 or more digits, ignoring commas and runs of `8`, which are applause. Allow 4 output tokens per source character plus 32, at most 512. Retry once with the publisher's plain template, then keep the original.
 
 These checks catch broken output, never a fluent mistranslation. The study's version, which compared every number, flagged 4 of 300 chat lines and 1 of 100 caption rows.
@@ -63,10 +63,10 @@ One translation process, separate from the analysis lane, holds the model while 
 
 - **Wanted list.** Watch sends the lines it wants whenever its view, position or mode changes. Each list replaces the last one, which drops stale work without a cancel message. A running request finishes and is cached. Name a chat line by its index, line and message ID, and a caption unit by the revision of the cue list it came from, so a reply never lands on another line after a file changes. The app builds the source text itself. Reads of chat and captions already carry the cached Korean while a Korean mode is on.
 - **Order.** First the cue on screen and those starting within 10 seconds. Then the visible chat, newest first. Then captions up to 120 seconds ahead, then chat up to 60 seconds ahead. Pausing keeps this window. Never translate a whole broadcast in advance.
-- **Beside the lane.** Song detection, transcription and summaries rest under R6's rule while on-screen work is queued, as they do while capture writes. While translation runs on the CPU, no automatic summary starts. Translation never waits for the lane, and never pauses for capture or downloads. On the CPU it uses 4 threads at below-normal priority.
-- **Memory.** Keep both models loaded. They took 1.5 GB of VRAM each on the test PC. Before a start on Vulkan, take the smaller of the free memory that `--list-devices` prints and the device's memory minus what Windows' `GPU Adapter Memory` counter says every process uses. The printed number alone stayed at 15.1 GiB with another model of 3 GiB loaded. Hold one lock from that read until the model is loaded, so two starts never count the same memory. Below 2 GiB for 1.8B, start on the CPU, except that an automatic summary waits until translation unloads. Do not swap the models, since each load costs 2-3 seconds.
+- **Beside the lane.** Song detection rests under R6's rule while on-screen work is queued, as it does while capture writes. Translation never waits for the lane, and never pauses for capture or downloads. On the CPU it uses 4 threads at below-normal priority.
+- **Memory.** The translation model and the [embedding model](roadmap.md#product-decisions) can be loaded at the same time. The translation model took 1.5 GB of VRAM on the test PC. Before a start on Vulkan, take the smaller of the free memory that `--list-devices` prints and the device's memory minus what Windows' `GPU Adapter Memory` counter says every process uses. The printed number alone stayed at 15.1 GiB with another model of 3 GiB loaded. Hold one lock from that read until the model is loaded, so two starts never count the same memory. Below 2 GiB for 1.8B, start on the CPU. Never unload one model for the other, since a load of the translation model costs 2-3 seconds.
 - **Failure.** Give a request 30 seconds. After a crash or timeout on Vulkan, continue on the CPU until the process unloads. After a second failure there, stop until `다시 시도`, another model or the next launch. A wrong build or a reply that cannot be read stops at once. A line that the server refuses stays as it is.
-- **Server flags.** Keep R8's flags, with a context of 2,048 tokens and `--cache-ram 0`. The default prompt cache grew the process from 1.7 to 3.9 GB of memory within 1,100 requests.
+- **Server flags.** Use the flags of the `Language model` row, with a context of 2,048 tokens and `--cache-ram 0`. The default prompt cache grew the process from 1.7 to 3.9 GB of memory within 1,100 requests.
 
 **Targets.** With a warm model on the test PC's GPU: a visible line within 0.3 seconds at p95, a screen of 20 lines within 1.5 seconds of a seek, and 99% of cues in Korean when they start, from 30 seconds after a seek. On its CPU: a visible line within 1 second at p95 when nothing else waits, and 95% of cues.
 
@@ -77,7 +77,7 @@ Translation can use the [API connection](#p68--api-connection) instead of the lo
 - **Lines per request.** An answer takes far longer than a local line, so send up to 20 wanted lines at once as numbered data, chat and captions apart, and keep at most 2 requests in flight. Ask for one translation per number. Accept each line on its own. Retry a missing, doubled or rejected line once by itself, then keep the original.
 - **What is sent.** Only the wanted lines after [what stays](#what-stays-as-it-is) is removed, and the names, titles and terms that apply. Never send author names, amounts, item IDs or a whole chat.
 - **Cache key.** Use the SHA-256 of the service address and model name in place of the model's SHA-256.
-- **Rests.** Requests take no lease, video memory or lane time, so analysis and summaries do not rest for them.
+- **Rests.** Requests take no video memory or lane time, so song detection does not rest for them.
 - **Failure.** Wait out `Retry-After` on 429, else back off from 2 seconds to 1 minute, and show `번역 멈춤` from the second failure in a row or for a wait over 10 seconds. A refused key, an unknown model, an exhausted balance, a wrong address or a refused request stops until `다시 시도` or a changed connection. When a batch is refused, ask for its lines one by one, unless Watch no longer wants any Korean. Never switch from the API to the local model or back without the person, since one sends text out and the other starts a download.
 
 The speed targets apply to the local 1.8B only.
@@ -93,21 +93,20 @@ One table in the Workspace, outside the Archive and backups.
 
 ## What was measured
 
-On 2026-12-21 with the pinned llama.cpp `b13368`, a Ryzen 7 5700X (4 threads) and an RTX 5070 Ti, on 300 distinct chat messages and 100 transcript rows from one 74-minute broadcast in the disposable Archive.
+On 2026-12-21 with the pinned llama.cpp `b13368`, a Ryzen 7 5700X (4 threads) and an RTX 5070 Ti, on 300 distinct chat messages and 100 rows of speech recognized on this PC from one 74-minute broadcast in the disposable Archive.
 
 - **Model.** [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862) publishes `Hy-MT3-1.8B-Q4_K_M.gguf`, 1,348,432,160 bytes, under Apache-2.0, with Japanese and Korean among its 102 languages. `b13368` loads it unchanged. The settled model choice holds.
-- **Demand.** Chat brought 1.3 new distinct Japanese lines a second on average, 3.7 in the busiest minute and 7.1 in the busiest 10 seconds. The transcript has 0.16 rows a second.
+- **Demand.** Chat brought 1.3 new distinct Japanese lines a second on average, 3.7 in the busiest minute and 7.1 in the busiest 10 seconds. The speech has 0.16 rows a second.
 
 | One request at a time | Vulkan | CPU, 4 threads |
 | --- | --- | --- |
 | Load, files cached | 1.6 s | 0.8 s |
 | Chat line, p50 / p95 | 37 / 71 ms | 337 / 641 ms |
 | Chat lines per second | 25 | 2.7 |
-| Transcript row, p50 / p95 | 49 / 123 ms | 413 / 2,080 ms (20 rows) |
+| Speech row, p50 / p95 | 49 / 123 ms | 413 / 2,080 ms (20 rows) |
 | Memory | 1.5 GB VRAM, 1.8 GB working set | 1.9 GB working set |
 
 - **More at once.** On Vulkan with context lines, 4, 8 and 16 slots gave 36, 48 and 68 lines a second against 21 with one, at p95 of 227, 402 and 538 ms against 98. On CPU, 2 slots gave 3.7 lines a second at a p95 of 852 ms.
-- **Beside a summary.** While the summary model generated on the same GPU, a chat line took 54 / 113 ms and the summary fell from about 205 to 135 tokens a second. All VRAM in use was 4.1 GB, the desktop's 1.1 GB included.
 - **Chat quality.** One reader, an AI model, read 150 of the 300 translations with laughter and terms applied. 21 (14%) had a wrong or misleading meaning, mostly slang, nicknames and very short lines.
 - **Caption quality.** The same reader found 17 of 100 rows wrong, 3 of them the host's name and several caused by broken rows or recognition errors. Of 40 joined sentences, 21 read better than their separate rows, 16 the same and 3 worse.
 
@@ -132,11 +131,11 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 | Chat, wrong or misleading | 27 of 150 | 14 of 150 |
 | Captions, wrong or misleading | 14 of 100 | 9 of 100 |
 | Chat line on Vulkan, p50 / p95 | 40 / 74 ms | 78 / 201 ms |
-| Chat lines per second on Vulkan, alone / beside an E4B summary | 21-23 / 15 | 8-10 / 6.5 |
+| Chat lines per second on Vulkan | 21-23 | 8-10 |
 | Chat lines per second on 4 CPU threads | 2.7 | 0.57 |
 | VRAM | 1.5 GB | 5.3 GB |
 
-7B keeps up with the busiest minute even beside a summary, where all VRAM in use was 10.0 GB. It cannot on the CPU. Its prompt uses other special tokens than 1.8B's, and one line ran on to the output limit.
+7B keeps up with the busiest minute on Vulkan. It cannot on the CPU. Its prompt uses other special tokens than 1.8B's, and one line ran on to the output limit.
 
 **Acceptance run.** On 2026-12-21 on the same PC with packaged builds, a fresh profile and three broadcasts: A, the 74 minutes above, and two talks by other hosts, B (58 minutes) and C (71 minutes). Each run played the busiest 10 minutes of chat with 10 seeks, beginning with an empty cache and an unloaded model. A cue counts from 30 seconds after a seek.
 
@@ -144,14 +143,13 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 | --- | --- | --- | --- | --- |
 | A on Vulkan | 1,029 of 1,050 (98.0%) | 0 ms | 0.7 s | 21 of 21 |
 | B on Vulkan | 3,095 of 3,121 (99.2%) | 0 ms | 0.8 s | 77 of 77 |
-| A on Vulkan, summaries and transcriptions running | 1,110 of 1,118 (99.3%) | 0 ms | 0.5 s | 22 of 22 |
 | C on Vulkan, 5 minutes during a recording | 1,556 of 1,583 (98.3%) | 0 ms | 1.0 s | 7 of 7 |
 | A on the CPU | 1,089 of 1,122 (97.1%) | 0 ms | 1.3 s | 23 of 23 |
 | B on the CPU | 1,924 of 3,196 (60.2%) | 1.6 s | 6.5 s | 78 of 78 |
 
 - **After a cold start.** Unloaded, the model needs 2-3 seconds, and the first screen took up to 3.9 seconds on Vulkan and 8.3 on the CPU. Most misses on Vulkan are such screens. From launch to the first Korean line took 4.4-4.5 seconds in 3 launches with a warm shader cache. One warm screen of A on Vulkan was not timed.
 - **Archive.** All 3,009 files kept their hashes through the session, a deleted cache and a rebuilt Workspace.
-- **Load.** One 10-minute clip dropped 0 of about 36,000 frames in each of 3 runs with translation off and 3 on. After 30 minutes of translation the GPU was at 37 C, 49 at most, with 3.4 GB of VRAM in use by everything. Beside summaries and transcriptions it peaked at 65 C, 7.1 GB of VRAM and 8.2 GB of working set for the app and all its processes, and 40 of 38,636 frames dropped. All 3 summaries and 3 transcriptions finished.
+- **Load.** One 10-minute clip dropped 0 of about 36,000 frames in each of 3 runs with translation off and 3 on. After 30 minutes of translation the GPU was at 37 C, 49 at most, with 3.4 GB of VRAM in use by everything.
 - **Recording.** 415 seconds of a public live stream, recorded signed out while C played, had no gap in picture or sound. In 50 seconds of its live chat, 215 of 220 visible Japanese lines turned Korean.
 - **Quality.** One AI reader, which knew the model, read 100 random chat lines and 50 caption sentences each of B and C.
 
@@ -164,17 +162,6 @@ So this model gives the gist of chat well and of talk fairly. It is no substitut
 
 - **Common chat.** Several wrong lines are cries and thanks that the model takes literally, such as `やったー`, `はーい`, `お疲れ様` and `ネタバレ`.
 - **Host's name.** B's host never says the name, and the first build misread it in all 31 chat lines and both sentences that hold it. With the surname taken from the channel's name, both sentences and 34 of 35 chat lines are right.
-- **Summary models.** E4B and E2B summarized both talks. The same reader judged 35 random sentences per model and talk without seeing the model, though it had seen a few of B's before.
-
-| | E4B | E2B |
-| --- | --- | --- |
-| Wrong or unsupported, B and C | 6 and 3 of 35 | 10 and 8 of 35 |
-| Wrong name only, B and C | 1 and 3 | 1 and 3 |
-| Unnatural Korean, B and C | 1 and 1 | 3 and 2 |
-| Wrong sentences in the overview, B and C | 1 of 4 and 1 of 3 | 2 of 4 and 0 of 4 |
-| Seconds per media hour on Vulkan, B and C | 53 and 61 | 35 and 42 |
-
-E4B took 11.7 minutes per media hour on 4 CPU threads for B. E2B wrote Arabic letters into two of C's words. The difference supports E4B as the recommendation.
 
 **Stock phrases and more terms.** On 2026-12-21, 1.8B on Vulkan translated chat of A, B and C before and after the table of phrases and the terms added with it. They were chosen from the first half of each broadcast and general usage. The counts below are from the second halves, on lines not used to choose. The AI reader that wrote the table judged each translation in random order without a label, but could recognize its own phrases. Half of the first two rows were judged before `はやい`, `またね` and `ばいばい` joined the table, and the counts do not credit those.
 
@@ -189,39 +176,37 @@ E4B took 11.7 minutes per media hour on 4 CPU threads for B. E2B wrote Arabic le
 - **Without the model.** Of 35,611 chat lines that change in Korean, 28% now need no model, up from 9%. That is 46%, 25% and 15% of A, B and C. In the busiest 10 minutes of B, the lines that need it fell from 2,962 to 2,063 and the distinct texts among them from 2,108 to 1,713. The CPU run was not repeated.
 - **Dropped.** `配信者` as a term fixed no wrong line and made one worse.
 
-**Through the translator.** P63 timed its lists on a 20,604-line chat with [this harness](../src-tauri/src/language/translator/harness.rs) and a release build: 98 lines one by one, 21 screens of 20 lines and 12 screens' cues after a seek, then 75 seconds of playback from the busiest minute on. The summary model beside it wrote without a rest, which the app never lets it do.
+**Through the translator.** P63 timed its lists on a 20,604-line chat with [this harness](../src-tauri/src/language/translator/harness.rs) and a release build: 98 lines one by one, 21 screens of 20 lines and 12 screens' cues after a seek, then 75 seconds of playback from the busiest minute on.
 
 | p95 | Visible line | 20 lines after a seek | Cues after a seek |
 | --- | --- | --- | --- |
 | Target on the GPU / CPU | 300 / 1,000 ms | 1,500 ms / none | none |
 | 1.8B on Vulkan | 86 ms | 849 ms | 349 ms |
-| 1.8B on Vulkan beside E4B | 152 ms | 1,512 ms | 680 ms |
 | 1.8B on the CPU, two runs | 1,072 and 1,116 ms | 8,349 and 8,467 ms | 4,308 and 4,405 ms |
 | 7B on Vulkan | 267 ms | 2,431 ms | 1,139 ms |
-| 7B on Vulkan beside E4B | 403 ms | 3,601 ms | 1,778 ms |
-| E4B behind a loopback API, without reasoning | 151 ms | 2,988 ms | 1,722 ms |
+| Gemma 4 E4B behind a loopback API, without reasoning | 151 ms | 2,988 ms | 1,722 ms |
 
 All 8 or 9 cues that started after the first 30 seconds were in Korean in every run. So few cues cannot prove 99%, which R9 acceptance measures. The CPU misses its target for a visible line by 7 to 12%, on long lines. A service whose model reasons first took 1.2 to 3.2 seconds for a median line.
 
 ## P62 · Models from Hugging Face
 
-Waits for nothing. Owns `src-tauri/src/language/package.rs` and its successor, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/`, `tools/summary/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
+Waits for nothing. Owns `src-tauri/src/language/`, `src-tauri/src/asset/`, `src-tauri/src/main.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
 
-- [x] Replace the signed multi-part summary package with a catalog in the app, as the `Language model` row describes. Pin repository, revision, file, size and SHA-256 of the three summary models and the translation model. Delete the manifest, part and assembly code and `tools/summary/`. Leave the signed music and speech packages alone.
+- [x] Add a catalog in the app, as the `Language model` row describes. Pin repository, revision, file, size and SHA-256 of each model. Leave the signed music packages alone.
 - [x] Resume an interrupted file with a range request against the same revision. Hash the whole file before activation. Test an offline first request, a break at the middle and at the last byte, a server that ignores the range, a wrong hash, a 404, a 429 with `Retry-After`, low disk and a relaunch.
-- [x] Offer the summary model in Settings with its size and the memory it needs, and mark the one recommended for this PC. Test each side of the recommendation's bounds, a PC without Vulkan and a device list that fails.
-- [x] Change the model while its download runs, while a summary runs and while another file is half done. A run keeps the model it opened. Delete the replaced file once the new one is installed and no run holds it.
+- [x] Offer the translation models in Settings with their size and the memory they need. Test a PC without Vulkan and a device list that fails.
+- [x] Change the model while its download runs and while another file is half done. A run keeps the model it opened.
 - [x] Let `다시 시도` skip the saved backoff for the translation model. Resume its unfinished download at launch only while a Korean mode is on. Test a retry during backoff and a relaunch after going back to the original.
 - [x] Add `Translation` to the download diagnostics.
-- [x] Download each of the four files from Hugging Face into a disposable profile and load it with the bundled runtime on Vulkan. Load E4B and the translation model on CPU too.
+- [x] Download the translation model from Hugging Face into a disposable profile and load it with the bundled runtime on Vulkan and on the CPU.
 
 ## P63 · Translator process
 
-Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs`, the rests in `src-tauri/src/speech/jobs.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
+Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/diagnostics.rs`, the lane in `src-tauri/src/music/detection.rs` and quit handling in `src-tauri/src/media/`. Run `interrogate` on the process and lane boundary first and `thermos` on the diff.
 
-- [x] Split the runtime so a process can outlive one job. Summaries keep their restart-from-scratch rule. Add a plain-text request beside the JSON one.
+- [x] Keep one process for many plain-text requests.
 - [x] Run one translator with the replaceable wanted list, its order, the 60-second unload and the [failure rules](#scheduling). Test a list replaced mid-request, 1,000 replacements in a second, quitting during a load, a crash, a hang, a wrong version and no Vulkan device.
-- [x] Make the lane yield as described. Test that a manual summary still finishes while translation has constant work, on Vulkan, on CPU and below 2 GiB of free VRAM.
+- [x] Make the lane yield as described.
 - [x] Add Hy-MT3 7B to the catalog with its own chat template and marker escaping. It runs on Vulkan only. Below 6 GiB of free VRAM, after a failed start or without Vulkan it does not move to the CPU, but shows `번역 멈춤` with the reason and keeps the originals.
 - [x] Test two starts at once and both memory rules with a fake device list.
 - [x] Send the wanted list through the API connection as [described](#through-an-api). Test a list replaced during a request, a missing, doubled and extra number, 401, 429 with `Retry-After`, a lost network and a changed connection. Prove that neither side ever starts the other.
@@ -234,26 +219,26 @@ Waits for P62's catalog and P68's connection. Owns `src-tauri/src/language/`, `c
 - Chat that is still recorded has no index. Its lines are byte places in the file, so read it with `translatedLiveChat` and name them in `wantChat` as `live`. Its events carry a null index.
 - Call `wantCaptions` and `wantChat` after every seek, scroll, mode or file change, and about every second while playing. Each call replaces the last. Send null when that mode is off, the tab is hidden or Watch closes, and drop the map then.
 - At launch call `prepareTranslation` only while a Korean mode is on. `다시 시도` calls `retryTranslation`.
-- Settings calls `languageModels`, `downloadLanguageModel`, `cancelLanguageModel`, `removeLanguageModel`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi` with `translation`, as `요약 모델` does with `summary`. Disable a model that names what it `lacks`.
+- Settings calls `languageModels`, `downloadLanguageModel`, `cancelLanguageModel`, `removeLanguageModel`, `chooseLanguageModel`, `chooseLanguageApi` and `connectLanguageApi`. Disable a model that names what it `lacks`.
 
 ## P64 · Translation rules and cache
 
-Asks through its own `Writer` trait, which P63 implements. Owns new `crates/fermata-core/src/translation/`, `crates/fermata-core/src/transcripts/` and `crates/fermata-core/src/index/`. Review with `thermos`, since it adds a Workspace table.
+Asks through its own `Writer` trait, which P63 implements. Owns new `crates/fermata-core/src/translation/`, `crates/fermata-core/src/captions/` and `crates/fermata-core/src/index/`. Review with `thermos`, since it adds a Workspace table.
 
 - [x] Implement [what stays](#what-stays-as-it-is), sentence joining, names, titles, terms, prompts and checks as pure functions over synthetic fixtures. Cover half-width kana, `草w`, `薬草`, applause, a kaomoji with a voicing mark, emoji at both ends and inside, a title inside another title, text with model markers and a lone `草`.
-- [x] Carry cuts and skipped songs out of CC's cue resolution, which drops them today. Join and place units on the playing clock the way CC places cues. Test a cut, a skipped song, overlapping cues and rolling automatic captions.
-- [x] Derive the host's name once per item and cache it by its inputs. Test a kana name, a Latin name with a kanji form, a guest, an item without a transcript and a channel name of ordinary words.
+- [x] Carry cuts out of CC's cue resolution. Join and place units on the playing clock the way CC places cues. Test a cut, overlapping cues and rolling automatic captions.
+- [x] Derive the host's name once per item and cache it by its inputs. Test a kana name, a Latin name with a kanji form, a guest, an item without captions and a channel name of ordinary words.
 - [x] Add the cache with its key and bound. Test eviction, a prompt version change, a corrected setlist, two channels whose hosts' names share a word, a rejected line, and a Workspace opened without the table.
 - [x] Rerun the sample above with the shipped rules and report the same counts in the PR.
 
 ## P65 · Korean captions
 
-Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/transcripts/`, `src-tauri/src/speech/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
+Waits for P63 and P64. Owns `src/player/player.tsx`, `src/player/player-screen.tsx`, `src/player/captions/`, `src-tauri/src/ipc/`, `src/desktop/` and the mode setting in `crates/fermata-core/src/index/`. One fresh agent reviews.
 
 - [x] Add `한국어 / 원문+한국어` to CC with the progress, `번역 준비 중` and `다시 시도` in the same popover, which stays open while the model is missing. Show `번역 멈춤` on the button. Keep the mode in the Workspace.
 - [x] At launch call `prepareTranslation` only while a Korean mode is on.
 - [x] Show joined Korean over its rows. Check fullscreen, a long two-line pair at the smallest player size, a seek into the middle of a joined sentence, a cut and overlapping cues.
-- [x] Test a seek during a request, a source replaced after transcription, a corrected row, online Watch, a switch in `재생목록` and speed 2x.
+- [x] Test a seek during a request, a caption file saved again, online Watch, a switch in `재생목록` and speed 2x.
 - [x] Offer `번역 모델` in Settings, Hy-MT3 1.8B, 7B or `API`. Mark 1.8B `추천`. Disable 7B without a Vulkan device of at least 8 GB. With `API`, choosing Korean downloads nothing. Without a working connection the popover says so and links to Settings.
 - [x] Confirm that `끄기` and `원문` never start the model or its download, and send nothing.
 
@@ -280,14 +265,12 @@ Built before P66, since it needs no translation. Owns `src/player/`, `src/channe
 
 ## P68 · API connection
 
-Waits for P62's model choice and comes before P63. Owns new `src-tauri/src/language/api.rs`, `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `crates/fermata-core/src/summaries/`, `crates/fermata-core/src/archive/summary/`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
+Waits for P62's model choice and comes before P63. Owns new `src-tauri/src/language/api.rs`, `src-tauri/src/language/`, `crates/fermata-core/src/language.rs`, `src-tauri/src/ipc/`, `src/desktop/`, `src/settings/` and `crates/fermata-core/src/diagnostics.rs`. Review with `thermos`.
 
-- [x] Add one connection of address and optional key that speaks OpenAI's chat completions, so hosted services and local servers such as Ollama and LM Studio both work. Keep a model name for each purpose. `연결 확인` lists the server's models, sends one short synthetic request and learns which output limit field and structured output the server accepts. Without structured output, put the schema in the prompt and rely on the existing checks.
+- [x] Add one connection of address and optional key that speaks OpenAI's chat completions, so hosted services and local servers such as Ollama and LM Studio both work. `연결 확인` lists the server's models, sends one short synthetic request and learns which fields the server accepts.
 - [x] Keep the key encrypted for the Windows user in app-local data. Never return it to the page or put it in a log, an error, the Archive or a backup. Require HTTPS except on loopback and private network addresses. Follow no redirect. Test a redirect to another host, an address with credentials, and an error body that repeats the key.
-- [x] Offer `API` beside the local models under `요약 모델`. Choosing it downloads nothing and deletes no installed model. It is off until the person chooses it.
-- [x] Run the same prompts, checks, retries and citations as the local model. Size the input without a tokenizer, conservatively, and leave room for a model that reasons before it answers. Test cancellation during a request, a timeout, a cut-off answer, prose around the JSON and a refusal.
-- [x] Write the [record's API form](eighth-release.md#archive-records). Test that a local record keeps its bytes, that an API record reads in a fresh Workspace without a connection, and that a mixed one is refused. Run `mise run check:archive`.
-- [x] Summarize one synthetic and one disposable broadcast end to end through a local server that speaks the same protocol, `llama-server` included.
+- [x] Offer `API` beside the local models under `번역 모델`. Choosing it downloads nothing and deletes no installed model. It is off until the person chooses it.
+- [x] Run the same checks as the local model. Leave room for a model that reasons before it answers. Test cancellation during a request, a timeout, a cut-off answer and a refusal.
 
 ## R9 acceptance
 
@@ -295,17 +278,16 @@ Run once before tagging R9 on a packaged build with a fresh profile and a dispos
 
 - [x] Choose Korean on a fresh profile while offline, reconnect, interrupt the download and finish it. Then go offline and watch with Korean captions and chat.
 - [ ] Meet the [targets](#scheduling) over 10 minutes of the busiest chat with 10 seeks, on Vulkan and with Vulkan disabled. Report the share of visible Japanese lines that turned Korean before leaving the view, with denominators.
-- [x] Repeat with a summary and a transcription running, and during a recording. Require no missed capture segment. Play one 10-minute clip three times with translation off and three times on, and require a median at most 1 percentage point more dropped frames. Report GPU temperature after 30 minutes, peak VRAM and peak working set.
+- [x] Repeat during a recording. Require no missed capture segment. Play one 10-minute clip three times with translation off and three times on, and require a median at most 1 percentage point more dropped frames. Report GPU temperature after 30 minutes, peak VRAM and peak working set.
 - [x] Kill the translator during playback on Vulkan. Playback continues, originals stay and Korean resumes on the CPU. Kill it again, see `번역 멈춤` and recover with `다시 시도`. Then start with Vulkan blocked and get Korean from the CPU.
 - [x] Watch the same 10 minutes twice. The second time sends no request to the model.
 - [x] Hash every Archive file before and after a full session, a cache deletion and a rebuild. Nothing changes.
 - [ ] Read 200 chat lines and 100 caption sentences from two broadcasts by two different hosts against the originals. Report wrong meanings, wrong names, lost numbers and invented text separately, for the user to judge. Require no text from another line, and no host name translated as a word where the channel's name gives its reading.
 - [x] Search the logs for sample text and names. None appear.
-- [x] Compare E4B with E2B on two or three talk-heavy broadcasts by other hosts. The [first comparison](roadmap.md#evidence-to-gather-before-expanding-scope) read one singing broadcast.
 
 Only the user can check these.
 
-- [ ] Summarize and translate through a service you use, with your own key. Compare quality, delay and cost with the local models.
+- [ ] Translate through a service you use, with your own key. Compare quality, delay and cost with the local models.
 - [ ] Watch a whole broadcast in each Korean mode. Say whether the Korean helps, whether `반말` in chat and `해요체` in captions feel right, and whether the measured share of wrong lines is acceptable.
 - [ ] Watch fast chat and seek often. Say whether text jumps or distracts.
 - [ ] Follow a live broadcast through P67, a members-only one included.

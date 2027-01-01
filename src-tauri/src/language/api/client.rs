@@ -6,34 +6,29 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use fermata_core::import::Cancel;
-use fermata_core::language::{Error, Model, Request};
-use fermata_core::music::detection::rest;
-use fermata_core::translation::{self, Answer};
+use fermata_core::language::Error;
+use fermata_core::translation::{Answer, Request, Writer};
 use serde::Deserialize;
 use serde_json::Value;
 use ureq::Agent;
 use ureq::http::Response;
 
 use super::address::Address;
-use super::dialect::{Dialect, Format};
+use super::dialect::Dialect;
 use crate::asset;
 use crate::language::{Result, child};
 
 const CONNECT: Duration = Duration::from_secs(10);
-/// The longest pause between tries that a run waits out.
-const PATIENCE: Duration = Duration::from_secs(60);
+/// What a check asks.
+const PROBE: &str = "Translate into Korean. Answer with the translation alone.\n\nこんにちは";
 
 pub(super) struct Client {
     agent: Agent,
-    pub address: Address,
+    address: Address,
     key: Option<String>,
     cancel: Cancel,
     /// For one request, from sending it to the whole reply.
     timeout: Duration,
-    /// How often a busy or failing service gets the same request again.
-    retries: u32,
-    /// The pause before the first retry, then twice as long each time.
-    pause: Duration,
     /// Requests sent so far.
     pub requests: u32,
 }
@@ -59,13 +54,7 @@ impl From<Error> for Refusal {
 type Reply = std::result::Result<Vec<u8>, Refusal>;
 
 impl Client {
-    pub fn new(
-        address: Address,
-        key: Option<String>,
-        cancel: Cancel,
-        timeout: Duration,
-        retries: u32,
-    ) -> Self {
+    pub fn new(address: Address, key: Option<String>, cancel: Cancel, timeout: Duration) -> Self {
         let agent = asset::agent()
             .https_only(address.https())
             .max_redirects(0)
@@ -89,8 +78,6 @@ impl Client {
             key,
             cancel,
             timeout,
-            retries,
-            pause: Duration::from_secs(2),
             requests: 0,
         }
     }
@@ -98,17 +85,17 @@ impl Client {
     #[cfg(test)]
     pub fn hurry(&mut self, timeout: Duration) {
         self.timeout = timeout;
-        self.pause = Duration::from_millis(1);
     }
 
     /// One request, stopped at once by a cancel. The thread left behind ends with its socket.
-    fn once(&mut self, endpoint: &str, body: Option<Vec<u8>>) -> Reply {
+    pub fn send(&mut self, endpoint: &str, body: Option<&Value>) -> Reply {
         if self.cancel.is_cancelled() {
             return Err(Error::Cancelled.into());
         }
         self.requests += 1;
         let (agent, url) = (self.agent.clone(), self.address.url(endpoint));
         let auth = self.key.as_ref().map(|key| format!("Bearer {key}"));
+        let body = body.map(|body| body.to_string().into_bytes());
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let response = match body {
@@ -141,44 +128,15 @@ impl Client {
         }
     }
 
-    /// Reads each reply with `read`, whose refusals count like the server's own, as gateways put
-    /// some into a successful reply.
-    pub fn send<T>(
-        &mut self,
-        endpoint: &str,
-        body: Option<&Value>,
-        read: impl Fn(Vec<u8>) -> std::result::Result<T, Refusal>,
-    ) -> std::result::Result<T, Refusal> {
-        let body = body.map(|body| body.to_string().into_bytes());
-        let mut pause = self.pause;
-        for left in (0..=self.retries).rev() {
-            let refusal = match self.once(endpoint, body.clone()).and_then(&read) {
-                Err(refusal) if left > 0 => refusal,
-                reply => return reply,
-            };
-            let wait = match refusal.error {
-                Error::Busy => refusal.retry_after.unwrap_or(pause),
-                Error::Backend | Error::Unreachable => pause,
-                _ => return Err(refusal),
-            };
-            if wait > PATIENCE {
-                return Err(refusal);
-            }
-            rest(wait, &self.cancel);
-            pause *= 2;
-        }
-        unreachable!("the last try returns")
-    }
-
-    /// One answer. With a null schema the service writes plain text.
     pub fn ask(
         &mut self,
         model: &str,
         dialect: &Dialect,
-        request: &Request<'_>,
+        request: &Request,
     ) -> std::result::Result<Answer, Refusal> {
         let body = dialect.body(model, request);
-        self.send("chat/completions", Some(&body), |reply| answer(&reply))
+        self.send("chat/completions", Some(&body))
+            .and_then(|reply| answer(&reply))
     }
 }
 
@@ -303,43 +261,7 @@ fn answer(reply: &[u8]) -> std::result::Result<Answer, Refusal> {
     Ok(Answer { text, cut })
 }
 
-/// The text of an answer that has to be whole.
-fn whole(answer: Answer) -> std::result::Result<String, Refusal> {
-    if answer.cut {
-        return Err(Error::OutputLimit.into());
-    }
-    Ok(answer.text)
-}
-
-/// What follows the reasoning that some servers leave in the text.
-fn after_reasoning(text: &str) -> &str {
-    (text.rsplit_once("</think>")).map_or(text, |(_, answer)| answer)
-}
-
-/// The answer in a reply that can wrap it in reasoning, prose or a code block: the longest whole
-/// JSON object.
-pub(super) fn object(text: &str) -> Option<Value> {
-    let text = after_reasoning(text);
-    let mut found: Option<(usize, Value)> = None;
-    let mut at = 0;
-    while let Some(open) = text[at..].find('{') {
-        at += open;
-        let mut values = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
-        match values.next() {
-            Some(Ok(value)) => {
-                let length = values.byte_offset();
-                if found.as_ref().is_none_or(|(longest, _)| length > *longest) {
-                    found = Some((length, value));
-                }
-                at += length;
-            }
-            _ => at += 1,
-        }
-    }
-    found.map(|(_, value)| value)
-}
-
-/// One run's connection. The settings can change meanwhile.
+/// The connection as it was opened. The settings can change meanwhile.
 pub(crate) struct Session {
     client: Client,
     model: String,
@@ -358,54 +280,16 @@ impl Session {
         }
     }
 
-    pub fn model(&self) -> &str {
-        &self.model
-    }
-
-    pub fn host(&self) -> &str {
-        self.client.address.host()
-    }
-
-    pub fn decoding(&self) -> fermata_core::archive::summary::Decoding {
-        self.dialect.decoding()
-    }
-
-    pub fn requests(&self) -> u32 {
-        self.client.requests
-    }
-
     #[cfg(test)]
     pub fn hurry(&mut self, timeout: Duration) {
         self.client.hurry(timeout);
     }
 }
 
-impl Model for Session {
-    fn tokens(&mut self, prompt: &str) -> Result<usize> {
-        Ok(self.dialect.tokens(prompt))
-    }
-
-    fn generate(&mut self, request: &Request<'_>) -> Result<Value> {
-        let text = (self.client.ask(&self.model, &self.dialect, request))
-            .and_then(whole)
-            .map_err(|refusal| refusal.error)?;
-        object(&text).ok_or(Error::Rejected)
-    }
-}
-
-impl translation::Writer for Session {
+impl Writer for Session {
     /// Services have no `min_p`, which changes nothing for a greedy request.
-    fn write(&mut self, request: &translation::Request) -> Result<Answer> {
-        let request = Request {
-            prompt: &request.prompt,
-            json_schema: &Value::Null,
-            temperature: Some(request.temperature),
-            top_k: Some(request.top_k),
-            top_p: Some(request.top_p),
-            seed: Some(request.seed),
-            output_tokens: request.output_tokens,
-        };
-        match self.client.ask(&self.model, &self.dialect, &request) {
+    fn write(&mut self, request: &Request) -> Result<Answer> {
+        match self.client.ask(&self.model, &self.dialect, request) {
             // The service would not write this text, whatever else it does.
             Err(refusal) if refusal.error == Error::Rejected => Ok(Answer::unanswered()),
             Err(refusal) => {
@@ -418,50 +302,24 @@ impl translation::Writer for Session {
 }
 
 /// Asks until the service takes a request, dropping what it refuses.
-pub(super) fn learn(client: &mut Client, model: &str, probe: &(String, Value)) -> Result<Dialect> {
-    let (prompt, schema) = probe;
+pub(super) fn learn(client: &mut Client, model: &str) -> Result<Dialect> {
     // Each dialect leaves out what it does not send.
     let request = Request {
-        prompt,
-        json_schema: schema,
-        temperature: Some(0.0),
-        top_k: Some(1),
-        top_p: Some(1.0),
-        seed: Some(42),
+        prompt: PROBE.into(),
         output_tokens: 0,
-    };
-    let complete = |value: &Value| {
-        (schema["required"].as_array().into_iter().flatten())
-            .all(|name| name.as_str().is_some_and(|name| value.get(name).is_some()))
+        temperature: 0.0,
+        top_k: 1,
+        top_p: 1.0,
+        min_p: 0.0,
+        seed: 0,
     };
     let mut dialect = Dialect::default();
-    if schema.is_null() {
-        // Nothing to simplify, so a refusal is not asked again in the same words.
-        dialect.format = Format::Prompt;
-    }
     loop {
-        match client.ask(model, &dialect, &request).and_then(whole) {
-            Ok(_) if schema.is_null() => return Ok(dialect),
-            Ok(text) => {
-                let bare = serde_json::from_str(after_reasoning(&text).trim())
-                    .ok()
-                    .filter(|value| complete(value));
-                if bare.is_some() {
-                    return Ok(dialect);
-                }
-                // A service that takes `response_format` and ignores it needs the prompt.
-                if dialect.format != Format::Prompt {
-                    dialect.format = Format::Prompt;
-                } else if object(&text).as_ref().is_some_and(complete) {
-                    return Ok(dialect);
-                } else {
-                    return Err(Error::Rejected);
-                }
-            }
+        match client.ask(model, &dialect, &request) {
+            Ok(answer) if answer.cut => return Err(Error::OutputLimit),
+            Ok(_) => return Ok(dialect),
             Err(refusal) => match refusal.error {
                 Error::InvalidInput if dialect.adapt(&refusal.reason) => {}
-                // Some servers fail on a schema they cannot follow.
-                Error::Backend if dialect.simplify() => {}
                 error => return Err(error),
             },
         }

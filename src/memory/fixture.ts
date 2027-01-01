@@ -3,14 +3,12 @@ import type {
   ChannelMoment,
   EmbeddingModelState,
   ItemId,
-  ItemMemoryDetail,
   MemoryDetailMoment,
   MemoryFetchProgress,
   MemoryHit,
   MemoryIndexProgress,
   MemoryItemInfo,
   MemoryLine,
-  MemoryRagOutcome,
   MemorySearchResults,
   MemorySong,
   MemorySourceKind,
@@ -29,8 +27,6 @@ const SIZE = 333_590_944;
 /** Milliseconds between steps of the made-up download and run. */
 const STEP = 400;
 const CELL = 300;
-/** A search with one of these words finds talk beside it, but none of it answers. */
-const UNANSWERED = ["우주", "없는이야기"];
 
 /** Made-up songs, by their keys. */
 const songs = {
@@ -63,7 +59,6 @@ interface Broadcast {
   moments: Pick<MemoryDetailMoment, "kind" | "tS" | "label" | "quote" | "quoteKo">[];
   /** Chat, by the first and last line that read it. */
   read?: Read[];
-  summary?: Pick<ItemMemoryDetail, "overview" | "topics" | "segments">;
 }
 
 const broadcasts: Broadcast[] = [
@@ -106,13 +101,6 @@ const broadcasts: Broadcast[] = [
         quoteKo: "오늘은 눈이 내렸네요.",
       },
       {
-        kind: "song_talk",
-        tS: 890,
-        label: "눈 노래는 해마다 다시 부르고 싶어진다고 했어요.",
-        quote: "雪の歌は毎年歌いたくなります。",
-        quoteKo: "눈 노래는 해마다 부르고 싶어져요.",
-      },
-      {
         kind: "announcement",
         tS: 1510,
         label: "お知らせ",
@@ -152,15 +140,7 @@ const broadcasts: Broadcast[] = [
       ["ピアノ", 18],
       ["左手", 7],
     ],
-    moments: [
-      {
-        kind: "song_talk",
-        tS: 1190,
-        label: "등불 노래가 겨울과 피아노 반주에 어울린다고 했어요.",
-        quote: "ランプの歌は冬に合いますね。",
-        quoteKo: "등불 노래는 겨울에 어울리네요.",
-      },
-    ],
+    moments: [],
   },
   {
     item: "5",
@@ -168,7 +148,7 @@ const broadcasts: Broadcast[] = [
     daysAgo: 24,
     length: 3805,
     saved: true,
-    source: "transcript",
+    source: "auto_caption",
     sung: [],
     spoken: [
       [760, "ラジオの時間です。", "라디오 시간이에요."],
@@ -254,7 +234,7 @@ const broadcasts: Broadcast[] = [
     daysAgo: 75,
     length: 4196,
     saved: true,
-    source: "transcript",
+    source: "publisher_caption",
     sung: [
       [95, "lamp"],
       [1210, "tide"],
@@ -292,56 +272,6 @@ const broadcasts: Broadcast[] = [
         quoteKo: "연습이 끝나면 늘 케이크를 먹었어요.",
       },
     ],
-    summary: {
-      overview: [
-        "첫 단독 공연에서 세 곡을 부르고, 사이마다 곡을 고른 이유와 준비 과정을 이야기했어요.",
-        "공연 음원은 3월 말에 발매한다고 알렸어요.",
-      ],
-      topics: [
-        { label: "곡을 고른 이유", segments: [1] },
-        { label: "음원 발매", segments: [2] },
-        { label: "연습 뒷이야기", segments: [3, 4] },
-      ],
-      segments: [
-        {
-          id: 1,
-          startS: 410,
-          endS: 1200,
-          heading: "종이 등불을 고른 이유",
-          sentences: [
-            { text: "3년 전 같은 방에서 처음 부른 곡이라 첫 순서로 골랐어요.", startS: 428 },
-            { text: "무대의 등불도 그때 쓰던 것이에요.", startS: 445 },
-          ],
-        },
-        {
-          id: 2,
-          startS: 1520,
-          endS: 2200,
-          heading: "공연 음원 발매",
-          sentences: [
-            { text: "이번 공연의 음원을 발매해요.", startS: 1520 },
-            { text: "3월 말부터 들을 수 있어요.", startS: 1538 },
-          ],
-        },
-        {
-          id: 3,
-          startS: 2240,
-          endS: 2880,
-          heading: "연습이 끝난 뒤의 케이크",
-          sentences: [{ text: "연습을 마치면 늘 케이크를 먹었어요.", startS: 2240 }],
-        },
-        {
-          id: 4,
-          startS: 3230,
-          endS: 4190,
-          heading: "마지막 인사",
-          sentences: [
-            { text: "원래는 눈 노래로 끝낼 예정이었어요.", startS: 3230 },
-            { text: "다음 공연에서 다시 만나자고 했어요.", startS: 3960 },
-          ],
-        },
-      ],
-    },
   },
 ];
 
@@ -447,33 +377,6 @@ function momentsOf(broadcast: Broadcast): MemoryDetailMoment[] {
   });
 }
 
-/** What the first two hits said, or that nothing answers. */
-function answerTo(query: string, hits: MemoryHit[]): MemoryRagOutcome {
-  const answers = hits.length > 0 && !UNANSWERED.some((word) => query.includes(word));
-  if (!answers) return { status: "done", bullets: [], citations: [], estimated: true };
-  const citations = hits.slice(0, 8).map(({ line, ...hit }, index) => ({
-    n: index + 1,
-    item: hit.item,
-    title: hit.title,
-    date: hit.date,
-    durationSeconds: hit.durationSeconds,
-    hasMedia: hit.hasMedia,
-    representativeVersion: hit.representativeVersion,
-    startS: line.startS,
-    quote: line.text,
-    quoteKo: line.textKo,
-  }));
-  return {
-    status: "done",
-    bullets: citations.slice(0, 2).map(({ n, quote, quoteKo }) => ({
-      claim: `“${quoteKo ?? quote}”라고 말했어요.`,
-      cites: [n],
-    })),
-    citations,
-    estimated: true,
-  };
-}
-
 /** Two silent hours, so that the preview bar moves. */
 function silence() {
   const rate = 3000;
@@ -525,7 +428,6 @@ export function memoryFixture(options: {
   let run: ReturnType<typeof setInterval> | undefined;
   let fetch: ReturnType<typeof setInterval> | undefined;
   let file: string | undefined;
-  let endRag: (() => void) | undefined;
   const of = (channel: ChannelId) => (channel === "studio" ? broadcasts : []);
   const find = (item: ItemId) => broadcasts.find((broadcast) => broadcast.item === item);
   const filtered = (channel: ChannelId, period: PeriodFilter) =>
@@ -633,7 +535,6 @@ export function memoryFixture(options: {
         indexed: all.length,
         embedded: vectors(channel),
         qaCount: told.filter(({ kind }) => kind === "qa").length,
-        songTalkCount: told.filter(({ kind }) => kind === "song_talk").length,
         terms: [...terms]
           .map(([term, counts]) => ({ term, ...counts }))
           .sort((a, b) => b.streams - a.streams || b.count - a.count),
@@ -643,7 +544,6 @@ export function memoryFixture(options: {
           .filter(({ count }) => count > 0),
         availableMonths: [...months.values()],
         embeddingModel: model,
-        canSummarize: all.length > 0,
         indexing: { ...indexing, running: indexing.running && all.length > 0 },
         uncachedRemote: all.length && uncached,
         fetching: { ...fetching, running: fetching.running && all.length > 0 },
@@ -665,10 +565,6 @@ export function memoryFixture(options: {
         item,
         ...infoOf(broadcast),
         sourceKind: broadcast.source,
-        overview: [],
-        topics: [],
-        segments: [],
-        ...broadcast.summary,
         moments: momentsOf(broadcast),
         songs: sungOf(broadcast),
         readAloud: readOf(broadcast),
@@ -693,20 +589,6 @@ export function memoryFixture(options: {
       };
     },
     search: async (channel, query, filter) => search(channel, query, filter),
-    summarizeSearch: async (channel, query, filter) => {
-      endRag?.();
-      return new Promise((resolve) => {
-        const timer = setTimeout(
-          () => resolve(answerTo(query, search(channel, query, filter).hits)),
-          STEP * 2,
-        );
-        endRag = () => {
-          clearTimeout(timer);
-          resolve({ status: "cancelled" });
-        };
-      });
-    },
-    cancelRag: async () => endRag?.(),
     moments: async (channel, filter) => moments(channel, filter),
     termAppearances: async (channel, term, filter) =>
       filtered(channel, filter.period)
@@ -727,21 +609,11 @@ export function memoryFixture(options: {
     index: async (channel) => {
       if (indexing.running || !of(channel).length) return;
       const total = broadcasts.length;
-      const stage = "embedding";
-      indexing = { running: true, stage, total, done: 0, embedded: 0, error: null };
+      indexing = { running: true, stage: "embedding", total, done: 0, embedded: 0, error: null };
       run = setInterval(() => {
-        if (indexing.stage === "song_talk") {
-          clearInterval(run);
-          indexing = { ...indexing, running: false };
-          return;
-        }
         const done = indexing.done + 1;
-        indexing = {
-          ...indexing,
-          stage: done < total ? "embedding" : "song_talk",
-          done,
-          embedded: done,
-        };
+        indexing = { ...indexing, running: done < total, done, embedded: done };
+        if (done >= total) clearInterval(run);
       }, STEP * 4);
     },
     cancelIndexing: async () => {

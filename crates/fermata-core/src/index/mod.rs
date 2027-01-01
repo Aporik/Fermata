@@ -3,12 +3,13 @@
 //! Settings, subscriptions, scan completion, discoveries, broadcast times, watched sources, jobs,
 //! promotions, setlist checks, rules, batches, resume positions, loudness, screenshot links, audio
 //! analyses, derived song lines, and the names and playlists of linked sources survive index
-//! rebuilds. Cached transcript segments and caption cues, and the channel memory built from them,
-//! survive while their stamps do. Saved translations stay until newer ones replace them, and captions fetched for
-//! the memory of an item without any stay while the item does.
+//! rebuilds. Cached caption cues, and the channel memory built from them, survive while their
+//! stamps do. Saved translations stay until newer ones replace them, and captions fetched for the
+//! memory of an item without any stay while the item does.
 //! Channels, items, user work, collections, music, posts, and playlists are copies of Archive
 //! records that a rebuild replaces. A rebuild leaves the scanned item folders to the scans.
 
+mod captions;
 mod channel_playlists;
 mod detection;
 mod infos;
@@ -22,7 +23,7 @@ mod playback;
 pub(crate) use marks::Seen;
 pub use memory::{
     ChannelMemory, ChannelTerm, ItemMemory, MemoryEmbeddingState, MemoryItem, MemorySearch,
-    MemorySongTalkState, MemoryTexts, SongTalkInputs, StreamMemory, StreamMoment, TermAppearance,
+    MemoryTexts, StreamMemory, StreamMoment, TermAppearance,
 };
 pub use playback::{ItemFacts, length, resume_at};
 pub mod posts;
@@ -40,13 +41,8 @@ pub use screenshots::{Moment, Screenshot};
 mod setlists;
 mod songs;
 mod source_names;
-mod summary_jobs;
 #[cfg(test)]
 mod tests;
-pub use summary_jobs::SummaryRequest;
-mod transcription;
-pub use transcription::TranscriptRequest;
-mod transcripts;
 mod translations;
 mod watch_modes;
 pub use watch_modes::{CaptionMode, ChatMode, WatchModes};
@@ -64,15 +60,13 @@ use rusqlite::{
 pub use channel_playlists::ChannelPlaylist;
 pub use songs::{FreshLines, SongLine, StaleLines};
 pub use source_names::SourceName;
-pub use transcripts::CachedTranscript;
-pub(crate) use transcripts::{SearchRow, Source, TranscriptHead};
 
 use crate::archive::{
     ArchiveId, Catalog, ChannelEntry, ChannelId, Collection, CollectionId, ItemEntry, ItemId,
     Provider, RecordError, SourceId, UserWork,
 };
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 /// Added by schema 10.
 const PLAYBACK: &str = "
     CREATE TABLE positions (item TEXT PRIMARY KEY, seconds REAL NOT NULL) STRICT;
@@ -239,15 +233,6 @@ impl Workspace {
         if version < 17 {
             tx.execute_batch(detection::SCHEMA)?;
         }
-        if version < 19 {
-            tx.execute_batch(transcription::SCHEMA)?;
-        }
-        if version < 20 {
-            tx.execute_batch(transcripts::SCHEMA)?;
-        }
-        if version < 21 {
-            tx.execute_batch(summary_jobs::SCHEMA)?;
-        }
         if version < 22 {
             tx.execute_batch(screenshots::SCHEMA)?;
         }
@@ -282,18 +267,28 @@ impl Workspace {
                 "CREATE INDEX IF NOT EXISTS items_by_source ON items ({SOURCE});"
             ))?;
         }
-        if version < 34 {
-            tx.execute_batch(scanned_folders::SCHEMA)?;
-        }
         if version < 36 {
-            tx.execute_batch(memory::DROP)?;
-            tx.execute_batch(memory::SCHEMA)?;
+            tx.execute_batch(memory::REMOTE)?;
         }
         if version < 37 {
             tx.execute_batch(channel_playlists::SCHEMA)?;
         }
         if version < 38 {
             tx.execute_batch(rooms::SCHEMA)?;
+        }
+        if version < 39 {
+            tx.execute_batch(
+                "DROP TABLE IF EXISTS transcript_jobs;
+                 DROP TABLE IF EXISTS summary_jobs;
+                 DROP TABLE IF EXISTS transcript_grams;
+                 DROP TABLE IF EXISTS transcript_segments;
+                 DROP TABLE IF EXISTS transcripts;
+                 DELETE FROM settings
+                 WHERE key IN ('automatic_transcription', 'automatic_summary');",
+            )?;
+            tx.execute_batch(captions::SCHEMA)?;
+            tx.execute_batch(scanned_folders::SCHEMA)?;
+            tx.execute_batch(memory::SCHEMA)?;
         }
         if version != SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -470,7 +465,7 @@ impl Workspace {
         }
         records::rebuild(&tx, catalog)?;
         music::rebuild(&tx, &catalog.music)?;
-        transcripts::rebuild(&tx, catalog)?;
+        captions::rebuild(&tx, catalog)?;
         for entry in catalog.channels.values() {
             put_channel(&tx, entry)?;
         }

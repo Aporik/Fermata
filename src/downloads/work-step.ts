@@ -1,5 +1,4 @@
 import type {
-  ApiProblem,
   DetectionFailure,
   DownloadStatusDto,
   FailureReason,
@@ -7,8 +6,6 @@ import type {
   QualityDto,
   RecordingStateDto,
   SingingJob,
-  SummaryJob,
-  TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
 import { bytes } from "../import/format";
@@ -17,7 +14,6 @@ import { describeDelay, describeGap, describeRecording, recordingStatus } from "
 import type { IconName } from "../ui/components/icon";
 import type { Status } from "../ui/components/status";
 import { formatClock, formatWhen, formatWhole } from "../ui/format";
-import { apiProblems } from "./api-problems";
 import {
   causeOf,
   describe,
@@ -34,8 +30,6 @@ export const kinds = {
   save: { label: "영상 다운로드", short: "영상", icon: "film" },
   chat: { label: "채팅 다운로드", short: "채팅", icon: "comment" },
   singing: { label: "노래 구간 분석", short: "노래 구간", icon: "music" },
-  transcript: { label: "스크립트 생성", short: "스크립트", icon: "captions" },
-  summary: { label: "요약 생성", short: "요약", icon: "fileText" },
 } satisfies Record<string, { label: string; short: string; icon: IconName }>;
 
 export type Kind = keyof typeof kinds;
@@ -44,9 +38,7 @@ export type Kind = keyof typeof kinds;
 export type Again =
   | { kind: "save"; quality: QualityDto }
   | { kind: "chat" }
-  | { kind: "singing"; version: VersionId | null }
-  | { kind: "transcript" }
-  | { kind: "summary"; regenerate: boolean };
+  | { kind: "singing"; version: VersionId | null };
 
 interface Stop {
   /** `finish` keeps what arrived. */
@@ -65,7 +57,7 @@ interface Meter {
 }
 
 /** The control in Settings that solves a problem. */
-export type Fix = Extract<ControlId, "setting-sign-in" | "setting-summary-model" | "setting-tool">;
+export type Fix = Extract<ControlId, "setting-sign-in" | "setting-tool">;
 
 type State =
   /** Still in the queue, and goes on by itself once the person fixed it. */
@@ -108,12 +100,10 @@ type State =
       reason?: string;
       /** When it ended, in milliseconds. Unknown when it ended before this window followed it. */
       at?: number;
-      result?: Result;
+      /** The version whose song sections a dialog shows. */
+      result?: { singing: VersionId | null };
       again?: Again;
     };
-
-/** Where a result shows. Song sections open in their own dialog. */
-type Result = { href: string } | { singing: VersionId | null };
 
 /** One kind of work on one video. */
 export type WorkStep = State & {
@@ -141,9 +131,6 @@ const fixes: Partial<Record<FailureReason, Fix>> = {
   expired: "setting-sign-in",
   outdated: "setting-tool",
 };
-
-/** API problems that pass on their own, so nothing in the settings fixes them. */
-const passing = new Set<ApiProblem>(["busy", "timeout", "server"]);
 
 const analysisFailures: Record<DetectionFailure, string> = {
   package: "모델을 준비하지 못했어요",
@@ -431,8 +418,8 @@ export function downloadStep(
   }
 }
 
-const analysing = (kind: Kind, label: string, meter: Meter = { value: null }): WorkStep => ({
-  kind,
+const analysing = (label: string, meter: Meter = { value: null }): WorkStep => ({
+  kind: "singing",
   status: "collecting",
   label,
   phase: "running",
@@ -440,12 +427,6 @@ const analysing = (kind: Kind, label: string, meter: Meter = { value: null }): W
   meter,
   stop: cancel,
 });
-
-function modelStep(kind: Kind, model: { retrying: boolean; percent: number | null }): WorkStep {
-  return model.retrying
-    ? { ...queuedStep(kind), label: "모델 다운로드 대기", plain: false }
-    : analysing(kind, "모델 다운로드 중", { value: model.percent });
-}
 
 export function singingStep({ stage, version, duration }: SingingJob): WorkStep {
   const kind = "singing";
@@ -461,20 +442,16 @@ export function singingStep({ stage, version, duration }: SingingJob): WorkStep 
       });
     case "model":
       return stage.percent === null
-        ? analysing(kind, "모델 준비 중")
-        : modelStep(kind, { retrying: false, percent: stage.percent });
+        ? analysing("모델 준비 중")
+        : analysing("모델 다운로드 중", { value: stage.percent });
     case "preparing":
-      return analysing(kind, "분석 준비 중");
+      return analysing("분석 준비 중");
     case "fetching":
-      return analysing(kind, "오디오 다운로드 중", {
+      return analysing("오디오 다운로드 중", {
         value: stage.fraction === null ? null : Math.min(100, Math.round(stage.fraction * 100)),
       });
     case "running":
-      return analysing(
-        kind,
-        "노래 구간 분석 중",
-        clockMeter("running", stage.seconds ?? 0, duration),
-      );
+      return analysing("노래 구간 분석 중", clockMeter("running", stage.seconds ?? 0, duration));
     case "done":
       return {
         kind,
@@ -483,85 +460,6 @@ export function singingStep({ stage, version, duration }: SingingJob): WorkStep 
         phase: "done",
         outcome: "saved",
         result: { singing: version },
-      };
-    default: {
-      const _exhaustive: never = stage;
-      return _exhaustive;
-    }
-  }
-}
-
-export function transcriptStep({ item, stage }: TranscriptJob): WorkStep {
-  const kind = "transcript";
-  switch (stage.state) {
-    case "queued":
-      return queuedStep(kind);
-    case "cancelled":
-      return cancelledStep(kind, { kind });
-    case "failed":
-      return failedStep(kind, { reason: analysisFailures[stage.failure], again: { kind } });
-    case "model":
-      return modelStep(kind, stage);
-    case "preparing":
-      return analysing(kind, "음성 인식 준비 중");
-    case "running":
-      return analysing(
-        kind,
-        "음성 인식 중",
-        clockMeter("running", stage.seconds ?? 0, stage.total),
-      );
-    case "done":
-      return {
-        kind,
-        status: "saved",
-        label: `스크립트 ${formatWhole(stage.segments)}줄`,
-        phase: "done",
-        outcome: "saved",
-        result: { href: `#play/${item}/transcript/generated` },
-      };
-    default: {
-      const _exhaustive: never = stage;
-      return _exhaustive;
-    }
-  }
-}
-
-export function summaryStep({ item, regenerate, stage }: SummaryJob): WorkStep {
-  const kind = "summary";
-  const again: Again = { kind, regenerate };
-  switch (stage.state) {
-    case "queued":
-      return queuedStep(kind);
-    case "cancelled":
-      return cancelledStep(kind, again);
-    case "failed": {
-      const { failure, problem } = stage;
-      return failedStep(kind, {
-        reason: problem ? apiProblems[problem] : analysisFailures[failure],
-        fix: problem && !passing.has(problem) ? "setting-summary-model" : undefined,
-        again,
-      });
-    }
-    case "model":
-      return modelStep(kind, stage);
-    case "preparing":
-      return analysing(kind, "요약 준비 중");
-    case "segments":
-      return analysing(kind, "요약 중", {
-        value: stage.total ? Math.floor((stage.done * 100) / stage.total) : null,
-        amount: `${stage.done} / ${stage.total} 구간`,
-        pace: { part: "segments", done: stage.done, total: stage.total },
-      });
-    case "overview":
-      return analysing(kind, "요약 정리 중");
-    case "done":
-      return {
-        kind,
-        status: "saved",
-        label: `요약 ${formatWhole(stage.sentences)}문장`,
-        phase: "done",
-        outcome: "saved",
-        result: { href: `#play/${item}/overview` },
       };
     default: {
       const _exhaustive: never = stage;

@@ -69,7 +69,6 @@ pub(crate) struct Spec {
     pub files: &'static [&'static str],
     pub limit: u64,
     pub member_limit: u64,
-    pub check_space: fn(&Path, u64) -> io::Result<()>,
     pub readers: Mutex<()>,
 }
 
@@ -80,7 +79,6 @@ pub(crate) struct Manifest {
     kind: String,
     schema: u32,
     pub version: u32,
-    pub model: Option<String>,
     name: String,
     compressed: Content,
     expanded: Content,
@@ -141,13 +139,9 @@ impl Spec {
 
     fn discard(&self, path: &Path) {
         let dll = path.join(self.files[0]);
+        // Windows keeps a mapped DLL, so its folder stays whole until a later cleanup.
         if !dll.exists() || fs::remove_file(dll).is_ok() {
             let _ = fs::remove_dir_all(path);
-        } else if self.asset == MusicAsset::Speech {
-            // Windows may keep the first DLL mapped. Release the large weights now.
-            for name in &self.files[1..] {
-                let _ = fs::remove_file(path.join(name));
-            }
         }
     }
 
@@ -174,35 +168,18 @@ impl Spec {
         Ok(())
     }
 
-    // Keep the validation guard through activation and cleanup. Only speech waits for
-    // runs, and only after the download, extraction and session checks have finished.
-    #[cfg(test)]
-    pub(crate) fn update<G>(
+    pub(crate) fn update(
         &self,
         folder: &Path,
         key: &VerifyingKey,
         fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
-        validate: impl FnOnce(&Path, &Manifest) -> Result<G>,
-    ) -> Result<Duration> {
-        self.update_with_status(folder, key, fetch, validate, &Transfer::default(), |_| {})
-    }
-
-    pub(crate) fn update_with_status<G>(
-        &self,
-        folder: &Path,
-        key: &VerifyingKey,
-        fetch: impl Fn(&str) -> Result<Box<dyn Read>>,
-        validate: impl FnOnce(&Path, &Manifest) -> Result<G>,
+        validate: impl FnOnce(&Path, &Manifest) -> Result<()>,
         transfer: &Transfer,
-        mut report: impl FnMut(Option<(&Path, &Manifest)>),
     ) -> Result<Duration> {
         let _lock = asset::writer(folder)?;
         let active = active(folder)?;
         self.collect(folder, active)?;
-        // Report the verified install before any network wait, without hashing it twice.
-        let installed = self.installed(folder, key).ok();
-        report(installed.as_ref().map(|(path, m)| (path.as_path(), m)));
-        let current = installed.map(|(_, m)| m.version);
+        let current = self.installed(folder, key).ok().map(|(_, m)| m.version);
         asset::attempt(folder, self.asset, current.map(i64::from), || {
             let mut envelope = Vec::new();
             fetch(&self.manifest_name())?
@@ -214,9 +191,6 @@ impl Spec {
                 return Ok(None);
             }
 
-            // The compressed file is gone before we split the expanded bundle.
-            let peak = m.expanded.size + m.compressed.size.max(m.expanded.size);
-            (self.check_space)(folder, peak)?;
             let staging = tempfile::Builder::new()
                 .prefix(&format!("{}.part-", self.kind))
                 .tempdir_in(folder)?;
@@ -247,13 +221,9 @@ impl Spec {
                 }
             };
             fs::rename(staging.path(), &target)?;
-            let _guard = validate(&target, &m)
-                .and_then(|guard| {
-                    asset::activate(folder, slot)?;
-                    Ok(guard)
-                })
+            validate(&target, &m)
+                .and_then(|()| Ok(asset::activate(folder, slot)?))
                 .inspect_err(|_| self.discard(&target))?;
-            report(Some((&target, &m)));
             // Activation has committed. A later refresh retries cleanup.
             let _ = self.collect(folder, Some(slot));
             Ok(Some((i64::from(m.version), m.compressed.size)))

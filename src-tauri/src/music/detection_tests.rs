@@ -59,7 +59,7 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
         let _ = wait.recv();
     }));
     jobs.enqueue(&library, id, input.clone(), false).unwrap();
-    assert!(!lock(&library.workspace).audio_attempted(&input).unwrap());
+    assert!(automatic(&library).is_some(), "nothing was tried yet");
     jobs.available.store(true, Ordering::Release);
     jobs.enqueue(&library, id, input.clone(), false).unwrap();
     let stop = Cancel::default();
@@ -71,7 +71,6 @@ fn automatic_only_after_settlement_and_never_after_cancellation() {
     assert!(cancel.is_cancelled());
     jobs.update(id, SingingStage::Cancelled);
     assert!(automatic(&library).is_none());
-    assert!(lock(&library.workspace).audio_attempted(&input).unwrap());
     assert!(lock(&library.archive).catalog().music.setlists.is_empty());
 }
 
@@ -179,67 +178,6 @@ fn a_failed_open_interrupts_the_daily_wait_but_preserves_download_backoff() {
 }
 
 #[test]
-fn a_singing_transcript_waits_while_its_detection_is_due_or_running() {
-    let dir = tempfile::tempdir().unwrap();
-    let archive = Archive::create(dir.path().join("archive")).unwrap();
-    let library = Library::new(archive, &dir.path().join("workspaces")).unwrap();
-    let mut item = Item::new("【歌枠】Night", Some(SourceId::youtube("titled00001")));
-    item.live = Some(Live::Settled);
-    let version = {
-        let mut archive = lock(&library.archive);
-        let mut workspace = lock(&library.workspace);
-        let channel = Channel::new("Fixture", vec![]);
-        let _ = archive.create_channel(&channel, &mut workspace).unwrap();
-        let media = archive
-            .stage_media(MediaKind::Audio, Origin::Download)
-            .unwrap();
-        std::fs::write(media.path(), b"synthetic").unwrap();
-        let _ = archive
-            .create_item(channel.id(), &item, Some(&media), &[], &mut workspace)
-            .unwrap();
-        workspace.transcript_media(item.id()).unwrap();
-        workspace.transcript_due(&archive, item.id()).unwrap();
-        // No setlist sync has run yet, so no setlist check lists the item.
-        media.version().id
-    };
-    let runnable = || {
-        let singing = |items: &[ItemId]| singing(&library, items);
-        crate::speech::jobs::next(&library, || true, singing).map(|r| r.item)
-    };
-    let jobs = &library.detection;
-    // Stand in for the update worker, so no network is used.
-    let (_hold, wait) = std::sync::mpsc::channel::<()>();
-    *lock(&jobs.fetch) = Some(thread::spawn(move || {
-        let _ = wait.recv();
-    }));
-    // The detector downloads, so detection is due.
-    assert_eq!(runnable(), None);
-    // A detector that waits to retry its download holds nothing back.
-    jobs.backing_off.store(true, Ordering::Release);
-    assert_eq!(runnable(), Some(item.id()));
-    jobs.available.store(true, Ordering::Release);
-    assert_eq!(runnable(), None);
-    // Running counts as due until it ends.
-    let input = AudioInput::Local(version);
-    jobs.enqueue(&library, item.id(), input.clone(), false)
-        .unwrap();
-    let _ = jobs.take(item.id(), &Cancel::default()).unwrap();
-    assert_eq!(runnable(), None);
-    let result = AudioResult {
-        model_version: 2,
-        audio: fermata_core::music::detection::Analysis {
-            duration: 60.0,
-            spans: vec![],
-        },
-    };
-    lock(&library.workspace)
-        .save_audio(&input, &result)
-        .unwrap();
-    jobs.update(item.id(), SingingStage::Done { songs: 0 });
-    assert_eq!(runnable(), Some(item.id()));
-}
-
-#[test]
 fn only_a_running_fetch_can_hold_a_job_for_the_model() {
     let detection = Detection::new(PathBuf::new());
     assert!(!detection.waits_for_package());
@@ -285,10 +223,10 @@ fn manual_detection_goes_first_then_oldest() {
         job(false, 2, "new"),
     ]);
     let none = HashSet::new();
-    assert_eq!(jobs.first(&none), Some((ids["manual"], true, 3)));
+    assert_eq!(jobs.first(&none), Some((ids["manual"], true)));
     // A held item waits while the others go first.
     let held = HashSet::from([ids["manual"]]);
-    assert_eq!(jobs.first(&held), Some((ids["old"], false, 1)));
+    assert_eq!(jobs.first(&held), Some((ids["old"], false)));
     let stop = Cancel::default();
     let order: Vec<_> = std::iter::from_fn(|| jobs.take(jobs.first(&none)?.0, &stop))
         .map(|(input, ..)| input)
@@ -300,40 +238,6 @@ fn manual_detection_goes_first_then_oldest() {
     assert_eq!(
         order.iter().map(video).collect::<Vec<_>>(),
         ["manual", "old", "new"]
-    );
-}
-
-#[test]
-fn the_oldest_ready_manual_job_wins_across_all_three_queues() {
-    use fermata_core::index::{SummaryRequest, TranscriptRequest};
-    let item = Item::new("Fixture", None).id();
-    let t = TranscriptRequest {
-        item,
-        manual: true,
-        queued: 4,
-    };
-    let s = SummaryRequest {
-        item,
-        manual: true,
-        regenerate: false,
-        queued: 3,
-    };
-    assert_eq!(
-        first_ready(Some((item, false, 1)), Some(t), Some(s)),
-        Some(Work::Summarize(s))
-    );
-    assert_eq!(
-        first_ready(Some((item, true, 2)), Some(t), Some(s)),
-        Some(Work::Detect(item, true))
-    );
-    assert_eq!(
-        first_ready(Some((item, false, 1)), Some(t), None),
-        Some(Work::Transcribe(t))
-    );
-    let s = SummaryRequest { manual: false, ..s };
-    assert_eq!(
-        first_ready(Some((item, false, 5)), None, Some(s)),
-        Some(Work::Summarize(s))
     );
 }
 
@@ -397,14 +301,12 @@ fn detection_starts_on_the_post_live_replay_and_runs_again_on_the_vod() {
     library.detection.available.store(true, Ordering::Release);
     // Never on the recording at the stream's end.
     assert!(automatic(&library).is_none());
-    assert!(singing(&library, &[id]).is_empty());
 
     let replay = add(Origin::PostLive);
     // Saved, not compared yet.
     assert!(automatic(&library).is_none());
     cover(replay, recording, Live::Provisional);
     assert_eq!(automatic(&library), Some((id, AudioInput::Local(replay))));
-    assert_eq!(singing(&library, &[id]), HashSet::from([id]));
     let result = AudioResult {
         model_version: 2,
         audio: fermata_core::music::detection::Analysis {

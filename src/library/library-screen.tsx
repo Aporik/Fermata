@@ -24,9 +24,6 @@ import type {
   SongHit,
   SongResults,
   SungLine,
-  TextPart,
-  TranscriptHit,
-  TranscriptResults,
 } from "../desktop/bindings";
 import { lineEntries, listen } from "../listen/entries";
 import { libraryPlay, searchContext } from "../player/playlist/entries";
@@ -98,13 +95,11 @@ export function LibraryScreen(props: {
     PAGE,
   );
   const [songLimit, setSongLimit] = createLimit("songs asked for", listed, PAGE);
-  const [transcriptLimit, setTranscriptLimit] = createLimit("transcripts asked for", listed, PAGE);
   const scope = (limit: number) => ({ text: text(), channel: channel(), sort: sort(), limit });
 
   // Typing can ask faster than a large library answers.
   const search = orNewer((query: LibraryQuery) => props.source.search(query));
   const searchSongs = orNewer((scope: SearchScope) => props.source.songs(scope));
-  const searchTranscripts = orNewer((scope: SearchScope) => props.source.transcripts(scope));
   const results = createMemo(() => {
     hidden.revision();
     deletion.changed();
@@ -119,10 +114,6 @@ export function LibraryScreen(props: {
   const songs = createMemo(() => {
     hidden.revision();
     return searchSongs(scope(songLimit()));
-  });
-  const transcripts = createMemo(() => {
-    hidden.revision();
-    return searchTranscripts(scope(transcriptLimit()));
   });
   return (
     <Panel>
@@ -141,7 +132,6 @@ export function LibraryScreen(props: {
             <SearchResults
               results={results()}
               songs={songs()}
-              transcripts={transcripts()}
               search={props.search}
               onChange={props.onChange}
               channels={props.channels}
@@ -149,7 +139,6 @@ export function LibraryScreen(props: {
               thumbnailUrl={(item) => props.source.thumbnailUrl(item)}
               onMore={(found) => setLimit(found + PAGE)}
               onMoreSongs={(found) => setSongLimit(found + PAGE)}
-              onMoreTranscripts={(found) => setTranscriptLimit(found + PAGE)}
             />
           </Loading>
         </Errored>
@@ -214,7 +203,6 @@ function ResultsSkeleton(props: { tab: SearchTab; onChange: (change: Partial<Sea
 function SearchResults(props: {
   results: LibraryResults;
   songs: SongResults;
-  transcripts: TranscriptResults;
   search: Search;
   onChange: (change: Partial<Search>) => void;
   channels: { id: ChannelId; name: string }[];
@@ -224,7 +212,6 @@ function SearchResults(props: {
   /** Each asks for more than the `found` ones. */
   onMore: (found: number) => void;
   onMoreSongs: (found: number) => void;
-  onMoreTranscripts: (found: number) => void;
 }) {
   const { hidden } = useContext(Videos);
   const query = () => props.search.query;
@@ -236,7 +223,6 @@ function SearchResults(props: {
     posts: props.results.postCount,
     playlists: props.results.playlistCount,
     songs: props.songs.count,
-    transcripts: props.transcripts.count,
   });
   const tab = () => props.search.tab ?? searchTabs.find((tab) => counts()[tab] > 0) ?? "items";
   const narrowed = () => {
@@ -415,34 +401,6 @@ function SearchResults(props: {
           )}
         </Results>
       </TabsPanel>
-      <TabsPanel value="transcripts">
-        <Results
-          tab="transcripts"
-          bar={(ref, keepBar) => (
-            <Show when={searched()}>
-              <SearchBar
-                {...bar(ref, keepBar)}
-                search={props.search}
-                channels={props.channels}
-                found={props.transcripts.channels}
-              />
-            </Show>
-          )}
-          list={list()}
-          found={props.transcripts.hits}
-          total={counts().transcripts}
-          onMore={props.onMoreTranscripts}
-          nothing={nothing("transcripts")}
-        >
-          {(shown) => (
-            <ul class={styles.rows}>
-              <For each={shown()} keyed={false}>
-                {(hit) => <TranscriptRow hit={hit()} thumbnailUrl={props.thumbnailUrl} />}
-              </For>
-            </ul>
-          )}
-        </Results>
-      </TabsPanel>
     </Tabs>
   );
 }
@@ -501,7 +459,6 @@ const tabLabels: Record<SearchTab, string> = {
   posts: "게시글",
   playlists: "재생목록",
   songs: "노래",
-  transcripts: "스크립트",
 };
 
 /** What each tab shows before anything is searched or saved. */
@@ -524,10 +481,6 @@ const unsearched: Record<SearchTab, { icon: IconName; title: string; body?: stri
   songs: {
     icon: "music",
     title: "곡명이나 아티스트를 검색하세요",
-  },
-  transcripts: {
-    icon: "captions",
-    title: "스크립트와 자막의 내용을 검색하세요",
   },
 };
 
@@ -822,33 +775,6 @@ function SongRow(props: {
   );
 }
 
-function TranscriptRow(props: {
-  hit: TranscriptHit;
-  thumbnailUrl: (item: LibraryItem) => string | undefined;
-}) {
-  const item = () => props.hit.item;
-  const videos = useContext(Videos);
-  return (
-    <ResultRow
-      title={<Parts parts={props.hit.text} />}
-      href={transcriptHref(props.hit)}
-      image={props.thumbnailUrl(item())}
-      status={videoStatus(videos, item())}
-      badge={timeBadge(props.hit)}
-    >
-      <LineSource item={item()} />
-    </ResultRow>
-  );
-}
-
-/** Where Watch opens a hit, as a song line's, with `타임라인` on the hit's rows. */
-function transcriptHref(hit: TranscriptHit) {
-  const href = watchHref(hit.item, hit);
-  return (
-    href && `${href}/transcript/${encodeURIComponent(hit.source)}${hit.joined ? "/joined" : ""}`
-  );
-}
-
 /** Where a line plays from, when it plays anywhere. */
 function timeBadge(line: Parameters<typeof lineTime>[0]) {
   const at = lineTime(line);
@@ -874,19 +800,6 @@ function LineSource(props: { item: LibraryItem }) {
         <SavedMark saved={props.item.media === "saved"} />
       </p>
     </>
-  );
-}
-
-/** Text whose matches the search marked. */
-function Parts(props: { parts: TextPart[] }) {
-  return (
-    <For each={props.parts} keyed={false}>
-      {(part) => (
-        <Show when={part().marked} fallback={part().text}>
-          <mark class={styles.match}>{part().text}</mark>
-        </Show>
-      )}
-    </For>
   );
 }
 

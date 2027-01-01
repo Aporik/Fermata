@@ -81,11 +81,3 @@ pub(super) fn placed(
         })
         .collect())
 }
-
-/// The [`placed`] songs of one item.
-pub(super) fn of(workspace: &Workspace, item: ItemId) -> Result<Vec<MemorySong>, String> {
-    let entries = workspace.items_by_id(&[item]).map_err(error)?;
-    let lines = workspace.song_lines_by_id(&[item]).map_err(error)?;
-    let songs = placed(workspace, &entries, &lines)?.remove(&item);
-    Ok(songs.unwrap_or_default())
-}

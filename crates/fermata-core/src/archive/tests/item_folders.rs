@@ -39,7 +39,7 @@ impl Scans {
     fn scan_at(&self, started: SystemTime) -> Catalog {
         let (root, id) = (self.f.archive.root(), self.f.archive.id());
         let kept = Kept::at(id, Some(&self.rows), started);
-        let (catalog, changes) = scan::scan_kept(root, &BTreeMap::new(), Some(kept)).unwrap();
+        let (catalog, changes) = scan::scan_kept(root, Some(kept)).unwrap();
         lock(&self.rows).save_scan(id, &changes.unwrap()).unwrap();
         catalog
     }
@@ -52,7 +52,7 @@ impl Scans {
     }
 
     fn full(&self) -> Catalog {
-        scan::scan(self.f.archive.root(), &BTreeMap::new()).unwrap()
+        scan::scan(self.f.archive.root()).unwrap()
     }
 
     fn has_row(&self, id: ItemId) -> bool {
@@ -166,11 +166,7 @@ fn a_scan_opens_no_file_of_an_unchanged_folder() {
     use std::os::windows::fs::OpenOptionsExt;
     let (mut scans, ids) = Scans::new(3);
     let caption = scans.add_caption(ids[0]);
-    let transcript = scans.f.item_dir(ids[0]).join(TranscriptEdits::FILE);
-    let mut edits = TranscriptEdits::new(ids[0]);
-    edits.source = Some(TranscriptSource::Generated);
     let (at, workspace) = (Timestamp::UNIX_EPOCH, &mut scans.f.workspace);
-    indexed((scans.f.archive).save_transcript_edits(&mut edits, at, workspace));
     indexed(
         (scans.f.archive).edit_user_work(ids[1], at, workspace, |work| {
             work.notes = "notes".into();
@@ -181,11 +177,11 @@ fn a_scan_opens_no_file_of_an_unchanged_folder() {
         age(&scans.f.item_dir(*id), HOUR);
     }
     let expected = scans.scan();
-    assert!(expected.transcripts.contains_key(&ids[0]));
+    assert!(expected.captions.contains_key(&ids[0]));
     assert!(expected.user_work.contains_key(&ids[1]));
 
     let mut held: Vec<_> = ids.iter().map(|id| scans.record(*id)).collect();
-    held.extend([caption, transcript, user]);
+    held.extend([caption, user]);
     let held: Vec<_> = (held.iter())
         .map(|path| File::options().read(true).share_mode(0).open(path).unwrap())
         .collect();
@@ -280,15 +276,11 @@ fn a_file_that_just_changed_leaves_no_row() {
 #[test]
 fn a_folder_with_a_problem_leaves_no_row() {
     use crate::archive::music::{Setlist, SetlistSources};
-    use crate::archive::summary::Summary;
     let records = [
         Item::FILE,
         UserWork::FILE,
         SetlistSources::FILE,
         Setlist::FILE,
-        Summary::FILE,
-        GeneratedTranscript::FILE,
-        TranscriptEdits::FILE,
     ];
     let (scans, ids) = Scans::new(records.len());
     scans.scan();
@@ -308,11 +300,6 @@ fn a_folder_with_a_problem_leaves_no_row() {
 fn a_listed_file_that_is_gone_at_the_read_leaves_no_row() {
     let (mut scans, ids) = Scans::new(1);
     let caption = scans.add_caption(ids[0]);
-    let edits = scans.f.item_dir(ids[0]).join(TranscriptEdits::FILE);
-    let mut draft = TranscriptEdits::new(ids[0]);
-    draft.source = Some(TranscriptSource::Generated);
-    let (at, workspace) = (Timestamp::UNIX_EPOCH, &mut scans.f.workspace);
-    indexed((scans.f.archive).save_transcript_edits(&mut draft, at, workspace));
     age(&scans.f.item_dir(ids[0]), HOUR);
 
     let root = scans.f.archive.root();
@@ -327,22 +314,19 @@ fn a_listed_file_that_is_gone_at_the_read_leaves_no_row() {
             fs::rename(gone, &away).unwrap();
         }
         let kept = Kept::new(scans.f.archive.id(), Some(&scans.rows));
-        let known = BTreeMap::new();
-        let (mut items, changes) = read_listed(root, &folders, listings, 1, &known, Some(kept));
+        let (mut items, changes) = read_listed(root, &folders, listings, 1, Some(kept));
         if let Some(gone) = gone {
             fs::rename(&away, gone).unwrap();
         }
         let sidecars = items.pop().unwrap().unwrap().sidecars;
         assert_eq!(sidecars.problems, []);
-        (sidecars.transcript, changes.unwrap().read.len())
+        (sidecars.captions, changes.unwrap().read.len())
     };
     let whole = read(None);
     assert_eq!(whole.1, 1);
-    for gone in [&caption, &edits] {
-        let (stamp, rows) = read(Some(gone));
-        assert_ne!(stamp, whole.0);
-        assert_eq!(rows, 0, "{gone:?}");
-    }
+    let (stamp, rows) = read(Some(&caption));
+    assert_ne!(stamp, whole.0);
+    assert_eq!(rows, 0);
 }
 
 /// As when a tool swaps a record for another after the listing and swaps it back after the read.
@@ -361,7 +345,7 @@ fn a_record_that_was_another_one_at_the_read_leaves_no_row() {
     let listings = list(root, &folders, 1, true);
     fs::write(&record, listed.replacen("\"Title ", "\"Another title ", 1)).unwrap();
     let kept = Kept::new(id, Some(&scans.rows));
-    let (_, changes) = read_listed(root, &folders, listings, 1, &BTreeMap::new(), Some(kept));
+    let (_, changes) = read_listed(root, &folders, listings, 1, Some(kept));
     fs::write(&record, listed).unwrap();
     set_modified(&record, changed);
 

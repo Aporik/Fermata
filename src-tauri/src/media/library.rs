@@ -33,8 +33,6 @@ pub struct Library {
     pub deriving: Mutex<()>,
     /// What the last MusicBrainz pass left answered.
     pub answered: Mutex<Option<crate::music::lookup::Answered>>,
-    pub summaries: Mutex<crate::language::jobs::Jobs>,
-    pub transcription: Mutex<crate::speech::jobs::Jobs>,
     pub detection: crate::music::detection::Detection,
     /// Keeps the analysis lane and a promotion's change of representative off the same item.
     pub analyzing: Gate,
@@ -146,14 +144,7 @@ impl Library {
             .transpose()
     }
 
-    fn assemble(
-        archive: Archive,
-        mut workspace: Workspace,
-        workspaces: &Path,
-    ) -> Result<Self, String> {
-        workspace
-            .resume_summaries(crate::language::jobs::ACCEPTED)
-            .map_err(|error| error.to_string())?;
+    fn assemble(archive: Archive, workspace: Workspace, workspaces: &Path) -> Result<Self, String> {
         let tools = crate::tools::bundled_folder();
         let temp = temp_folder(workspaces, archive.id());
         let chats = chat_folder(workspaces, archive.id());
@@ -169,8 +160,6 @@ impl Library {
             ),
             deriving: Mutex::default(),
             answered: Mutex::default(),
-            summaries: Mutex::default(),
-            transcription: Mutex::default(),
             detection: crate::music::detection::Detection::new(
                 workspaces
                     .parent()
@@ -330,7 +319,7 @@ fn clear(leftovers: Leftovers) {
 }
 
 /// Opens the Archive at `root` without reading what its Workspace under `workspaces` holds of
-/// unchanged item folders and transcripts. [`Library::new`] opens that Workspace again and reports
+/// unchanged item folders and captions. [`Library::new`] opens that Workspace again and reports
 /// its errors.
 pub(crate) fn open_archive(root: &Path, workspaces: &Path) -> archive::Result<Archive> {
     Archive::open_indexed(root, |id| {

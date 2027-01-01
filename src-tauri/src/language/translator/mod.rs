@@ -33,7 +33,7 @@ use tauri::{AppHandle, Manager};
 use super::api::ApiProblem;
 use super::catalog::Entry;
 use super::choice::ModelChoice;
-use super::{Result, Runtime};
+use super::{Program, Result, Runtime};
 use crate::media::{Library, lock};
 use commands::{TranslationEvent, WantedCaptions, WantedChat};
 use lexicon::Lexicon;
@@ -135,7 +135,6 @@ pub(crate) struct Translator {
     /// The one asked for last comes first. All are of the model asked for last.
     lexicons: Mutex<Vec<Lexicon>>,
     on_screen: AtomicBool,
-    crowds: AtomicBool,
     counts: Mutex<(Instant, TranslationCounts)>,
 }
 
@@ -143,7 +142,7 @@ impl Translator {
     pub(crate) fn new(choice: ModelChoice) -> Self {
         Self {
             choice,
-            runtime: Runtime::bundled().map(Runtime::brief),
+            runtime: Program::bundled().map(Runtime::translator),
             idle: Duration::from_secs(60),
             pause: Duration::from_secs(2),
             desk: Mutex::new(Desk {
@@ -162,7 +161,6 @@ impl Translator {
             plan: Mutex::default(),
             lexicons: Mutex::default(),
             on_screen: AtomicBool::new(false),
-            crowds: AtomicBool::new(false),
             counts: Mutex::new((Instant::now(), TranslationCounts::default())),
         }
     }
@@ -175,12 +173,6 @@ impl Translator {
     /// nothing that other work here needs.
     pub(crate) fn on_screen(&self) -> bool {
         self.on_screen.load(Ordering::Relaxed)
-    }
-
-    /// Whether the loaded model leaves too little for a summary beside it: it runs on the CPU,
-    /// or the GPU has too little memory left.
-    pub(crate) fn crowds(&self) -> bool {
-        self.crowds.load(Ordering::Relaxed)
     }
 
     fn listen(&self, listener: Channel<TranslationEvent>) {
@@ -294,7 +286,6 @@ impl Translator {
                 }
             };
             self.on_screen.store(false, Ordering::Relaxed);
-            self.crowds.store(false, Ordering::Relaxed);
             self.report(true);
             if let Some(reason) = stopped {
                 self.show(TranslationState::Stopped { reason });

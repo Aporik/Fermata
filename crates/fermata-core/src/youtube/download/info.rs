@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value};
 
-use crate::transcripts::original::primary;
+use crate::captions::original::primary;
 
 /// Fields that hold a format's or caption's signed media URLs.
 const MEDIA_URLS: [&str; 4] = ["url", "manifest_url", "fragment_base_url", "fragments"];

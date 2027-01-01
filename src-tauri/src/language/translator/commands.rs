@@ -8,9 +8,8 @@
 use std::sync::Arc;
 
 use fermata_core::archive::{ItemId, VersionId};
-use fermata_core::index::{CaptionMode, ChatMode, WatchModes};
+use fermata_core::captions::original::CaptionCue;
 use fermata_core::music::On;
-use fermata_core::transcripts::original::CaptionCue;
 use fermata_core::translation::{Glossary, Message};
 use fermata_core::youtube::chat::playback::{ChatMessage, ChatRun};
 use serde::{Deserialize, Serialize};
@@ -22,8 +21,8 @@ use super::plan::{CaptionTrack, known, text};
 use super::{TRACKS, TranslationState, Translator};
 use crate::chat::MOST_LINES;
 use crate::chat::live::{self, ChatPlace};
+use crate::media::captions::caption_track;
 use crate::media::{Library, Opened, blocking, lock, run_blocking};
-use crate::speech::transcript::caption_track;
 
 #[derive(Clone, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -315,37 +314,6 @@ pub fn want_chat(wanted: Option<WantedChat>, translator: State<'_, Arc<Translato
 #[specta::specta]
 pub fn prepare_translation(translator: State<'_, Arc<Translator>>) -> bool {
     translator.prepare()
-}
-
-/// In which language captions and chat show, for every video of this Archive.
-#[tauri::command]
-#[specta::specta]
-pub async fn watch_modes(opened: State<'_, Opened>) -> Result<WatchModes, String> {
-    blocking(opened, |library| {
-        let modes = lock(&library.workspace).watch_modes();
-        modes.map_err(|error| error.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn set_caption_mode(mode: CaptionMode, opened: State<'_, Opened>) -> Result<(), String> {
-    blocking(opened, move |library| {
-        let saved = lock(&library.workspace).set_caption_mode(mode);
-        saved.map_err(|error| error.to_string())
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn set_chat_mode(mode: ChatMode, opened: State<'_, Opened>) -> Result<(), String> {
-    blocking(opened, move |library| {
-        let saved = lock(&library.workspace).set_chat_mode(mode);
-        saved.map_err(|error| error.to_string())
-    })
-    .await
 }
 
 /// Tries again now after a stop.

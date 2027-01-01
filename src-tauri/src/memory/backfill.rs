@@ -1,4 +1,4 @@
-//! Fetches captions and top comments of a channel's YouTube items that have no transcript, when the
+//! Fetches captions and top comments of a channel's YouTube items that have no captions, when the
 //! person asks for it. They stay in the Workspace. One thread takes one channel at a time, newest
 //! item first, and gives way to every save and recording.
 
@@ -73,7 +73,7 @@ pub(super) fn uncached(
     }
     workspace
         .unfetched_videos(channel, signed_in, |item| {
-            catalog.transcripts.contains_key(&item)
+            catalog.captions.contains_key(&item)
         })
         .map_err(error)
 }
@@ -138,10 +138,10 @@ impl Backfill {
             if cancel.is_cancelled() {
                 return Ok(());
             }
-            // One that got its transcript meanwhile needs nothing.
-            let transcribed = (lock(&library.archive).catalog().transcripts).contains_key(&item);
+            // One that got captions meanwhile needs nothing.
+            let captioned = (lock(&library.archive).catalog().captions).contains_key(&item);
             let (mut fetched, mut skipped) = (false, false);
-            if !transcribed {
+            if !captioned {
                 match remotes.fetcher.fetch(
                     library,
                     item,

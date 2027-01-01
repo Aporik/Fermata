@@ -19,7 +19,6 @@ const { libraryFixtures } = await load("/src/library/fixture.ts");
 const { LibraryScreen } = await load("/src/library/library-screen.tsx");
 const { organizeFixture } = await load("/src/organize/fixture.ts");
 const { createOrganizer, Organize } = await load("/src/organize/organizer.ts");
-const { TalkLine } = await load("/src/player/timeline/talk-line.tsx");
 const { Videos } = await load("/src/videos/video-actions.ts");
 const entries = await load("/src/player/playlist/entries.ts");
 const { begin, playingEntry } = await load("/src/player/playlist/playlist.ts");
@@ -143,23 +142,4 @@ test("a saved search result links to Watch and carries the results' order", asyn
   const opened = open(context, saved, href);
   assert.equal(opened.at, saved);
   assert.equal(opened.entries.length, items.length);
-});
-
-test("a segment's sentences are no native buttons, which Chromium keeps from wrapping mid-line", async () => {
-  const sentences = ["First sentence.", "Second sentence."].map((text) => ({ text, seek: null }));
-  const html = await render(TalkLine, {
-    entry: {
-      kind: "talk",
-      key: "segment:1",
-      start: 0,
-      end: 60,
-      rows: [],
-      segment: { heading: "Heading", sentences },
-    },
-    words: [],
-    hit: new Set(),
-  });
-  const paragraph = html.match(/<p [^>]*>(.*?)<\/p>/s)?.[1] ?? "";
-  assert.equal(paragraph.match(/<span [^>]*data-slot="button"/g)?.length, 2);
-  assert.doesNotMatch(paragraph, /<button/);
 });

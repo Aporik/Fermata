@@ -7,7 +7,6 @@
 //! ```
 //!
 //! `FERMATA_TRANSLATION_MODEL` names a model of the catalog, the small one by default. Set
-//! `FERMATA_SUMMARY_MODEL` to a GGUF that writes without a rest beside it, and
 //! `FERMATA_TRANSLATION_API` to a server on this PC, never to a service while the copy holds a
 //! real broadcast. A copy of the bundled tools without `ggml-vulkan.dll`, named by
 //! `FERMATA_TOOLS` in a debug build, hides the GPU. Give each run a fresh copy, since saved
@@ -18,9 +17,8 @@ use std::sync::mpsc;
 use std::thread;
 
 use fermata_core::archive::{Archive, ItemId};
-use fermata_core::language::{Model as _, Request as Prompt};
 use fermata_core::music::On;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tauri::ipc::InvokeResponseBody;
 
 use super::commands::WantedLines;
@@ -52,7 +50,7 @@ impl Watch {
         let library = Library::new(archive, &workspaces).unwrap();
         let api = tempfile::tempdir().unwrap().keep();
         let local = Models::new(&path("FERMATA_TRANSLATION_MODELS"), &TRANSLATION);
-        let choice = ModelChoice::with(&TRANSLATION, local, Arc::new(Api::load(api)));
+        let choice = ModelChoice::with(local, Api::load(api));
         if let Ok(address) = std::env::var("FERMATA_TRANSLATION_API") {
             assert_eq!(choice.connect(&address, None, "").unwrap().1, None);
         } else {
@@ -100,7 +98,7 @@ impl Watch {
         }
     }
 
-    /// Plays the page beside the thread, and a model that writes all the time if one is set.
+    /// Plays the page beside the thread.
     fn run(&self, act: impl FnOnce()) {
         let stop = Cancel::default();
         /// Ends the threads after a failed assertion too.
@@ -114,12 +112,6 @@ impl Watch {
             let guard = Stop(&stop);
             let run = || self.translator.run(&self.library, &stop);
             let thread = scope.spawn(move || crate::diagnostics::capture(run));
-            if std::env::var_os("FERMATA_SUMMARY_MODEL").is_some() {
-                let (loaded, ready) = mpsc::channel();
-                let stop = &stop;
-                scope.spawn(move || write_without_rest(stop, &loaded));
-                ready.recv().unwrap();
-            }
             act();
             drop(guard);
             for event in thread.join().unwrap() {
@@ -190,27 +182,6 @@ impl Watch {
 #[expect(clippy::disallowed_methods, reason = "polls like a page")]
 fn pause(ms: u64) {
     thread::sleep(Duration::from_millis(ms));
-}
-
-fn write_without_rest(stop: &Cancel, loaded: &mpsc::Sender<()>) {
-    let schema = json!({"type":"array", "items":{"type":"string"}, "minItems":30});
-    let runtime = Runtime::bundled().unwrap();
-    let model = path("FERMATA_SUMMARY_MODEL");
-    let done = runtime.run(&model, 8192, stop, |session, _| -> Result<()> {
-        let _ = loaded.send(());
-        loop {
-            session.generate(&Prompt {
-                prompt: "Write thirty long sentences about the sea as a JSON array.",
-                json_schema: &schema,
-                temperature: Some(0.0),
-                top_k: Some(1),
-                top_p: Some(1.0),
-                seed: Some(42),
-                output_tokens: 6000,
-            })?;
-        }
-    });
-    println!("  the other model ended with {:?}", done.err());
 }
 
 fn report(what: &str, mut times: Vec<Duration>) {
@@ -349,19 +320,20 @@ fn kill() {
 fn a_killed_server_comes_back_on_the_cpu_and_then_stops() {
     let watch = Watch::open();
     let stopped = || watch.stopped();
+    let ready = || lock(&watch.translator.desk).state == TranslationState::Ready;
     watch.run(|| {
         watch.want(0, 200, i32::MAX / 2);
-        while !watch.translator.on_screen() || watch.translator.crowds() {
+        while !watch.translator.on_screen() || !ready() {
             pause(5);
         }
         pause(1000);
         println!("killing the first server");
         kill();
         let start = Instant::now();
-        while !watch.translator.crowds() {
+        while ready() {
             pause(5);
         }
-        while lock(&watch.translator.desk).state != TranslationState::Ready {
+        while !ready() {
             pause(5);
         }
         println!("back after {} ms", start.elapsed().as_millis());
@@ -377,7 +349,7 @@ fn a_killed_server_comes_back_on_the_cpu_and_then_stops() {
         while stopped() {
             pause(5);
         }
-        while lock(&watch.translator.desk).state != TranslationState::Ready {
+        while !ready() {
             pause(5);
         }
         println!("ready again after a retry");

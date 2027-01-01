@@ -3,8 +3,7 @@
 //!
 //! A provisional item is ready once its post-live replay is the representative and its
 //! promotion has nothing left that could replace it soon. A later VOD may still replace the
-//! replay. Transcripts and summaries then stay, as their rows play through the item's maps and
-//! excerpts, and song detection runs again on the new representative.
+//! replay. Song detection then runs again on the new representative.
 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;

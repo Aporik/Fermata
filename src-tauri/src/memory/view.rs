@@ -53,12 +53,10 @@ pub struct ChannelMemoryOverview {
     pub available_months: Vec<MemoryMonthOption>,
     pub embedding_model: EmbeddingModelState,
     pub indexing: MemoryIndexProgress,
-    /// Shown YouTube items without a transcript or captions that nothing was fetched for yet. Without
-    /// an account, those known to be for members are left out.
+    /// Shown YouTube items without captions that nothing was fetched for yet. Without an account,
+    /// those known to be for members are left out.
     pub uncached_remote: u32,
     pub fetching: MemoryFetchProgress,
-    /// A model that suits can sum up what a search finds.
-    pub can_summarize: bool,
 }
 
 /// What an overview tells of the work around it.
@@ -67,7 +65,6 @@ pub(super) struct Work {
     pub indexing: MemoryIndexProgress,
     pub fetching: MemoryFetchProgress,
     pub signed_in: bool,
-    pub can_summarize: bool,
 }
 
 impl Work {
@@ -77,7 +74,6 @@ impl Work {
             indexing: indexer.progress(channel),
             fetching: indexer.fetching(channel),
             signed_in: (tools.remotes.signed_in)(),
-            can_summarize: tools.rag.tier().is_some(),
         }
     }
 }
@@ -118,42 +114,12 @@ pub struct ItemMemoryDetail {
     pub info: MemoryItemInfo,
     /// Null for an item without memory.
     pub source_kind: Option<MemorySourceKind>,
-    /// The saved summary, empty without one or while the Archive is away.
-    pub overview: Vec<String>,
-    pub topics: Vec<MemoryTopic>,
-    /// In time order.
-    pub segments: Vec<MemorySegment>,
     pub moments: Vec<MemoryDetailMoment>,
     pub songs: Vec<MemorySong>,
     /// The most frequent first.
     pub terms: Vec<TermCount>,
     /// Chat that was read aloud, in the order of the lines.
     pub read_aloud: Vec<ReadAloudMatch>,
-}
-
-#[derive(Debug, Serialize, Type)]
-pub struct MemoryTopic {
-    pub label: String,
-    /// IDs of [`MemorySegment`]s.
-    pub segments: Vec<u32>,
-}
-
-#[derive(Debug, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MemorySegment {
-    pub id: u32,
-    pub start_s: f64,
-    pub end_s: f64,
-    pub heading: String,
-    pub sentences: Vec<MemorySentence>,
-}
-
-#[derive(Debug, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MemorySentence {
-    pub text: String,
-    /// Where the talk it sums up starts.
-    pub start_s: f64,
 }
 
 #[derive(Debug, Serialize, Type)]
@@ -376,7 +342,6 @@ pub(super) fn overview(
         indexing,
         uncached_remote,
         fetching: work.fetching,
-        can_summarize: work.can_summarize,
     })
 }
 
@@ -405,10 +370,6 @@ pub(super) fn detail(
     item: ItemId,
     today: Today,
 ) -> Result<Option<ItemMemoryDetail>, String> {
-    // A summary that cannot be read, as while the Archive is away, leaves the rest to show.
-    let reading = (lock(&library.archive).read_summary(item, &[]))
-        .ok()
-        .flatten();
     let workspace = lock(&library.workspace);
     let mut items = Items::read(&workspace, [item], today)?;
     let Some(info) = items.info(item) else {
@@ -422,46 +383,17 @@ pub(super) fn detail(
     // A word said once stands out in nothing.
     terms.retain(|term| term.count >= 2);
     terms.truncate(DETAIL_TERMS);
-    let mut detail = ItemMemoryDetail {
+    Ok(Some(ItemMemoryDetail {
         item,
         info,
         source_kind,
-        overview: Vec::new(),
-        topics: Vec::new(),
-        segments: Vec::new(),
         moments: (moments.into_iter())
             .map(|moment| items.moment(moment))
             .collect(),
         songs: items.songs.remove(&item).unwrap_or_default(),
         terms,
         read_aloud,
-    };
-    if let Some(reading) = reading {
-        let record = reading.record;
-        detail.overview = record.overview;
-        detail.topics = (record.topics.into_iter())
-            .map(|topic| MemoryTopic {
-                label: topic.label,
-                segments: topic.segments.into_iter().map(count).collect(),
-            })
-            .collect();
-        detail.segments = (record.segments.into_iter())
-            .map(|segment| MemorySegment {
-                id: count(segment.id),
-                start_s: segment.start,
-                end_s: segment.end,
-                heading: segment.heading,
-                sentences: (segment.sentences.into_iter())
-                    .map(|sentence| MemorySentence {
-                        text: sentence.text,
-                        start_s: sentence.evidence.start,
-                    })
-                    .collect(),
-            })
-            .collect();
-        (detail.segments).sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
-    }
-    Ok(Some(detail))
+    }))
 }
 
 pub(super) fn context(

@@ -1,6 +1,7 @@
 //! Random changes by the app and outside it, after each of which a scan that takes rows finds what
 //! one that reads every file finds.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use super::item_folders::{edit_unseen, set_modified};
@@ -36,7 +37,7 @@ enum Change {
     SaveUserWork,
     SaveSources,
     SaveSetlist,
-    SaveTranscript,
+    SaveCaption,
     // Outside it.
     Grow,
     KeepSize,
@@ -62,7 +63,7 @@ const CHANGES: [Change; 20] = {
         SaveUserWork,
         SaveSources,
         SaveSetlist,
-        SaveTranscript,
+        SaveCaption,
         Grow,
         KeepSize,
         RemoveSidecar,
@@ -141,6 +142,17 @@ impl Walk {
         }
     }
 
+    fn caption(&self, file: &str, n: u64) -> StagedAttachment {
+        let caption = Attachment {
+            file: file.to_owned(),
+            kind: AttachmentKind::Subtitles(None),
+            chat: None,
+        };
+        let caption = self.f.archive.stage_attachment(caption).unwrap();
+        fs::write(caption.path(), format!("captions {n}")).unwrap();
+        caption
+    }
+
     /// Returns whether there was something to change.
     fn change(&mut self, change: Change) -> Option<()> {
         let at = Timestamp::UNIX_EPOCH;
@@ -168,13 +180,7 @@ impl Walk {
             Change::SaveMedia => {
                 let (id, media) = (self.item()?, self.f.staged("media"));
                 let n = self.next();
-                let caption = Attachment {
-                    file: format!("subtitles.{n}.srt"),
-                    kind: AttachmentKind::Subtitles(None),
-                    chat: None,
-                };
-                let caption = self.f.archive.stage_attachment(caption).unwrap();
-                fs::write(caption.path(), "captions").unwrap();
+                let caption = self.caption(&format!("subtitles.{n}.srt"), n);
                 let workspace = &mut self.f.workspace;
                 let _ =
                     (self.f.archive).update_item(id, Some(&media), &[caption], workspace, |_| {});
@@ -210,16 +216,11 @@ impl Walk {
                 let draft = kept.unwrap_or_else(|| Setlist::new(id));
                 let _ = (self.f.archive).save_setlist(draft, at, &mut self.f.workspace);
             }
-            Change::SaveTranscript => {
-                let id = self.item()?;
-                let mut draft = (self.f.archive.read_transcript(id).ok()?.edits)
-                    .unwrap_or_else(|| TranscriptEdits::new(id));
-                draft.source = match draft.source {
-                    Some(_) => None,
-                    None => Some(TranscriptSource::Generated),
-                };
+            Change::SaveCaption => {
+                let (id, n) = (self.item()?, self.next());
+                let caption = self.caption(&format!("automatic_captions.{n}.srt"), n);
                 let workspace = &mut self.f.workspace;
-                let _ = (self.f.archive).save_transcript_edits(&mut draft, at, workspace);
+                let _ = (self.f.archive).update_item(id, None, &[caption], workspace, |_| {});
             }
             Change::Grow => {
                 let path = self.folder()?.join(Item::FILE);
@@ -308,14 +309,14 @@ impl Walk {
     fn scan(&self) -> (Catalog, usize) {
         let (root, id) = (self.f.archive.root(), self.f.archive.id());
         let kept = Kept::new(id, Some(&self.rows));
-        let (catalog, changes) = scan::scan_kept(root, &BTreeMap::new(), Some(kept)).unwrap();
+        let (catalog, changes) = scan::scan_kept(root, Some(kept)).unwrap();
         let mut rows = lock(&self.rows);
         rows.save_scan(id, &changes.unwrap()).unwrap();
         (catalog, rows.scanned_paths().len())
     }
 
     fn full(&self) -> Catalog {
-        scan::scan(self.f.archive.root(), &BTreeMap::new()).unwrap()
+        scan::scan(self.f.archive.root()).unwrap()
     }
 
     /// Edits a record so that nothing shows it, which only a scan that reads every file finds.

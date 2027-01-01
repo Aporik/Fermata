@@ -1,11 +1,11 @@
 use super::*;
 use crate::archive::SourceId;
+use crate::captions::file::Cue;
 use crate::index::Seen;
 use crate::memory::stamps::RemoteSong;
 use crate::memory::{RemoteCacheStatus, RemoteCaptionCache, RemoteComment};
-use crate::transcripts::captions::Cue;
 
-fn fetched(item: ItemId, stamp: &str) -> RemoteCaptionCache {
+pub(super) fn fetched(item: ItemId, stamp: &str) -> RemoteCaptionCache {
     RemoteCaptionCache {
         item,
         status: RemoteCacheStatus::Ok,
@@ -35,7 +35,7 @@ fn sora() -> RemoteSong {
     }
 }
 
-fn missing(item: ItemId, status: RemoteCacheStatus) -> RemoteCaptionCache {
+pub(super) fn missing(item: ItemId, status: RemoteCacheStatus) -> RemoteCaptionCache {
     RemoteCaptionCache {
         status,
         source_kind: None,
@@ -46,8 +46,8 @@ fn missing(item: ItemId, status: RemoteCacheStatus) -> RemoteCaptionCache {
 }
 
 impl Fixture {
-    /// An item that the Archive has no transcript of.
-    fn online(&mut self) -> ItemId {
+    /// An item that the Archive has no captions of.
+    pub(super) fn online(&mut self) -> ItemId {
         let item = Item::new("Video", None);
         let _ = (self.archive)
             .create_item(self.channel, &item, None, &[], &mut self.w)
@@ -55,7 +55,7 @@ impl Fixture {
         item.id()
     }
 
-    fn put_remote(&mut self, item: ItemId, stamp: &str) {
+    pub(super) fn put_remote(&mut self, item: ItemId, stamp: &str) {
         let stamp = MemoryStamp::new(MemoryStamp::remote(stamp), "songs".into(), None);
         let (talk, digest) = built(&[("ペンギン", None)], &[]);
         let new = MemoryItem {
@@ -71,7 +71,7 @@ impl Fixture {
         assert!(self.w.put_memory_item(&new).unwrap());
     }
 
-    fn built_items(&self) -> BTreeSet<ItemId> {
+    pub(super) fn built_items(&self) -> BTreeSet<ItemId> {
         let stamps = self.w.memory_stamps(self.channel).unwrap();
         stamps.into_keys().collect()
     }
@@ -85,12 +85,12 @@ fn fetched_captions_are_kept_and_replaced() {
     let first = fetched(item, "first");
     f.w.put_remote_caption_cache(&first).unwrap();
     assert_eq!(f.w.remote_caption_cache(item).unwrap(), Some(first));
-    let transcript = f.w.remote_transcript(item).unwrap();
-    assert_eq!(transcript, Some(MemoryStamp::remote("first")));
+    let captions = f.w.remote_captions(item).unwrap();
+    assert_eq!(captions, Some(MemoryStamp::remote("first")));
     let none = missing(item, RemoteCacheStatus::NoCaptions);
     f.w.put_remote_caption_cache(&none).unwrap();
     assert_eq!(f.w.remote_caption_cache(item).unwrap(), Some(none));
-    assert_eq!(f.w.remote_transcript(item).unwrap(), None);
+    assert_eq!(f.w.remote_captions(item).unwrap(), None);
     let private = missing(gone, RemoteCacheStatus::Unavailable);
     f.w.put_remote_caption_cache(&private).unwrap();
     let stamps = |f: &Fixture, channel| f.w.channel_remote_cache_stamps(channel).unwrap();
@@ -105,11 +105,11 @@ fn fetched_captions_are_kept_and_replaced() {
 }
 
 #[test]
-fn a_rebuild_keeps_memory_of_fetched_captions_until_the_archive_has_a_transcript() {
+fn a_rebuild_keeps_memory_of_fetched_captions_until_the_archive_has_captions() {
     let mut f = Fixture::new();
-    let [kept, transcribed, refetched, uncached, failed, removed] =
+    let [kept, captioned, refetched, uncached, failed, removed] =
         std::array::from_fn(|_| f.online());
-    let all = [kept, transcribed, refetched, uncached, failed, removed];
+    let all = [kept, captioned, refetched, uncached, failed, removed];
     for item in all {
         f.w.put_remote_caption_cache(&fetched(item, "first"))
             .unwrap();
@@ -118,7 +118,7 @@ fn a_rebuild_keeps_memory_of_fetched_captions_until_the_archive_has_a_transcript
     f.archive.reindex(&mut f.w).unwrap();
     assert_eq!(f.built_items(), BTreeSet::from(all));
 
-    f.transcribe(transcribed, "話");
+    f.caption(captioned, "話");
     f.w.put_remote_caption_cache(&fetched(refetched, "second"))
         .unwrap();
     let forget = "DELETE FROM memory_remote_cache WHERE item = ?1";
@@ -137,12 +137,12 @@ fn a_rebuild_keeps_memory_of_fetched_captions_until_the_archive_has_a_transcript
     assert!(f.w.remote_caption_cache(kept).unwrap().is_some());
 
     // What the Archive has now is what counts, though the fetched captions are still there.
-    f.put_remote(transcribed, "first");
+    f.put_remote(captioned, "first");
     f.archive.reindex(&mut f.w).unwrap();
     assert_eq!(f.built_items(), BTreeSet::from([kept]));
-    f.put(transcribed, &[("ラッコ", None)], &[]);
+    f.put(captioned, &[("ラッコ", None)], &[]);
     f.archive.reindex(&mut f.w).unwrap();
-    assert_eq!(f.built_items(), BTreeSet::from([kept, transcribed]));
+    assert_eq!(f.built_items(), BTreeSet::from([kept, captioned]));
     let songs = f.w.remote_songs(&all).unwrap();
     assert_eq!(songs, BTreeMap::from([(kept, vec![sora()])]));
 }
@@ -163,7 +163,7 @@ fn videos_to_fetch_are_shown_ones_with_neither_captions_nor_an_answer() {
     let mut on_youtube = |id: &str, day| video(id, day, Some(SourceId::youtube(id)));
     let old = on_youtube("old", 1);
     let new = on_youtube("new", 5);
-    let transcribed = on_youtube("transcribed", 4);
+    let captioned = on_youtube("captioned", 4);
     let answered = on_youtube("answered", 3);
     let hidden = on_youtube("hidden", 2);
     video("local", 6, None);
@@ -178,7 +178,7 @@ fn videos_to_fetch_are_shown_ones_with_neither_captions_nor_an_answer() {
     };
     f.w.note_marks(new, members).unwrap();
     let left = |members| {
-        f.w.unfetched_videos(f.channel, members, |item| item == transcribed)
+        f.w.unfetched_videos(f.channel, members, |item| item == captioned)
             .unwrap()
     };
     let old = (old, "old".to_owned());

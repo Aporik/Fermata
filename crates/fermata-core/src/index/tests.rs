@@ -625,7 +625,7 @@ fn schema_33_gains_a_place_for_the_scanned_folders() {
             folder: "channels/a/videos/b".into(),
             listing: vec![1],
             files: vec![2],
-            transcript: None,
+            captions: None,
         }],
     };
     w.save_scan(archive.id(), &changes).unwrap();

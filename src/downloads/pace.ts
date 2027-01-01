@@ -12,8 +12,8 @@ const SHORTEST_MS = 3000;
 const STALLED_MS = 10_000;
 
 /**
- * Estimates the time left from the progress seen so far. Slow work such as a summary moves a few
- * times a minute, so the last points count however old they are.
+ * Estimates the time left from the progress seen so far. Slow work moves a few times a minute, so
+ * the last points count however old they are.
  */
 export function createPace() {
   const tracks = new Map<string, { part: string; points: Point[] }>();

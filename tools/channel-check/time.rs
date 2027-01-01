@@ -197,14 +197,6 @@ fn searches(rounds: &Rounds, workspace: &Workspace) -> Result {
     let mut tagged = LibraryQuery::new("");
     tagged.tag = Some(text::tag(7));
     library("search library, one tag", tagged)?;
-    for (name, word) in [
-        ("search transcripts, common word", text::SPOKEN_WORD),
-        ("search transcripts, absent word", text::ABSENT_WORD),
-    ] {
-        let scope = SearchScope::new(word);
-        let search = || Ok(library::search_transcripts(workspace, &scope)?);
-        rounds.time(name, search, |found| Ok(format!("{} hits", found.count)))?;
-    }
     Ok(())
 }
 

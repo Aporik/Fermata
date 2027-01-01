@@ -108,16 +108,6 @@ export function CollectionPane(props: { state: SettingsState }) {
             read={() => source().automaticDetection()}
             save={(on) => source().setAutomaticDetection(on)}
           />
-          <SavedSwitchRow
-            name="스크립트 자동 생성"
-            read={() => source().automaticTranscription()}
-            save={(on) => source().setAutomaticTranscription(on)}
-          />
-          <SavedSwitchRow
-            name="요약 자동 생성"
-            read={() => source().automaticSummary()}
-            save={(on) => source().setAutomaticSummary(on)}
-          />
         </SettingBox>
       </SettingGroup>
     </>
@@ -128,15 +118,8 @@ export function ToolsPane(props: { state: SettingsState }) {
   return (
     <>
       <DownloadTool ytDlp={props.state.ytDlp} />
-      <SettingGroup title="요약 모델">
-        <ModelList id="setting-summary-model" models={props.state.summary} label="요약 모델" />
-      </SettingGroup>
       <SettingGroup title="번역 모델">
-        <ModelList
-          id="setting-translation-model"
-          models={props.state.translation}
-          label="번역 모델"
-        />
+        <ModelList models={props.state.models} />
       </SettingGroup>
     </>
   );

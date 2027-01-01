@@ -6,11 +6,16 @@
 mod tests;
 
 use super::{
-    Runtime,
+    Program,
     catalog::{Entry, Purpose},
-    pc::Pc,
+    pc::Gpu,
 };
-use crate::asset::{self, Result, demand::check_space, hub::Hub, package::Transfer, runtime};
+use crate::asset::{
+    self, Result,
+    hub::{Hub, check_space},
+    package::Transfer,
+    runtime,
+};
 use crate::media::lock;
 use fermata_core::import::Cancel;
 use std::fs;
@@ -36,9 +41,9 @@ struct Shared {
     purpose: &'static Purpose,
     hub: Hub,
     space: fn(&Path, u64) -> io::Result<()>,
-    probe: Box<dyn Fn() -> Pc + Send + Sync>,
+    probe: Box<dyn Fn() -> Gpu + Send + Sync>,
     /// Read once per launch, on first need.
-    pc: OnceLock<Pc>,
+    gpu: OnceLock<Gpu>,
     transfer: Transfer,
     state: Mutex<State>,
     wake: Condvar,
@@ -74,15 +79,13 @@ enum Demand {
 
 /// A verified model, whose file stays until this drops.
 pub(crate) struct Opened {
-    /// The absolute path of the GGUF to pass to [`Runtime::run`].
+    /// The absolute path of the GGUF to pass to [`super::Runtime::load`].
     pub gguf: PathBuf,
     pub id: &'static str,
-    pub version: u32,
-    pub sha256: &'static str,
-    pub(super) _hold: Option<Hold>,
+    _hold: Hold,
 }
 
-pub(super) struct Hold {
+struct Hold {
     shared: Arc<Shared>,
     entry: &'static Entry,
 }
@@ -99,8 +102,8 @@ impl Drop for Hold {
 }
 
 /// What Settings shows of a purpose.
-pub(crate) struct Overview<'a> {
-    pub pc: &'a Pc,
+pub(crate) struct Overview {
+    pub gpu: Gpu,
     pub models: Vec<(&'static Entry, Presence)>,
     pub recommended: &'static Entry,
     /// The model that runs use.
@@ -124,7 +127,7 @@ pub(crate) struct Download {
 
 impl Models {
     pub(super) fn new(models: &Path, purpose: &'static Purpose) -> Self {
-        let probe = || Pc::read(Runtime::bundled().ok().as_ref());
+        let probe = || Gpu::read(Program::bundled().ok().as_ref());
         Self::with(models, purpose, Hub::public(), check_space, probe)
     }
 
@@ -133,7 +136,7 @@ impl Models {
         purpose: &'static Purpose,
         hub: Hub,
         space: fn(&Path, u64) -> io::Result<()>,
-        probe: impl Fn() -> Pc + Send + Sync + 'static,
+        probe: impl Fn() -> Gpu + Send + Sync + 'static,
     ) -> Self {
         let folder = models.join(purpose.folder);
         let choice =
@@ -144,7 +147,7 @@ impl Models {
             hub,
             space,
             probe: Box::new(probe),
-            pc: OnceLock::new(),
+            gpu: OnceLock::new(),
             transfer: Transfer::default(),
             state: Mutex::default(),
             wake: Condvar::new(),
@@ -179,7 +182,6 @@ impl Models {
         self.demand(|demand| matches!(demand, Demand::None | Demand::Declined));
     }
 
-    /// The worker picks the model, as that can wait for the device list.
     fn demand(&self, rises: impl FnOnce(&Demand) -> bool) {
         {
             let mut state = lock(&self.shared.state);
@@ -289,15 +291,15 @@ impl Models {
 
     /// The model that runs use once one is installed.
     pub(crate) fn wanted(&self) -> &'static Entry {
-        self.shared.wanted()
+        self.shared.wanted(&lock(&self.shared.state))
     }
 
     /// Continues what it shows as a download. Can take as long as the device list on the first
     /// call.
-    pub(crate) fn overview(&self) -> Overview<'_> {
+    pub(crate) fn overview(&self) -> Overview {
         self.resume();
         let shared = &self.shared;
-        let pc = shared.pc();
+        let gpu = *shared.gpu.get_or_init(&shared.probe);
         let state = lock(&shared.state);
         let presence = |entry| {
             if shared.is_here(entry) {
@@ -309,18 +311,13 @@ impl Models {
             }
         };
         Overview {
-            pc,
+            gpu,
             models: (shared.purpose.models.iter())
                 .map(|entry| (entry, presence(entry)))
                 .collect(),
-            recommended: shared.purpose.recommended(pc),
+            recommended: shared.purpose.recommended(),
             installed: shared.find(&state),
         }
-    }
-
-    /// Can take as long as the device list on the first call.
-    pub(crate) fn pc(&self) -> Pc {
-        *self.shared.pc()
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -333,7 +330,7 @@ impl Models {
     }
 
     /// How the download that runs wait for goes. `None` once the person removed the last model,
-    /// until they ask for one. Never waits for the device list.
+    /// until they ask for one.
     pub(crate) fn download(&self) -> Option<Download> {
         let state = lock(&self.shared.state);
         match self.shared.coming(&state) {
@@ -378,9 +375,7 @@ impl Models {
         Ok(Some(Opened {
             gguf: std::path::absolute(gguf)?,
             id: entry.id,
-            version: entry.version,
-            sha256: entry.pin.sha256,
-            _hold: Some(hold),
+            _hold: hold,
         }))
     }
 
@@ -460,15 +455,9 @@ impl Shared {
         }
     }
 
-    fn pc(&self) -> &Pc {
-        self.pc.get_or_init(|| (self.probe)())
-    }
-
-    fn wanted(&self) -> &'static Entry {
-        let coming = self.coming(&lock(&self.state));
-        coming
-            .or(self.purpose.everywhere())
-            .unwrap_or_else(|| self.purpose.recommended(self.pc()))
+    fn wanted(&self, state: &State) -> &'static Entry {
+        self.coming(state)
+            .unwrap_or_else(|| self.purpose.recommended())
     }
 
     fn save_choice(&self, choice: Option<&Entry>) -> io::Result<()> {
@@ -598,20 +587,14 @@ impl Shared {
 
     /// Makes the wanted model a download if runs ask for one and none is here or on its way.
     fn supply(&self) -> Option<Duration> {
-        let lacks = |state: &State| {
-            matches!(state.demand, Demand::Asked | Demand::Failed)
-                && self.find(state).is_none()
-                && self.pending().is_none()
-        };
-        if !lacks(&lock(&self.state)) {
-            return None;
-        }
-        let wanted = self.wanted();
         let mut state = lock(&self.state);
-        // The device list takes long enough for the person to change it.
-        if !lacks(&state) {
+        let lacks = matches!(state.demand, Demand::Asked | Demand::Failed)
+            && self.find(&state).is_none()
+            && self.pending().is_none();
+        if !lacks {
             return None;
         }
+        let wanted = self.wanted(&state);
         let made = self.want(wanted);
         state.demand = match made {
             Ok(()) => Demand::Asked,

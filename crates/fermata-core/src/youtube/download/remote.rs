@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use super::ytdlp::{AUTOMATIC, Fetch, STEM, classify};
 use super::{DownloadError, Downloader, Failure, INFO, info, io_error};
+use crate::captions::file::{Cue, Format, parse};
+use crate::captions::original::primary;
 use crate::import::Cancel;
 use crate::memory::RemoteComment;
-use crate::transcripts::captions::{Cue, Format, parse};
-use crate::transcripts::original::primary;
 use crate::youtube::account::{Account, Session};
 use crate::youtube::array;
 

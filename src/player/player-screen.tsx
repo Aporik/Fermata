@@ -20,7 +20,6 @@ import type {
   KoreanMessage,
   Playable,
   RecordingStateDto,
-  SummarySentence,
   VersionId,
 } from "../desktop/bindings";
 import { listen as startListening, trackEntries } from "../listen/entries";
@@ -46,6 +45,7 @@ import { HiddenMark, PublishedDate } from "../videos/published-date";
 import { playableVideo, Videos } from "../videos/video-actions";
 import { CopyLinkButton, VideoMenuItems } from "../videos/video-menu";
 import { shares } from "./activity";
+import { createPlayerCaptions } from "./captions/player-captions";
 import { ChatSkeleton } from "./chat/chat-view";
 import { createItemChat, ItemChatTab } from "./chat/item-chat";
 import { soon } from "./chat/korean";
@@ -84,10 +84,8 @@ import { ITEM_CLOCK, remoteClock, sameClock, type Clock } from "./setlists/sourc
 import type { BarSongs } from "./setlists/song-line";
 import type { PlayerSource } from "./source";
 import { PlaysOutside, Refused } from "./stage-notices";
-import { createTalk } from "./timeline/talk";
 import { TimelineTab } from "./timeline/timeline-tab";
 import { tracksOf } from "./tracks";
-import { createTranscript } from "./transcripts/transcripts";
 import {
   createWatchFrame,
   WatchDetails,
@@ -130,14 +128,6 @@ interface Props {
   version?: VersionId;
   /** Plays the online video even where the item has media, from `start` in its seconds. */
   online?: boolean;
-  /**
-   * Opens `타임라인` on the rows of this transcript source at `start`, which shows in place of the
-   * person's choice for this visit without being saved, as a script search hit asks. `joined`
-   * also reveals the next row, which holds the rest of the hit.
-   */
-  transcript?: { source: string; joined: boolean };
-  /** Opens `타임라인` on `요약`, as Downloads asks for a finished summary. */
-  overview?: boolean;
   /** Opens `메모`, as `내 기록` does for a note. */
   notes?: boolean;
   /** The turn of the Watch playlist this page plays, which only that turn's events move on. */
@@ -290,7 +280,7 @@ function Watch(props: Props & { onUnread: () => void }) {
   /** The performance whose export is being set up. */
   const [extracting, setExtracting] = createSignal<Performance>();
   const [earlier, setEarlier] = createSignal<EarlierDetails[]>();
-  /** Another version that plays alone, in its own seconds, as the route or a citation asks. */
+  /** Another version that plays alone, in its own seconds, as the route asks. */
   const [alone, setAlone] = createSignal((): { version: VersionId; start: number } | undefined =>
     props.version === undefined ? undefined : { version: props.version, start: props.start ?? 0 },
   );
@@ -381,20 +371,6 @@ function Watch(props: Props & { onUnread: () => void }) {
       (found) => (found.start ?? 0) <= seconds && seconds < (found.end ?? 0),
     );
     return piece ? (piece.sound?.version ?? piece.version) : version;
-  }
-
-  /** Null names the item's bar. A particular version uses its own seconds, even on a live item. */
-  function playAt(version: VersionId | null, start: number) {
-    const shown = alone();
-    if (version === null) {
-      if (!shown) return seek(start, true);
-      leaveAlone(start);
-    } else if (shown?.version === version) {
-      seek(start, true);
-    } else {
-      if (!shown) setBack({ at: position() });
-      setAlone({ version, start });
-    }
   }
 
   /** Reads the item and the version now, with the frame. Both may change before the PNG is ready. */
@@ -542,35 +518,12 @@ function Watch(props: Props & { onUnread: () => void }) {
     source: props.source.setlists,
     clock,
   });
-  const transcript = createTranscript({
-    alone: () => alone()?.version ?? null,
-    hasMedia: () => playable().version !== null,
+  const captions = createPlayerCaptions({
     item: () => props.item,
-    source: props.source.transcripts,
+    source: () => props.source,
     clock,
-    saved: () => local() !== null,
-    pick: () => props.transcript?.source,
+    alone: () => alone()?.version ?? null,
   });
-  const talk = createTalk({
-    item: () => props.item,
-    saved: () => local() !== null || playback()?.on === "outside",
-    transcript,
-    songs: () => setlists.view(),
-    read: async (item) => {
-      const found = await props.source.summary(item);
-      if (seekable()) return found;
-      const segments = found.segments.map((segment) => ({
-        ...segment,
-        sentences: segment.sentences.map((sentence) => ({ ...sentence, seek: null })),
-      }));
-      return { ...found, segments };
-    },
-  });
-
-  function playCitation(sentence: SummarySentence) {
-    const target = sentence.seek;
-    if (target?.start != null) playAt(target.version, target.start);
-  }
   /** The `singing` tag, which the setlist holds and Tags shows and sets. */
   const singing = createMemo((): Singing | undefined => {
     const found = setlists.view();
@@ -660,16 +613,8 @@ function Watch(props: Props & { onUnread: () => void }) {
       ),
     );
   }
-  /** The page counts the item's seconds, as summary times do, also where another player plays it. */
-  const itemClock = () => clock().on === "item";
   const timelineShown = createMemo(
-    () =>
-      setlists.visible() ||
-      tracks().length > 0 ||
-      (setlists.view()?.analyzed.length ?? 0) > 0 ||
-      transcript.visible() ||
-      (talk.view()?.segments.length ?? 0) > 0 ||
-      local() !== null,
+    () => setlists.visible() || tracks().length > 0 || (setlists.view()?.analyzed.length ?? 0) > 0,
   );
   const tabs = createMemo((): PanelTabs => [
     ...(chat.exists() ? [{ value: "chat", label: "채팅" } as const] : []),
@@ -686,15 +631,12 @@ function Watch(props: Props & { onUnread: () => void }) {
       before === true ||
       airing() ||
       (chat.saved.looked() &&
-        (timelineShown() ||
-          ((setlists.view() !== undefined || setlists.unreadable()) &&
-            transcript.view() !== undefined))),
+        (timelineShown() || setlists.view() !== undefined || setlists.unreadable())),
   );
-  /** Honor search, Downloads and `내 기록` links until the person picks a tab. */
-  const [asked, setAsked] = createSignal((): PanelTab | undefined => {
-    if (props.notes) return "notes";
-    return props.overview || props.transcript !== undefined ? "timeline" : undefined;
-  });
+  /** Honors a link from `내 기록` until the person picks a tab. */
+  const [asked, setAsked] = createSignal((): PanelTab | undefined =>
+    props.notes ? "notes" : undefined,
+  );
   /** Keeps the person's pick where the next page reads it. */
   function keepPick(tab: PanelTab | undefined) {
     const list = untrack(queue);
@@ -797,10 +739,7 @@ function Watch(props: Props & { onUnread: () => void }) {
                 />
                 <Show when={timelineShown() && !airing()}>
                   <TimelineTab
-                    item={props.item}
                     setlists={setlists}
-                    transcript={transcript}
-                    talk={talk}
                     playback={{ position, duration, seek: seekItem }}
                     // Getters keep what reads one field from running for the others.
                     songs={{
@@ -815,21 +754,11 @@ function Watch(props: Props & { onUnread: () => void }) {
                       },
                     }}
                     analyzed={alone() ? [] : (setlists.view()?.analyzed ?? [])}
-                    itemClock={itemClock()}
-                    saved={local() !== null}
-                    reveal={
-                      props.transcript && {
-                        at: props.start,
-                        joined: props.transcript.joined,
-                      }
-                    }
-                    overview={props.overview ?? false}
                     onScreen={frame.showsTabs()}
                     keepMounted={frame.fullscreen() && tab() === "timeline"}
                     onSearch={(text) =>
                       (location.hash = searchHref({ query: text.trim(), tab: "songs" }))
                     }
-                    onCitation={playCitation}
                   />
                 </Show>
                 <Show when={shownList()}>
@@ -878,7 +807,7 @@ function Watch(props: Props & { onUnread: () => void }) {
               <Match when={inApp()}>
                 <Player
                   media={media()}
-                  captions={airing() ? { cues: [] } : transcript.captions()}
+                  captions={airing() ? { cues: [] } : captions()}
                   paused={!alone() && back()?.paused}
                   start={alone()?.start ?? back()?.at ?? opening().at}
                   gain={gain()}

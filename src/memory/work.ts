@@ -12,8 +12,6 @@ export function indexingBar({ stage, total, done }: MemoryIndexProgress): {
       return { label: "정리 중", value: null };
     case "syncing":
       return { label: "정리 중", value: null };
-    case "song_talk":
-      return { label: "노래 곁의 말 찾는 중", value: null };
     default: {
       const _exhaustive: never = stage;
       return _exhaustive;

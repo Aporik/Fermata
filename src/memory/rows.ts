@@ -178,38 +178,27 @@ const momentKinds: Record<MomentKind, string> = {
   fan_stamp: "팬 표시",
   announcement: "공지",
   reaction_peak: "채팅 반응",
-  song_talk: "노래 곁의 말",
   qa: "질문·답변",
-  summary_topic: "주제",
 };
-
-interface About {
-  text: string;
-  /** Absent where it is Korean. */
-  lang?: "ja";
-}
 
 export interface Highlight {
   at: number;
-  /** What makes it one, in a word, and the song that it is about. */
+  /** What makes it one, in a word. */
   label: string;
-  /** What it is about, such as the topic or the question. */
-  about?: About;
+  /** The topic or the question that it is about, as it was written. */
+  about?: string;
   said?: Said;
 }
 
 /** What a moment's label says beside its quote. */
-function aboutOf({ kind, label }: MemoryDetailMoment): About | undefined {
+function aboutOf({ kind, label }: MemoryDetailMoment): string | undefined {
   switch (kind) {
     case "fan_stamp":
     case "qa":
-      return label ? { text: label, lang: "ja" } : undefined;
-    case "song_talk":
-      return label ? { text: label } : undefined;
-    // Their labels are a keyword, a count of messages, and what the summary shows.
+      return label || undefined;
+    // Their labels are a keyword and a count of messages.
     case "announcement":
     case "reaction_peak":
-    case "summary_topic":
       return undefined;
     default: {
       const _exhaustive: never = kind;
@@ -218,19 +207,18 @@ function aboutOf({ kind, label }: MemoryDetailMoment): About | undefined {
   }
 }
 
-/** The moments worth a row, each once. Topics show with the summary instead. */
+/** The moments worth a row, each once. */
 export function highlightsOf(moments: MemoryDetailMoment[]): Highlight[] {
   const seen = new Set<string>();
   return moments.flatMap((moment) => {
-    const { kind, tS, quote, quoteKo, songTitle } = moment;
+    const { kind, tS, quote, quoteKo } = moment;
     const [about, text] = [aboutOf(moment), quote.trim()];
-    const key = `${about?.text ?? ""}\n${text}`;
-    if (kind === "summary_topic" || !(about || text) || seen.has(key)) return [];
+    const key = `${about ?? ""}\n${text}`;
+    if (!(about || text) || seen.has(key)) return [];
     seen.add(key);
     // A topic without talk near it quotes itself.
-    const said = text && text !== about?.text ? { text: quote, textKo: quoteKo } : undefined;
-    const song = kind === "song_talk" && songTitle ? ` · ♪ ${songTitle}` : "";
-    return [{ at: tS ?? 0, label: momentKinds[kind] + song, about, said }];
+    const said = text && text !== about ? { text: quote, textKo: quoteKo } : undefined;
+    return [{ at: tS ?? 0, label: momentKinds[kind], about, said }];
   });
 }
 
@@ -261,9 +249,9 @@ const QUESTIONS = 5;
 const MESSAGES = 3;
 
 /** What the list shows while nothing is searched. */
-export type Browse = "streams" | "qa" | "song_talk" | "announcements" | "terms";
+export type Browse = "streams" | "qa" | "announcements" | "terms";
 /** What a search keeps to. */
-export type Scope = "all" | "qa" | "song_talk" | "announcement";
+export type Scope = "all" | "qa" | "announcement";
 /** What the reader shows of a broadcast. */
 export type Pane = "gist" | "chat" | "songs";
 
@@ -271,20 +259,17 @@ interface Choice<T> {
   value: T;
   label: string;
 }
-type Counts = Pick<ChannelMemoryOverview, "qaCount" | "songTalkCount">;
+type Counts = Pick<ChannelMemoryOverview, "qaCount">;
 
-/** The kinds of moment that only some channels have enough of. */
-function someKinds({ qaCount, songTalkCount }: Counts): Choice<"qa" | "song_talk">[] {
-  return [
-    ...(qaCount >= QUESTIONS ? [{ value: "qa" as const, label: momentKinds.qa }] : []),
-    ...(songTalkCount > 0 ? [{ value: "song_talk" as const, label: momentKinds.song_talk }] : []),
-  ];
+/** Questions, where the channel has enough of them. */
+function questions({ qaCount }: Counts): Choice<"qa">[] {
+  return qaCount >= QUESTIONS ? [{ value: "qa", label: momentKinds.qa }] : [];
 }
 
 export function browsesOf(counts: Counts): Choice<Browse>[] {
   return [
     { value: "streams", label: "방송별" },
-    ...someKinds(counts),
+    ...questions(counts),
     { value: "announcements", label: momentKinds.announcement },
     { value: "terms", label: "자주 나온 말" },
   ];
@@ -293,7 +278,7 @@ export function browsesOf(counts: Counts): Choice<Browse>[] {
 export function scopesOf(counts: Counts): Choice<Scope>[] {
   return [
     { value: "all", label: "전체" },
-    ...someKinds(counts),
+    ...questions(counts),
     { value: "announcement", label: momentKinds.announcement },
   ];
 }

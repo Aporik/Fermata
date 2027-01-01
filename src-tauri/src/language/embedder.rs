@@ -13,21 +13,20 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fermata_core::archive::summary::Device;
 use fermata_core::import::Cancel;
-use fermata_core::language::Error;
+use fermata_core::language::{Device, Error};
 use serde::Serialize;
 use specta::Type;
 
 use super::models::{Models, Opened};
-use super::{LEAST_FREE, Result, Runtime, Session, catalog, child, pc, turn};
+use super::{LEAST_FREE, Program, Result, Runtime, Session, catalog, child, pc, turn};
 use crate::media::lock;
 
 const CONTEXT_TOKENS: u32 = 2048;
 const BATCH: usize = 16;
 /// A longer text is cut here, as the server refuses one that does not fit its context.
 const LONGEST: usize = 1200;
-/// A GPU with less memory of its own is left to the translator and the summaries.
+/// A GPU with less memory of its own is left to the translator.
 const ROOMY: u64 = 12_000_000_000;
 /// Covers a start on the GPU, then one on the CPU, behind another batch.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
@@ -116,15 +115,15 @@ impl Embedder {
     pub(crate) fn new(models: &Path) -> Self {
         Self::with(
             Models::new(models, &catalog::EMBEDDING),
-            Runtime::bundled(),
+            Program::bundled(),
             pc::dedicated,
         )
     }
 
-    fn with(models: Models, runtime: Result<Runtime>, own: fn(&str) -> u64) -> Self {
+    fn with(models: Models, program: Result<Program>, own: fn(&str) -> u64) -> Self {
         Self(Arc::new(Shared {
             models,
-            runtime: runtime.map(Runtime::embedding),
+            runtime: program.map(Runtime::embedder),
             own,
             idle: Duration::from_secs(60),
             stop: Cancel::default(),
@@ -377,7 +376,7 @@ impl Shared {
         let start = |device| runtime.load(model, CONTEXT_TOKENS, stop, device);
         if !held.small && !held.failed {
             let _turn = turn(stop)?;
-            match runtime.vulkan(stop) {
+            match runtime.program.vulkan(stop) {
                 Ok(Some(card)) => {
                     let own = (self.own)(&card.name);
                     held.small = own < ROOMY;

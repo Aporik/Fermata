@@ -22,10 +22,8 @@ const VERSION = "00000000-0000-4000-8000-000000000002";
 
 /** What the address opens, without what it leaves unset. */
 function opened(href) {
-  const { kind, item, start, version, online, notes, overview, transcript } = routeFromHash(href);
+  const { kind, item, start, version, online, notes } = routeFromHash(href);
   assert.equal(kind, "play");
-  assert.equal(overview, false);
-  assert.equal(transcript, undefined);
   return { item, start, version, online, notes };
 }
 const onItem = { item: ITEM, start: undefined, version: undefined, online: false, notes: false };
@@ -94,13 +92,4 @@ test("a note opens online without media, and nowhere when nothing plays", () => 
   });
   assert.equal(noteHref(item("fileMissing", "youtube"), 754), undefined);
   assert.equal(noteHref(item("metadataOnly"), 754), undefined);
-});
-
-test("search and Downloads links still open the timeline", () => {
-  const found = routeFromHash(`#play/${ITEM}/online@12.5/transcript/ja%20auto/joined`);
-  assert.deepEqual(
-    { start: found.start, transcript: found.transcript, notes: found.notes },
-    { start: 12.5, transcript: { source: "ja auto", joined: true }, notes: false },
-  );
-  assert.equal(routeFromHash(`#play/${ITEM}/overview`).overview, true);
 });

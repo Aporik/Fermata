@@ -57,7 +57,7 @@ export function SearchBox(props: {
   return (
     <SearchField
       ref={(element) => (input = element)}
-      label="제목·채널·노래·스크립트 검색"
+      label="제목·채널·노래 검색"
       keys="Ctrl K"
       value={draft()}
       onInput={type}

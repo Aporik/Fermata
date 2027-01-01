@@ -196,8 +196,6 @@ export const said: [string, string][] = [
   ["broadcast is not ready for analysis", early],
   ["broadcast has not ended", "방송이 아직 끝나지 않았어요. 끝난 뒤 다시 시도하세요."],
   ["analysis already queued", queued],
-  ["transcript already queued", queued],
-  ["summary already queued", queued],
   [
     "another Fermata window manages yt-dlp, or its record could not be read",
     "다른 Fermata가 다운로드 도구를 관리하고 있어요. 그 창을 닫고 다시 시작하세요.",

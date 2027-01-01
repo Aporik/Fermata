@@ -6,8 +6,8 @@ import type {
   TranslationState,
   TranslationStop,
 } from "../../desktop/bindings";
-import { apiProblems } from "../../downloads/api-problems";
 import { modelSize } from "../../import/format";
+import { apiProblems } from "../../settings/api-problems";
 import { SettingsContext, toControl } from "../../settings/target";
 import { Button } from "../../ui/components/button";
 import type { IconName } from "../../ui/components/icon";

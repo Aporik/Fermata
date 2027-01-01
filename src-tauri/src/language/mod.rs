@@ -1,17 +1,11 @@
-//! llama.cpp servers, or a service behind an API. [`Runtime::run`] holds one server per job
-//! attempt, whose caller publishes only the value it returns, so every partial result belongs
-//! inside the job. [`Runtime::load`] gives the translator and the embedder one
-//! that outlives its requests.
+//! llama.cpp servers, or a service behind an API. [`Runtime::load`] gives the translator and the
+//! embedder a server that outlives its requests.
 
 pub(crate) mod api;
 pub(crate) mod catalog;
 mod child;
 pub(crate) mod choice;
-pub(crate) mod commands;
 pub(crate) mod embedder;
-#[cfg(test)]
-mod harness;
-pub(crate) mod jobs;
 pub(crate) mod model_commands;
 pub(crate) mod models;
 pub(crate) mod pc;
@@ -20,14 +14,12 @@ mod protocol;
 mod tests;
 pub(crate) mod translator;
 
-use fermata_core::archive::summary::Device;
-use fermata_core::diagnostics::{Event, LanguageRuntime, RuntimeOutcome};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use fermata_core::import::Cancel;
-use fermata_core::language::Error;
+use fermata_core::language::{Device, Error};
 use fermata_core::process;
 
 use child::Server;
@@ -55,89 +47,84 @@ fn turn(cancel: &Cancel) -> Result<MutexGuard<'static, ()>> {
     }
 }
 
-fn tag() -> String {
-    BUILD.split_once('-').unwrap().0.into()
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Done<T> {
-    pub value: T,
-    pub device: Device,
-    /// Why detection or the Vulkan attempt failed before the CPU run, if it did.
-    pub fallback: Option<Error>,
-}
-
-/// The model a job sees. It implements [`fermata_core::language::Model`].
+/// A server with its model loaded.
 pub struct Session<'a> {
     server: Server<'a>,
     context: u32,
 }
 
+/// The `llama-server` that runs a model or lists the devices.
 #[derive(Clone)]
-struct Limits {
+pub struct Program {
+    path: PathBuf,
+    /// How long a list of the devices may take.
     detect: Duration,
-    /// Cold Vulkan shader compilation alone can take over 100 seconds.
-    start: Duration,
-    request: Duration,
-}
-
-#[derive(Clone)]
-pub struct Runtime {
-    program: PathBuf,
-    limits: Limits,
-    flags: &'static [&'static str],
-    /// The free video memory that a run needs. Such a run never falls back to the CPU.
-    gpu_only: Option<u64>,
     #[cfg(test)]
     fake: Option<PathBuf>,
 }
 
-impl Runtime {
+impl Program {
     pub fn bundled() -> Result<Self> {
-        let program = process::bundled(&crate::tools::bundled_folder(), "llama-server")
+        let path = process::bundled(&crate::tools::bundled_folder(), "llama-server")
             .ok_or(Error::Unavailable)?;
         Ok(Self {
-            program,
-            limits: Limits {
-                detect: Duration::from_secs(30),
-                start: Duration::from_secs(300),
-                request: Duration::from_secs(300),
-            },
-            flags: &[],
-            gpu_only: None,
+            path,
+            detect: Duration::from_secs(30),
             #[cfg(test)]
             fake: None,
         })
     }
+}
 
-    /// For work that is not worth the CPU's time. [`Self::run`] fails as `Unavailable` with less
-    /// than `free` bytes of free video memory.
-    pub(crate) fn on_gpu(mut self, free: u64) -> Self {
-        self.gpu_only = Some(free);
-        self
-    }
+#[derive(Clone)]
+struct Limits {
+    start: Duration,
+    request: Duration,
+}
 
-    /// For many short requests to one server, as translation sends.
-    fn brief(mut self) -> Self {
-        self.limits.request = Duration::from_secs(30);
-        // The server's copy of past prompts grew to gigabytes and helps no other line.
-        self.flags = &["--cache-ram", "0"];
-        self
+/// Cold Vulkan shader compilation alone can take over 100 seconds.
+const START: Duration = Duration::from_secs(300);
+
+/// How the servers of one kind of model run.
+#[derive(Clone)]
+pub struct Runtime {
+    program: Program,
+    limits: Limits,
+    flags: &'static [&'static str],
+}
+
+impl Runtime {
+    /// For many short requests to one server.
+    fn translator(program: Program) -> Self {
+        Self {
+            program,
+            limits: Limits {
+                start: START,
+                request: Duration::from_secs(30),
+            },
+            // The server's copy of past prompts grew to gigabytes and helps no other line.
+            flags: &["--cache-ram", "0"],
+        }
     }
 
     /// For the vectors of texts, each of which has to fit one batch.
-    fn embedding(mut self) -> Self {
-        self.limits.request = Duration::from_secs(60);
-        self.flags = &[
-            "--embedding",
-            "--pooling",
-            "mean",
-            "--batch-size",
-            "2048",
-            "--ubatch-size",
-            "2048",
-        ];
-        self
+    fn embedder(program: Program) -> Self {
+        Self {
+            program,
+            limits: Limits {
+                start: START,
+                request: Duration::from_secs(60),
+            },
+            flags: &[
+                "--embedding",
+                "--pooling",
+                "mean",
+                "--batch-size",
+                "2048",
+                "--ubatch-size",
+                "2048",
+            ],
+        }
     }
 
     /// Starts a server and waits until the model is loaded. The caller reads the free video
@@ -153,84 +140,6 @@ impl Runtime {
         let mut session = Session { server, context };
         session.verify()?;
         Ok(session)
-    }
-
-    /// Pass a child of the app's quit token and hold the verified model until
-    /// this returns. The job starts from scratch on CPU when the Vulkan attempt fails
-    /// with `Backend` or `Timeout`, including when the job itself returns one.
-    pub fn run<T>(
-        &self,
-        model: &Path,
-        context: u32,
-        cancel: &Cancel,
-        mut job: impl FnMut(&mut Session<'_>, &mut Duration) -> Result<T>,
-    ) -> Result<Done<T>> {
-        check(cancel)?;
-        // llama.cpp rounds the context up to a multiple of 256.
-        if !model.is_absolute()
-            || !model.is_file()
-            || context == 0
-            || !context.is_multiple_of(256)
-            || context > i32::MAX as u32
-        {
-            return Err(Error::InvalidInput);
-        }
-        let mut attempt = |device, fallback, turn: Option<MutexGuard<'_, ()>>| {
-            check(cancel)?;
-            let start = Instant::now();
-            let mut loaded = None;
-            let mut paused = Duration::ZERO;
-            let mut generation = Duration::ZERO;
-            let result = (|| {
-                let mut session = self.load(model, context, cancel, device)?;
-                drop(turn);
-                let generating = Instant::now();
-                loaded = Some(generating);
-                let result = job(&mut session, &mut paused);
-                generation = generating.elapsed().saturating_sub(paused);
-                check(cancel)?;
-                result
-            })();
-            let outcome = RuntimeOutcome::of(&result);
-            crate::diagnostics::emit(Event::LanguageRuntime(LanguageRuntime {
-                tag: tag(),
-                device,
-                fallback,
-                load_ms: (loaded.unwrap_or_else(Instant::now) - start).as_millis() as u64,
-                generation_ms: generation.as_millis() as u64,
-                outcome,
-            }));
-            result
-        };
-        let mut turn = Some(turn(cancel)?);
-        let least = self.gpu_only.unwrap_or(LEAST_FREE);
-        let fallback = match self.vulkan(cancel) {
-            Ok(Some(card)) if card.free >= least => {
-                match attempt(Device::Vulkan, None, turn.take()) {
-                    Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
-                    result => {
-                        return result.map(|value| Done {
-                            value,
-                            device: Device::Vulkan,
-                            fallback: None,
-                        });
-                    }
-                }
-            }
-            Ok(_) => None,
-            // A driver can crash or hang even during enumeration.
-            Err(error @ (Error::Backend | Error::Timeout)) => Some(error),
-            Err(error) => return Err(error),
-        };
-        drop(turn);
-        if self.gpu_only.is_some() {
-            return Err(fallback.unwrap_or(Error::Unavailable));
-        }
-        attempt(Device::Cpu, fallback, None).map(|value| Done {
-            value,
-            device: Device::Cpu,
-            fallback,
-        })
     }
 }
 

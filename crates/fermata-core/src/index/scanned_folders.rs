@@ -7,11 +7,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::{Result, Workspace, require_archive};
 use crate::archive::ArchiveId;
 
+/// Added by schema 39.
 pub(super) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS scanned_folders (
-        folder TEXT PRIMARY KEY, listing BLOB NOT NULL, files BLOB NOT NULL, transcript TEXT
+    DROP TABLE IF EXISTS scanned_folders;
+    DROP TABLE IF EXISTS scanned_folders_scheme;
+    CREATE TABLE scanned_folders (
+        folder TEXT PRIMARY KEY, listing BLOB NOT NULL, files BLOB NOT NULL, captions TEXT
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS scanned_folders_scheme (scheme TEXT NOT NULL) STRICT;
+    CREATE TABLE scanned_folders_scheme (scheme TEXT NOT NULL) STRICT;
 ";
 
 /// One item folder as a scan read it.
@@ -23,8 +26,8 @@ pub(crate) struct ScannedFolder {
     pub listing: Vec<u8>,
     /// Its record files, compressed.
     pub files: Vec<u8>,
-    /// The stamp of its transcripts, if it has any.
-    pub transcript: Option<String>,
+    /// The stamp of its caption files, if it has any.
+    pub captions: Option<String>,
 }
 
 /// What one scan makes of the rows it found.
@@ -59,7 +62,7 @@ impl Workspace {
         {
             return Ok(false);
         }
-        let select = "SELECT folder, listing, files, transcript FROM scanned_folders";
+        let select = "SELECT folder, listing, files, captions FROM scanned_folders";
         let mut statement = self.db.prepare(select)?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
@@ -67,7 +70,7 @@ impl Workspace {
                 folder: row.get(0)?,
                 listing: row.get(1)?,
                 files: row.get(2)?,
-                transcript: row.get(3)?,
+                captions: row.get(3)?,
             });
         }
         Ok(true)
@@ -87,12 +90,12 @@ impl Workspace {
         }
         for row in &changes.read {
             tx.prepare_cached(
-                "INSERT INTO scanned_folders (folder, listing, files, transcript)
+                "INSERT INTO scanned_folders (folder, listing, files, captions)
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (folder) DO UPDATE SET listing = excluded.listing,
-                     files = excluded.files, transcript = excluded.transcript",
+                     files = excluded.files, captions = excluded.captions",
             )?
-            .execute(params![row.folder, row.listing, row.files, row.transcript])?;
+            .execute(params![row.folder, row.listing, row.files, row.captions])?;
         }
         Ok(tx.commit()?)
     }

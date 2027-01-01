@@ -1,23 +1,20 @@
+import { createContext } from "solid-js";
 import type {
   ApiCheck,
   DownloadEventDto,
   ItemId,
-  ItemResults,
   LanguageModels,
-  ModelPurpose,
   QualityDto,
   SingingInput,
   PromotionDto,
   SingingJobs,
-  SummaryJob,
-  TranscriptJob,
   VersionId,
 } from "../desktop/bindings";
 
 /** Saves YouTube items with the bundled yt-dlp. */
 export interface DownloadsSource {
-  /** What the item already has, so its menu says what would run again. */
-  itemResults(item: ItemId): Promise<ItemResults>;
+  /** Whether the item has a chat file, so its menu says that a download runs again. */
+  itemHasChat(item: ItemId): Promise<boolean>;
   singingInputs(item: ItemId): Promise<SingingInput[]>;
   analyzeSinging(item: ItemId, version: VersionId | null): Promise<void>;
   singingJobs(): Promise<SingingJobs>;
@@ -26,38 +23,20 @@ export interface DownloadsSource {
   dismissSinging(items: ItemId[]): Promise<void>;
   automaticDetection(): Promise<boolean>;
   setAutomaticDetection(on: boolean): Promise<void>;
-  transcribe(item: ItemId): Promise<void>;
-  transcriptJobs(): Promise<TranscriptJob[]>;
-  cancelTranscript(item: ItemId): Promise<void>;
-  /** Clears the ended runs of `items` from the jobs. Their transcripts stay. */
-  dismissTranscripts(items: ItemId[]): Promise<void>;
-  automaticTranscription(): Promise<boolean>;
-  setAutomaticTranscription(on: boolean): Promise<void>;
-  summarize(item: ItemId, regenerate: boolean): Promise<void>;
-  summaryJobs(): Promise<SummaryJob[]>;
-  cancelSummary(item: ItemId): Promise<void>;
-  /** Clears the ended runs of `items` from the jobs. Their summaries stay. */
-  dismissSummaries(items: ItemId[]): Promise<void>;
-  automaticSummary(): Promise<boolean>;
-  setAutomaticSummary(on: boolean): Promise<void>;
-  languageModels(purpose: ModelPurpose): Promise<LanguageModels>;
+  /** The models that can translate. */
+  languageModels(): Promise<LanguageModels>;
   /** Downloads the model, or tries again now. */
-  downloadLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  downloadLanguageModel(id: string): Promise<void>;
   /** Cancels the model's download. One that has finished by then stays installed. */
-  cancelLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  cancelLanguageModel(id: string): Promise<void>;
   /** Deletes the model's file. */
-  removeLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  removeLanguageModel(id: string): Promise<void>;
   /** Uses the model, which has to be installed, from now on. */
-  chooseLanguageModel(purpose: ModelPurpose, id: string): Promise<void>;
+  chooseLanguageModel(id: string): Promise<void>;
   /** Uses the saved API connection from now on. */
-  chooseLanguageApi(purpose: ModelPurpose): Promise<void>;
+  chooseLanguageApi(): Promise<void>;
   /** Checks a connection, then saves and uses it. Without a key it uses the saved one. */
-  connectLanguageApi(
-    purpose: ModelPurpose,
-    address: string,
-    key: string | null,
-    model: string,
-  ): Promise<ApiCheck>;
+  connectLanguageApi(address: string, key: string | null, model: string): Promise<ApiCheck>;
   stopApiCheck(): Promise<void>;
   /** Deletes the saved address and key, which must not be in use. */
   forgetApi(): Promise<void>;
@@ -75,3 +54,6 @@ export interface DownloadsSource {
   promotions(): Promise<PromotionDto[]>;
   subscribePromotions(listener: (event: PromotionDto) => void): Promise<void>;
 }
+
+/** What the menus of videos and the singing dialog read and start analyses with. */
+export const DownloadsSourceContext = createContext<DownloadsSource>();

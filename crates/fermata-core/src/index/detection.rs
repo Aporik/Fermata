@@ -93,16 +93,6 @@ impl Workspace {
         rows.map(|row| Ok(row?.parse()?)).collect()
     }
 
-    pub fn audio_attempted(&self, input: &AudioInput) -> Result<bool> {
-        self.db
-            .query_one(
-                "SELECT EXISTS(SELECT 1 FROM singing_audio WHERE input=? AND revision=?)",
-                input.key(),
-                |r| r.get(0),
-            )
-            .map_err(Into::into)
-    }
-
     /// Claim before fetching or decoding. No automatic retries even when the process exits.
     pub fn begin_audio(&mut self, input: &AudioInput, manual: bool) -> Result<bool> {
         let inserted = self.db.execute(
@@ -213,6 +203,6 @@ mod tests {
             video: "synthetic".into(),
             duration: Some(70),
         };
-        assert!(!w.audio_attempted(&revised).unwrap());
+        assert!(w.begin_audio(&revised, false).unwrap());
     }
 }

@@ -35,6 +35,11 @@ export const commands = {
 	 *  whole sound.
 	 */
 	versionGain: (item: ItemId, version: VersionId) => __TAURI_INVOKE<number | null>("version_gain", { item, version }),
+	/**  Original captions on the playing bar or a single version's own seconds. */
+	originalCaptions: (item: ItemId, on: On, length: number | null, alone: string | null) => __TAURI_INVOKE<CaptionCue[]>("original_captions", { item, on, length, alone }),
+	watchModes: () => __TAURI_INVOKE<WatchModes>("watch_modes"),
+	setCaptionMode: (mode: CaptionMode) => __TAURI_INVOKE<null>("set_caption_mode", { mode }),
+	setChatMode: (mode: ChatMode) => __TAURI_INVOKE<null>("set_chat_mode", { mode }),
 	/**
 	 *  Saves a PNG of the picture, given as base64, to `Pictures\Fermata`, named by the item's title
 	 *  and `seconds`. Those count on the item's clock, or in `version` where it played alone. Returns
@@ -131,11 +136,6 @@ export const commands = {
 	onlineLiveChatAfter: (item: ItemId, from: ChatPlace, lines: number) => __TAURI_INVOKE<LiveChatPage>("online_live_chat_after", { item, from, lines }),
 	/**  Searches the Workspace. Fails when a newer call arrives before it reads. */
 	searchLibrary: (query: LibraryQuery, turn: Turn) => __TAURI_INVOKE<LibraryResults>("search_library", { query, turn }),
-	/**
-	 *  Segments of each item's shown transcript that hold every word of the text. Fails when a newer
-	 *  call arrives before it reads.
-	 */
-	searchTranscripts: (scope: SearchScope, turn: Turn) => __TAURI_INVOKE<TranscriptResults>("search_transcripts", { scope, turn }),
 	/**  The items with these IDs, in this order. An ID the Workspace does not hold is left out. */
 	libraryItems: (items: ItemId[]) => __TAURI_INVOKE<LibraryItem[]>("library_items", { items }),
 	/**  The broadcasts that a Live tab last listed as live, sorted by channel name and title. */
@@ -144,7 +144,8 @@ export const commands = {
 	earlierItemDetails: (item: ItemId) => __TAURI_INVOKE<EarlierDetails[]>("earlier_item_details", { item }),
 	/**  The names of the channels of a collaboration besides the item's own, from the item's saved `info.json`. */
 	itemCollaborators: (item: ItemId) => __TAURI_INVOKE<string[]>("item_collaborators", { item }),
-	itemResults: (item: ItemId) => __TAURI_INVOKE<ItemResults>("item_results", { item }),
+	/**  Whether the item has a chat file, from a recording, a save or an import. */
+	itemHasChat: (item: ItemId) => __TAURI_INVOKE<boolean>("item_has_chat", { item }),
 	/**  The item of a YouTube video, or `None` when no channel holds it. */
 	youtubeItem: (video: string) => __TAURI_INVOKE<{
 	id: ItemId,
@@ -214,33 +215,25 @@ export const commands = {
 	 *  watch page lacks it.
 	 */
 	placeClip: (item: ItemId, clip: ClipId) => __TAURI_INVOKE<ClipPlace>("place_clip", { item, clip }),
-	itemSummary: (item: ItemId) => __TAURI_INVOKE<SummaryView>("item_summary", { item }),
-	summarize: (item: ItemId, regenerate: boolean) => __TAURI_INVOKE<null>("summarize", { item, regenerate }),
-	summaryJobs: () => __TAURI_INVOKE<SummaryJob[]>("summary_jobs"),
-	cancelSummary: (item: ItemId) => __TAURI_INVOKE<null>("cancel_summary", { item }),
-	/**  Clears the ended runs of `items` from Downloads. Their summaries stay. */
-	dismissSummaries: (items: ItemId[]) => __TAURI_INVOKE<null>("dismiss_summaries", { items }),
-	automaticSummary: () => __TAURI_INVOKE<boolean>("automatic_summary"),
-	setAutomaticSummary: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_summary", { on }),
-	languageModels: (purpose: ModelPurpose) => __TAURI_INVOKE<LanguageModels>("language_models", { purpose }),
+	languageModels: () => __TAURI_INVOKE<LanguageModels>("language_models"),
 	/**  Downloads the model, or tries again now. */
-	downloadLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("download_language_model", { purpose, id }),
+	downloadLanguageModel: (id: string) => __TAURI_INVOKE<null>("download_language_model", { id }),
 	/**  Cancels the model's download. One that has finished by then stays installed. */
-	cancelLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("cancel_language_model", { purpose, id }),
+	cancelLanguageModel: (id: string) => __TAURI_INVOKE<null>("cancel_language_model", { id }),
 	/**  Deletes the model's file. */
-	removeLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("remove_language_model", { purpose, id }),
+	removeLanguageModel: (id: string) => __TAURI_INVOKE<null>("remove_language_model", { id }),
 	/**  Uses the model, which has to be installed, from now on. */
-	chooseLanguageModel: (purpose: ModelPurpose, id: string) => __TAURI_INVOKE<null>("choose_language_model", { purpose, id }),
-	/**  Works through the saved connection from now on. It has to be checked for the purpose first. */
-	chooseLanguageApi: (purpose: ModelPurpose) => __TAURI_INVOKE<null>("choose_language_api", { purpose }),
+	chooseLanguageModel: (id: string) => __TAURI_INVOKE<null>("choose_language_model", { id }),
+	/**  Works through the saved connection from now on. It has to be checked first. */
+	chooseLanguageApi: () => __TAURI_INVOKE<null>("choose_language_api"),
 	/**
 	 *  Checks a connection, then saves it and works through it. A null key means the saved one,
 	 *  which goes only to the server it was entered for.
 	 */
-	connectLanguageApi: (purpose: ModelPurpose, address: string, key: string | null, name: string) => __TAURI_INVOKE<ApiCheck>("connect_language_api", { purpose, address, key, name }),
+	connectLanguageApi: (address: string, key: string | null, name: string) => __TAURI_INVOKE<ApiCheck>("connect_language_api", { address, key, name }),
 	/**  Stops a check under way, which then changes nothing. */
 	stopApiCheck: () => __TAURI_INVOKE<null>("stop_api_check"),
-	/**  Deletes the saved address and key, which nothing may be using. */
+	/**  Deletes the saved address and key, which must not be in use. */
 	forgetApi: () => __TAURI_INVOKE<null>("forget_api"),
 	/**  Reports to the latest subscriber alone, beginning with the state. */
 	subscribeTranslation: (listener: Channel<TranslationEvent>) => __TAURI_INVOKE<void>("subscribe_translation", { listener }),
@@ -277,33 +270,6 @@ export const commands = {
 	prepareTranslation: () => __TAURI_INVOKE<boolean>("prepare_translation"),
 	/**  Tries again now after a stop. */
 	retryTranslation: () => __TAURI_INVOKE<null>("retry_translation"),
-	/**  In which language captions and chat show, for every video of this Archive. */
-	watchModes: () => __TAURI_INVOKE<WatchModes>("watch_modes"),
-	setCaptionMode: (mode: CaptionMode) => __TAURI_INVOKE<null>("set_caption_mode", { mode }),
-	setChatMode: (mode: ChatMode) => __TAURI_INVOKE<null>("set_chat_mode", { mode }),
-	/**  `스크립트 생성` or `다시 생성` for the item's representative. */
-	transcribe: (item: ItemId) => __TAURI_INVOKE<null>("transcribe", { item }),
-	/**  Waiting and running runs in the order they run, then the last ended ones. */
-	transcriptJobs: () => __TAURI_INVOKE<TranscriptJob[]>("transcript_jobs"),
-	cancelTranscript: (item: ItemId) => __TAURI_INVOKE<null>("cancel_transcript", { item }),
-	/**  Clears the ended runs of `items` from Downloads. Their transcripts stay. */
-	dismissTranscripts: (items: ItemId[]) => __TAURI_INVOKE<null>("dismiss_transcripts", { items }),
-	automaticTranscription: () => __TAURI_INVOKE<boolean>("automatic_transcription"),
-	setAutomaticTranscription: (on: boolean) => __TAURI_INVOKE<null>("set_automatic_transcription", { on }),
-	/**
-	 *  The item's transcript sources and the rows of the shown one, on the clock `on` plays.
-	 *  `length` is an embed's length, for `on` remote. `shown` names a source to show in place of
-	 *  the saved choice, which online Watch picks without saving.
-	 */
-	itemTranscript: (item: ItemId, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("item_transcript", { item, on, length, shown }),
-	/**  Original captions on the playing bar or a single version's own seconds. */
-	originalCaptions: (item: ItemId, on: On, length: number | null, alone: string | null) => __TAURI_INVOKE<CaptionCue[]>("original_captions", { item, on, length, alone }),
-	/**
-	 *  Applies one edit made on `revision` and returns the transcript as saved, showing `shown` as
-	 *  [`item_transcript`] does. Fails with `changed` when the edits or the row they name changed
-	 *  meanwhile.
-	 */
-	editTranscript: (item: ItemId, revision: number, change: TranscriptEdit, on: On, length: number | null, shown: string | null) => __TAURI_INVOKE<TranscriptView>("edit_transcript", { item, revision, change, on, length, shown }),
 	analyzeSinging: (item: ItemId, version: string | null) => __TAURI_INVOKE<null>("analyze_singing", { item, version }),
 	singingJobs: () => __TAURI_INVOKE<SingingJobs>("singing_jobs"),
 	cancelSinging: (item: ItemId) => __TAURI_INVOKE<null>("cancel_singing", { item }),
@@ -375,11 +341,6 @@ export const commands = {
 	item: ItemId,
 	/**  Null for an item without memory. */
 	sourceKind: MemorySourceKind | null,
-	/**  The saved summary, empty without one or while the Archive is away. */
-	overview: string[],
-	topics: MemoryTopic[],
-	/**  In time order. */
-	segments: MemorySegment[],
 	moments: MemoryDetailMoment[],
 	songs: MemorySong[],
 	/**  The most frequent first. */
@@ -395,13 +356,6 @@ export const commands = {
 	 */
 	searchChannelMemory: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemorySearchResults>("search_channel_memory", { channel, query, filter, offset }),
 	/**
-	 *  Answers `query` from the best hits of the same search, where the overview has `canSummarize`. A
-	 *  newer call for the channel cancels this one.
-	 */
-	summarizeMemorySearch: (channel: ChannelId, query: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryRagOutcome>("summarize_memory_search", { channel, query, filter, offset }),
-	/**  Ends the channel's running [`summarize_memory_search`]. */
-	cancelMemoryRag: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_rag", { channel }),
-	/**
 	 *  The channel's moments that `filter` allows, of the newest broadcast first and then in time
 	 *  order.
 	 */
@@ -410,14 +364,13 @@ export const commands = {
 	channelMemoryTermAppearances: (channel: ChannelId, term: string, filter: SearchFilter, offset: number) => __TAURI_INVOKE<MemoryTermAppearance[]>("channel_memory_term_appearances", { channel, term, filter, offset }),
 	/**
 	 *  Brings the channel up to date in the background with all saved Korean, and gives it vectors
-	 *  when the embedding model is here. A summary model that suits then reads the talk after songs. The
-	 *  overview's `indexing` follows it.
+	 *  when the embedding model is here. The overview's `indexing` follows it.
 	 */
 	indexChannelMemory: (channel: ChannelId) => __TAURI_INVOKE<null>("index_channel_memory", { channel }),
 	/**  What got vectors keeps them. */
 	cancelMemoryIndexing: (channel: ChannelId) => __TAURI_INVOKE<void>("cancel_memory_indexing", { channel }),
 	/**
-	 *  Fetches captions and top comments of the channel's YouTube items without a transcript, newest
+	 *  Fetches captions and top comments of the channel's YouTube items without captions, newest
 	 *  first, in the background. The overview's `fetching` follows it.
 	 */
 	fetchChannelMemoryCaptions: (channel: ChannelId) => __TAURI_INVOKE<null>("fetch_channel_memory_captions", { channel }),
@@ -659,11 +612,8 @@ export type ApiConnection = {
 	address: string,
 	/**  A key is saved. The page never sees it. */
 	keyed: boolean,
-	/**  Something runs through it, so it cannot be deleted. */
-	used: boolean,
-	/**  Null until a check for this purpose. */
 	model: string | null,
-	/**  This purpose runs through it. */
+	/**  It translates, so it cannot be deleted. */
 	selected: boolean,
 };
 
@@ -920,7 +870,6 @@ export type ChannelMemory = {
 	embedded: number,
 	/**  Chat questions that were read aloud. */
 	qaCount: number,
-	songTalkCount: number,
 	/**  Words of the most broadcasts first. */
 	terms: ChannelTerm[],
 };
@@ -935,13 +884,11 @@ export type ChannelMemoryOverview = {
 	embeddingModel: EmbeddingModelState,
 	indexing: MemoryIndexProgress,
 	/**
-	 *  Shown YouTube items without a transcript or captions that nothing was fetched for yet. Without
-	 *  an account, those known to be for members are left out.
+	 *  Shown YouTube items without captions that nothing was fetched for yet. Without an account,
+	 *  those known to be for members are left out.
 	 */
 	uncachedRemote: number,
 	fetching: MemoryFetchProgress,
-	/**  A model that suits can sum up what a search finds. */
-	canSummarize: boolean,
 } & ChannelMemory;
 
 export type ChannelMoment = {
@@ -1137,20 +1084,6 @@ export type ChoiceDto = {
 	image: string | null,
 	/**  As served to a signed-in account, such as `22%`. */
 	percentage: string | null,
-};
-
-/**
- *  Where a citation plays. `version` is null on the item's bar, in the bar's seconds, else it
- *  names a version that plays alone in its own seconds.
- */
-export type CitationSeek = {
-	version: VersionId | null,
-	start: number | null,
-};
-
-export type CitedRow = {
-	start: number | null,
-	text: string,
 };
 
 /**  A named range of an item, which is a record and never a media file. */
@@ -1558,11 +1491,6 @@ export type ItemMemoryDetail = {
 	item: ItemId,
 	/**  Null for an item without memory. */
 	sourceKind: MemorySourceKind | null,
-	/**  The saved summary, empty without one or while the Archive is away. */
-	overview: string[],
-	topics: MemoryTopic[],
-	/**  In time order. */
-	segments: MemorySegment[],
 	moments: MemoryDetailMoment[],
 	songs: MemorySong[],
 	/**  The most frequent first. */
@@ -1595,14 +1523,6 @@ export type ItemRecordsDto_Serialize = {
 	notes: string,
 	/**  In the order they were made. */
 	clips: Clip_Serialize[],
-};
-
-/**  What an item already has, so its menu says which of its actions would run again. */
-export type ItemResults = {
-	/**  A chat file, from a recording, a save or an import. */
-	chat: boolean,
-	/**  A transcript from a successful run. */
-	transcript: boolean,
 };
 
 export type KeptPicture = {
@@ -1642,10 +1562,10 @@ export type LanguageModel = {
 	lacks: number | null,
 };
 
-/**  The models that can do one purpose's work on this PC, in no Archive. */
+/**  The models that can translate on this PC, in no Archive. */
 export type LanguageModels = {
 	models: LanguageModel[],
-	/**  The installed model that runs use. Null while the API is chosen or none is installed. */
+	/**  The installed model in use. Null while the API is chosen or none is installed. */
 	selected: string | null,
 	/**  The last connection that answered. */
 	api: ApiConnection | null,
@@ -1878,9 +1798,7 @@ export type MemoryIndexStage =
 /**  Reads what the items hold. */
 "syncing" | 
 /**  Gives items vectors, which `total` and `done` count. */
-"embedding" | 
-/**  Reads the talk after songs. */
-"song_talk";
+"embedding";
 
 /**  What a list shows of an item. */
 export type MemoryItemInfo = {
@@ -1909,10 +1827,7 @@ export type MemoryLine = {
 export type MemoryMoment = {
 	kind: MomentKind,
 	tS: number | null,
-	/**
-	 *  The announcement's keyword, a peak's number of chat messages, the topic, the question, or in
-	 *  Korean what was said about the song.
-	 */
+	/**  The announcement's keyword, a peak's number of chat messages, the topic, or the question. */
 	label: string,
 	quote: string,
 	quoteKo: string | null,
@@ -1926,28 +1841,6 @@ export type MemoryMonthOption = {
 	count: number,
 };
 
-/**  Where one passage comes from. */
-export type MemoryRagCitation = {
-	/**  What [`RagBullet::cites`] calls it. */
-	n: number,
-	item: ItemId,
-	/**  The line that the search found, on the item's clock. */
-	startS: number | null,
-	quote: string,
-	quoteKo: string | null,
-} & MemoryItemInfo;
-
-/**  How a summary ended. */
-export type MemoryRagOutcome = { status: "done"; 
-/**  Empty when nothing found answers the question. */
-bullets: RagBullet[]; 
-/**  Every passage found, in the order of `n`, cited or not. */
-citations: MemoryRagCitation[]; 
-/**  The model on this PC wrote it, which errs more than a service. */
-estimated: boolean } | { status: "cancelled" } | 
-/**  No model suits, or the person chose another meanwhile. */
-{ status: "unavailable" } | { status: "lowVram" } | { status: "apiError"; problem: ApiProblem };
-
 export type MemorySearchResults = {
 	/**  The best first. */
 	hits: MemoryHit[],
@@ -1955,20 +1848,6 @@ export type MemorySearchResults = {
 	streams: MemoryDistribution[],
 	/**  The search went by meaning too, not by words alone. */
 	semantic: boolean,
-};
-
-export type MemorySegment = {
-	id: number,
-	startS: number | null,
-	endS: number | null,
-	heading: string,
-	sentences: MemorySentence[],
-};
-
-export type MemorySentence = {
-	text: string,
-	/**  Where the talk it sums up starts. */
-	startS: number | null,
 };
 
 export type MemorySong = {
@@ -1987,7 +1866,7 @@ export type MemorySongOption = {
 };
 
 /**  Where an item's lines came from, the preferred source first. */
-export type MemorySourceKind = "transcript" | "publisher_caption" | "auto_caption" | 
+export type MemorySourceKind = "publisher_caption" | "auto_caption" | 
 /**  Captions fetched for the Workspace alone, of an item without any in the Archive. */
 "remote_caption";
 
@@ -2000,19 +1879,10 @@ export type MemoryTermAppearance = {
 	songTitle: string | null,
 } & TermAppearance & MemoryItemInfo;
 
-export type MemoryTopic = {
-	label: string,
-	/**  IDs of [`MemorySegment`]s. */
-	segments: number[],
-};
-
 /**  Why a stream was never recorded. */
 export type Miss = 
 /**  Its wait ran out before it aired. */
 "never_aired" | "ended" | "post_live" | "private" | "deleted";
-
-/**  What models are for. Each purpose has its own choice on this PC. */
-export type ModelPurpose = "summary" | "translation";
 
 export type ModelState = { kind: "absent" } | { kind: "downloading"; retrying: boolean; 
 /**  Null before the transfer and while the file is checked. */
@@ -2021,10 +1891,8 @@ percent: number | null } | { kind: "installed" };
 export type MomentKind = 
 /**  A topic that a chapter or a comment gives a time. */
 "fan_stamp" | "announcement" | "reaction_peak" | 
-/**  Something said about a song after singing it. */
-"song_talk" | 
 /**  A chat question that was read aloud, with the answer. */
-"qa" | "summary_topic";
+"qa";
 
 export type NewRow = NewRow_Serialize | NewRow_Deserialize;
 
@@ -2062,11 +1930,6 @@ export type OnlineChatKind =
 
 /**  How a version was made, as the Archive names it. */
 export type OriginDto = "recording" | "postLive" | "vod" | "excerpt" | "download" | "import";
-
-export type Overview = {
-	sentences: string[],
-	topics: Topic[],
-};
 
 /**  The channel that a found one already belongs to. */
 export type OwnerDto = {
@@ -2285,12 +2148,6 @@ export type Published =
 export type QualityDto = { kind: "best" } | 
 /**  The shorter side of the video is at most `height` pixels. */
 { kind: "height"; height: number } | { kind: "audio" };
-
-export type RagBullet = {
-	claim: string,
-	/**  The [`RagPassage::n`] of each passage that supports the claim. Never empty. */
-	cites: number[],
-};
 
 export type Range = {
 	start: number | null,
@@ -2735,34 +2592,6 @@ export type StreamMemory = {
 	terms: TermCount[],
 };
 
-export type SummaryJob = {
-	item: ItemId,
-	regenerate: boolean,
-	stage: SummaryStage,
-};
-
-export type SummarySentence = {
-	text: string,
-	/**  The saved rows, which later edits never change. */
-	rows: CitedRow[],
-	seek: CitationSeek | null,
-};
-
-export type SummaryStage = { state: "queued" } | { state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | { state: "segments"; done: number; total: number } | { state: "overview" } | { state: "done"; sentences: number } | { state: "failed"; failure: DetectionFailure; 
-/**  What the person can fix when a service was the cause. */
-problem: ApiProblem | null } | { state: "cancelled" };
-
-/**  What `타임라인` shows of an item's talk. */
-export type SummaryView = {
-	/**  The original source holds rows a run can read now. */
-	playable: boolean,
-	stale: boolean,
-	/**  The saved result's overview and topics. */
-	overview: Overview | null,
-	/**  The saved segments by time, else those a run would make now, without text. */
-	segments: TalkSegment[],
-};
-
 export type SungLine = {
 	/**  The line or authored row, which song mode plays by. */
 	key: RowKey,
@@ -2776,17 +2605,6 @@ export type SungLine = {
 };
 
 export type Tab = "videos" | "shorts" | "live";
-
-/**  Talk between songs, on the item's clock. */
-export type TalkSegment = {
-	/**  The saved segment's ID, or the position before generation, from 1. */
-	id: number,
-	start: number | null,
-	end: number | null,
-	/**  Null before generation. */
-	heading: string | null,
-	sentences: SummarySentence[],
-};
 
 /**  The channel that receives a group. */
 export type Target = { kind: "existing"; channel: ChannelId } | 
@@ -2805,11 +2623,6 @@ export type TermCount = {
 	firstS: number | null,
 };
 
-export type TextPart = {
-	text: string,
-	marked: boolean,
-};
-
 /**  A time written in a candidate's text, as a half-open range of UTF-16 code units. */
 export type TextTime = {
 	start: number,
@@ -2820,12 +2633,6 @@ export type TextTime = {
 
 /**  Ordered from finest to coarsest. */
 export type TimeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year" | "unknown";
-
-export type Topic = {
-	label: string,
-	/**  IDs of [`TalkSegment`]s, in timeline order. */
-	segments: number[],
-};
 
 export type Track = {
 	/**  The setlist row, or `None` for a span of singing that no row names. */
@@ -2838,131 +2645,6 @@ export type Track = {
 	estimated: boolean,
 	/**  For a track that no row names, the singing it plays. */
 	audio: Heard | null,
-};
-
-/**  One edit of the person's. */
-export type TranscriptEdit = 
-/**  Replaces a row's text. Empty text hides the row. */
-{ kind: "text"; target: TranscriptTarget; text: string } | 
-/**  Removes the person's segment, which restores what it hid. */
-{ kind: "restore"; id: TranscriptSegmentId } | 
-/**  Adds a row at `at` seconds on the bar, ending at the next row, at most 10 seconds later. */
-{ kind: "add"; at: number | null; text: string } | 
-/**  Shows [`GENERATED`] or a caption attachment by its file name. */
-{ kind: "choose"; source: string };
-
-export type TranscriptHit = {
-	item: LibraryItem,
-	/**
-	 *  The segment's text, followed by the next segment's when only both hold every word, in
-	 *  parts with the matches marked.
-	 */
-	text: TextPart[],
-	/**  On the item's clock, where placed. */
-	start: number | null,
-	/**  On the online video's own seconds, where placed. */
-	remote: number | null,
-	/**  Where it can play, if anywhere. */
-	play: Play | null,
-	/**
-	 *  The source it was found in, as the watch panel names it: [`GENERATED`] or the caption
-	 *  attachment's file name.
-	 */
-	source: string,
-	/**  The words span this segment and the next, which the watch panel reveals together. */
-	joined: boolean,
-};
-
-export type TranscriptJob = {
-	item: ItemId,
-	stage: TranscriptStage,
-};
-
-/**  One source the tab can show. */
-export type TranscriptOption = {
-	/**  [`GENERATED`], or the caption attachment's file name. */
-	key: string,
-	kind: TranscriptSourceKind,
-	/**  The captions' language, where their file name gives one. */
-	language: string | null,
-};
-
-export type TranscriptResults = {
-	/**  By broadcast, newest first unless sorted by the oldest, then by start. */
-	hits: TranscriptHit[],
-	/**  Total matching segments, before the limit. */
-	count: number,
-	/**  The channels of every segment that matches when the scope names no channel. */
-	channels: ChannelId[],
-};
-
-export type TranscriptRow = {
-	/**  Unique in the view. */
-	key: string,
-	kind: TranscriptRowKind,
-	start: TranscriptTime,
-	end: TranscriptTime,
-	text: string,
-	/**  What a text edit of the row changes. Only rows of Fermata's transcript have one. */
-	target: TranscriptTarget | null,
-	/**  The person's segment that `restore` removes: the row's own, or the one that hides it. */
-	edit: TranscriptSegmentId | null,
-};
-
-export type TranscriptRowKind = "generated" | 
-/**  The person's text in place of generated segments. */
-"edited" | 
-/**  The person's segment that covers no generated one. */
-"added" | 
-/**  A generated segment that the person hid. */
-"hidden" | 
-/**  Singing that the run left out. */
-"skipped" | "caption";
-
-export type TranscriptSegmentId = string;
-
-export type TranscriptSourceKind = 
-/**  Fermata's transcript with the person's edits. */
-"generated" | 
-/**  Publisher captions. */
-"subtitles" | 
-/**  YouTube's automatic captions. */
-"automatic";
-
-export type TranscriptStage = { state: "queued" } | 
-/**  Waits for the speech model, which downloads unless it waits to retry. */
-{ state: "model"; retrying: boolean; percent: number | null } | { state: "preparing" } | 
-/**  `total` counts the seconds to transcribe, without skipped singing. */
-{ state: "running"; seconds: number | null; total: number | null } | { state: "done"; segments: number } | { state: "failed"; failure: DetectionFailure } | { state: "cancelled" };
-
-/**  What a text edit changes. */
-export type TranscriptTarget = 
-/**  A generated segment, by its times as written. */
-{ kind: "generated"; start: number | null; end: number | null; version: VersionId | null } | 
-/**  One of the person's segments. */
-{ kind: "edited"; id: TranscriptSegmentId };
-
-export type TranscriptTime = {
-	/**  As written, on its own clock. */
-	seconds: number | null,
-	/**  On the bar the player plays, where something places it. */
-	at: number | null,
-};
-
-export type TranscriptView = {
-	/**  The edit record's revision, which the next edit names. 0 before the first edit. */
-	revision: number,
-	/**
-	 *  In the order the tab falls back through them: Fermata's transcript, publisher captions,
-	 *  then automatic captions. Online, captions only.
-	 */
-	sources: TranscriptOption[],
-	/**  The key of the shown source, `None` without any. */
-	shown: string | null,
-	/**  A run succeeded, so `다시 생성` replaces its result. */
-	generated: boolean,
-	/**  The shown source's rows by their start on the bar, then unplaced ones. */
-	rows: TranscriptRow[],
 };
 
 /**  The original captions, and the sentences that Korean is shown by. */

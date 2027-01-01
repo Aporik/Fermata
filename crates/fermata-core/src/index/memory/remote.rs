@@ -11,8 +11,8 @@ use crate::archive::{ChannelId, ItemId, Provider};
 use crate::memory::stamps::RemoteSong;
 use crate::memory::{MemorySourceKind, MemoryStamp, RemoteCacheStatus, RemoteCaptionCache};
 
-/// The transcript stamp that each item with fetched captions is built with.
-pub(super) fn transcripts(tx: &Transaction) -> Result<BTreeMap<ItemId, String>> {
+/// The caption stamp that each item with fetched captions is built with.
+pub(super) fn captions(tx: &Transaction) -> Result<BTreeMap<ItemId, String>> {
     tx.prepare("SELECT item, stamp FROM memory_remote_cache WHERE status = ?1")?
         .query_and_then([RemoteCacheStatus::Ok.key()], |row| {
             Ok((id(row, 0)?, MemoryStamp::remote(&row.get::<_, String>(1)?)))
@@ -60,8 +60,8 @@ impl Workspace {
             .transpose()
     }
 
-    /// The transcript stamp to build the item with from its fetched captions, if it has any.
-    pub fn remote_transcript(&self, item: ItemId) -> Result<Option<String>> {
+    /// The caption stamp to build the item with from its fetched captions, if it has any.
+    pub fn remote_captions(&self, item: ItemId) -> Result<Option<String>> {
         let stamp: Option<String> = self
             .db
             .prepare_cached(
@@ -75,17 +75,17 @@ impl Workspace {
     }
 
     /// The YouTube IDs of the channel's shown items that nothing was fetched for and that
-    /// `has_transcript` does not hold for, newest first. Those known to be for members count only
+    /// `has_captions` does not hold for, newest first. Those known to be for members count only
     /// with `members`.
     pub fn unfetched_videos(
         &self,
         channel: ChannelId,
         members: bool,
-        has_transcript: impl Fn(ItemId) -> bool,
+        has_captions: impl Fn(ItemId) -> bool,
     ) -> Result<Vec<(ItemId, String)>> {
         let fetched = self.channel_remote_cache_stamps(channel)?;
         let mut videos: BTreeMap<ItemId, String> = (self.items_of(channel)?.into_iter())
-            .filter(|(item, _)| !fetched.contains_key(item) && !has_transcript(*item))
+            .filter(|(item, _)| !fetched.contains_key(item) && !has_captions(*item))
             .filter_map(|(item, entry)| {
                 let source = entry.record.source()?;
                 (source.provider == Provider::Youtube).then(|| (item, source.id.clone()))

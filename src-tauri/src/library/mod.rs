@@ -10,10 +10,8 @@ use fermata_core::archive::{
 use fermata_core::index::{self, Workspace};
 use fermata_core::library::{
     self, EarlierDetails, LibraryItem, LibraryPlaylist, LibraryQuery, LibraryResults,
-    PlaylistDetail, SearchScope, TranscriptResults,
+    PlaylistDetail,
 };
-use serde::Serialize;
-use specta::Type;
 use tauri::State;
 
 use crate::media::{Library, Opened, blocking, lock, shell};
@@ -34,25 +32,6 @@ pub async fn search_library(
         let (workspace, _) = refreshed(&library, || arrived.check())?;
         arrived.check()?;
         library::search(&workspace, &query).map_err(|error| error.to_string())
-    })
-    .await
-}
-
-/// Segments of each item's shown transcript that hold every word of the text. Fails when a newer
-/// call arrives before it reads.
-#[tauri::command]
-#[specta::specta]
-pub async fn search_transcripts(
-    scope: SearchScope,
-    turn: Turn,
-    opened: State<'_, Opened>,
-    searches: State<'_, Searches>,
-) -> Result<TranscriptResults, String> {
-    let arrived = searches.transcripts.arrive(turn);
-    blocking(opened, move |library| {
-        let workspace = lock(&library.workspace);
-        arrived.check()?;
-        library::search_transcripts(&workspace, &scope).map_err(|error| error.to_string())
     })
     .await
 }
@@ -92,28 +71,15 @@ pub async fn item_collaborators(
     .await
 }
 
-/// What an item already has, so its menu says which of its actions would run again.
-#[derive(Serialize, Type)]
-pub struct ItemResults {
-    /// A chat file, from a recording, a save or an import.
-    chat: bool,
-    /// A transcript from a successful run.
-    transcript: bool,
-}
-
+/// Whether the item has a chat file, from a recording, a save or an import.
 #[tauri::command]
 #[specta::specta]
-pub async fn item_results(item: ItemId, opened: State<'_, Opened>) -> Result<ItemResults, String> {
+pub async fn item_has_chat(item: ItemId, opened: State<'_, Opened>) -> Result<bool, String> {
     blocking(opened, move |library| {
         let archive = lock(&library.archive);
         let entry = (archive.catalog().items.get(&item)).ok_or("the item is not in the Archive")?;
-        Ok(ItemResults {
-            chat: (entry.record.attachments().iter())
-                .any(|attachment| attachment.kind == AttachmentKind::LiveChat),
-            transcript: lock(&library.workspace)
-                .has_generated_transcript(item)
-                .map_err(|error| error.to_string())?,
-        })
+        Ok((entry.record.attachments().iter())
+            .any(|attachment| attachment.kind == AttachmentKind::LiveChat))
     })
     .await
 }

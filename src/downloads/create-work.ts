@@ -1,11 +1,5 @@
 import { createEffect, createMemo, createSignal } from "solid-js";
-import type {
-  ItemId,
-  LibraryItem,
-  SingingJobs,
-  SummaryJob,
-  TranscriptJob,
-} from "../desktop/bindings";
+import type { ItemId, LibraryItem, SingingJobs } from "../desktop/bindings";
 import { isOpen } from "../live/describe";
 import type { Live } from "../live/live";
 import type { OrganizeSource } from "../organize/source";
@@ -24,15 +18,13 @@ export type Work = ReturnType<typeof createWork>;
 const SHOWN_EVERY_MS = 1000;
 const HIDDEN_EVERY_MS = 5000;
 
-/** What the last reads of the analyses said. */
+/** What the last read of the analyses said. */
 interface Analyses {
   singing: SingingJobs;
-  transcripts: TranscriptJob[];
-  summaries: SummaryJob[];
   /** When each ended one did, or `undefined` when it had before the first read. */
   endedAt: ReadonlyMap<string, number | undefined>;
-  /** Kinds whose last read failed. They keep what the read before it said. */
-  lost: Kind[];
+  /** The last read failed, and the jobs are what the one before it said. */
+  lost: boolean;
 }
 
 /** A step of one video. */
@@ -71,39 +63,24 @@ export function createWork(options: {
   let reads = 0;
   async function readAnalyses() {
     const turn = ++reads;
-    const source = options.source();
-    const [singing, transcripts, summaries] = await Promise.allSettled([
-      source.singingJobs(),
-      source.transcriptJobs(),
-      source.summaryJobs(),
-    ]);
+    const read = await options
+      .source()
+      .singingJobs()
+      .catch(() => undefined);
     // A slower earlier read never replaces a newer one.
     if (turn !== reads) return;
     const at = Date.now();
     setNow(at);
     setAnalyses((before) => {
-      const jobs = {
-        singing: settled(singing, before?.singing ?? { jobs: [], prefetch: null }),
-        transcripts: settled(transcripts, before?.transcripts ?? []),
-        summaries: settled(summaries, before?.summaries ?? []),
-      };
+      const singing = read ?? before?.singing ?? { jobs: [], prefetch: null };
       const endedAt = new Map<string, number | undefined>();
-      const note = (kind: Kind, own: { item: ItemId; stage: { state: string } }[]) => {
-        for (const { item, stage } of own) {
-          if (!["done", "failed", "cancelled"].includes(stage.state)) continue;
-          const key = stepKey(item, { kind });
-          const seen = !before || before.endedAt.has(key);
-          endedAt.set(key, seen ? before?.endedAt.get(key) : at);
-        }
-      };
-      note("singing", jobs.singing.jobs);
-      note("transcript", jobs.transcripts);
-      note("summary", jobs.summaries);
-      const lost: Kind[] = [];
-      if (singing.status === "rejected") lost.push("singing");
-      if (transcripts.status === "rejected") lost.push("transcript");
-      if (summaries.status === "rejected") lost.push("summary");
-      return { ...jobs, endedAt, lost };
+      for (const { item, stage } of singing.jobs) {
+        if (!["done", "failed", "cancelled"].includes(stage.state)) continue;
+        const key = stepKey(item, { kind: "singing" });
+        const seen = !before || before.endedAt.has(key);
+        endedAt.set(key, seen ? before?.endedAt.get(key) : at);
+      }
+      return { singing, endedAt, lost: read === undefined };
     });
   }
 
@@ -115,8 +92,6 @@ export function createWork(options: {
       ...downloads.chatItems(),
       ...downloads.ended().map(({ item }) => item),
       ...(read?.singing.jobs ?? []).map(({ item }) => item),
-      ...(read?.transcripts ?? []).map(({ item }) => item),
-      ...(read?.summaries ?? []).map(({ item }) => item),
     ]);
     return [...ids].sort().join(" ");
   });
@@ -248,8 +223,6 @@ export function createWork(options: {
       ),
       ended: downloads.ended(),
       singing: read?.singing.jobs ?? [],
-      transcripts: read?.transcripts ?? [],
-      summaries: read?.summaries ?? [],
       endedAt: read?.endedAt ?? new Map(),
     });
   });
@@ -293,10 +266,6 @@ export function createWork(options: {
         return downloads.cancelChat(item);
       case "singing":
         return source.cancelSinging(item);
-      case "transcript":
-        return source.cancelTranscript(item);
-      case "summary":
-        return source.cancelSummary(item);
       default: {
         const _exhaustive: never = step.kind;
         return _exhaustive;
@@ -313,10 +282,6 @@ export function createWork(options: {
         return downloads.saveChat(item);
       case "singing":
         return source.analyzeSinging(item, request.version);
-      case "transcript":
-        return source.transcribe(item);
-      case "summary":
-        return source.summarize(item, request.regenerate);
       default: {
         const _exhaustive: never = request;
         return _exhaustive;
@@ -343,12 +308,8 @@ export function createWork(options: {
       if (status?.state === "failed") failures.add(status);
     }
     setCleared(failures);
-    const requests: Promise<void>[] = [];
-    const [singing, transcripts, summaries] = [of("singing"), of("transcript"), of("summary")];
-    if (singing.length) requests.push(source.dismissSinging(singing));
-    if (transcripts.length) requests.push(source.dismissTranscripts(transcripts));
-    if (summaries.length) requests.push(source.dismissSummaries(summaries));
-    if (requests.length) void settle("목록에서 지우지 못했어요.", requests);
+    const singing = of("singing");
+    if (singing.length) void settle("목록에서 지우지 못했어요.", [source.dismissSinging(singing)]);
   }
 
   return {
@@ -359,9 +320,10 @@ export function createWork(options: {
     ready: () => listed() && (videos() !== undefined || unnamed()),
     /** What could not be read, by name. Fermata keeps trying. */
     lost: () => {
-      const lost = (analyses()?.lost ?? []).map((kind) => kinds[kind].label);
+      const lost: string[] = [];
       if (downloads.listed() === "failed" || live.listed() === "failed" || unnamed())
-        lost.unshift(kinds.save.label);
+        lost.push(kinds.save.label);
+      if (analyses()?.lost) lost.push(kinds.singing.label);
       return lost;
     },
     read,
@@ -381,9 +343,6 @@ export function createWork(options: {
     dismiss,
   };
 }
-
-const settled = <T>(result: PromiseSettledResult<T>, last: T) =>
-  result.status === "fulfilled" ? result.value : last;
 
 /** The IDs in a joined list. An empty list names none, where a plain split gives one empty ID. */
 const split = (joined: string): ItemId[] => (joined ? joined.split(" ") : []);

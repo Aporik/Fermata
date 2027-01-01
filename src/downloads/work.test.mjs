@@ -46,8 +46,6 @@ function group({
     endedAt: new Map(endedAt),
     ended: [],
     singing: [],
-    transcripts: [],
-    summaries: [],
     ...rest,
   });
 }
@@ -55,7 +53,7 @@ const queued = { state: "queued" };
 const downloading = { state: "downloading", part: "video", received: 1.04e9, size: 2.5e9 };
 const best = { kind: "best" };
 const failed = (reason, quality = best) => ({ state: "failed", reason, detail: "", quality });
-const run = (item, stage) => ({ item, stage });
+const sing = (item, stage) => ({ item, stage, version: null, duration: 9 });
 const phases = (entries) => entries.map(({ video, lead }) => [video.id, lead.kind, lead.phase]);
 
 test("a video is one entry with its steps in order, in the section of its most urgent step", () => {
@@ -63,20 +61,23 @@ test("a video is one entry with its steps in order, in the section of its most u
     saves: { b: queued },
     chats: { a: { state: "chat", reached: 60, length: 240 } },
     ended: [{ item: "a", chat: false, status: { state: "done" }, at: 1 }],
-    transcripts: [run("a", queued), run("b", { state: "failed", failure: "decode" })],
-    summaries: [{ ...run("c", { state: "done", sentences: 4 }), regenerate: false }],
+    singing: [
+      sing("a", queued),
+      sing("b", { state: "failed", failure: "decode" }),
+      sing("c", { state: "done", songs: 4 }),
+    ],
   });
   assert.deepEqual(phases(entries), [
-    ["b", "transcript", "problem"],
+    ["b", "singing", "problem"],
     ["a", "chat", "running"],
-    ["c", "summary", "done"],
+    ["c", "singing", "done"],
   ]);
   assert.deepEqual(
     entries[1].steps.map(({ kind, phase }) => [kind, phase]),
     [
       ["save", "done"],
       ["chat", "running"],
-      ["transcript", "waiting"],
+      ["singing", "waiting"],
     ],
   );
 });
@@ -97,8 +98,10 @@ test("the badge counts every kind of failure, and work only without one", () => 
       e: { recording: { state: "missed", reason: "ended" } },
     },
     chats: { f: failed("chatNetwork", null) },
-    singing: [{ ...run("g", { state: "failed", failure: "model" }), version: null, duration: 9 }],
-    summaries: [run("h", { state: "failed", failure: "model", problem: "key" })],
+    singing: [
+      sing("g", { state: "failed", failure: "model" }),
+      sing("h", { state: "failed", failure: "download" }),
+    ],
   });
   assert.deepEqual(badgeOf(broken), { alerts: 5, count: undefined });
 });
@@ -123,7 +126,7 @@ test("one sign-in covers only the videos that need nothing else", () => {
   const blocked = { state: "blocked", reason: "expired", detail: "" };
   const entries = group({
     saves: { a: blocked, b: blocked, c: failed("storage") },
-    transcripts: [run("b", { state: "failed", failure: "decode" })],
+    singing: [sing("b", { state: "failed", failure: "decode" })],
   });
   assert.deepEqual(
     entries.filter(waitsForSignIn).map(({ video }) => video.id),
@@ -163,19 +166,18 @@ test("a save of a station says that it is not saved and offers no other try", ()
   assert.equal(lead.again, undefined);
 });
 
-test("problems that the settings fix lead there, and passing ones do not", () => {
-  const summary = (item, problem) => run(item, { state: "failed", failure: "model", problem });
+test("problems that the settings fix lead there, and others do not", () => {
   const entries = group({
     saves: {
       a: { state: "blocked", reason: "signInRequired", detail: "" },
       b: failed("outdated"),
       c: failed("storage"),
     },
-    summaries: [summary("d", "key"), summary("e", "busy")],
+    singing: [sing("d", { state: "failed", failure: "model" })],
   });
   assert.deepEqual(
     entries.map(({ lead }) => lead.fix),
-    ["setting-sign-in", "setting-tool", undefined, "setting-summary-model", undefined],
+    ["setting-sign-in", "setting-tool", undefined, undefined],
   );
 });
 
@@ -192,13 +194,12 @@ test("the queue goes before later tries and replays, behind a broadcast that is 
 });
 
 test("finished videos come latest first, and one that ended unseen last", () => {
-  const summaries = ["a", "b", "c"].map((id) => run(id, { state: "done", sentences: 1 }));
   const entries = group({
-    summaries,
+    singing: ["a", "b", "c"].map((id) => sing(id, { state: "done", songs: 1 })),
     endedAt: [
-      ["summary:a", undefined],
-      ["summary:b", 5],
-      ["summary:c", 9],
+      ["singing:a", undefined],
+      ["singing:b", 5],
+      ["singing:c", 9],
     ],
   });
   assert.deepEqual(entries.map(endOf), [9, 5, undefined]);
@@ -230,26 +231,27 @@ test("a chat that goes on after the video never passes its length", () => {
 });
 
 test("a video with several steps counts what the person needs to know first", () => {
-  const done = { state: "done", segments: 1 };
-  const broken = { state: "failed", failure: "decode" };
-  const running = { state: "running", seconds: 1, total: 9 };
-  const count = (save, transcript, summary) =>
-    describeSteps(
-      group({
-        ...(save === "done" || save === "cancelled"
-          ? { ended: [{ item: "a", chat: false, status: { state: save, quality: best }, at: 1 }] }
-          : { saves: { a: save } }),
-        transcripts: [run("a", transcript)],
-        summaries: summary ? [run("a", summary)] : [],
-      })[0],
-    );
-  assert.equal(count("done", running, queued), "작업 3개 중 1개 완료");
+  const broken = failed("chatNetwork", null);
+  const fetching = { state: "chat", reached: 1, length: 9 };
+  /** A finished or cancelled job is named by how it ended. */
+  const jobs = (save, chat) => {
+    const ended = [];
+    const open = (state, chat) => {
+      if (typeof state !== "string") return { a: state };
+      ended.push({ item: "a", chat, status: { state, quality: best }, at: 1 });
+      return {};
+    };
+    return { saves: open(save, false), chats: open(chat, true), ended };
+  };
+  const count = (save, chat, singing) =>
+    describeSteps(group({ ...jobs(save, chat), singing: singing ? [sing("a", singing)] : [] })[0]);
+  assert.equal(count("done", fetching, queued), "작업 3개 중 1개 완료");
   assert.equal(count(failed("storage"), broken, queued), "작업 3개 중 2개 실패");
-  assert.equal(count("done", broken, { state: "overview" }), "작업 3개 중 1개 진행 중");
+  assert.equal(count("done", broken, { state: "preparing" }), "작업 3개 중 1개 진행 중");
   assert.equal(count("done", broken), "작업 2개 중 1개 완료");
   assert.equal(count(queued, queued), "작업 2개");
-  assert.equal(count("done", done), "작업 2개");
-  assert.equal(count("cancelled", done), "작업 2개 중 1개 완료");
+  assert.equal(count("done", "done"), "작업 2개");
+  assert.equal(count("cancelled", "done"), "작업 2개 중 1개 완료");
   // A save that waits for a sign-in did not fail.
   const blocked = { state: "blocked", reason: "expired", detail: "" };
   assert.equal(count(blocked, broken), "작업 2개");
@@ -259,10 +261,7 @@ test("a video with one step names it where neither its state nor the default doe
   const entries = group({
     saves: { a: downloading, b: queued },
     chats: { c: queued, d: failed("chatNetwork", null) },
-    transcripts: [
-      run("e", { state: "done", segments: 1 }),
-      run("f", { state: "model", retrying: false, percent: 3 }),
-    ],
+    singing: [sing("e", { state: "done", songs: 1 }), sing("f", { state: "model", percent: 3 })],
   });
   assert.deepEqual(Object.fromEntries(entries.map((e) => [e.video.id, describeStep(e)])), {
     a: "1.0 / 2.5 GB",
@@ -270,7 +269,7 @@ test("a video with one step names it where neither its state nor the default doe
     c: "채팅 다운로드",
     d: undefined,
     e: undefined,
-    f: "스크립트 생성",
+    f: "노래 구간 분석",
   });
 });
 
@@ -385,8 +384,8 @@ test("the time left follows the pace of the part that runs", () => {
 
 test("slow work that moves a few times a minute still has a time left", () => {
   const pace = createPace();
-  for (let done = 1; done <= 4; done++) pace.note("summary:a", "segments", done, done * 40_000);
-  assert.equal(pace.left("summary:a", 9, 170_000), 190_000);
+  for (let done = 1; done <= 4; done++) pace.note("singing:a", "running", done, done * 40_000);
+  assert.equal(pace.left("singing:a", 9, 170_000), 190_000);
 });
 
 test("the time left reads in minutes and hours", () => {

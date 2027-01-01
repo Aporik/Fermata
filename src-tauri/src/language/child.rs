@@ -7,11 +7,10 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use fermata_core::import::Cancel;
+use fermata_core::language::{Device, Error};
 use fermata_core::process::{self, Process};
 
-use fermata_core::language::Error;
-
-use super::{Device, Result, Runtime, check, pc};
+use super::{Program, Result, Runtime, check, pc};
 
 pub(super) const POLL: Duration = Duration::from_millis(40);
 
@@ -43,10 +42,10 @@ impl Card {
     }
 }
 
-impl Runtime {
+impl Program {
     fn command(&self) -> Command {
-        let mut cmd = process::command(&self.program);
-        cmd.current_dir(self.program.parent().expect("absolute bundled path"))
+        let mut cmd = process::command(&self.path);
+        cmd.current_dir(self.path.parent().expect("absolute bundled path"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -85,7 +84,7 @@ impl Runtime {
             let read = stdout.take(65536).read_to_end(&mut output);
             let _ = tx.send(read.map(|_| output).map_err(|_| Error::Backend));
         });
-        let deadline = Instant::now() + self.limits.detect;
+        let deadline = Instant::now() + self.detect;
         let bytes = wait(cancel, deadline, rx)?;
         // Anything else means enumeration failed partway, which the CPU attempt survives.
         let text = String::from_utf8_lossy(&bytes);
@@ -98,7 +97,9 @@ impl Runtime {
             Err(Error::Backend)
         }
     }
+}
 
+impl Runtime {
     pub(super) fn start<'a>(
         &self,
         model: &Path,
@@ -109,7 +110,7 @@ impl Runtime {
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).map_err(|_| Error::Unavailable)?;
         let key = URL_SAFE_NO_PAD.encode(bytes);
-        let mut cmd = self.command();
+        let mut cmd = self.program.command();
         cmd.env("LLAMA_API_KEY", &key)
             .args([
                 "--offline",

@@ -28,12 +28,7 @@ import styles from "./work-row.module.css";
 
 const places: Record<Fix, string> = {
   "setting-sign-in": "로그인",
-  "setting-summary-model": "API 설정",
   "setting-tool": "다운로드 도구",
-};
-
-const go = (href: string) => {
-  location.hash = href;
 };
 
 /** One video, for the step that needs the person most, over all of its steps while open. */
@@ -416,11 +411,10 @@ function StepActions(props: {
       return { label: "다시 시도", run: () => props.work.again([props.target]) };
     const result = now.phase === "done" ? now.result : undefined;
     if (!result) return undefined;
-    const show =
-      "href" in result
-        ? () => go(result.href)
-        : () => sings?.({ item: props.target.item, title: props.title, version: result.singing });
-    return { label: "결과 보기", run: show };
+    return {
+      label: "결과 보기",
+      run: () => sings?.({ item: props.target.item, title: props.title, version: result.singing }),
+    };
   };
   const stop = () => {
     const now = step();

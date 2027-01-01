@@ -61,9 +61,6 @@ export type Route =
       online: boolean;
       /** Plays this version alone, as a clip or a screenshot that lies outside the item's bar. */
       version?: VersionId;
-      /** A transcript source to open `타임라인` on, with the hit's next row when `joined`. */
-      transcript?: { source: string; joined: boolean };
-      overview: boolean;
       /** Opens `메모`. */
       notes: boolean;
     }
@@ -113,7 +110,7 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
   const short = hash.match(/^#short\/([\w-]+)$/)?.[1];
   if (short) return { kind: "short", item: short };
   const play = hash.match(
-    /^#play\/([\w-]+)(?:(\/online)|\/version\/([\w-]+))?(?:@(\d+(?:\.\d+)?))?(?:\/transcript\/([^/]+)(\/joined)?|(\/overview)|(\/notes))?$/,
+    /^#play\/([\w-]+)(?:(\/online)|\/version\/([\w-]+))?(?:@(\d+(?:\.\d+)?))?(\/notes)?$/,
   );
   if (play?.[1])
     return {
@@ -122,12 +119,7 @@ export function routeFromHash(hash: string, initial?: ChannelId): Route {
       online: play[2] !== undefined,
       version: play[3],
       start: play[4] === undefined ? undefined : Number(play[4]),
-      transcript:
-        play[5] === undefined
-          ? undefined
-          : { source: decodeURIComponent(play[5]), joined: play[6] !== undefined },
-      overview: play[7] !== undefined,
-      notes: play[8] !== undefined,
+      notes: play[5] !== undefined,
     };
   if (!hash && initial) return { kind: "channel", id: initial, tab: "videos" };
   const channel = hash.match(/^#channel\/([\w-]+)(?:\/(\w+))?$/);

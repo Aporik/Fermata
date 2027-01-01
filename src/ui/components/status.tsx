@@ -50,19 +50,10 @@ export interface StatusBadge {
   detail?: string;
 }
 
-export function StatusChip(props: {
-  status: Status;
-  count?: number;
-  label?: string;
-  pill?: boolean;
-}) {
+export function StatusChip(props: { status: Status; count?: number; label?: string }) {
   return (
     <Show when={props.count !== 0}>
-      <span
-        class={styles.chip}
-        data-pill={props.pill ? "" : undefined}
-        data-tone={statuses[props.status].tone}
-      >
+      <span class={styles.chip} data-tone={statuses[props.status].tone}>
         <Icon name={statuses[props.status].icon} size={14} />
         {props.label ?? statuses[props.status].label}
         {props.count === undefined ? "" : " " + props.count}

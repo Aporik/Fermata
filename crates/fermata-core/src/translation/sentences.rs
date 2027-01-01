@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::source::{is_talk, laughter, plain};
-use crate::transcripts::original::Track;
+use crate::captions::original::Track;
 
 /// The longest pause inside a sentence, in seconds.
 const PAUSE: f64 = 1.5;

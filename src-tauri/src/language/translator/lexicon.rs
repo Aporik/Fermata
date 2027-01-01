@@ -5,22 +5,22 @@ use std::cell::Cell;
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime};
 
-use fermata_core::archive::{AttachmentKind, ItemId, Transcript};
+use fermata_core::archive::{AttachmentKind, ItemId};
+use fermata_core::captions::caption_files;
+use fermata_core::captions::original::{CaptionCue, Track};
 use fermata_core::music::On;
-use fermata_core::transcripts::caption_files;
-use fermata_core::transcripts::original::{CaptionCue, Track};
 use fermata_core::translation::host::{Host, Name};
 use fermata_core::translation::{Glossary, Key, Model, Writer};
 
 use super::plan::{CaptionTrack, FRESH};
 use super::{Engine, Translator};
 use crate::language::Result;
+use crate::media::captions::track_of;
 use crate::media::{Library, lock};
 use crate::music::setlists::{self, Played};
-use crate::speech::transcript::track_of;
 
 /// Lexicons kept for the items asked for last. The chats of a multiview take turns, and none
-/// reads its transcript again for that.
+/// reads its captions again for that.
 pub(super) const KEPT: usize = 8;
 
 pub(super) struct Lexicon {
@@ -53,8 +53,8 @@ struct Origin {
 #[derive(PartialEq)]
 struct Files {
     played: Played,
-    /// The size and modification time on disk of both transcript records, the caption files, and
-    /// the `info.json` that tells the spoken language. `None` for a file that is not there.
+    /// The size and modification time on disk of the caption files and of the `info.json` that
+    /// tells the spoken language. `None` for a file that is not there.
     stamps: Vec<Option<(u64, Option<SystemTime>)>>,
 }
 
@@ -65,11 +65,10 @@ impl Files {
         let folder = lock(&library.archive).item_folder(record.id());
         let info = (record.attachments().iter().rev())
             .find(|attachment| attachment.kind == AttachmentKind::Info);
-        let attached = caption_files(record).chain(info);
-        let stamps = (Transcript::FILES.into_iter())
-            .chain(attached.map(|attachment| attachment.file.as_str()))
-            .map(|file| {
-                let found = std::fs::metadata(folder.as_ref().ok()?.join(file)).ok()?;
+        let stamps = (caption_files(record).chain(info))
+            .map(|attachment| {
+                let file = folder.as_ref().ok()?.join(&attachment.file);
+                let found = std::fs::metadata(file).ok()?;
                 Some((found.len(), found.modified().ok()))
             })
             .collect();
@@ -129,7 +128,12 @@ impl Lexicon {
     ) -> Option<Self> {
         let played = setlists::played(library, item, On::Item, None).ok()?;
         let titles = setlists::titles(library, &played).ok()?;
-        let (_, channel) = crate::language::jobs::names(&lock(&library.archive), item)?;
+        let channel = {
+            let archive = lock(&library.archive);
+            let catalog = archive.catalog();
+            let owner = catalog.channels.get(&catalog.items.get(&item)?.owner);
+            owner.map_or_else(String::new, |channel| channel.record.name.clone())
+        };
         let shown = shown.filter(|shown| shown.item == item);
         let origin = Origin {
             channel,

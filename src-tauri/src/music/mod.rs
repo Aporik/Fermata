@@ -8,8 +8,6 @@ pub mod detection;
 pub mod lookup;
 mod model;
 mod package;
-#[cfg(test)]
-pub(crate) use package::stage_detector;
 pub mod setlists;
 pub mod songs;
 #[cfg(test)]

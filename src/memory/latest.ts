@@ -66,8 +66,6 @@ export function createLatest<Asked, Answer>(
       const last = state();
       return last?.question === current() ? last?.error : undefined;
     },
-    /** `value` answers what is asked now, not what was asked before. */
-    fresh: () => state()?.question === current(),
     reload: () => void setTurn((count) => count + 1),
   };
 }

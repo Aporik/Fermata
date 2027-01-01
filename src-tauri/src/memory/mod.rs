@@ -1,7 +1,6 @@
 //! `채널 > 기억`: what a channel said across its broadcasts. It works from what is saved, without
-//! a model or the internet. Only what the person asks for uses either: a search by meaning, a
-//! summary of what a search found, the talk after songs, and captions of items without a
-//! transcript. All but that summary lives in the Workspace and can be built again.
+//! a model or the internet. Only what the person asks for uses either: a search by meaning, and
+//! captions of items without any. All of it lives in the Workspace and can be built again.
 //!
 //! `offset` is the screen's minutes east of UTC, which sets where a day begins.
 
@@ -9,8 +8,6 @@ mod backfill;
 mod fetcher;
 pub(crate) mod indexer;
 mod queue;
-pub(crate) mod rag;
-mod song_talk;
 mod songs;
 mod sync;
 #[cfg(test)]
@@ -28,7 +25,6 @@ use tauri::{AppHandle, State};
 use crate::language::embedder::{Embedder, EmbeddingModelState};
 use crate::media::{Opened, blocking, error, run_blocking};
 use indexer::{Effort, MemoryIndexer};
-use rag::{MemoryRagOutcome, Question, RagRuns};
 use tools::Tools;
 use view::{
     ChannelMemoryOverview, ChannelMoment, ItemMemoryDetail, MemoryContext, MemorySearchResults,
@@ -126,41 +122,6 @@ pub async fn search_channel_memory(
     .await
 }
 
-/// Answers `query` from the best hits of the same search, where the overview has `canSummarize`. A
-/// newer call for the channel cancels this one.
-#[tauri::command]
-#[specta::specta]
-pub async fn summarize_memory_search(
-    channel: ChannelId,
-    query: String,
-    filter: SearchFilter,
-    offset: i32,
-    app: AppHandle,
-    opened: State<'_, Opened>,
-    rag_runs: State<'_, Arc<RagRuns>>,
-) -> Result<MemoryRagOutcome, String> {
-    // Before any wait, so that a cancel that comes soon finds it.
-    let cancel = rag_runs.start(channel);
-    blocking(opened, move |library| {
-        let tools = Tools::new(&app, &library);
-        let question = Question {
-            channel,
-            query: &query,
-            filter: &filter,
-            today: today(offset)?,
-        };
-        rag::summarize(&library, &tools.embedder, &*tools.rag, &cancel, &question)
-    })
-    .await
-}
-
-/// Ends the channel's running [`summarize_memory_search`].
-#[tauri::command]
-#[specta::specta]
-pub fn cancel_memory_rag(channel: ChannelId, rag_runs: State<'_, Arc<RagRuns>>) {
-    rag_runs.cancel(channel);
-}
-
 /// The channel's moments that `filter` allows, of the newest broadcast first and then in time
 /// order.
 #[tauri::command]
@@ -194,8 +155,7 @@ pub async fn channel_memory_term_appearances(
 }
 
 /// Brings the channel up to date in the background with all saved Korean, and gives it vectors
-/// when the embedding model is here. A summary model that suits then reads the talk after songs. The
-/// overview's `indexing` follows it.
+/// when the embedding model is here. The overview's `indexing` follows it.
 #[tauri::command]
 #[specta::specta]
 pub async fn index_channel_memory(
@@ -219,7 +179,7 @@ pub fn cancel_memory_indexing(channel: ChannelId, indexer: State<'_, Arc<MemoryI
     indexer.cancel(channel);
 }
 
-/// Fetches captions and top comments of the channel's YouTube items without a transcript, newest
+/// Fetches captions and top comments of the channel's YouTube items without captions, newest
 /// first, in the background. The overview's `fetching` follows it.
 #[tauri::command]
 #[specta::specta]
