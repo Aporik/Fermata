@@ -23,6 +23,7 @@ mod quit;
 mod recycle_bin;
 mod rules;
 mod screen_cover;
+mod speech;
 mod tools;
 #[cfg(not(test))]
 mod tray;
